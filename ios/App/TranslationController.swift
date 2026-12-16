@@ -78,16 +78,20 @@ final class TranslationController: ObservableObject {
         return controller
     }
 
-    /// 面对面对话的截图数据：两边各说了几句，现在对面的人在说。
-    static func conversationPreview() -> TranslationController {
+    /// 面对面翻译中的截图数据：设计稿 21:15858 的句子，两边轮流说；`talking` 这一方正在收音。
+    static func conversationPreview(talking: Side) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
+        let now = Date()
         controller.transcript = SubtitleTranscript(lines: [
-            Line(side: .near, source: "请问洗手间在哪里？", translation: "Where is the restroom, please?", completedAt: Date()),
-            Line(side: .far, source: "It's at the end of the hall, on the left.", translation: "在走廊尽头，左手边。", completedAt: Date()),
-            Line(side: .near, source: "谢谢！附近有便利店吗？", translation: "Thanks! Is there a convenience store nearby?", completedAt: Date()),
-            Line(side: .far, source: "Yes, right across the street.", translation: "有，就在街对面。", completedAt: Date()),
+            Line(side: .far, source: "Customs inspections have been stricter recently.", translation: "海关最近查得比较严。", completedAt: now),
+            Line(side: .near, source: "货物可能要在港口多停几天。", translation: "The goods may stay at the port for a few more days.", completedAt: now),
+            Line(side: .near, source: "有新消息我会马上通知您。", translation: "I will let you know as soon as there is news.", completedAt: now),
+            Line(side: .far, source: "Hello, when will this shipment arrive at the port?", translation: "您好，请问这批货什么时候到港？", completedAt: now),
+            Line(side: .near, source: "预计下周三到达。", translation: "It is expected to arrive next Wednesday.", completedAt: now),
+            Line(side: .far, source: "What documents should be prepared in advance?", translation: "需要提前准备哪些文件？", completedAt: now),
+            Line(side: .near, source: "提单和装箱单都要准备好。", translation: "Please prepare the bill of lading and the packing list.", completedAt: now),
         ])
-        controller.side = .far
+        controller.side = talking
         controller.phase = .listening
         return controller
     }
@@ -114,7 +118,7 @@ final class TranslationController: ObservableObject {
         }
         guard attempt == self.attempt else { return }
         do {
-            let grant = try await api.createTranslationSession(installId: installId)
+            let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: source, targetLanguage: target)
             guard attempt == self.attempt else {
                 // 等令牌期间用户已经取消：这个会话没人用了，直接 /end，不碰当前状态。
                 endSession(grant)
@@ -140,7 +144,7 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    /// 开始 / 停止存档这段对话。翻译不受影响。存档还没接（历史同步没做），只改标记。
+    /// 开始 / 停止存档这段对话。翻译不受影响；录音中定稿的句子由 `recordIfNeeded` 写进存档（再同步到云端）。
     func setRecording(_ recording: Bool) {
         guard phase == .listening else { return }
         status.setRecording(recording)

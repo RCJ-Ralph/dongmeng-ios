@@ -29,10 +29,18 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     let installId: String
     private let api: CloudAPIClient?
 
+    /// 用量统计页、语言对详情的数据（按周缓存）。
+    let stats: UsageStatsStore
+
     /// `api` 为 nil 是预览访客 / 截图：直接给示例数据，不联网。
     init(api: CloudAPIClient?, installId: String) {
         self.api = api
         self.installId = installId
+        if let api {
+            stats = UsageStatsStore(source: LiveUsageStatsSource(api: api), now: Date())
+        } else {
+            stats = UsageStatsStore(source: Self.previewSource, now: Self.previewNow)
+        }
         if api == nil { fillPreview() }
     }
 
@@ -59,12 +67,32 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         devices = await Self.capture { try await api.devices() }
     }
 
-    /// 安卓端「最近使用」取前 20 条。
+    /// 用量页热力图要最近 `UsageHeatmap.weeks` 周的会话。
+    /// 后端只有分页的会话列表，没有按天汇总的接口：每页 50 条往前翻，翻到窗口以外或者没有了为止，
+    /// 最多 `usagePageLimit` 页（500 次会话），免得重度用户一进页面就发一长串请求。
+    static let usagePageLimit = 10
+
     func loadUsage() async {
         guard let api else { return }
         if usage.value == nil { usage = .loading }
-        usage = await Self.capture { try await api.accountUsage(limit: 20, offset: 0) }
+        let windowStart = UsageHeatmap.windowStart(now: Date())
+        usage = await Self.capture {
+            var items: [AccountUsageItem] = []
+            for page in 0..<Self.usagePageLimit {
+                let batch = try await api.accountUsage(limit: 50, offset: page * 50)
+                items += batch
+                if batch.count < 50 || (batch.last.map { $0.startedAt < windowStart } ?? true) { break }
+            }
+            return items
+        }
     }
+
+    /// 热力图的「今天」。预览 / 截图固定在示例数据那天，CI 哪天跑画面都一样。
+    var today: Date { isPreview ? Self.previewNow : Date() }
+
+    /// 和画布同一天（2026-12-16 本地 23:00）、同一份示例数据，截图可以和画布逐屏对照。
+    private static let previewNow = PreviewUsageStatsSource.now(calendar: .heatmap)
+    private static let previewSource = PreviewUsageStatsSource(calendar: .heatmap)
 
     /// 能不能自助注销：管理员不行；旧版账户（没有用户名）不行。返回 nil 表示可以，否则是原因。
     var deletionBlockedReason: String? {
@@ -99,29 +127,59 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         }
     }
 
+    /// 远程退出一台设备。成功后从列表里去掉；返回出错提示。
+    func signOutDevice(_ device: CloudDevice) async -> String? {
+        if let api {
+            do { try await api.signOutDevice(id: device.id) } catch let error as CloudAPIError where error.statusCode == 404 {
+                // 已经被别处退出：照样从列表去掉。
+            } catch { return AppModel.describe(error) }
+        }
+        if case .loaded(let list) = devices { devices = .loaded(list.filter { $0.id != device.id }) }
+        return nil
+    }
+
+    /// 只留本机，其他设备全部退出。
+    func signOutOtherDevices() async -> String? {
+        if let api {
+            do { try await api.signOutOtherDevices() } catch { return AppModel.describe(error) }
+        }
+        if case .loaded(let list) = devices { devices = .loaded(list.filter { $0.installId == installId }) }
+        return nil
+    }
+
     private static func capture<Value>(_ work: () async throws -> Value) async -> Load<Value> {
         do { return .loaded(try await work()) } catch { return .failed(AppModel.describe(error)) }
     }
 
     private func fillPreview() {
-        let now = Date(timeIntervalSince1970: 1_796_515_200) // 2026-12-06，截图里日期固定
-        user = .loaded(CloudUser(id: "preview", username: "preview", role: "user"))
+        let now = Self.previewNow // 截图里日期固定
+        user = .loaded(CloudUser(id: "preview", username: "preview", email: "preview@example.com", role: "user"))
         overview = .loaded(AccountOverview(
             username: "preview",
-            entitlement: .init(kind: "trial", startsAt: now.addingTimeInterval(-86_400), expiresAt: now.addingTimeInterval(2 * 86_400 + 3_600),
-                               active: true, remainingSeconds: 2 * 86_400 + 3_600),
+            // 试用正好 3 天：开始于 22 小时前（画布用量页同样的数，已用 31%），设置首页显示「2 天剩余」。
+            entitlement: .init(kind: "trial", startsAt: now.addingTimeInterval(-22 * 3_600), expiresAt: now.addingTimeInterval(50 * 3_600),
+                               active: true, remainingSeconds: 50 * 3_600),
             usage: .init(audioSeconds: 4_920, sessionCount: 6, lastUsedAt: now.addingTimeInterval(-3_600))))
         identity = .loaded(AccountIdentity(username: "preview", email: "preview@example.com", maskedPhone: nil))
+        // 和 Figma 登录设备 21:853 同一组设备（城市不显示，后端不按 IP 查位置）。
         devices = .loaded([
-            CloudDevice(id: "d1", installId: installId, lastSeenAt: now.addingTimeInterval(-60), createdAt: now.addingTimeInterval(-5 * 86_400)),
-            CloudDevice(id: "d2", installId: "7f3a9c21-android", lastSeenAt: now.addingTimeInterval(-2 * 86_400), createdAt: now.addingTimeInterval(-20 * 86_400)),
+            CloudDevice(id: "d1", installId: installId, platform: "ios", model: "iPhone 16 Pro", appVersion: "1.0",
+                        lastSeenAt: now.addingTimeInterval(-60), createdAt: now.addingTimeInterval(-5 * 86_400)),
+            CloudDevice(id: "d2", installId: "3c1d7e02-windows", platform: "windows", model: "THINKBOOK16P",
+                        lastSeenAt: now.addingTimeInterval(-2 * 3_600), createdAt: now.addingTimeInterval(-9 * 86_400)),
+            CloudDevice(id: "d3", installId: "5b8e4f10-ipad", platform: "ipados", model: "iPad Air",
+                        lastSeenAt: now.addingTimeInterval(-3 * 86_400), createdAt: now.addingTimeInterval(-12 * 86_400)),
+            CloudDevice(id: "d4", installId: "7f3a9c21-android", platform: "android", model: "Android 手机",
+                        lastSeenAt: now.addingTimeInterval(-14 * 86_400), createdAt: now.addingTimeInterval(-20 * 86_400)),
+            // 原稿没有的两种：电脑虚拟机、Mac。
+            CloudDevice(id: "d5", installId: "9a0b6c33-vm", platform: "windows", model: "Windows 11", virtual: "vmware",
+                        lastSeenAt: now.addingTimeInterval(-20 * 86_400), createdAt: now.addingTimeInterval(-25 * 86_400)),
+            CloudDevice(id: "d6", installId: "1e2f3a44-mac", platform: "macos", model: "MacBook Air",
+                        lastSeenAt: now.addingTimeInterval(-26 * 86_400), createdAt: now.addingTimeInterval(-30 * 86_400)),
+            CloudDevice(id: "d7", installId: "6d5c4b55-linux", platform: "linux", model: "Ubuntu", virtual: "utm",
+                        lastSeenAt: now.addingTimeInterval(-30 * 86_400), createdAt: now.addingTimeInterval(-32 * 86_400)),
         ])
-        usage = .loaded([
-            AccountUsageItem(sessionId: "u1", startedAt: now.addingTimeInterval(-3_900), endedAt: now.addingTimeInterval(-3_600),
-                             durationSeconds: 300, sourceLanguage: "zh", targetLanguage: "en"),
-            AccountUsageItem(sessionId: "u2", startedAt: now.addingTimeInterval(-90_000), endedAt: now.addingTimeInterval(-89_100),
-                             durationSeconds: 900, sourceLanguage: "zh", targetLanguage: "fr"),
-        ])
+        usage = .loaded(Self.previewSource.usageItems())
     }
 }
 
@@ -134,12 +192,6 @@ enum AccountFormat {
         case "subscription", "subscribed", "paid": return "订阅"
         default: return "权益"
         }
-    }
-
-    static func status(_ entitlement: AccountOverview.Entitlement, now: Date = Date()) -> String {
-        if entitlement.active { return "有效" }
-        if let expires = entitlement.expiresAt, expires <= now { return "已过期" }
-        return "状态未知"
     }
 
     /// 只按天显示：「N 天剩余」，不足一天「不足 1 天」。优先用 remaining_seconds，没有再按到期时间推。
@@ -163,20 +215,24 @@ enum AccountFormat {
         return total(seconds)
     }
 
-    static func language(_ code: String?) -> String {
-        guard let code, !code.isEmpty else { return "—" }
-        return DialLanguage.all.first { $0.id == code }?.displayName ?? code
-    }
-
-    /// 「yyyy年M月d日 HH:mm」。
-    static func longDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy年M月d日 HH:mm"
-        return formatter.string(from: date)
-    }
-
     /// 「yyyy-MM-dd HH:mm」。
+    /// 「刚刚」「5 分钟前」「2 小时前」「3 天前」「2 周前」，更早给日期。
+    static func ago(_ date: Date, now: Date) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        switch seconds {
+        case ..<60: return "刚刚"
+        case ..<3_600: return "\(Int(seconds / 60)) 分钟前"
+        case ..<86_400: return "\(Int(seconds / 3_600)) 小时前"
+        case ..<(7 * 86_400): return "\(Int(seconds / 86_400)) 天前"
+        case ..<(35 * 86_400): return "\(Int(seconds / (7 * 86_400))) 周前"
+        default:
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = Calendar.current.isDate(date, equalTo: now, toGranularity: .year) ? "M月d日" : "yyyy年M月d日"
+            return formatter.string(from: date)
+        }
+    }
+
     static func shortDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

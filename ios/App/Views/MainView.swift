@@ -11,10 +11,10 @@ private struct GreetingWidthKey: PreferenceKey {
 /// 主界面。单向播报空闲态是 466:31136，语言转盘在 `LanguageDial`；
 /// 面对面空闲态是 466:32400，底栏在 `FaceToFaceBar`。
 ///
-/// 还没做、不要在这一步补的部分：面对面翻译中的上下分屏字幕（21:15858）、
-/// 录音呼吸、历史刻度条。状态胶囊在 `StatusCapsule`（静态，没有伸缩动效）。
-/// 菜单键进「我的」（`AccountCenterView`），存档键进历史（`HistorySheet`）：这两处设计稿还没出，
-/// 先照师兄安卓端的结构用系统原生界面顶上（DECISIONS 2026-12-06）。
+/// 面对面翻译中是上下分屏（21:15858，`FaceToFaceSplitView`），两边各一个话筒轮流说。
+/// 还没做、不要在这一步补的部分：历史刻度条。状态胶囊在 `StatusCapsule`（静态，没有伸缩动效）。
+/// 菜单键或向右滑打开侧边菜单（80:6848，`SideMenuPanel`），菜单底部账户行进设置首页（466:35768，`SettingsHomeView`）。
+/// 存档键全屏打开存档（`ArchiveScreen`，Figma 存档页 8:146：月历、单日时间轴、记录详情）。
 struct MainView: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject var translator: TranslationController
@@ -28,19 +28,39 @@ struct MainView: View {
     @State private var editing: DialSide?
     @State private var mode: MainMode = .broadcast
     @State private var showArchive = false
+    /// 从侧边菜单「最近使用」点进来时直接打开的那条。
+    @State private var archiveSession: String?
+    /// 侧边菜单「搜索」直接进存档的搜索页。
+    @State private var archiveRoute: ArchiveRoute?
+    /// 项目弹层（侧边菜单「项目」、分组标题）。
+    @State private var showProjects = false
+    /// 分组标题点进来时直接打开的项目。
+    @State private var projectToOpen: String?
+    /// 正在翻译时点了「在此项目新建翻译」：确认结束后再切过去。
+    @State private var projectToStart: HistoryProject?
+    /// 设置首页（侧边菜单底部账户行进入）。
     @State private var accountCenter: AccountCenterModel?
-    /// 面对面翻译中（师兄安卓端的对话界面，原生控件）。
-    @State private var showConversation = false
+    /// 侧边菜单用的账户数据，第一次打开菜单时建。
+    @State private var menuAccount: AccountCenterModel?
+    @State private var menuOpen = false
+    /// 手指拖动中的位移（打开时向右为正，关闭时向左为负）。
+    @State private var menuDrag: CGFloat = 0
+    @State private var confirmNewTranslation = false
+    /// 面对面对话进行中：录音键是停止，两边各有话筒。中间没人说话（两边都停了）也算进行中。
+    @State private var inConversation = false
     @State private var recordTicks = 0
     /// 只给截图入口用：固定显示某一态的胶囊，不看会话状态。
     private let capsulePreview: StatusCapsulePreview?
     /// 只给截图入口用：底栏录音键固定在「录音中」，呼吸冻结在某一刻。
     private let keyPreview: RecordKeyPreview?
+    /// 只给截图入口用：一进来就打开侧边菜单。
+    private let opensMenu: Bool
 
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
          initialTarget: DialLanguage? = nil, capsulePreview: StatusCapsulePreview? = nil,
-         keyPreview: RecordKeyPreview? = nil) {
+         keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false, conversation: Bool = false) {
         self.translator = translator
+        self.opensMenu = opensMenu
         self.capsulePreview = capsulePreview
         self.keyPreview = keyPreview
         if let initialTarget { _target = State(initialValue: initialTarget) }
@@ -48,6 +68,7 @@ struct MainView: View {
         if let language = Self.launchLanguage("-LTLanguage") { _target = State(initialValue: language) }
         if opensDial { _editing = State(initialValue: .target) }
         if faceToFace { _mode = State(initialValue: .faceToFace) }
+        if conversation { _inConversation = State(initialValue: true) }
     }
 
     /// 底栏顶和打开选语言后可点收起的区域高度（393 画板）。
@@ -67,10 +88,176 @@ struct MainView: View {
 
     /// 没有字幕就一直显示问候语。拒绝麦克风只是失败，不能把问候语收掉。
     private var showsGreeting: Bool {
-        translator.lines.isEmpty
+        translator.lines.isEmpty && !inConversation
     }
 
+    /// 面对面里正在收音的一方。
+    private var talkingSide: TranslationController.Side? {
+        inConversation && translator.isActive ? translator.side : nil
+    }
+
+    // MARK: - 侧边菜单（80:6848）
+
+    /// 主屏整块右移露出侧边菜单。菜单键点开；主屏上半部（转盘以上）向右滑也能拉开，跟手。
+    /// 打开后点右边露出的主屏、或向左滑关上。
     var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let u = w / 393
+            let panel = SideMenuLayout.panelWidth * u
+            let x = min(max((menuOpen ? panel : 0) + menuDrag, 0), panel)
+            let progress = panel > 0 ? x / panel : 0
+            let shape = RoundedRectangle(cornerRadius: SideMenuLayout.cardRadius * u * progress, style: .continuous)
+            ZStack(alignment: .topLeading) {
+                LT.Color.page
+                if progress > 0, let account = menuAccount {
+                    // 「搜索」进存档的搜索页（21:12478），关闭键直接回主界面。
+                    SideMenuPanel(history: app.history, account: account, unit: u,
+                                  onNewTranslation: newTranslation,
+                                  onSearch: { openArchive(nil, route: .search("")) },
+                                  onArchive: { openArchive(nil) },
+                                  onProjects: { openProjects(nil) },
+                                  onOpenProject: { openProjects($0) },
+                                  onOpenSession: { openArchive($0) },
+                                  onAccount: { accountCenter = account })
+                    .frame(width: panel, height: h)
+                    .allowsHitTesting(menuOpen)
+                }
+                screen
+                    .frame(width: w, height: h)
+                    .clipShape(shape)
+                    .overlay {
+                        if progress > 0 {
+                            ZStack {
+                                // 遮罩按卡片圆角画；用方块会把圆角外露出的菜单底色压暗，圆角就看不出来（2026-12-16 Ralph 指出）。
+                                shape.fill(Color.black.opacity(SideMenuLayout.dimOpacity * progress))
+                                shape.strokeBorder(LT.Color.divider.opacity(progress), lineWidth: SideMenuLayout.cardStroke * u)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { setMenu(false) }
+                            .gesture(closeDrag(panel: panel))
+                            .accessibilityElement()
+                            .accessibilityLabel("关闭菜单")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("menu.close")
+                        }
+                    }
+                    .offset(x: x)
+                    .simultaneousGesture(openDrag(panel: panel, limitY: min(openTop, barTop) * h / 852))
+            }
+            .frame(width: w, height: h)
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            guard opensMenu, !menuOpen else { return }
+            menuAccount = app.makeAccountCenter()
+            menuOpen = true
+        }
+        .confirmationDialog("结束当前翻译？", isPresented: $confirmNewTranslation, titleVisibility: .visible) {
+            Button("结束并保存") {
+                if inConversation {
+                    endConversation()
+                } else {
+                    translator.endAndSave()
+                }
+                if let project = projectToStart { prepare(in: project) }
+                projectToStart = nil
+                setMenu(false)
+            }
+            Button("取消", role: .cancel) { projectToStart = nil }
+        } message: {
+            Text("新建翻译前，先结束正在进行的这一段。")
+        }
+    }
+
+    private func setMenu(_ open: Bool) {
+        if open {
+            if menuAccount == nil { menuAccount = app.makeAccountCenter() }
+            if let model = menuAccount { Task { await model.refresh() } }
+        }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88)) {
+            menuOpen = open
+            menuDrag = 0
+        }
+    }
+
+    /// 向右滑拉开：只认转盘以上起手、横向为主的拖动，免得和转盘、字幕的拖动打架。
+    private func openDrag(panel: CGFloat, limitY: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .onChanged { value in
+                guard !menuOpen, editing == nil, value.startLocation.y < limitY,
+                      value.translation.width > abs(value.translation.height) else { return }
+                if menuAccount == nil { menuAccount = app.makeAccountCenter() }
+                menuDrag = value.translation.width
+            }
+            .onEnded { value in
+                guard !menuOpen, menuDrag > 0 else { return }
+                setMenu(value.predictedEndTranslation.width > panel / 2 || menuDrag > panel / 3)
+            }
+    }
+
+    private func closeDrag(panel: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                guard menuOpen else { return }
+                menuDrag = min(0, value.translation.width)
+            }
+            .onEnded { value in
+                guard menuOpen else { return }
+                setMenu(!(value.predictedEndTranslation.width < -panel / 2 || menuDrag < -panel / 3))
+            }
+    }
+
+    private func openArchive(_ session: String?, route: ArchiveRoute? = nil) {
+        archiveSession = session
+        archiveRoute = route
+        setMenu(false)
+        showArchive = true
+    }
+
+    private func openProjects(_ project: String?) {
+        projectToOpen = project
+        setMenu(false)
+        showProjects = true
+    }
+
+    /// 「在此项目新建翻译」：回主屏，语言换成项目的默认语言，下一段翻译放进这个项目。
+    /// 正在翻译时先问要不要结束并保存（和「新建翻译」一样）。
+    private func startInProject(_ project: HistoryProject) {
+        showProjects = false
+        if translator.isActive || inConversation {
+            projectToStart = project
+            confirmNewTranslation = true
+        } else {
+            prepare(in: project)
+            setMenu(false)
+        }
+    }
+
+    private func prepare(in project: HistoryProject) {
+        // 只换成后端开通了的语言；两边一样或没开通就保持现在的。
+        let enabled = languages.enabledCodes
+        func usable(_ id: String?) -> DialLanguage? {
+            DialLanguage.all.first { $0.id == id && $0.isEnabled(in: enabled) }
+        }
+        if let from = usable(project.sourceLanguage), let to = usable(project.targetLanguage), from != to {
+            source = from
+            target = to
+        }
+        app.history.pendingProject = project.id
+    }
+
+    /// 「新建翻译」：没在翻译就关菜单回主屏；正在翻译先问要不要结束并保存（80:6856）。
+    private func newTranslation() {
+        if translator.isActive || inConversation {
+            confirmNewTranslation = true
+        } else {
+            setMenu(false)
+        }
+    }
+
+    private var screen: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
@@ -100,26 +287,29 @@ struct MainView: View {
                             guard editing != nil else { return }
                             withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
                         }
+                } else if mode == .faceToFace {
+                    FaceToFaceSplitView(lines: translator.lines, talking: talkingSide, showsKeys: inConversation,
+                                        sx: sx, sy: sy, onTalk: talk)
                 } else {
                     // TODO: 翻译中的字幕视口、顶部渐隐和右侧刻度条按 466:31655 重做。
-                    // TODO: 面对面翻译中按 21:15858 做上下分屏（上半旋转 180°）。这一步仍用单向的字幕列表。
                     subtitles
                         .padding(.top, 148 * sy)
                         .padding(.bottom, h - barTop * sy)
                 }
                 menuButton
-                    .position(x: 48 * sx, y: 111 * sy)
-                // 状态胶囊：右缘 371（右边距 22，和菜单键左边距对称），顶 85，393 原生尺寸。
+                    .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
+                // 状态胶囊：右边距 16（和菜单键左边距对称），高 52，中心和菜单键同一行，393 原生尺寸。
                 statusCapsule
-                    .padding(.top, 85 * sy)
-                    .padding(.trailing, 22 * sx)
+                    .padding(.top, (Self.topRowY - 26) * sy)
+                    .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                     .frame(width: w, height: h, alignment: .topTrailing)
                 if let status = interimStatus {
                     Text(status)
                         .font(LTFont.han(15 * sx, .medium))
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(1)
-                        .position(x: w - 90 * sx, y: 111 * sy)
+                        // 面对面右上角是对方话筒，提示放到中间。
+                        .position(x: mode == .faceToFace ? w / 2 : w - 90 * sx, y: Self.topRowY * sy)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
@@ -135,21 +325,24 @@ struct MainView: View {
                                  isBreathing: translator.capsuleState == .recording || keyPreview != nil,
                                  breathFrozenAt: keyPreview?.frozenAt,
                                  onRecord: toggleRecording,
-                                 onArchive: { showArchive = true },
+                                 onArchive: { openArchive(nil) },
                                  onFaceToFace: { switchMode(to: .faceToFace) })
                 case .faceToFace:
                     FaceToFaceBar(source: $source,
                                   target: $target,
                                   editing: $editing,
-                                  languagesEnabled: !translator.isActive,
+                                  languagesEnabled: !translator.isActive && !inConversation,
                                   enabledLanguages: languages.enabledCodes,
-                                  isRecording: translator.isActive || keyPreview != nil,
+                                  isRecording: translator.isActive || inConversation || keyPreview != nil,
                                   // 面对面没有胶囊：会话在收音就有呼吸光环。
                                   isBreathing: translator.phase == .listening || keyPreview != nil,
                                   breathFrozenAt: keyPreview?.frozenAt,
                                   onRecord: toggleRecording,
-                                  onArchive: { showArchive = true },
-                                  onBroadcast: { switchMode(to: .broadcast) })
+                                  onArchive: { openArchive(nil) },
+                                  onBroadcast: { switchMode(to: .broadcast) },
+                                  inConversation: inConversation,
+                                  talking: talkingSide,
+                                  onTalk: talk)
                 }
             }
             .frame(width: w, height: h)
@@ -157,40 +350,52 @@ struct MainView: View {
         .ignoresSafeArea()
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .task { await loadLanguages() }
+        #if DEBUG || PREVIEW_BYPASS
+        // CI 录屏用：`-LTOpenSettings` 启动 2.5 秒后弹出设置，逐帧看弹出动画（正式包里没有）。
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-LTOpenSettings") else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            accountCenter = app.makeAccountCenter()
+        }
+        #endif
         // 第一次没取到（例如国区联网授权弹窗还没点）时，回到前台再试；已经取到过就不再联网。
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await loadLanguages() } }
         }
         .onChange(of: languages.list) { _, _ in reconcileSelection() }
-        .sheet(isPresented: $showArchive) {
-            HistorySheet(store: app.history)
+        .fullScreenCover(isPresented: $showArchive) {
+            ArchiveScreen(store: app.history, openSession: archiveSession, initialRoute: archiveRoute,
+                          micBusy: translator.isActive || inConversation, onClose: { showArchive = false })
+        }
+        .sheet(isPresented: $showProjects) {
+            ProjectsScreen(store: app.history, initialProject: projectToOpen, onNewTranslation: startInProject,
+                           onClose: { showProjects = false })
         }
         .sheet(item: $accountCenter) { model in
-            AccountCenterView(model: model, history: app.history)
-        }
-        .fullScreenCover(isPresented: $showConversation) {
-            FaceToFaceConversationView(translator: translator, near: source, far: target,
-                                       onStart: { side in startConversation(side, continuing: true) },
-                                       onClose: {
-                                           translator.stop()
-                                           showConversation = false
-                                       })
+            SettingsHomeView(model: model)
         }
     }
 
     // MARK: - 顶栏
 
-    /// 466:31136 菜单键：52×52，原点 (22, 85)，图标 26，填充 rgba(249,249,247,0.2)，阴影 0 4 14。
+    /// 顶部一行（菜单键、状态胶囊）的中心 y，393×852 坐标。
+    /// 2026-12-16 Ralph 定：从设计稿的 111 往上挪到 82（Claude App 侧栏顶部圆钮量出来的中心），
+    /// 和存档页顶栏同一行，左右边距都 16。
+    static let topRowY: CGFloat = 82
+
+    /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
+    /// 中心 (38, 82)（同日 Ralph 定：边距 16，往上挪到和 Claude App 一样的高度），
+    /// 填充 rgba(249,249,247,0.2)，阴影 0 4 14。
     private var menuButton: some View {
         // 订阅方案页 2026-12-06 撤下（Ralph：先别做），代码留在 App/Subscriptions，入口去掉。
-        // 设计稿的侧边菜单（按项目分组的最近对话，行高 60）还没做，先打开「我的」：退出登录、删除账户都在里面。
+        // 打开侧边菜单（80:6848）；设置、退出登录、删除账户从菜单底部的账户行进。
         Button {
-            accountCenter = app.makeAccountCenter()
+            setMenu(!menuOpen)
         } label: {
             FigmaIcon.menu()
-                .frame(width: 26, height: 26)
+                .frame(width: 20, height: 20)
                 .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
-                .frame(width: 52, height: 52)
+                .frame(width: 44, height: 44)
                 .background(Circle().fill(LT.Color.glassTint))
                 .overlay {
                     // 466:31136 的玻璃边：大约 0.7pt。左上最亮，右下还有一圈淡的反光。
@@ -323,7 +528,7 @@ struct MainView: View {
 
     /// 换模式时收起正在改的语言，不带动画。翻译进行中不换。
     private func switchMode(to next: MainMode) {
-        guard !translator.isActive, mode != next else { return }
+        guard !translator.isActive, !inConversation, mode != next else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -363,7 +568,8 @@ struct MainView: View {
     // MARK: - 翻译
 
     /// 面对面里换一方说：正在说的那一方先结束，再按这一方的方向开一次。
-    /// `continuing`：对话界面里的话筒和「重新开始」都算同一次对话，存档里是一条。
+    /// 后端协议里没有「说话方」，每个账户同时只留一个会话，所以一次只开一个方向（DECISIONS 2026-12-06）。
+    /// `continuing`：同一次对话里两边轮流开的会话，存档里是一条。
     private func startConversation(_ side: TranslationController.Side, continuing: Bool) {
         if translator.isActive { translator.stop() }
         let from = side == .near ? source : target
@@ -374,14 +580,33 @@ struct MainView: View {
         }
     }
 
+    /// 点一方的话筒：这一方正在说就停；否则换成这一方说（另一方正在说会先结束）。
+    private func talk(_ side: TranslationController.Side) {
+        recordTicks += 1
+        if translator.isActive, translator.side == side {
+            translator.stop()
+        } else {
+            startConversation(side, continuing: true)
+        }
+    }
+
+    private func endConversation() {
+        translator.stop()
+        inConversation = false
+    }
+
     private func toggleRecording() {
         recordTicks += 1
         // Figma 21:6108：单向播报会话中点底栏录音键 → 已暂停；已暂停再点 → 继续（DECISIONS 2026-11-27）。
         // 结束只走胶囊里的「结束并保存」。面对面没有胶囊，仍是开始 / 结束；连接中仍可取消。
-        if mode == .faceToFace, !translator.isActive {
-            // 面对面：进对话界面，先由拿手机的人说。
-            showConversation = true
-            startConversation(.near, continuing: false)
+        if mode == .faceToFace {
+            // 面对面：录音键开始一次对话（先由拿手机的人说），对话中再点就结束整次对话。
+            if inConversation {
+                endConversation()
+            } else {
+                inConversation = true
+                startConversation(.near, continuing: false)
+            }
             return
         }
         if mode == .broadcast, translator.phase == .listening {

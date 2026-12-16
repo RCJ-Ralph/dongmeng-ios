@@ -1,205 +1,149 @@
 import SwiftUI
 import LiveTransCore
 
-/// 「我的」（菜单键进入）。页面层级、文案照师兄安卓端账户中心：
-/// 页头（用户名、身份）→ 权益卡 → 历史记录 / 权益详情 / 账户设置 / 安全与登录 / 关于。
-/// 退出登录在「安全与登录」里，删除账户在「账户设置」里。全部用系统原生控件，外观以后按设计稿换。
-///
-/// 和安卓端不同的地方：
-/// - 没有「兑换权益码」。App Store 审核指南 3.1.1 不允许用 App 外的兑换码解锁数字权益（待 Ralph 确认）。
-/// - 没有「外观」和「检查更新」：iOS 版只有深色，更新走 App Store。
-struct AccountCenterView: View {
-    @StateObject private var model: AccountCenterModel
-    @ObservedObject var history: HistoryStore
-    @Environment(\.dismiss) private var dismiss
+// 设置首页（SettingsHomeView）的二级页。2026-12-16 从系统列表改成设置首页同款卡片（SettingsKit），
+// 只放后端已有接口的内容：账户总览、用量明细、账户资料、删除账户、关联设备。
 
-    init(model: AccountCenterModel, history: HistoryStore) {
-        _model = StateObject(wrappedValue: model)
-        self.history = history
-    }
+// MARK: - 用量（累计热力图 + 详细统计入口）
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section { header }
-                Section {
-                    NavigationLink {
-                        EntitlementDetailPage(model: model)
-                    } label: {
-                        EntitlementCard(load: model.overview)
-                    }
-                    .accessibilityIdentifier("account.entitlementCard")
-                }
-                Section {
-                    entry("历史记录", "查看本机保存的翻译记录", systemImage: "clock.arrow.circlepath", id: "account.history") {
-                        HistoryView(store: history)
-                    }
-                    entry("权益详情", "权益状态与使用情况", systemImage: "rosette", id: "account.entitlement") {
-                        EntitlementDetailPage(model: model)
-                    }
-                    entry("账户设置", "查看账户状态或删除账户", systemImage: "person.crop.circle", id: "account.settings") {
-                        AccountSettingsPage(model: model, onDeleted: { dismiss() })
-                    }
-                    entry("安全与登录", "管理登录状态与安全选项", systemImage: "lock.shield", id: "account.security") {
-                        AccountSecurityPage(model: model, onLoggedOut: { dismiss() })
-                    }
-                    entry("关于", "版本信息", systemImage: "info.circle", id: "account.about") {
-                        AppAboutPage()
-                    }
-                }
-            }
-            .navigationTitle("我的")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .refreshable { await model.refresh() }
-            .task { await model.refresh() }
-        }
-    }
-
-    @ViewBuilder private var header: some View {
-        HStack(spacing: 14) {
-            FigmaIcon.logo
-                .frame(width: 36, height: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                switch model.user {
-                case .loaded(let user):
-                    Text(model.overview.value?.username ?? user.username)
-                        .font(.title3.weight(.semibold))
-                        .accessibilityIdentifier("account.username")
-                    Text(user.isAdmin ? "管理员账户" : "正式用户")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                case .failed:
-                    Text("账户信息加载失败").font(.headline)
-                default:
-                    Text("正在加载账户信息").font(.headline).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func entry<Destination: View>(_ title: String, _ subtitle: String, systemImage: String, id: String,
-                                          @ViewBuilder destination: @escaping () -> Destination) -> some View {
-        NavigationLink {
-            destination()
-        } label: {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
-                }
-            } icon: {
-                Image(systemName: systemImage)
-            }
-        }
-        .accessibilityIdentifier(id)
-    }
-}
-
-// MARK: - 权益卡
-
-/// 左上类型、右上状态，中间「N 天剩余」，底下「到期 …」。没有权益、加载失败各有一套文案。
-struct EntitlementCard: View {
-    let load: AccountCenterModel.Load<AccountOverview>
-
-    var body: some View {
-        switch load {
-        case .loaded(let overview) where overview.entitlement.active || overview.entitlement.expiresAt != nil:
-            let entitlement = overview.entitlement
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(AccountFormat.kind(entitlement)).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text(AccountFormat.status(entitlement))
-                        .font(.subheadline)
-                        .foregroundStyle(entitlement.active ? LT.Color.success : .secondary)
-                }
-                Text(entitlement.active ? AccountFormat.remaining(entitlement) : "已过期")
-                    .font(.largeTitle.weight(.bold))
-                    .accessibilityIdentifier("account.remaining")
-                if let expires = entitlement.expiresAt {
-                    Text("到期 \(AccountFormat.longDate(expires))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 6)
-        case .loaded:
-            VStack(alignment: .leading, spacing: 6) {
-                Text("暂无有效权益").font(.headline)
-                Text("开通后即可使用云端翻译。").font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 6)
-        case .failed:
-            VStack(alignment: .leading, spacing: 6) {
-                Text("权益状态暂不可确认").font(.headline)
-                Text("网络或服务暂时不可用，请稍后重试。").font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 6)
-        case .idle, .loading:
-            ProgressView().frame(maxWidth: .infinity, minHeight: 80)
-        }
-    }
-}
-
-// MARK: - 权益详情
-
-struct EntitlementDetailPage: View {
+/// 「最近使用」的会话明细 2026-12-16 拿掉了：对话记录在存档里看，这页只讲用了多少（Ralph）。
+/// 「当前方案」也拿掉了（Ralph 2026-12-16）：剩余天数在设置首页，这页只放用量和使用时间。
+/// 样式照画布「C · 用量页」：17 号分组标题、26pt 连续圆角卡片，底部「查看详细统计 ›」进统计页。
+struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
 
     var body: some View {
-        List {
-            Section { EntitlementCard(load: model.overview) }
-            if let usage = model.overview.value?.usage {
-                Section("使用情况") {
-                    Text(summary(usage))
-                        .accessibilityIdentifier("account.usageSummary")
-                }
-            }
-            Section("最近使用") {
-                switch model.usage {
-                case .loaded(let items) where items.isEmpty:
-                    Text("还没有使用记录").foregroundStyle(.secondary)
-                case .loaded(let items):
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(AccountFormat.shortDate(item.startedAt))
-                            Text("\(AccountFormat.duration(item.durationSeconds)) · \(AccountFormat.language(item.sourceLanguage)) → \(AccountFormat.language(item.targetLanguage))")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
+        StatsPage(title: "用量") {
+            VStack(alignment: .leading, spacing: 0) {
+                StatsHeader(title: "使用时间", top: 20)
+                StatsCard {
+                    switch model.usage {
+                    case .loaded(let items):
+                        UsageHeatmap(items: items, now: model.today)
+                    case .failed(let message):
+                        Text(message)
+                            .font(LTFont.hanFixed(15))
+                            .foregroundStyle(LT.Color.secondary)
+                            .padding(.bottom, 15)
+                    case .idle, .loading:
+                        ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity).padding(.bottom, 19)
                     }
-                case .failed(let message):
-                    Text(message).foregroundStyle(.secondary)
-                case .idle, .loading:
-                    ProgressView()
+                    StatsGap(height: 14)
+                    LT.Color.divider.frame(height: 0.5)
+                    NavigationLink {
+                        UsageStatsPage(store: model.stats)
+                    } label: {
+                        DetailsRow()
+                    }
+                    .buttonStyle(StatsPressStyle())
+                    .accessibilityIdentifier("usage.details")
+                }
+                // 用量：方案期限的进度条（同 Claude 的用量页）。LiveTrans 没有分钟额度，按当前这一期的起止时间算用了多少（Ralph 2026-12-16 选的）。
+                // 自动续费的订阅从最近一次续费算起（后端 period_starts_at）。
+                if case .loaded(let overview) = model.overview,
+                   let starts = overview.entitlement.periodStartsAt ?? overview.entitlement.startsAt,
+                   let expires = overview.entitlement.expiresAt {
+                    StatsHeader(title: "用量")
+                    StatsCard(top: 20, bottom: 18) {
+                        PlanUsageRow(name: AccountFormat.kind(overview.entitlement), starts: starts, expires: expires,
+                                     active: overview.entitlement.active, now: model.today)
+                    }
                 }
             }
         }
-        .navigationTitle("权益详情")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await model.loadUsage() }
+        .task {
+            await model.refresh()
+            await model.loadUsage()
+        }
         .refreshable {
             await model.refresh()
             await model.loadUsage()
         }
     }
+}
 
-    /// 「累计 X 小时 Y 分 · N 次会话 · 最近 {时间}」。
-    private func summary(_ usage: AccountOverview.Usage) -> String {
-        var parts = ["累计 \(AccountFormat.total(usage.audioSeconds))", "\(usage.sessionCount) 次会话"]
-        if let last = usage.lastUsedAt { parts.append("最近 \(AccountFormat.shortDate(last))") }
-        return parts.joined(separator: " · ")
+/// 方案名 + 「已用 31%」，下面一条进度条和到期时间。过期了写「已过期」，进度条满格。
+/// 进页面时进度条从 0 长到当前值，百分比跟着滚上去（同柱子的曲线）；减少动态效果时直接显示。
+private struct PlanUsageRow: View {
+    var name: String
+    var starts: Date
+    var expires: Date
+    var active: Bool
+    var now: Date
+    @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    private var fraction: Double {
+        guard active else { return 1 }
+        let total = expires.timeIntervalSince(starts)
+        return total > 0 ? min(1, max(0, now.timeIntervalSince(starts) / total)) : 1
+    }
+
+    private var endText: String {
+        let calendar = Calendar.heatmap
+        let time = StatsFormat.md(expires, calendar) + " " + StatsFormat.hm(expires, calendar)
+        return active ? time + " 到期" : time + " 已到期"
+    }
+
+    var body: some View {
+        let percent = Int((fraction * 100).rounded())
+        let visible = shown || reduceMotion
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(name).font(LTFont.hanFixed(17 * u)).foregroundStyle(LT.Color.text)
+                Spacer(minLength: 8 * u)
+                Text(active ? "已用 \(visible ? percent : 0)%" : "已过期")
+                    .font(LTFont.hanFixed(17 * u))
+                    .foregroundStyle(LT.Color.secondary)
+                    .contentTransition(.numericText(value: Double(visible ? percent : 0)))
+            }
+            .frame(height: 22 * u)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(StatsColor.gray)
+                    Capsule().fill(active ? StatsColor.blue : StatsColor.other)
+                        .frame(width: proxy.size.width * (visible ? fraction : 0))
+                }
+            }
+            .frame(height: 8 * u)
+            .padding(.top, 12 * u)
+            Text(endText)
+                .font(LTFont.hanFixed(15 * u))
+                .foregroundStyle(LT.Color.secondary)
+                .frame(height: 20 * u)
+                .padding(.top, 10 * u)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name + "，" + (active ? "已用 \(percent)%" : "已过期") + "，" + endText)
+        .accessibilityIdentifier("usage.plan")
+        .onAppear {
+            guard !shown, !reduceMotion else { return }
+            withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.6).delay(0.15)) { shown = true }
+        }
     }
 }
 
-// MARK: - 账户设置（资料只读 + 删除账户）
+/// 「查看详细统计 ›」，行高 52。
+private struct DetailsRow: View {
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        HStack {
+            Text("查看详细统计")
+                .font(LTFont.hanFixed(17 * u))
+                .foregroundStyle(LT.Color.text)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14 * u, weight: .semibold))
+                .foregroundStyle(StatsColor.chevron)
+        }
+        .frame(height: 52 * u)
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - 个人资料（资料只读 + 删除账户）
 
 struct AccountSettingsPage: View {
     @EnvironmentObject private var app: AppModel
@@ -210,45 +154,40 @@ struct AccountSettingsPage: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            Section("账户资料") {
+        SettingsPage(title: "个人资料") {
+            SettingsSection(title: "账户资料") {
                 switch model.identity {
                 case .loaded(let identity):
-                    LabeledContent("用户名", value: identity.username.isEmpty ? "未设置" : identity.username)
-                    LabeledContent("邮箱", value: identity.email.isEmpty ? "未设置" : identity.email)
-                    LabeledContent("手机号", value: identity.maskedPhone ?? "未绑定")
+                    SettingsRow(title: "用户名", value: identity.username.isEmpty ? "未设置" : identity.username, chevron: false)
+                    SettingsDivider(leading: SettingsMetrics.iconX)
+                    SettingsRow(title: "邮箱", value: identity.email.isEmpty ? "未设置" : identity.email, chevron: false)
+                    SettingsDivider(leading: SettingsMetrics.iconX)
+                    SettingsRow(title: "手机号", value: identity.maskedPhone ?? "未绑定", chevron: false)
                 case .failed(let message):
-                    Text(message).foregroundStyle(.secondary)
+                    SettingsNote(text: message)
                 case .idle, .loading:
-                    ProgressView()
+                    SettingsNote(text: nil)
                 }
             }
             // 管理员看不到删除。
             if model.user.value?.isAdmin != true {
-                Section {
+                SettingsSection(footer: error ?? "删除后将撤销登录状态和账户数据，且无法恢复。") {
                     if let reason = model.deletionBlockedReason {
-                        Text(reason).foregroundStyle(.secondary)
+                        SettingsNote(text: reason)
                     } else {
-                        Button("删除账户", role: .destructive) {
+                        Button {
                             typed = ""
                             confirming = true
+                        } label: {
+                            SettingsRow(title: "删除账户", titleColor: LT.Color.danger, chevron: false)
                         }
+                        .buttonStyle(.plain)
                         .disabled(model.confirmationUsername == nil || model.isDeleting)
                         .accessibilityIdentifier("account.delete")
-                    }
-                } header: {
-                    Text("危险操作")
-                } footer: {
-                    if let error {
-                        Text(error).foregroundStyle(LT.Color.danger)
-                    } else {
-                        Text("删除后将撤销登录状态和账户数据，且无法恢复。")
                     }
                 }
             }
         }
-        .navigationTitle("账户")
-        .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadIdentity() }
         .alert("确认删除账户", isPresented: $confirming) {
             TextField("用户名", text: $typed)
@@ -275,68 +214,336 @@ struct AccountSettingsPage: View {
     }
 }
 
-// MARK: - 安全与登录（登录状态、退出登录、关联设备）
+// MARK: - 安全（Figma 21:685）。目前只放「登录」一组；应用锁接下来做，短信验证要等开通短信服务。退出登录只放设置首页底部一处。
 
 struct AccountSecurityPage: View {
-    @EnvironmentObject private var app: AppModel
     @ObservedObject var model: AccountCenterModel
-    var onLoggedOut: () -> Void
-    @State private var confirmLogout = false
+
+    private var count: String? {
+        model.devices.value.map { "\($0.count) 台" }
+    }
 
     var body: some View {
-        List {
-            Section("登录状态") {
-                Text("已登录：\(model.overview.value?.username ?? model.user.value?.username ?? "—")")
-                Text("登录令牌只保存在本机钥匙串里。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Button("退出登录", role: .destructive) { confirmLogout = true }
-                    .accessibilityIdentifier("account.logout")
-            }
-            Section {
-                switch model.devices {
-                case .loaded(let devices) where devices.isEmpty:
-                    Text("当前没有关联设备记录。登录并在设备上开始翻译后，设备会出现在这里。")
-                        .foregroundStyle(.secondary)
-                case .loaded(let devices):
-                    ForEach(devices.sorted { $0.lastSeenAt > $1.lastSeenAt }) { device in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.installId == model.installId ? "本机" : "其他设备")
-                            Text("设备标识 \(String(device.installId.prefix(8)))… · 最近活跃 \(AccountFormat.shortDate(device.lastSeenAt))")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        .accessibilityIdentifier("account.device")
-                    }
-                case .failed:
-                    Text("安全信息暂时无法更新，请稍后重试。").foregroundStyle(.secondary)
-                case .idle, .loading:
-                    ProgressView()
+        SettingsPage(title: "安全") {
+            SettingsSection(title: "登录", footer: "查看登录过这个账户的手机和电脑，可以移除不认识的设备") {
+                NavigationLink {
+                    AccountDevicesPage(model: model)
+                } label: {
+                    SettingsRow(title: "登录设备", value: count, icon: AnyView(FigmaIcon.monitorSmartphone()))
                 }
-            } header: {
-                HStack {
-                    Text("关联设备")
-                    Spacer()
-                    Button("刷新") { Task { await model.loadDevices() } }
-                        .font(.footnote)
-                        .textCase(nil)
-                }
-            } footer: {
-                Text("以下设备曾在本账户下使用云翻译，按最近活跃排序。当前版本不支持远程移除其他设备的关联记录。")
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("security.devices")
             }
         }
-        .navigationTitle("账户与安全")
-        .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
-        .alert("确认退出登录", isPresented: $confirmLogout) {
-            Button("退出登录", role: .destructive) {
-                onLoggedOut()
-                Task { await app.logout() }
+    }
+}
+
+// MARK: - 登录设备（Figma 21:853，确认弹卡 21:958）。城市不显示：后端不按 IP 查位置。
+
+struct AccountDevicesPage: View {
+    @ObservedObject var model: AccountCenterModel
+    @State private var pendingDevice: CloudDevice?
+    @State private var confirmOthers = false
+    @State private var failure: String?
+    @State private var working = false
+
+    var body: some View {
+        SettingsPage(title: "登录设备") {
+            switch model.devices {
+            case .loaded(let devices) where devices.isEmpty:
+                SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }
+            case .loaded(let devices):
+                let sorted = sort(devices)
+                let others = sorted.contains { $0.installId != model.installId }
+                SettingsSection(footer: "移除后，该设备需要重新登录") {
+                    ForEach(Array(sorted.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 { SettingsDivider(leading: DeviceRow.dividerX) }
+                        DeviceRow(device: device, isCurrent: device.installId == model.installId, now: model.today,
+                                  working: working) { pendingDevice = device }
+                    }
+                }
+                if others {
+                    SettingsSection {
+                        Button { confirmOthers = true } label: {
+                            SettingsRow(title: "退出所有其他设备", icon: AnyView(FigmaIcon.logOut(color: LT.Color.danger)),
+                                        titleColor: LT.Color.danger, chevron: false)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(working)
+                        .accessibilityIdentifier("devices.signOutOthers")
+                        .confirmationDialog("退出所有其他设备？", isPresented: $confirmOthers, titleVisibility: .visible) {
+                            Button("全部退出", role: .destructive) { run { await model.signOutOtherDevices() } }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text("除这台设备外，其他设备都会退出登录，需要重新登录后才能继续使用")
+                        }
+                    }
+                }
+            case .failed:
+                SettingsSection { SettingsNote(text: "设备列表暂时无法更新，下拉可重试。") }
+            case .idle, .loading:
+                SettingsSection { SettingsNote(text: nil) }
             }
+        }
+        .task { await model.loadDevices() }
+        .refreshable { await model.loadDevices() }
+        .confirmationDialog(pendingDevice.map { "退出\u{201C}\(DeviceRow.title(for: $0))\u{201D}？" } ?? "",
+                            isPresented: Binding(get: { pendingDevice != nil }, set: { if !$0 { pendingDevice = nil } }),
+                            titleVisibility: .visible, presenting: pendingDevice) { device in
+            Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
             Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("该设备会退出登录，需要重新登录后才能继续使用")
+        }
+        .alert("没能退出", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("好", role: .cancel) {}
         } message: {
-            Text("退出后将撤销本机登录令牌并清除本地数据，需要重新登录才能继续使用云翻译。")
+            Text(failure ?? "")
+        }
+    }
+
+    /// 本机排第一，其他按最近活跃。
+    private func sort(_ devices: [CloudDevice]) -> [CloudDevice] {
+        devices.sorted { a, b in
+            let aCurrent = a.installId == model.installId, bCurrent = b.installId == model.installId
+            if aCurrent != bCurrent { return aCurrent }
+            return a.lastSeenAt > b.lastSeenAt
+        }
+    }
+
+    private func run(_ work: @escaping () async -> String?) {
+        working = true
+        Task {
+            let message = await work()
+            working = false
+            if let message { failure = message }
+        }
+    }
+}
+
+/// 设备行：设备图 32、名字 + 说明、行尾本机打勾 / 其他设备退出键。532 原稿行高 92、图 44，×393/532。
+private struct DeviceRow: View {
+    var device: CloudDevice
+    var isCurrent: Bool
+    var now: Date
+    var working: Bool
+    var signOut: () -> Void
+    @Environment(\.settingsUnit) private var u
+
+    static let image: CGFloat = 32
+    static let gap: CGFloat = 16
+    static let dividerX: CGFloat = SettingsMetrics.iconX + image + gap
+
+    var body: some View {
+        HStack(spacing: Self.gap * u) {
+            DeviceImage(platform: device.platform, model: device.model)
+                .overlay(alignment: .bottomTrailing) {
+                    if let virtual = device.virtual { VirtualBadge(kind: virtual).offset(x: 4 * u, y: 4 * u) }
+                }
+                .frame(width: Self.image * u, height: Self.image * u)
+            VStack(alignment: .leading, spacing: 2 * u) {
+                Text(Self.title(for: device))
+                    .font(LTFont.hanFixed(SettingsMetrics.title * u))
+                    .foregroundStyle(LT.Color.text)
+                    .lineLimit(1)
+                // 两段之间用细竖线（和存档记录条「25 分钟 | CHN」一样），不用点（2026-12-16 Ralph：点很丑）。
+                HStack(spacing: 8 * u) {
+                    ForEach(Array(detail.enumerated()), id: \.offset) { index, part in
+                        if index > 0 {
+                            Rectangle().fill(LT.Color.disabled).frame(width: 1.5, height: 12 * u)
+                        }
+                        Text(part).lineLimit(1)
+                    }
+                }
+                .font(LTFont.hanFixed(SettingsMetrics.detail * u))
+                .foregroundStyle(LT.Color.secondary)
+                .accessibilityElement(children: .ignore)
+                // 角标对读屏隐藏，品牌在这里念出来。
+                .accessibilityLabel(([Self.virtualName(device.virtual)].compactMap { $0 } + detail).joined(separator: "，"))
+                .accessibilityIdentifier("device.detail")
+            }
+            Spacer(minLength: 0)
+            if isCurrent {
+                FigmaIcon.circleCheck()
+                    .frame(width: 20 * u, height: 20 * u)
+                    .accessibilityLabel("本机")
+            } else {
+                Button(action: signOut) {
+                    FigmaIcon.logOut(color: LT.Color.danger)
+                        .frame(width: 20 * u, height: 20 * u)
+                        .frame(width: 44 * u, height: 44 * u)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(StatsPressStyle())
+                .disabled(working)
+                .padding(.trailing, -12 * u)
+                .accessibilityLabel("退出\(Self.title(for: device))")
+                .accessibilityIdentifier("devices.signOut")
+            }
+        }
+        .padding(.leading, SettingsMetrics.iconX * u)
+        .padding(.trailing, (SettingsMetrics.chevronRight + 2) * u)
+        .frame(height: 68 * u)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("account.device")
+    }
+
+    /// 后端没有用户给设备起的名字（iOS 读不到），用型号；旧版 App 没报型号时按平台给个通称。
+    static func title(for device: CloudDevice) -> String {
+        if let model = device.model, !model.isEmpty { return model }
+        switch device.platform {
+        case "ios": return "iPhone"
+        case "ipados": return "iPad"
+        case "android": return "Android 手机"
+        case "windows": return "Windows 电脑"
+        case "macos": return "Mac"
+        case "linux": return "Linux 电脑"
+        case "chromeos": return "Chromebook"
+        case "web": return "网页版"
+        default: return "未识别的设备"
+        }
+    }
+
+    /// 说明行最多两段（2026-12-16 Ralph：「UTM 虚拟机 · Linux · 4 周前」三段太丑）：
+    /// 本机写「本机 · 系统」，其他写「系统 · 多久前」。虚拟机 / 模拟器并进系统名（「Linux 虚拟机」），
+    /// 具体是哪家的虚拟机看设备图右下角的品牌角标。
+    private var detail: [String] {
+        var system = Self.system(device.platform)
+        if let kind = Self.virtualKind(device.virtual) {
+            system = (system ?? "") + (system == nil ? kind : " \(kind)")
+        }
+        if system == nil, device.model == nil { system = "设备标识 \(device.installId.prefix(8))" }
+        let tail = isCurrent ? nil : AccountFormat.ago(device.lastSeenAt, now: now)
+        let parts = isCurrent ? ["本机", system] : [system, tail]
+        return parts.compactMap { $0 }
+    }
+
+    /// 并进系统名的那一截：模拟器还是虚拟机。
+    private static func virtualKind(_ virtual: String?) -> String? {
+        switch virtual {
+        case nil: return nil
+        case "simulator", "emulator": return "模拟器"
+        default: return "虚拟机"
+        }
+    }
+
+    private static func system(_ platform: String?) -> String? {
+        switch platform {
+        case "ios": return "iOS"
+        case "ipados": return "iPadOS"
+        case "android": return "Android"
+        case "windows": return "Windows"
+        case "macos": return "macOS"
+        case "linux": return "Linux"
+        case "chromeos": return "ChromeOS"
+        case "web": return "网页"
+        default: return nil
+        }
+    }
+
+    /// 模拟器 / 虚拟机的全称（带品牌），读屏时念在说明行前面。
+    static func virtualName(_ virtual: String?) -> String? {
+        switch virtual {
+        case nil: return nil
+        case "simulator": return "模拟器"
+        case "emulator": return "安卓模拟器"
+        case "vmware": return "VMware 虚拟机"
+        case "virtualbox": return "VirtualBox 虚拟机"
+        case "parallels": return "Parallels 虚拟机"
+        case "hyperv": return "Hyper-V 虚拟机"
+        case "qemu": return "QEMU 虚拟机"
+        case "utm": return "UTM 虚拟机"
+        default: return "虚拟机"
+        }
+    }
+}
+
+/// 设备图右下角的小角标：模拟器 / 虚拟机。认得出的虚拟机用品牌标（Assets.xcassets/Brands，来源见 DECISIONS），
+/// Hyper-V 用 Windows 图、安卓模拟器用 Android 图，其余（Xcode 模拟器、Parallels 等）用 Lucide `box`。
+private struct VirtualBadge: View {
+    var kind: String
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        Group {
+            if kind == "vmware" {
+                // VMware 官方标是「vmware」字标，缩到 18pt 认不出来（2026-12-16 CI 截图）：
+                // 改成品牌灰 #607078 圆底上的白色「vm」。
+                Text("vm")
+                    .font(LTFont.soraFixed(8 * u, .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18 * u, height: 18 * u)
+                    .background(Circle().fill(Color(hex: 0x607078)))
+            } else {
+                mark
+                    .padding(3 * u)
+                    .frame(width: 18 * u, height: 18 * u)
+                    .background(Circle().fill(LT.Color.card))
+            }
+        }
+        .overlay(Circle().strokeBorder(LT.Color.divider, lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch kind {
+        case "virtualbox": DeviceBrandMark(name: "BrandVirtualBox")
+        case "qemu": DeviceBrandMark(name: "BrandQEMU")
+        case "utm": DeviceBrandMark(name: "BrandUTM")
+        case "hyperv": Image("DeviceWindows").resizable().interpolation(.high).scaledToFit()
+        case "emulator": Image("DeviceAndroid").resizable().interpolation(.high).scaledToFit()
+        default: FigmaIcon.box(color: LT.Color.text)
+        }
+    }
+}
+
+/// 品牌标：Brands 里的是品牌原色（Chrome 四色、UTM 蓝底白环，其余是各家官方单色）。
+private struct DeviceBrandMark: View {
+    var name: String
+
+    var body: some View {
+        Image(name).renderingMode(.original).resizable().scaledToFit()
+    }
+}
+
+/// Figma 的设备图（品牌 / 设备组件导出的 96px 图）；Mac、Linux、ChromeOS 用单色品牌标，网页和认不出的设备画线框图标。
+private struct DeviceImage: View {
+    var platform: String?
+    var model: String?
+
+    private var asset: String? {
+        switch platform {
+        case "ios": return "DeviceIPhone"
+        case "ipados": return "DeviceIPad"
+        case "android": return "DeviceAndroid"
+        case "windows": return "DeviceWindows"
+        default:
+            if model?.hasPrefix("iPhone") == true { return "DeviceIPhone" }
+            if model?.hasPrefix("iPad") == true { return "DeviceIPad" }
+            return nil
+        }
+    }
+
+    var body: some View {
+        if let asset {
+            Image(asset).resizable().interpolation(.high).scaledToFit()
+        } else if platform == "macos" {
+            // 系统的 Apple 标，染成标题白。登录键那张 AppleLogoBlack.pdf 自带白底，染色后整块变白（2026-12-16 CI 截图）。
+            Image(systemName: "applelogo").resizable().scaledToFit()
+                .foregroundStyle(LT.Color.text)
+                .padding(5)
+        } else if platform == "linux" {
+            DeviceBrandMark(name: "BrandLinux").padding(3)
+        } else if platform == "chromeos" {
+            // ChromeOS 没有可用的官方单独标志，用 Chrome 标代替。
+            DeviceBrandMark(name: "BrandChrome").padding(3)
+        } else {
+            GeometryReader { proxy in
+                FigmaIcon.monitorSmartphone(color: LT.Color.secondary)
+                    .padding(proxy.size.width * 0.12)
+            }
         }
     }
 }
@@ -352,19 +559,12 @@ struct AppAboutPage: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LiveTrans").font(.headline)
-                    Text("版本 \(version)").foregroundStyle(.secondary)
-                        .accessibilityIdentifier("about.version")
-                }
-            } footer: {
-                // 隐私政策、用户协议网址上架前必须有，待确认。
-                Text("更新通过 App Store 进行。")
+        // 隐私政策、用户协议网址上架前必须有，待确认。
+        SettingsPage(title: "关于") {
+            SettingsSection(footer: "更新通过 App Store 进行。") {
+                SettingsRow(title: "LiveTrans", value: "版本 \(version)", chevron: false)
+                    .accessibilityIdentifier("about.version")
             }
         }
-        .navigationTitle("关于")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

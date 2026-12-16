@@ -117,9 +117,10 @@ struct LanguageDial: View {
                 selectedName(layout)
             }
             letterRing(layout)
-            ForEach([source, target]) { language in
-                let side: DialSide = language == source ? .source : .target
-                codeChip(layout, language: language, side: side)
+            // 按左右两侧区分视图：交换时胶囊留在原位，只换里面的语言（Ralph 2026-12-16）。
+            // 以前按语言区分，SwiftUI 会把 CHN 从左边整个移到右边，看起来像两个按钮对调了位置。
+            ForEach([DialSide.source, .target], id: \.self) { side in
+                codeChip(layout, language: side == .source ? source : target, side: side)
             }
             swapButton(layout)
             modeButton(layout, left: true)
@@ -437,7 +438,8 @@ struct LanguageDial: View {
 
     /// 静止时 CHN −50°、USA +50°。对调时两边对换，截图时 swapProgress 为 0。
     private func codePlace(_ side: DialSide) -> (point: CGPoint, rotation: CGFloat) {
-        let sourcePoint = editing == .source ? DialLayout.usaPill : DialLayout.chn
+        // 源语言选中时留在左边（以前误用 usaPill，点 CHN 会飞到右边和 USA 叠在一起）。
+        let sourcePoint = editing == .source ? DialLayout.chnPill : DialLayout.chn
         let targetPoint = editing == .target ? DialLayout.usaPill : DialLayout.usa
         let t = swapProgress
         if side == .source {
@@ -519,7 +521,6 @@ struct LanguageDial: View {
         .accessibilityIdentifier(isRecord ? "dial.record" : "dial.archive")
         // 单向播报会话中，这个键是暂停 / 继续；结束走状态胶囊里的「结束并保存」。
         .accessibilityLabel(isRecord ? (isRecording ? (isPaused ? "继续翻译" : "暂停翻译") : "开始翻译") : "存档")
-        // TODO: 存档入口接到历史页。
         }
     }
 

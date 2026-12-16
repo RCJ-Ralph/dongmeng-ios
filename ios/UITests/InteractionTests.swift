@@ -95,6 +95,26 @@ final class InteractionTests: XCTestCase {
         save(app, "tap-letter-after.png")
     }
 
+    /// 点左边 CHN 选源语言：CHN 留在左边变成胶囊，不能飞到右边和 USA 叠在一起（2026-12-16 Ralph 报的 bug）。
+    func testSourcePillStaysOnTheLeft() {
+        let app = launch(skipLogin: true)
+        let source = app.descendants(matching: .any)["dial.sourceCode"]
+        let target = app.descendants(matching: .any)["dial.targetCode"]
+        XCTAssertTrue(source.waitForExistence(timeout: 8))
+        let middle = app.windows.firstMatch.frame.midX
+        source.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertLessThan(source.frame.midX, middle)
+        XCTAssertGreaterThan(target.frame.midX, middle)
+        save(app, "dial-source-open.png")
+        // 再点右边换成编辑目标语言，两边还在各自一侧。
+        target.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertLessThan(source.frame.midX, middle)
+        XCTAssertGreaterThan(target.frame.midX, middle)
+    }
+
     func testSwapExchangesLanguagesWhenOpenAndClosed() {
         let app = launch(skipLogin: true)
         let source = app.descendants(matching: .any)["dial.sourceCode"]
@@ -144,10 +164,9 @@ final class InteractionTests: XCTestCase {
         save(app, "main-idle.png")
 
         app.descendants(matching: .any)["dial.archive"].tap()
-        XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
-        // 截图模式的历史是示例数据：有一条改过标题的。
-        XCTAssertTrue(app.staticTexts["港口提货"].waitForExistence(timeout: 4))
-        app.buttons["关闭"].tap()
+        // 存档全屏打开；截图模式的历史是示例数据：有一条改过标题的。
+        XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
+        app.buttons["archive.close"].tap()
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         XCTAssertEqual(greeting.label, "Good morning")
     }
@@ -219,38 +238,122 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(greeting.waitForExistence(timeout: 8))
         XCTAssertEqual(greeting.label, "Good morning")
         app.buttons["菜单"].tap()
-        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 4))
-        app.buttons["关闭"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
+        save(app, "side-menu.png")
+        app.descendants(matching: .any)["menu.close"].tap()
+        let closed = NSPredicate { _, _ in !app.descendants(matching: .any)["menu.panel"].exists }
+        expectation(for: closed, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         XCTAssertEqual(greeting.label, "Good morning")
         save(app, "greeting-after-menu.png")
     }
 
-    // MARK: - 照师兄安卓端结构的原生界面（DECISIONS 2026-12-06）
+    /// 主屏上半部向右滑拉开侧边菜单（80:6848），向左滑关上。
+    func testSwipeOpensAndClosesSideMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let greeting = app.descendants(matching: .any)["greeting"]
+        XCTAssertTrue(greeting.waitForExistence(timeout: 8))
+        greeting.swipeRight()
+        let panel = app.descendants(matching: .any)["menu.panel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["menu.archive"].exists)
+        app.descendants(matching: .any)["menu.close"].swipeLeft()
+        let closed = NSPredicate { _, _ in !panel.exists }
+        expectation(for: closed, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
+    }
 
-    /// 菜单键进「我的」，各页能进能退，文案和安卓端一致。截图模式用示例数据，不联网。
+    // MARK: - 设置首页和卡片式二级页（DECISIONS 2026-12-16）
+
+    /// 菜单底部账户行进设置首页，各页能进能退。截图模式用示例数据，不联网。
     func testAccountCenterPages() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         app.buttons["菜单"].tap()
-        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["正式用户"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["2 天剩余"].exists)
+        let account = app.descendants(matching: .any)["menu.account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 4))
+        account.tap()
+        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 4))
+        // 邮箱、剩余天数在可点的行里，系统会并进按钮的标签，按包含查。
+        func labelled(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        XCTAssertTrue(labelled("preview@example.com").waitForExistence(timeout: 4))
+        XCTAssertTrue(labelled("2 天剩余").exists)
         save(app, "account.png")
 
-        app.descendants(matching: .any)["account.security"].tap()
-        XCTAssertTrue(app.navigationBars["账户与安全"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["本机"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["其他设备"].exists)
-        app.buttons["account.logout"].tap()
+        app.descendants(matching: .any)["settings.logout"].tap()
         XCTAssertTrue(app.alerts["确认退出登录"].waitForExistence(timeout: 4))
         app.alerts.buttons["取消"].tap()
+
+        // 订阅：打开选择方案页，关掉回到设置。
+        app.descendants(matching: .any)["settings.subscription"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plan.monthly"].waitForExistence(timeout: 4))
+        save(app, "account-plans.png")
+        app.buttons["plans.close"].tap()
+        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 4))
+
+        app.descendants(matching: .any)["settings.usage"].tap()
+        XCTAssertTrue(app.navigationBars["用量"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["account.usageSummary"].waitForExistence(timeout: 4))
+        // 热力图：「最近使用」已拿掉；点靠右的一格（最近几周）冒出日期气泡，截图对照画布 A 版。
+        let heatmap = app.descendants(matching: .any)["account.heatmap"]
+        XCTAssertTrue(heatmap.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["account.usageSummary"].label.contains("近 22 周"))
+        // 「当前方案」2026-12-16 从用量页拿掉了，剩余天数只在设置首页。
+        XCTAssertFalse(app.descendants(matching: .any)["account.remaining"].exists)
+        save(app, "account-usage-push.png")
+        heatmap.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.62)).tap()
+        save(app, "account-usage-tooltip.png")
+
+        // 详细统计：周 → 点周三的柱子进「日」→ 点常用语言里的中文 → 英语进那一天的语言对详情（画布 C 版）。
+        app.descendants(matching: .any)["usage.details"].tap()
+        XCTAssertTrue(app.navigationBars["用量统计"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["stats.navTitle"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.descendants(matching: .any)["stats.navTitle"].label, "本周")
+        save(app, "usage-stats-push.png")
+        app.descendants(matching: .any)["stats.bar.2"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["stats.hourChart"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["stats.navTitle"].label.contains("12月16日"))
+        save(app, "usage-stats-day-push.png")
+        let pairRow = app.descendants(matching: .any)["stats.lang.zh-en"]
+        XCTAssertTrue(pairRow.waitForExistence(timeout: 4))
+        pairRow.tap()
+        XCTAssertTrue(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["lang.dayChart"].waitForExistence(timeout: 4))
+        save(app, "usage-lang-day-push.png")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["用量统计"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["用量"].waitForExistence(timeout: 4))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        app.descendants(matching: .any)["account.settings"].tap()
-        XCTAssertTrue(app.navigationBars["账户"].waitForExistence(timeout: 4))
-        // 系统的 LabeledContent 把「邮箱」和地址合成一个读屏元素，按包含查。
+        app.descendants(matching: .any)["settings.security"].tap()
+        XCTAssertTrue(app.navigationBars["安全"].waitForExistence(timeout: 4))
+        // 退出登录只在设置首页底部。
+        XCTAssertFalse(app.buttons["account.logout"].exists)
+        app.descendants(matching: .any)["security.devices"].tap()
+        XCTAssertTrue(app.navigationBars["登录设备"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["iPhone 16 Pro"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "device.detail").firstMatch.label, "本机，iOS")
+        XCTAssertEqual(app.buttons.matching(identifier: "devices.signOut").count, 6)
+        // 预览数据里退出一台：确认后从列表消失。
+        app.buttons.matching(identifier: "devices.signOut").element(boundBy: 0).tap()
+        let confirm = app.buttons["退出"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["THINKBOOK16P"].waitForNonExistence(timeout: 4))
+        save(app, "devices-after-sign-out.png")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["安全"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.descendants(matching: .any)["settings.profile"].tap()
+        XCTAssertTrue(app.navigationBars["个人资料"].waitForExistence(timeout: 4))
         let email = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "preview@example.com")).firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 4))
         let delete = app.buttons["account.delete"]
@@ -263,26 +366,217 @@ final class InteractionTests: XCTestCase {
         alert.buttons["取消"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        app.descendants(matching: .any)["account.history"].tap()
-        XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["港口提货"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["面对面翻译"].exists)
+        // 关掉设置，从侧边菜单进存档。
+        app.descendants(matching: .any)["settings.close"].tap()
+        let archive = app.descendants(matching: .any)["menu.archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 4))
+        archive.tap()
+        XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["面对面翻译"].exists)
     }
 
-    /// 历史：搜索、打开详情、删除后 5 秒内能撤销。
+    /// 存档：月历点一天进单日时间轴，点日程块进记录详情，再一层层返回（Figma 20:1445 → 21:17104 → 20:3574）。
+    func testArchiveMonthDayAndRecord() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let month = app.descendants(matching: .any)["archive.month"]
+        XCTAssertTrue(month.waitForExistence(timeout: 8))
+        XCTAssertEqual(month.label, "2026年12月")
+        XCTAssertTrue(app.buttons["供应商报价沟通"].exists)
+        save(app, "archive-month.png")
+
+        app.buttons["archive.date.5"].tap()
+        XCTAssertTrue(app.staticTexts["共 6 次翻译"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["星期六 2026年12月5日"].exists)
+        let event = app.buttons["archive.event.preview-port"]
+        XCTAssertTrue(event.waitForExistence(timeout: 4))
+        XCTAssertEqual(event.value as? String, "09:05 – 09:50")
+        save(app, "archive-day.png")
+
+        // 日程区左右滑换日：往左到 12 月 6 日（没有记录），再往右回到 5 日。
+        let pages = app.descendants(matching: .any)["archive.day.pages"]
+        pages.swipeLeft()
+        let movedToSunday = app.staticTexts["星期日 2026年12月6日"].waitForExistence(timeout: 4)
+        let trace = app.descendants(matching: .any)["debug.pageSwipe"]
+        let shownDate = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '星期'")).firstMatch
+        if !movedToSunday {
+            // 49764072340：滑完后连 archive.day.pages 都找不到（取 frame 就报错，诊断没印出来）。
+            // 先看 App 还在不在前台（4 是前台，1 是没在跑：闪退），再印出当时整个界面树的开头（压成一行：CI 脚本只印带 error: 的那一行）。
+            let state = app.state.rawValue
+            let tree = state == 4 ? String(app.debugDescription.prefix(2500)).replacingOccurrences(of: "\n", with: " ⏎ ") : "（App 不在前台）"
+            XCTFail("滑后没到 12 月 6 日｜App 状态 \(state)｜手势记录：\(trace.exists ? (trace.value as? String ?? "空") : "没有元素")｜显示：\(shownDate.exists ? shownDate.label : "无")｜pages \(pages.exists ? "\(pages.frame)" : "不在")｜界面：\(tree)")
+            return
+        }
+        XCTAssertTrue(app.staticTexts["共 0 次翻译"].exists)
+        save(app, "archive-day-next.png")
+        pages.swipeRight()
+        XCTAssertTrue(app.staticTexts["星期六 2026年12月5日"].waitForExistence(timeout: 4))
+        XCTAssertTrue(event.waitForExistence(timeout: 4))
+
+        event.tap()
+        XCTAssertTrue(app.staticTexts["那我们周四下午去提柜。"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["港口到货时间确认"].exists)
+        save(app, "archive-record.png")
+
+        app.buttons["archive.record.back"].tap()
+        XCTAssertTrue(app.staticTexts["共 6 次翻译"].waitForExistence(timeout: 4))
+        app.buttons["archive.day.back"].tap()
+        XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
+    }
+
+    /// 年视图（20:6332）：月历的年份胶囊进来，12 月有记录（白字），点「3月」回月历并换到 3 月。
+    func testArchiveYearView() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let year = app.buttons["archive.year"]
+        XCTAssertTrue(year.waitForExistence(timeout: 8))
+        year.tap()
+        let title = app.descendants(matching: .any)["archive.year.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertEqual(title.label, "2026年")
+        XCTAssertTrue(app.buttons["archive.year.month.12"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["archive.year.month.12"].label, "12月，1 天有记录")
+        XCTAssertEqual(app.buttons["archive.year.month.3"].label, "3月，没有记录")
+        save(app, "archive-year-tap.png")
+
+        app.buttons["archive.year.month.3"].tap()
+        let month = app.descendants(matching: .any)["archive.month"]
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertEqual(month.label, "2026年3月")
+
+        // 再进年视图，返回键回月历，月份不变。
+        app.buttons["archive.year"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        app.buttons["archive.year.back"].tap()
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertEqual(month.label, "2026年3月")
+    }
+
+    /// 项目（44:14714）：列表 → 项目页 → 记录详情，删除项目后记录还在；新建项目后直接进它的项目页。
+    func testProjectsBrowseDeleteAndCreate() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "projects", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let rows = app.buttons.matching(identifier: "projects.row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("海防港 · 进口"))
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("3 条记录"))
+        save(app, "projects-list.png")
+
+        rows.element(boundBy: 0).tap()
+        let records = app.buttons.matching(identifier: "project.record")
+        XCTAssertTrue(records.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(records.count, 3)
+        XCTAssertTrue(app.buttons["project.languages"].label.contains("中文 ↔ 英语"))
+        save(app, "project-page-tap.png")
+        records.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["清关文件准备"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["archive.record.project"].exists)
+        app.buttons["archive.record.back"].tap()
+
+        app.buttons["project.more"].tap()
+        app.buttons["删除项目"].firstMatch.tap()
+        let confirm = app.buttons["删除项目"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("样品与质检"))
+
+        app.buttons["projects.new"].tap()
+        let name = app.textFields["project.editor.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        app.buttons["project.editor.save"].tap()
+        // 名字是空的：不关弹卡。
+        XCTAssertTrue(app.staticTexts["项目名称不能为空"].waitForExistence(timeout: 4))
+        name.tap()
+        name.typeText("日本客户")
+        app.buttons["project.editor.save"].tap()
+        XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons.matching(identifier: "project.record").count, 0)
+    }
+
+    /// 记录详情「…」→ 移到项目（21:8862）：移出、再移进另一个项目，项目标签跟着变。
+    func testMoveRecordBetweenProjects() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "archive-record", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let tag = app.descendants(matching: .any)["archive.record.project"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 8))
+        XCTAssertEqual(tag.label, "项目：海防港 · 进口")
+
+        app.buttons["archive.more"].tap()
+        app.buttons["移到项目"].tap()
+        let out = app.buttons["move.out"]
+        XCTAssertTrue(out.waitForExistence(timeout: 4))
+        save(app, "archive-move-sheet.png")
+        out.tap()
+        XCTAssertTrue(tag.waitForNonExistence(timeout: 4))
+
+        app.buttons["archive.more"].tap()
+        app.buttons["移到项目"].tap()
+        XCTAssertFalse(app.buttons["move.out"].waitForExistence(timeout: 2))
+        let target = app.buttons.matching(identifier: "move.project").matching(NSPredicate(format: "label CONTAINS %@", "样品与质检")).firstMatch
+        XCTAssertTrue(target.exists)
+        target.tap()
+        XCTAssertTrue(tag.waitForExistence(timeout: 4))
+        XCTAssertEqual(tag.label, "项目：样品与质检")
+    }
+
+    /// 存档搜索页（21:12478 / 21:13456）：按标题、语言代号搜，按日期分组，点结果进记录详情，关闭回月历。
+    func testArchiveSearch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let search = app.buttons["archive.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let field = app.textFields["archive.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        // 没输入时是月历（和设计稿一样）。
+        XCTAssertTrue(app.buttons["供应商报价沟通"].exists)
+        field.tap()
+        field.typeText("港口")
+        let count = app.descendants(matching: .any)["archive.search.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 4))
+        XCTAssertEqual(count.label, "找到 2 条记录")
+        XCTAssertTrue(app.buttons["港口提货"].exists)
+        XCTAssertFalse(app.buttons["供应商报价沟通"].exists)
+        save(app, "archive-search-typing.png")
+
+        // 语言代号也能搜。
+        field.clearAndType("KOR")
+        XCTAssertTrue(app.buttons["样品质检反馈"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["港口提货"].exists)
+        field.clearAndType("没有这个词")
+        XCTAssertTrue(app.descendants(matching: .any)["archive.search.empty"].waitForExistence(timeout: 4))
+
+        field.clearAndType("到货")
+        app.buttons["港口到货时间确认"].tap()
+        XCTAssertTrue(app.staticTexts["那我们周四下午去提柜。"].waitForExistence(timeout: 4))
+        app.buttons["archive.record.back"].tap()
+        app.buttons["archive.search.close"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["archive.month"].waitForExistence(timeout: 4))
+    }
+
+    /// 历史列表（存档的列表键进来）：搜索、打开详情、删除后 5 秒内能撤销。
     func testHistorySearchDetailAndUndoDelete() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        let solo = app.staticTexts["港口提货"]
+        let solo = app.buttons["港口提货"]
         XCTAssertTrue(solo.waitForExistence(timeout: 8))
         save(app, "history.png")
 
         solo.tap()
-        XCTAssertTrue(app.navigationBars["港口提货"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["海关最近查得比较严。"].exists)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["海关最近查得比较严。"].waitForExistence(timeout: 4))
+        app.buttons["archive.record.back"].tap()
 
+        app.buttons["archive.list"].tap()
+        XCTAssertTrue(app.navigationBars["历史"].waitForExistence(timeout: 4))
         let row = app.staticTexts["面对面翻译"]
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         row.swipeLeft()
@@ -301,25 +595,45 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["港口提货"].exists)
     }
 
-    /// 面对面对话：两边的气泡分左右，能切到上下分屏的面对面视图。
-    func testFaceToFaceConversationLayouts() {
+    /// 面对面翻译中（21:15858）：上下分屏，每半只显示这一方的语言；底部右键是我方话筒，右上角是对方话筒。
+    /// 点正在说的一方的话筒停止；录音键结束整次对话，右键换回存档。
+    func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-conversation", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        XCTAssertTrue(app.navigationBars["对话"].waitForExistence(timeout: 8))
-        let near = app.descendants(matching: .any).matching(identifier: "f2f.bubble.near").firstMatch
-        let far = app.descendants(matching: .any).matching(identifier: "f2f.bubble.far").firstMatch
-        XCTAssertTrue(near.waitForExistence(timeout: 4))
+        let near = app.buttons["f2f.mic.near"]
+        let far = app.buttons["f2f.mic.far"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertTrue(far.exists)
-        XCTAssertLessThan(near.frame.minX, far.frame.minX)
-        XCTAssertTrue(app.buttons["f2f.mic.near"].exists)
-        XCTAssertTrue(app.buttons["f2f.mic.far"].exists)
-        save(app, "f2f-conversation.png")
-
-        app.descendants(matching: .any)["f2f.layout"].tap()
-        app.buttons["面对面视图"].tap()
-        XCTAssertTrue(app.navigationBars["面对面"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["f2f.archive"].exists)
+        XCTAssertEqual(near.value as? String, "正在说")
+        XCTAssertEqual(far.value as? String, "点一下开始说")
+        // 对方话筒在上半、我方话筒在下半。
+        XCTAssertLessThan(far.frame.midY, app.windows.firstMatch.frame.midY)
+        XCTAssertGreaterThan(near.frame.midY, app.windows.firstMatch.frame.midY)
+        // 下半是中文（我方原文 + 对方的译文），上半是英文。
+        XCTAssertTrue(app.staticTexts["提单和装箱单都要准备好。"].exists)
+        XCTAssertTrue(app.staticTexts["需要提前准备哪些文件？"].exists)
+        XCTAssertTrue(app.staticTexts["Please prepare the bill of lading and the packing list."].exists)
+        XCTAssertTrue(app.staticTexts["What documents should be prepared in advance?"].exists)
         save(app, "f2f-split.png")
+
+        near.tap()
+        XCTAssertTrue(waitForValue(near, "点一下开始说"))
+        XCTAssertEqual(far.value as? String, "点一下开始说")
+        // 两边都停了，对话还在：话筒都在，录音键还是停止。
+        XCTAssertEqual(app.buttons["f2f.record"].label, "停止翻译")
+
+        app.buttons["f2f.record"].tap()
+        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["f2f.mic.near"].exists)
+        XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 4) -> Bool {
+        let predicate = NSPredicate(format: "value == %@", value)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+                                timeout: timeout) == .completed
     }
 
     func testEveryLanguageCodeIsFullyVisible() {
@@ -367,8 +681,8 @@ final class InteractionTests: XCTestCase {
         }
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         app.buttons["菜单"].tap()
-        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 4))
-        app.buttons["关闭"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
+        app.descendants(matching: .any)["menu.close"].tap()
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         save(app, "greeting-mic-denied.png")
     }
@@ -731,7 +1045,8 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
-    /// 状态胶囊三态（只看截图入口，不开会话）：文案、计时和尾部按钮都对；胶囊右缘 371、顶 85、高 52。
+    /// 状态胶囊三态（只看截图入口，不开会话）：文案、计时和尾部按钮都对；胶囊右缘 377（右边距 16）、顶 56（中心 y 82）、高 52。
+    /// 2026-12-16 Ralph 定：顶部一行上移到 y 82、左右边距 16，原设计稿是右缘 371、顶 85。
     /// 宽度由布局算出（比例数字），应和 Figma 一致：录音中 / 翻译中 203，已暂停 273。
     func testStatusCapsuleScreens() {
         let cases: [(screen: String, label: String, timer: String, button: String, width: CGFloat)] = [
@@ -750,8 +1065,8 @@ final class InteractionTests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)[item.button].exists, item.screen)
             let frame = capsule.frame
             print("capsule \(item.screen): x \(frame.minX) y \(frame.minY) w \(frame.width) h \(frame.height) maxX \(frame.maxX)")
-            XCTAssertEqual(frame.maxX, 371, accuracy: 0.5, item.screen)
-            XCTAssertEqual(frame.minY, 85, accuracy: 0.5, item.screen)
+            XCTAssertEqual(frame.maxX, 377, accuracy: 0.5, item.screen)
+            XCTAssertEqual(frame.minY, 56, accuracy: 0.5, item.screen)
             XCTAssertEqual(frame.height, 52, accuracy: 0.5, item.screen)
             XCTAssertEqual(frame.width, item.width, accuracy: 0.5, "\(item.screen) 宽 \(frame.width)")
             XCTAssertTrue(app.descendants(matching: .any)["greeting"].exists, "胶囊不能把问候语挤掉")
@@ -762,13 +1077,16 @@ final class InteractionTests: XCTestCase {
     /// 测试进程是沙箱，自己调不了 simctl。写一个请求，让 CI 脚本在沙箱外截整屏。
     /// 得到的是 1179×2556，不复制最后一列。
     private func save(_ app: XCUIApplication, _ name: String) {
-        let requests = shotDir.appendingPathComponent(".requests")
+        // CI 分组并行时每组一个请求目录（scripts/ci-uitest.sh 用 TEST_RUNNER_LT_SHARD 传组号）。
+        let shard = ProcessInfo.processInfo.environment["LT_SHARD"] ?? "0"
+        let requests = shotDir.appendingPathComponent(".requests-\(shard)")
         try? FileManager.default.createDirectory(at: requests, withIntermediateDirectories: true)
         let done = requests.appendingPathComponent("\(name).done")
         let request = requests.appendingPathComponent("\(name).req")
         try? FileManager.default.removeItem(at: done)
         FileManager.default.createFile(atPath: request.path, contents: Data())
-        let deadline = Date().addingTimeInterval(8)
+        // 8 秒在慢的 CI 机器上偶尔不够（49768158618 dial-disabled-drag.png）。
+        let deadline = Date().addingTimeInterval(15)
         while !FileManager.default.fileExists(atPath: done.path), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }
@@ -785,5 +1103,16 @@ final class InteractionTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension XCUIElement {
+    /// 清掉输入框里原来的字再输入。
+    func clearAndType(_ text: String) {
+        tap()
+        if let current = value as? String, !current.isEmpty, current != placeholderValue {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        typeText(text)
     }
 }

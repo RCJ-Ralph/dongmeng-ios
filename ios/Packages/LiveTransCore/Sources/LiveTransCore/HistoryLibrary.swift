@@ -27,21 +27,46 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// 上传的 payload：和安卓端同一格式的 JSON（snake_case，时间是毫秒）。
+    /// 另外两个可选字段是 iOS 加的：`session_kind`（face_to_face / solo，和安卓端会话的 kind 同值）、
+    /// `session_started_at_millis`（会话开始时间）。服务器只存加密后的整段 payload，不看里面的字段；
+    /// 安卓端用 JSONObject 按名字取值，多出来的字段不影响它。云端会话本身只有服务器收到第一轮的时间，
+    /// 换设备拉下来时靠这两个字段还原会话的真实开始时间和类型（存档日历按开始时间排）。
     private struct Payload: Codable {
         var sourceLanguage: String
         var targetLanguage: String
         var sourceText: String
         var translatedText: String
         var completedAtMillis: Int64
+        var sessionKind: String?
+        var sessionStartedAtMillis: Int64?
     }
 
-    public func payload() -> Data {
+    /// 会话信息：从别的设备拉下来的一轮里带的会话类型和开始时间（老版本、安卓端上传的没有）。
+    public struct SessionContext: Equatable, Sendable {
+        public var kind: String?
+        public var startedAt: Date?
+    }
+
+    public func payload(sessionKind: String? = nil, sessionStartedAt: Date? = nil) -> Data {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.outputFormatting = [.sortedKeys]
         let body = Payload(sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, sourceText: sourceText,
-                           translatedText: translatedText, completedAtMillis: Int64((completedAt.timeIntervalSince1970 * 1000).rounded()))
+                           translatedText: translatedText, completedAtMillis: Self.millis(completedAt),
+                           sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis))
         return (try? encoder.encode(body)) ?? Data()
+    }
+
+    public static func sessionContext(payload: Data) -> SessionContext? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let body = try? decoder.decode(Payload.self, from: payload) else { return nil }
+        return SessionContext(kind: body.sessionKind,
+                              startedAt: body.sessionStartedAtMillis.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) })
+    }
+
+    private static func millis(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 
     public init?(id: String, payload: Data) {
@@ -69,15 +94,18 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
     public var title: String?
     public var titleUpdatedAt: Date?
     public var turns: [HistoryTurnRecord]
+    /// 所在项目（`HistoryProject.id`）；nil 是不在项目里。
+    public var projectId: String?
 
     public init(id: String = UUID().uuidString.lowercased(), kind: Kind, createdAt: Date, title: String? = nil,
-                titleUpdatedAt: Date? = nil, turns: [HistoryTurnRecord] = []) {
+                titleUpdatedAt: Date? = nil, turns: [HistoryTurnRecord] = [], projectId: String? = nil) {
         self.id = id
         self.kind = kind
         self.createdAt = createdAt
         self.title = title
         self.titleUpdatedAt = titleUpdatedAt
         self.turns = turns
+        self.projectId = projectId
     }
 
     /// 没起标题时：面对面「面对面翻译」，其他「同传翻译」。
@@ -113,8 +141,28 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     public private(set) var cursor: Int64 = 0
     /// 云端历史满了：不再写新记录，直到删掉一些。
     public var quotaExceeded = false
+    /// 项目，按建立先后。
+    public private(set) var projects: [HistoryProject] = []
+    /// 删过的项目。云端再推来的同一项目一律不要。
+    public private(set) var projectTombstones: Set<String> = []
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case sessions, outbox, tombstones, cursor, quotaExceeded, projects, projectTombstones
+    }
+
+    /// 老版本存的文件没有项目字段，按空的读。
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessions = try container.decodeIfPresent([HistorySessionRecord].self, forKey: .sessions) ?? []
+        outbox = try container.decodeIfPresent([HistoryOperation].self, forKey: .outbox) ?? []
+        tombstones = try container.decodeIfPresent(Set<String>.self, forKey: .tombstones) ?? []
+        cursor = try container.decodeIfPresent(Int64.self, forKey: .cursor) ?? 0
+        quotaExceeded = try container.decodeIfPresent(Bool.self, forKey: .quotaExceeded) ?? false
+        projects = try container.decodeIfPresent([HistoryProject].self, forKey: .projects) ?? []
+        projectTombstones = try container.decodeIfPresent(Set<String>.self, forKey: .projectTombstones) ?? []
+    }
 
     public static let maxTitleLength = 80
 
@@ -132,9 +180,12 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     }
 
     /// 记下一轮。会话第一次有定稿的一轮时才建（安卓端也是这样）。满了返回 false。
+    /// `projectId`：「在此项目新建翻译」开的会话，建会话时放进这个项目。
     @discardableResult
-    public mutating func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date) -> Bool {
+    public mutating func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
+                                projectId: String? = nil) -> Bool {
         guard !quotaExceeded, !tombstones.contains(sessionId) else { return false }
+        var createdInProject: String?
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
             if let existing = sessions[index].turns.firstIndex(where: { $0.id == turn.id }) {
                 sessions[index].turns[existing] = turn
@@ -142,9 +193,15 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                 sessions[index].turns.append(turn)
             }
         } else {
-            insert(HistorySessionRecord(id: sessionId, kind: kind, createdAt: startedAt, turns: [turn]))
+            createdInProject = projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil }
+            insert(HistorySessionRecord(id: sessionId, kind: kind, createdAt: startedAt, turns: [turn], projectId: createdInProject))
         }
-        outbox.append(.upsertTurn(sessionId: sessionId, turnId: turn.id, plaintext: turn.payload()))
+        let session = sessions.first { $0.id == sessionId }
+        let sessionKind = (session?.kind ?? kind) == .synced ? nil : (session?.kind ?? kind).rawValue
+        outbox.append(.upsertTurn(sessionId: sessionId, turnId: turn.id,
+                                  plaintext: turn.payload(sessionKind: sessionKind, sessionStartedAt: session?.createdAt ?? startedAt)))
+        // 移入要排在第一轮后面：服务器上会话由第一轮建出来。
+        if let createdInProject { outbox.append(.moveSession(sessionId, to: createdInProject)) }
         return true
     }
 
@@ -177,24 +234,31 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     }
 
     /// 应用一页云端变更，再把游标挪到这一页的 `next_cursor`。
-    public mutating func apply(_ page: HistoryPage) {
-        for change in page.changes { apply(change) }
+    /// `includesProjects`：这一页是带 `projects=1` 拉的（会话的 `project_id` 可信）；不带时不动本机的项目归属。
+    public mutating func apply(_ page: HistoryPage, includesProjects: Bool = false) {
+        for change in page.changes { apply(change, includesProjects: includesProjects) }
         cursor = page.nextCursor
     }
 
-    private mutating func apply(_ change: HistoryChange) {
-        let sessionId = change.session.id
-        if change.session.deletedAt != nil {
+    private mutating func apply(_ change: HistoryChange, includesProjects: Bool) {
+        if let project = change.project { apply(project) }
+        guard let remote = change.session else { return }
+        let sessionId = remote.id
+        if remote.deletedAt != nil {
             sessions.removeAll { $0.id == sessionId }
             tombstones.insert(sessionId)
             return
         }
         if tombstones.contains(sessionId) { return }
         if !sessions.contains(where: { $0.id == sessionId }) {
-            insert(HistorySessionRecord(id: sessionId, kind: .synced, createdAt: change.session.createdAt))
+            insert(HistorySessionRecord(id: sessionId, kind: .synced, createdAt: remote.createdAt))
         }
         guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        if let title = change.session.title, let updated = change.session.titleUpdatedAt,
+        // 本机还有没推上去的移动时以本机为准（推上去后下次拉取就一致了）。
+        if includesProjects, !outbox.contains(where: { $0.kind == .sessionProject && $0.sessionId == sessionId }) {
+            sessions[index].projectId = remote.projectId.flatMap { projectTombstones.contains($0) ? nil : $0 }
+        }
+        if let title = remote.title, let updated = remote.titleUpdatedAt,
            sessions[index].titleUpdatedAt.map({ updated > $0 }) ?? true {
             sessions[index].title = title
             sessions[index].titleUpdatedAt = updated
@@ -209,6 +273,106 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                 sessions[index].turns.append(record)
                 sessions[index].turns.sort { $0.completedAt < $1.completedAt }
             }
+            if sessions[index].kind == .synced {
+                restoreSessionContext(at: index, from: HistoryTurnRecord.sessionContext(payload: plaintext), turn: record)
+            }
+        }
+    }
+
+    /// 云端拉下来的会话，`created_at` 是服务器收到第一轮的时间，比真实开始晚（离线时会晚很多）。
+    /// 这一轮带了会话开始时间和类型就用它；没带（安卓端、老版本上传的）至少不晚于最早的一轮。
+    private mutating func restoreSessionContext(at index: Int, from context: HistoryTurnRecord.SessionContext?, turn: HistoryTurnRecord) {
+        var session = sessions[index]
+        if let raw = context?.kind, let kind = HistorySessionRecord.Kind(rawValue: raw), kind != .synced {
+            session.kind = kind
+        }
+        let started = context?.startedAt ?? turn.completedAt
+        guard started < session.createdAt || session.kind != sessions[index].kind else { return }
+        session.createdAt = min(session.createdAt, started)
+        sessions.remove(at: index)
+        insert(session)
+    }
+
+    private mutating func apply(_ remote: HistoryChange.Project) {
+        let projectId = remote.id
+        if remote.deletedAt != nil {
+            removeProject(projectId)
+            return
+        }
+        // 本机删了的不复活；本机还有没推上去的修改时以本机为准。
+        if projectTombstones.contains(projectId)
+            || outbox.contains(where: { $0.kind == .projectUpsert && $0.projectId == projectId }) { return }
+        guard let document = remote.document, let project = HistoryProject(id: projectId, document: document) else { return }
+        if let index = projects.firstIndex(where: { $0.id == projectId }) {
+            projects[index] = project
+        } else {
+            projects.append(project)
+        }
+    }
+
+    // MARK: - 项目
+
+    public func project(_ id: String?) -> HistoryProject? {
+        guard let id else { return nil }
+        return projects.first { $0.id == id }
+    }
+
+    /// 项目里有内容的记录，新的在前。
+    public func sessions(inProject projectId: String) -> [HistorySessionRecord] {
+        sessions.filter { $0.projectId == projectId && !$0.turns.isEmpty }
+    }
+
+    /// 建一个项目。名称不合规或满了返回 nil。
+    @discardableResult
+    public mutating func createProject(name: String, color: Int, sourceLanguage: String?, targetLanguage: String?) -> HistoryProject? {
+        guard HistoryProject.nameError(name) == nil, projects.count < HistoryProject.maxCount else { return nil }
+        let project = HistoryProject(name: name.trimmingCharacters(in: .whitespaces), color: color,
+                                     sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
+        projects.append(project)
+        outbox.append(.upsertProject(project))
+        return project
+    }
+
+    /// 改名、改颜色、改默认语言。整份覆盖（服务器按收到的先后，后到的为准）。
+    public mutating func updateProject(_ project: HistoryProject) {
+        guard HistoryProject.nameError(project.name) == nil,
+              let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+        var updated = project
+        updated.name = project.name.trimmingCharacters(in: .whitespaces)
+        projects[index] = updated
+        // 同一项目还没推上去的旧版本就地换成新的：不能挪到队尾，
+        // 否则排在它后面的「移到这个项目」会先到服务器，那时项目还不存在。
+        if let pending = outbox.lastIndex(where: { $0.kind == .projectUpsert && $0.projectId == project.id }) {
+            outbox[pending] = .upsertProject(updated)
+        } else {
+            outbox.append(.upsertProject(updated))
+        }
+    }
+
+    /// 删项目：里面的记录不删，回到「最近使用」。
+    public mutating func deleteProject(_ projectId: String) {
+        guard projects.contains(where: { $0.id == projectId }) else { return }
+        removeProject(projectId)
+        // 还没推上去的修改和移入都不用推了（移入一个服务器没见过的项目会被拒）。
+        outbox.removeAll { ($0.kind == .projectUpsert || $0.kind == .sessionProject) && $0.projectId == projectId }
+        outbox.append(.deleteProject(projectId))
+    }
+
+    /// 把记录移进项目；`projectId` 为 nil 是移出。
+    public mutating func move(_ sessionId: String, to projectId: String?) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionId }),
+              projectId.map({ id in projects.contains { $0.id == id } }) ?? true,
+              sessions[index].projectId != projectId else { return }
+        sessions[index].projectId = projectId
+        outbox.removeAll { $0.kind == .sessionProject && $0.sessionId == sessionId }
+        outbox.append(.moveSession(sessionId, to: projectId))
+    }
+
+    private mutating func removeProject(_ projectId: String) {
+        projects.removeAll { $0.id == projectId }
+        projectTombstones.insert(projectId)
+        for index in sessions.indices where sessions[index].projectId == projectId {
+            sessions[index].projectId = nil
         }
     }
 

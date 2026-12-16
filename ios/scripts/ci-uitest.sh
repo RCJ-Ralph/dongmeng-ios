@@ -1,40 +1,133 @@
 #!/usr/bin/env bash
-# 用已经选好的模拟器跑界面测试。测试把 before-drag / after-drag 等截图写进 screenshots/。
+# 界面测试分组并行（2026-12-16 Ralph 定）：编译一次，再开 LT_UITEST_SHARDS 台模拟器（默认 2）各跑一部分。
+# 测试把 before-drag / after-drag 等截图写进 screenshots/。
+#
+# 不用 xcodebuild 自带的 -parallel-testing：它会自己克隆模拟器，下面截图旁路截的是指定 UDID，会截错机器。
+# 所以自己建模拟器、自己分组，每组一个截图旁路，请求目录按组分开（测试从环境变量 LT_SHARD 读组号）。
 set -euo pipefail
 
-UDID=$(cat .sim-udid)
-xcrun simctl boot "$UDID" || true
-xcrun simctl bootstatus "$UDID" -b
+SHARDS=${LT_UITEST_SHARDS:-2}
+BASE=$(cat .sim-udid)
+TESTS_FILE=UITests/InteractionTests.swift
 
-# 界面测试在沙箱里，截不到完整画面。测试丢一个请求文件，这里在沙箱外截 1179×2556。
-mkdir -p screenshots/.requests
-rm -f screenshots/.requests/stop
-(
-  while [ ! -f screenshots/.requests/stop ]; do
-    for req in screenshots/.requests/*.req; do
+# 第 0 组用截图那台；其余按同型号、同系统新建。
+read -r DEVICE_TYPE RUNTIME < <(xcrun simctl list devices -j | python3 -c '
+import json, sys
+udid = sys.argv[1]
+for runtime, items in json.load(sys.stdin)["devices"].items():
+    for d in items:
+        if d["udid"] == udid:
+            print(d["deviceTypeIdentifier"], runtime)
+' "$BASE")
+
+UDIDS=("$BASE")
+for ((i = 1; i < SHARDS; i++)); do
+  UDIDS+=("$(xcrun simctl create "LT UITest $i" "$DEVICE_TYPE" "$RUNTIME")")
+done
+for udid in "${UDIDS[@]}"; do
+  xcrun simctl boot "$udid" 2>/dev/null || true
+done
+for udid in "${UDIDS[@]}"; do
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl ui "$udid" appearance dark
+  xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+done
+
+# 只编译一次测试包。
+xcodebuild build-for-testing \
+  -project LiveTrans.xcodeproj \
+  -scheme LiveTrans \
+  -configuration Debug \
+  -destination "id=$BASE" \
+  -derivedDataPath build \
+  CODE_SIGNING_ALLOWED=NO | tail -3
+
+# 不用 mapfile：macOS 自带 bash 3.2 没有。测试名里没有空格，直接按词拆。
+TESTS=($(grep -oE 'func test[A-Za-z0-9_]+\(' "$TESTS_FILE" | sed -E 's/^func //; s/\($//'))
+echo "共 ${#TESTS[@]} 个界面测试，分 $SHARDS 组"
+
+# 按耗时分组：从最慢的开始，每个放进当前总耗时最少的那组。秒数取自 CI 49694846442（串行跑），
+# 没列出的按 10 秒算。2026-12-16 按出现顺序轮流分时，最慢的几个挤在一组，两组只比串行快 1 分钟。
+DURATIONS='
+testEveryLanguageCodeIsFullyVisible 131
+testEnglishArcFollowsEnglishAlphabet 64
+testOpenDialGreekAndUkrainian 61
+testTappingEveryLetterSelectsTheRightLanguage 36
+testAccountCenterPages 25
+testHistorySearchDetailAndUndoDelete 21
+testFaceToFaceRoundTrip 19
+testStatusCapsuleScreens 15
+'
+ASSIGN=$(for t in "${TESTS[@]}"; do
+  d=$(printf '%s\n' "$DURATIONS" | awk -v n="$t" '$1 == n { print $2 }')
+  echo "$t ${d:-10}"
+done | sort -k2 -n -r | awk -v n="$SHARDS" '{
+  best = 0
+  for (i = 1; i < n; i++) if (load[i] < load[best]) best = i
+  load[best] += $2
+  print best, $1
+} END { for (i = 0; i < n; i++) printf "第 %d 组预计 %d 秒\n", i, load[i] > "/dev/stderr" }')
+
+mkdir -p screenshots results
+rm -rf results/*.xcresult
+
+watch_shots() {
+  # $1 组号 $2 UDID：测试丢一个请求文件，这里在沙箱外截 1179×2556。
+  local dir="screenshots/.requests-$1" udid=$2
+  mkdir -p "$dir"
+  rm -f "$dir/stop"
+  while [ ! -f "$dir/stop" ]; do
+    for req in "$dir"/*.req; do
       [ -e "$req" ] || continue
+      local name
       name=$(basename "$req" .req)
-      if xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$name"; then
+      if xcrun simctl io "$udid" screenshot --type=png --mask=ignored "screenshots/$name" >/dev/null 2>&1; then
         rm -f "$req"
-        touch "screenshots/.requests/${name}.done"
+        touch "$dir/${name}.done"
       fi
     done
     sleep 0.15
   done
-) &
-watcher=$!
+}
 
-set +e
-xcodebuild test \
-  -project LiveTrans.xcodeproj \
-  -scheme LiveTrans \
-  -configuration Debug \
-  -destination "id=$UDID" \
-  -derivedDataPath build \
-  -only-testing:LiveTransUITests \
-  CODE_SIGNING_ALLOWED=NO
-status=$?
-touch screenshots/.requests/stop
-wait "$watcher" || true
-rm -rf screenshots/.requests
+watchers=()
+runs=()
+for ((s = 0; s < SHARDS; s++)); do
+  only=()
+  for t in $(printf '%s\n' "$ASSIGN" | awk -v s="$s" '$1 == s { print $2 }'); do
+    only+=("-only-testing:LiveTransUITests/InteractionTests/$t")
+  done
+  watch_shots "$s" "${UDIDS[$s]}" &
+  watchers+=($!)
+  # TEST_RUNNER_ 前缀的变量会去掉前缀传进测试进程。
+  TEST_RUNNER_LT_SHARD=$s xcodebuild test-without-building \
+    -project LiveTrans.xcodeproj \
+    -scheme LiveTrans \
+    -configuration Debug \
+    -destination "id=${UDIDS[$s]}" \
+    -derivedDataPath build \
+    -resultBundlePath "results/shard-$s.xcresult" \
+    "${only[@]}" \
+    CODE_SIGNING_ALLOWED=NO > "results/shard-$s.log" 2>&1 &
+  runs+=($!)
+done
+
+status=0
+for ((s = 0; s < SHARDS; s++)); do
+  if wait "${runs[$s]}"; then
+    echo "第 $s 组通过"
+  else
+    status=1
+    echo "第 $s 组有失败："
+    grep -E "error:|Test Case .* failed|\*\* TEST" "results/shard-$s.log" | tail -40 || true
+  fi
+  touch "screenshots/.requests-$s/stop"
+done
+for w in "${watchers[@]}"; do wait "$w" || true; done
+rm -rf screenshots/.requests-*
+
+for ((i = 1; i < SHARDS; i++)); do
+  xcrun simctl shutdown "${UDIDS[$i]}" 2>/dev/null || true
+  xcrun simctl delete "${UDIDS[$i]}" 2>/dev/null || true
+done
 exit "$status"

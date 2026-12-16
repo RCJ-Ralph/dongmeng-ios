@@ -1,0 +1,256 @@
+import SwiftUI
+
+/// 设置首页和二级页共用的尺寸与组件。数值都是 393pt 屏上的，只乘「屏幕宽 / 393」（`settingsUnit`）。
+/// 尺寸参考 Claude iOS 设置页（Ralph 2026-12-16 指定），和 532 原稿 13:204 ×393/532 只差 1～2pt。
+enum SettingsMetrics {
+    static let margin: CGFloat = 16
+    static let cardWidth: CGFloat = 361
+    static let radius: CGFloat = 24
+    static let rowHeight: CGFloat = 50
+    static let icon: CGFloat = 20
+    /// 图标左缘、文字左缘，都从卡片左缘量；没有图标的行文字从 iconX 起。
+    static let iconX: CGFloat = 17
+    static let textX: CGFloat = 55
+    static let chevron: CGFloat = 22
+    static let chevronRight: CGFloat = 14
+    static let valueGap: CGFloat = 8
+    static let lineInset: CGFloat = 15
+    static let title: CGFloat = 17
+    static let value: CGFloat = 17
+    static let detail: CGFloat = 13
+    static let header: CGFloat = 13
+    /// 卡底 → 分组标题顶 20，分组标题底 → 卡顶 8；没有标题时卡与卡之间 24。
+    static let headerTop: CGFloat = 20
+    static let headerGap: CGFloat = 8
+    static let cardGap: CGFloat = 24
+    static let close: CGFloat = 44
+    /// 关闭键顶离面板顶 15。
+    static let closeTop: CGFloat = 15
+}
+
+private struct SettingsUnitKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+
+extension EnvironmentValues {
+    /// 屏幕宽 / 393。
+    var settingsUnit: CGFloat {
+        get { self[SettingsUnitKey.self] }
+        set { self[SettingsUnitKey.self] = newValue }
+    }
+}
+
+private typealias M = SettingsMetrics
+
+/// 分组：可选标题 + 一张卡片 + 可选脚注。
+struct SettingsSection<Content: View>: View {
+    var title: String?
+    var footer: String?
+    @ViewBuilder var content: Content
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                Text(title)
+                    .font(LTFont.hanFixed(M.header * u, .bold))
+                    .foregroundStyle(LT.Color.secondary)
+                    .frame(height: M.header * 1.2 * u, alignment: .leading)
+                    .padding(.leading, (M.margin + M.iconX) * u)
+                    .padding(.top, M.headerTop * u)
+                    .padding(.bottom, M.headerGap * u)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                Color.clear.frame(height: M.cardGap * u)
+            }
+            VStack(spacing: 0) { content }
+                .frame(width: M.cardWidth * u)
+                .background(RoundedRectangle(cornerRadius: M.radius * u, style: .continuous).fill(LT.Color.card))
+                .padding(.leading, M.margin * u)
+            if let footer {
+                Text(footer)
+                    .font(LTFont.hanFixed(M.detail * u))
+                    .foregroundStyle(LT.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: (M.cardWidth - 2 * M.iconX) * u, alignment: .leading)
+                    .padding(.leading, (M.margin + M.iconX) * u)
+                    .padding(.top, 8 * u)
+            }
+        }
+    }
+}
+
+/// 一行：可选图标、标题、可选右侧值、可选箭头。点击由外面的 NavigationLink / Button 处理。
+struct SettingsRow: View {
+    var title: String
+    var value: String? = nil
+    var icon: AnyView? = nil
+    var titleColor: Color = LT.Color.text
+    var chevron = true
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let icon {
+                icon.frame(width: M.icon * u, height: M.icon * u)
+                    .padding(.leading, M.iconX * u)
+                    .padding(.trailing, (M.textX - M.iconX - M.icon) * u)
+            } else {
+                Color.clear.frame(width: M.iconX * u, height: 1)
+            }
+            Text(title)
+                .font(LTFont.hanFixed(M.title * u))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+            Spacer(minLength: 8 * u)
+            if let value {
+                Text(value)
+                    .font(LTFont.hanFixed(M.value * u))
+                    .foregroundStyle(LT.Color.value)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.trailing, chevron ? M.valueGap * u : 0)
+            }
+            if chevron {
+                FigmaIcon.chevronRight()
+                    .frame(width: M.chevron * u, height: M.chevron * u)
+                    .padding(.trailing, M.chevronRight * u)
+            } else {
+                Color.clear.frame(width: M.iconX * u, height: 1)
+            }
+        }
+        .frame(height: M.rowHeight * u)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 两行：标题 + 小字说明，右侧可选值。用于设备、使用记录。
+struct SettingsDetailRow: View {
+    var title: String
+    var detail: String
+    var value: String? = nil
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        HStack(spacing: 8 * u) {
+            VStack(alignment: .leading, spacing: 3 * u) {
+                Text(title)
+                    .font(LTFont.hanFixed(M.title * u))
+                    .foregroundStyle(LT.Color.text)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(LTFont.hanFixed(M.detail * u))
+                    .foregroundStyle(LT.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if let value {
+                Text(value)
+                    .font(LTFont.hanFixed(M.value * u))
+                    .foregroundStyle(LT.Color.value)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, M.iconX * u)
+        .padding(.vertical, 11 * u)
+        .frame(minHeight: M.rowHeight * u)
+    }
+}
+
+/// 卡片里的提示文字（加载中、空、出错）。
+struct SettingsNote: View {
+    var text: String?
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        Group {
+            if let text {
+                Text(text)
+                    .font(LTFont.hanFixed(15 * u))
+                    .foregroundStyle(LT.Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, M.iconX * u)
+        .padding(.vertical, 15 * u)
+        .frame(minHeight: M.rowHeight * u)
+    }
+}
+
+/// 行间分隔线：有图标的行从文字左缘起，没图标的从 iconX 起。
+struct SettingsDivider: View {
+    var leading: CGFloat = SettingsMetrics.textX
+    @Environment(\.settingsUnit) private var u
+
+    var body: some View {
+        LT.Color.divider
+            .frame(height: 1)
+            .padding(.leading, leading * u)
+            .padding(.trailing, M.lineInset * u)
+    }
+}
+
+/// 二级页外壳：系统导航栏（保留左滑返回和读屏），底色同设置首页，内容是分组卡片。
+struct SettingsPage<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    content
+                    Color.clear.frame(height: 32)
+                }
+                .frame(width: proxy.size.width, alignment: .leading)
+            }
+            .environment(\.settingsUnit, proxy.size.width / 393)
+        }
+        .background(LT.Color.page.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(LT.Color.page, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .settingsBackButton()
+    }
+}
+
+/// 二级页的返回键：44pt 圆形，浅灰半透明底 + 细边，白色 ‹（画布「返回」按钮）。
+/// iOS 26 的系统返回键本来就是这个样子，直接用系统的；更早的系统把蓝色「‹ 上一页」换成这个圆钮。
+/// 只在被推进来的页面上换（栈底的页面没有返回键）；左滑返回见 SwipeBack.swift。
+struct SettingsBackButton: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else if isPresented {
+            content
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(LT.Color.text)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(LT.Color.text.opacity(0.12)))
+                                .overlay(Circle().strokeBorder(LT.Color.text.opacity(0.25), lineWidth: 0.75))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(StatsPressStyle())
+                        .accessibilityLabel("返回")
+                        .accessibilityIdentifier("settings.back")
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func settingsBackButton() -> some View { modifier(SettingsBackButton()) }
+}
