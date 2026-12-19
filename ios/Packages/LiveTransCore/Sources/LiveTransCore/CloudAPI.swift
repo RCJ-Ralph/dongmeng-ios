@@ -239,13 +239,20 @@ public actor CloudAPIClient {
 
     // 翻译会话
 
-    /// 语言对只用于用量统计，两个都给才发；后端遇到不认识的代码只是不记录，不会拒绝建会话。
+    /// 语言对只用于用量统计。旧版 Cloud API 严格校验请求体，只接受 install_id。
     public func createTranslationSession(installId: String, sourceLanguage: String? = nil,
                                          targetLanguage: String? = nil) async throws -> TranslationSessionGrant {
         struct Body: Encodable { let installId: String; let sourceLanguage: String?; let targetLanguage: String? }
-        let pair = sourceLanguage.flatMap { source in targetLanguage.map { (source, $0) } }
+        if let sourceLanguage, let targetLanguage {
+            let body = Body(installId: installId, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
+            do {
+                return try await send("translation-sessions", method: "POST", body: body)
+            } catch let error as CloudAPIError where error.statusCode == 400 && error.code == "invalid_request" {
+                // 旧版在创建会话前拒绝额外字段。只在明确拒绝时重试，避免重复创建会话。
+            }
+        }
         return try await send("translation-sessions", method: "POST",
-                              body: Body(installId: installId, sourceLanguage: pair?.0, targetLanguage: pair?.1))
+                              body: Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
     }
 
     public func endTranslationSession(_ sessionId: String) async throws {

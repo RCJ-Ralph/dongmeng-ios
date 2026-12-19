@@ -98,6 +98,41 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "fil"], ["install_id": "i"]])
     }
 
+    func testSessionRetriesWithoutLanguagesWhenLegacyServerRejectsThePair() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([
+            (400, #"{"error":"invalid_request"}"#),
+            (201, #"{"session_id":"s","user_id":"u","install_id":"i","token":"t"}"#),
+        ])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let grant = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: "en")
+
+        XCTAssertEqual(grant.sessionId, "s")
+        let bodies = try transport.requests.map { try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: String] }
+        XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "en"], ["install_id": "i"]])
+        XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/translation-sessions")
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a")
+    }
+
+    func testSessionDoesNotRetryOtherErrorsOrAnInstallOnlyRequest() async throws {
+        let cases: [(Int, String, String?)] = [
+            (403, "no_entitlement", "en"), (400, "other", "en"),
+            (503, "invalid_request", "en"), (400, "invalid_request", nil),
+        ]
+        for (status, code, target) in cases {
+            let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+            let transport = FakeTransport([(status, #"{"error":"\#(code)"}"#), (500, "{}")])
+            let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+            do {
+                _ = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: target)
+                XCTFail("Expected the original session error")
+            } catch let error as CloudAPIError {
+                XCTAssertEqual(error, CloudAPIError(statusCode: status, code: code))
+            }
+            XCTAssertEqual(transport.requests.count, 1)
+        }
+    }
+
     func testRefreshesOnceAfter401() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "old", refreshToken: "r"))
         let transport = FakeTransport([

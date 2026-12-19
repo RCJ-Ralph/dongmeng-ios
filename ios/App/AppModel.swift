@@ -110,7 +110,7 @@ final class AppModel: ObservableObject {
             case "apple_sign_in_not_enabled": return "服务器还没开启 Apple 登录"
             case "rate_limited": return "尝试太频繁，请稍后再试"
             case "session_expired", "not_logged_in": return "登录已过期，请重新登录"
-            case "no_active_entitlement", "entitlement_required": return "当前账户没有可用时长"
+            case "no_entitlement", "no_active_entitlement", "entitlement_required": return "当前账户没有可用时长"
             default: return "服务暂时不可用（\(error.code)）"
             }
         }
