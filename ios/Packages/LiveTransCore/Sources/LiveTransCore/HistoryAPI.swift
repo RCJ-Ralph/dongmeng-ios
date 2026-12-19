@@ -10,14 +10,32 @@ public struct HistoryOperation: Codable, Equatable, Sendable {
         case turnUpsert = "turn.upsert"
         case sessionDelete = "session.delete"
         case titlePatch = "title.patch"
+        /// 项目（迁移 000020）：建或改项目、删项目、把会话移进 / 移出项目。
+        case projectUpsert = "project.upsert"
+        case projectDelete = "project.delete"
+        case sessionProject = "session.project"
+
+        public var isProject: Bool { self == .projectUpsert || self == .projectDelete || self == .sessionProject }
     }
 
     public var operationId: String
     public var kind: Kind
-    public var sessionId: String
+    /// 项目操作（project.upsert / project.delete）不带。
+    public var sessionId: String?
     public var turnId: String?
-    /// 标准 base64；`session.delete` 不带。
+    /// project.upsert / project.delete 是这个项目；session.project 是要移进的项目，nil 是移出。
+    public var projectId: String?
+    /// 标准 base64；`session.delete`、`project.delete`、`session.project` 不带。
     public var payload: String?
+
+    public init(operationId: String, kind: Kind, sessionId: String?, turnId: String? = nil, projectId: String? = nil, payload: String? = nil) {
+        self.operationId = operationId
+        self.kind = kind
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.projectId = projectId
+        self.payload = payload
+    }
 
     public static func upsertTurn(sessionId: String, turnId: String, plaintext: Data, operationId: String = UUID().uuidString.lowercased()) -> Self {
         .init(operationId: operationId, kind: .turnUpsert, sessionId: sessionId, turnId: turnId, payload: plaintext.base64EncodedString())
@@ -30,6 +48,19 @@ public struct HistoryOperation: Codable, Equatable, Sendable {
     public static func deleteSession(sessionId: String, operationId: String = UUID().uuidString.lowercased()) -> Self {
         .init(operationId: operationId, kind: .sessionDelete, sessionId: sessionId, turnId: nil, payload: nil)
     }
+
+    public static func upsertProject(_ project: HistoryProject, operationId: String = UUID().uuidString.lowercased()) -> Self {
+        .init(operationId: operationId, kind: .projectUpsert, sessionId: nil, projectId: project.id,
+              payload: project.document().base64EncodedString())
+    }
+
+    public static func deleteProject(_ projectId: String, operationId: String = UUID().uuidString.lowercased()) -> Self {
+        .init(operationId: operationId, kind: .projectDelete, sessionId: nil, projectId: projectId)
+    }
+
+    public static func moveSession(_ sessionId: String, to projectId: String?, operationId: String = UUID().uuidString.lowercased()) -> Self {
+        .init(operationId: operationId, kind: .sessionProject, sessionId: sessionId, projectId: projectId)
+    }
 }
 
 /// GET /history/sync/pull 的一条变更。会话或这一轮有 `deletedAt` 就是删除（终态），本机跟着删。
@@ -40,6 +71,20 @@ public struct HistoryChange: Decodable, Equatable, Sendable {
         public var deletedAt: Date?
         public var title: String?
         public var titleUpdatedAt: Date?
+        /// 只有带 `projects=1` 拉取时才有意义（null = 不在项目里）。
+        public var projectId: String?
+    }
+
+    /// 项目变更（带 `projects=1` 拉取才有）。有 `deletedAt` 就是删除（终态）。
+    public struct Project: Decodable, Equatable, Sendable {
+        public var id: String
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var deletedAt: Date?
+        /// 标准 base64 的项目 JSON（名称、颜色、默认语言）。删除了的没有。
+        public var payload: String?
+
+        public var document: Data? { payload.flatMap { Data(base64Encoded: $0) } }
     }
 
     public struct Turn: Decodable, Equatable, Sendable {
@@ -54,8 +99,10 @@ public struct HistoryChange: Decodable, Equatable, Sendable {
     }
 
     public var cursor: Int64
-    public var session: Session
+    /// 只改项目的变更没有会话。
+    public var session: Session?
     public var turn: Turn?
+    public var project: Project?
 }
 
 public struct HistoryPage: Decodable, Equatable, Sendable {
@@ -76,9 +123,12 @@ extension CloudAPIClient {
         return result.cursors
     }
 
-    public func pullHistory(after cursor: Int64) async throws -> HistoryPage {
-        try await send("history/sync/pull", method: "GET", body: Optional<String>.none,
-                       query: [URLQueryItem(name: "cursor", value: String(max(cursor, 0)))])
+    /// `includeProjects`：带 `projects=1`，服务器才回项目变更和会话的 `project_id`。
+    /// 还没部署项目（迁移 000020）的服务器不认这个参数，会回 400。
+    public func pullHistory(after cursor: Int64, includeProjects: Bool = false) async throws -> HistoryPage {
+        var query = [URLQueryItem(name: "cursor", value: String(max(cursor, 0)))]
+        if includeProjects { query.append(URLQueryItem(name: "projects", value: "1")) }
+        return try await send("history/sync/pull", method: "GET", body: Optional<String>.none, query: query)
     }
 
     @discardableResult

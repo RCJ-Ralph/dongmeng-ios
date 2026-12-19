@@ -47,6 +47,9 @@ struct DialLayout {
     static let chn = CGPoint(x: 46.70, y: 696.89)
     static let usa = CGPoint(x: 346.44, y: 697.06)
     static let usaPill = CGPoint(x: 347.9, y: 695.0)
+    /// 编辑源语言时左边的胶囊。设计稿只画了右边选中（`usaPill`），这里按转盘中线镜像：
+    /// 和 `chn` 的偏移与 `usaPill` 相对 `usa` 的偏移左右对称（x −1.46，y −2.06）。
+    static let chnPill = CGPoint(x: 45.24, y: 694.83)
     static let codeRotation: CGFloat = 50
 
     static let swap = CGPoint(x: 197.74, y: 694.20)

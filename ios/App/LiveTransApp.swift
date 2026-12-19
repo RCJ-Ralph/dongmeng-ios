@@ -19,7 +19,7 @@ struct LiveTransApp: App {
 /// 和状态胶囊 `main-capsule-recording|main-capsule-paused|main-capsule-translating`（空闲主屏右上角固定一枚胶囊，
 /// 计时取 Figma 的 03:12 / 12:48 / 05:21，不开会话）。
 /// 截图模式的可用语言固定为内置四种（中、英、法、越），不联网。
-/// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（我的）、`account-security`、`account-settings`、
+/// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（设置首页 466:35768）、`side-menu`（侧边菜单 80:6848）、`account-security`、`account-settings`、`account-usage`、
 /// `history`（历史列表）、`f2f-conversation`（面对面对话视图）、`f2f-split`（面对面视图）。都用示例数据，不联网。
 enum LaunchScreen {
     static var name: String? {
@@ -59,12 +59,47 @@ struct RootView: View {
             case "main-key-recording": MainView(translator: screenshotTranslator, keyPreview: .full)
             case "main-key-dim": MainView(translator: screenshotTranslator, keyPreview: .dim)
             case "main-f2f-key-recording": MainView(translator: screenshotTranslator, faceToFace: true, keyPreview: .full)
-            case "account": AccountCenterView(model: app.makeAccountCenter(), history: app.history)
-            case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter(), onLoggedOut: {}) }
+            case "account": SettingsHomeView(model: app.makeAccountCenter())
+            case "side-menu": MainView(translator: screenshotTranslator, opensMenu: true)
+            case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
+            case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
+            case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
+            // 用量统计（画布 C 版）：周、日（今天）、语言对详情周 / 日（中文 → 英语）。示例数据和画布同一个种子。
+            // HeldAccountCenter 只建一次 model：RootView 重算 body 时换了 store，页面的 .task(id:) 不会重跑，截图会是空的。
+            case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats) } }
+            case "usage-stats-day": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats, mode: .day) } }
+            case "usage-lang", "usage-lang-day":
+                HeldAccountCenter(app.makeAccountCenter()) { model in
+                    NavigationStack {
+                        UsageLangDetailPage(store: model.stats, pair: LangPair(source: "zh", target: "en"),
+                                            mode: forcedScreen == "usage-lang" ? .week : .day,
+                                            monday: model.stats.monday(of: model.stats.today), day: model.stats.today)
+                    }
+                }
+            case "plans": PlansView(store: .preview(status: CloudSubscription(plan: .pro)))
             case "account-settings": NavigationStack { AccountSettingsPage(model: app.makeAccountCenter(), onDeleted: {}) }
-            case "history": HistorySheet(store: app.history)
-            case "f2f-conversation": ConversationScreenshot(layout: .conversation)
-            case "f2f-split": ConversationScreenshot(layout: .split)
+            case "history": ArchiveScreen(store: app.history, onClose: {})
+            case "archive-day":
+                ArchiveScreen(store: app.history, initialRoute: .day(app.history.library.visibleSessions().first?.createdAt ?? Date()),
+                              onClose: {})
+            case "archive-record": ArchiveScreen(store: app.history, initialRoute: .record("preview-port"), onClose: {})
+            // 搜索结果（21:13456），预填「港口」。
+            case "archive-search": ArchiveScreen(store: app.history, initialRoute: .search("港口"), onClose: {})
+            case "archive-year": ArchiveScreen(store: app.history, initialRoute: .year(2026), onClose: {})
+            // 项目（44:14714）：列表 21:14478、项目页 21:14655、新建 21:14534、移到项目 21:8862。
+            case "projects": ProjectsScreen(store: app.history, onNewTranslation: { _ in }, onClose: {})
+            case "project-page":
+                ProjectsScreen(store: app.history, initialProject: app.history.library.projects.first?.id,
+                               onNewTranslation: { _ in }, onClose: {})
+            case "project-new":
+                ProjectsScreen(store: app.history, onNewTranslation: { _ in }, onClose: {})
+                    .sheet(isPresented: .constant(true)) { ProjectEditorSheet(store: app.history, project: nil) { _ in } }
+            case "archive-move":
+                ArchiveScreen(store: app.history, initialRoute: .record("preview-port"), onClose: {})
+                    .sheet(isPresented: .constant(true)) { MoveToProjectSheet(store: app.history, sessionId: "preview-port") }
+            // 面对面翻译中（21:15858）：f2f-split 我方在说（和设计稿一样），f2f-split-far 对方在说。
+            case "f2f-split": ConversationScreenshot(talking: .near)
+            case "f2f-split-far": ConversationScreenshot(talking: .far)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -87,13 +122,28 @@ struct RootView: View {
     }
 }
 
-/// 面对面对话界面的截图：两边各说了几句的示例，不开会话。
+/// 面对面翻译中的截图：两边各说了几句的示例（设计稿 21:15858 的句子），不开会话。
 private struct ConversationScreenshot: View {
-    let layout: FaceToFaceConversationView.Layout
-    @StateObject private var translator = TranslationController.conversationPreview()
+    @StateObject private var translator: TranslationController
+
+    init(talking: TranslationController.Side) {
+        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking))
+    }
 
     var body: some View {
-        FaceToFaceConversationView(translator: translator, near: .chinese, far: .english,
-                                   initialLayout: layout, onStart: { _ in }, onClose: {})
+        MainView(translator: translator, faceToFace: true, conversation: true)
     }
+}
+
+/// 截图路由用：AccountCenterModel 只在第一次出现时建一次，之后 body 重算也沿用同一个。
+private struct HeldAccountCenter<Content: View>: View {
+    @StateObject private var model: AccountCenterModel
+    private let content: (AccountCenterModel) -> Content
+
+    init(_ make: @autoclosure @escaping () -> AccountCenterModel, @ViewBuilder content: @escaping (AccountCenterModel) -> Content) {
+        _model = StateObject(wrappedValue: make())
+        self.content = content
+    }
+
+    var body: some View { content(model) }
 }

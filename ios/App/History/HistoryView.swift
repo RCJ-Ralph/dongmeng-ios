@@ -1,30 +1,7 @@
 import SwiftUI
 import LiveTransCore
 
-/// 底栏存档键打开的历史（自己带导航栈和「关闭」）。
-struct HistorySheet: View {
-    @ObservedObject var store: HistoryStore
-    /// 直接打开这一条（例如刚结束并保存的会话）。
-    var openSession: String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var path: [String] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            HistoryView(store: store)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }
-                    }
-                }
-        }
-        .onAppear {
-            if let openSession, store.library.session(openSession) != nil { path = [openSession] }
-        }
-    }
-}
-
-/// 历史记录列表，放在别人的导航栈里（存档弹层、「我的」→ 历史记录）。结构和文案照师兄安卓端 `ui/history/HistoryPage.kt`：
+/// 历史记录列表，放在存档的导航栈里（存档顶部栏的列表键、搜索键进来）。结构和文案照师兄安卓端 `ui/history/HistoryPage.kt`：
 /// 一列卡片（没有按日期分组），可搜索、改标题、删除（5 秒内可撤销）、清空、分享。外观用系统原生列表。
 struct HistoryView: View {
     @ObservedObject var store: HistoryStore

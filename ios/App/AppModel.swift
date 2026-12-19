@@ -43,8 +43,8 @@ final class AppModel: ObservableObject {
         let base = (Bundle.main.object(forInfoDictionaryKey: "LTAPIBaseURL") as? String)
             .flatMap(URL.init(string:)) ?? URL(string: "https://47-129-170-16.sslip.io")!
         let store = KeychainTokenStore()
-        api = CloudAPIClient(baseURL: base, tokens: store)
         installId = Self.loadInstallId()
+        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId))
         isLoggedIn = store.read() != nil
         #if DEBUG || PREVIEW_BYPASS
         if ProcessInfo.processInfo.arguments.contains("-skipLogin") {

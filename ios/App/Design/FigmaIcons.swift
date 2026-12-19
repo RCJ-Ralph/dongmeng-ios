@@ -81,6 +81,16 @@ enum FigmaIcon {
         ], viewBox: CGSize(width: 19.2068, height: 19.2068), stroke: 1.47744)
     }
 
+    /// 面对面轮流说话的话筒（Lucide Mic，ISC 许可；弧线换成三次贝塞尔）。24 画板，
+    /// 线宽 1.846 = 画到 19.207 大时 1.477，和文件夹图标一样粗。
+    static func mic(color: Color = LT.Color.icon) -> some View {
+        Stroke(draws: [
+            "M12 2C10.3431 2 9 3.34315 9 5V12C9 13.6569 10.3431 15 12 15C13.6569 15 15 13.6569 15 12V5C15 3.34315 13.6569 2 12 2Z",
+            "M19 10V12C19 15.866 15.866 19 12 19C8.13401 19 5 15.866 5 12V10",
+            "M12 19V22",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 1.846, color: color)
+    }
+
     /// 单向模式键。圆环按产品决定用图标色，不用橙色。
     struct BroadcastButton: View {
         var showsRing = true

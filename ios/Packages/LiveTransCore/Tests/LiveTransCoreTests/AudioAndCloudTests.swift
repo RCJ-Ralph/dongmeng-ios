@@ -87,6 +87,17 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["install_id": "i"])
     }
 
+    func testSessionSendsTheLanguagePairOnlyWhenBothAreKnown() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let grant = #"{"session_id":"s","user_id":"u","install_id":"i","token":"t"}"#
+        let transport = FakeTransport([(201, grant), (201, grant)])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        _ = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: "fil")
+        _ = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: nil)
+        let bodies = try transport.requests.map { try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: String] }
+        XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "fil"], ["install_id": "i"]])
+    }
+
     func testRefreshesOnceAfter401() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "old", refreshToken: "r"))
         let transport = FakeTransport([

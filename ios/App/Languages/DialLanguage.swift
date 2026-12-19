@@ -201,6 +201,6 @@ struct DialLanguage: Identifiable, Hashable {
 }
 
 /// 正在改源语言还是目标语言。转盘收起时为 nil。
-enum DialSide: Equatable {
+enum DialSide: Hashable {
     case source, target
 }

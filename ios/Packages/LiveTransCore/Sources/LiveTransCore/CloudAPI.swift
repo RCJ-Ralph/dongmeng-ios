@@ -100,11 +100,41 @@ public struct URLSessionTransport: HTTPTransport {
 
 // MARK: - 客户端
 
+/// 本机在登录和换令牌时报给后端的设备信息（X-LiveTrans-* 请求头），「登录设备」页按它显示型号、支持远程退出。
+/// 放请求头而不是请求体：旧后端拒绝请求体里不认识的字段，但会忽略不认识的请求头。
+public struct DeviceReport: Equatable, Sendable {
+    public var installId: String
+    /// ios / ipados / android / windows / macos / linux / chromeos / web
+    public var platform: String
+    /// 型号的市场名，例如 "iPhone 16 Pro"；认不出时是 "iPhone"。
+    public var model: String
+    public var appVersion: String?
+    /// 跑在模拟器 / 虚拟机里时是哪一种（simulator、emulator、vmware、virtualbox、parallels、hyperv、qemu、utm），真机为 nil。
+    public var virtual: String?
+
+    public init(installId: String, platform: String, model: String, appVersion: String? = nil, virtual: String? = nil) {
+        self.installId = installId
+        self.platform = platform
+        self.model = model
+        self.appVersion = appVersion
+        self.virtual = virtual
+    }
+
+    public var headers: [String: String] {
+        var out = ["X-LiveTrans-Install-ID": installId, "X-LiveTrans-Platform": platform, "X-LiveTrans-Device-Model": model]
+        if let appVersion { out["X-LiveTrans-App-Version"] = appVersion }
+        if let virtual { out["X-LiveTrans-Virtual"] = virtual }
+        return out
+    }
+}
+
 /// Cloud API 客户端。access token 过期时自动用 refresh token 换一次再重试。
 public actor CloudAPIClient {
     public let baseURL: URL
     private let transport: HTTPTransport
     private let tokens: TokenStore
+    /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
+    let device: DeviceReport?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
@@ -123,10 +153,11 @@ public actor CloudAPIClient {
         return d
     }()
 
-    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport()) {
+    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport(), device: DeviceReport? = nil) {
         self.baseURL = baseURL
         self.tokens = tokens
         self.transport = transport
+        self.device = device
     }
 
     /// 翻译服务的 WebSocket 地址：同一主机的 `/ws/translate`。
@@ -158,7 +189,8 @@ public actor CloudAPIClient {
 
     public func login(identifier: String, password: String) async throws {
         struct Body: Encodable { let identifier: String; let password: String }
-        let result: AuthTokens = try await send("auth/login", method: "POST", body: Body(identifier: identifier, password: password), authorized: false)
+        let result: AuthTokens = try await send("auth/login", method: "POST", body: Body(identifier: identifier, password: password), authorized: false,
+                                               headers: device?.headers ?? [:])
         tokens.write(result)
     }
 
@@ -168,7 +200,8 @@ public actor CloudAPIClient {
     public func signInWithApple(identityToken: String, rawNonce: String) async throws -> Bool {
         struct Body: Encodable { let identityToken: String; let nonce: String }
         struct Result: Decodable { let accessToken: String; let refreshToken: String; let created: Bool? }
-        let result: Result = try await send("auth/apple", method: "POST", body: Body(identityToken: identityToken, nonce: rawNonce), authorized: false)
+        let result: Result = try await send("auth/apple", method: "POST", body: Body(identityToken: identityToken, nonce: rawNonce), authorized: false,
+                                            headers: device?.headers ?? [:])
         tokens.write(AuthTokens(accessToken: result.accessToken, refreshToken: result.refreshToken))
         return result.created ?? false
     }
@@ -206,9 +239,13 @@ public actor CloudAPIClient {
 
     // 翻译会话
 
-    public func createTranslationSession(installId: String) async throws -> TranslationSessionGrant {
-        struct Body: Encodable { let installId: String }
-        return try await send("translation-sessions", method: "POST", body: Body(installId: installId))
+    /// 语言对只用于用量统计，两个都给才发；后端遇到不认识的代码只是不记录，不会拒绝建会话。
+    public func createTranslationSession(installId: String, sourceLanguage: String? = nil,
+                                         targetLanguage: String? = nil) async throws -> TranslationSessionGrant {
+        struct Body: Encodable { let installId: String; let sourceLanguage: String?; let targetLanguage: String? }
+        let pair = sourceLanguage.flatMap { source in targetLanguage.map { (source, $0) } }
+        return try await send("translation-sessions", method: "POST",
+                              body: Body(installId: installId, sourceLanguage: pair?.0, targetLanguage: pair?.1))
     }
 
     public func endTranslationSession(_ sessionId: String) async throws {
@@ -236,6 +273,9 @@ public actor CloudAPIClient {
     /// 只清本机令牌，不调后端（注销账户成功后令牌已经在服务端作废）。
     func clearTokens() { tokens.clear() }
 
+    /// 当前的 refresh token（「退出所有其他设备」要用它告诉后端保留哪一组）。
+    func currentRefreshToken() -> String? { tokens.read()?.refreshToken }
+
     private func perform<Body: Encodable>(_ path: String, method: String, body: Body?, authorized: Bool,
                                           query: [URLQueryItem], headers: [String: String]) async throws -> Data {
         do {
@@ -252,7 +292,8 @@ public actor CloudAPIClient {
         guard let current = tokens.read() else { throw CloudAPIError(statusCode: 401, code: "not_logged_in") }
         struct Body: Encodable { let refreshToken: String }
         do {
-            let data = try await raw("auth/refresh", method: "POST", body: Body(refreshToken: current.refreshToken), token: nil, authorized: false)
+            let data = try await raw("auth/refresh", method: "POST", body: Body(refreshToken: current.refreshToken), token: nil, authorized: false,
+                                     headers: device?.headers ?? [:])
             tokens.write(try decoder.decode(AuthTokens.self, from: data))
         } catch {
             tokens.clear()

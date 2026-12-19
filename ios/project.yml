@@ -34,6 +34,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: 实时翻译需要用麦克风收音，录音只用于翻译
+        NSSpeechRecognitionUsageDescription: 在存档里搜索时可以用语音说出关键词，语音只用于识别搜索词
         # 设计稿字体：Sora（拉丁）、思源黑体 / Noto Sans SC（中文）、Literata（问候语）。
         # 字重做成独立文件，避免可变字体默认落到 Thin。
         UIAppFonts:

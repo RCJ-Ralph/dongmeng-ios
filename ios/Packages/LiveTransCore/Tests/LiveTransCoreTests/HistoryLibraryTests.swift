@@ -71,6 +71,35 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertTrue(library.tombstones.contains("r"))
     }
 
+    /// 本机上传的一轮带会话类型和开始时间；换设备拉下来时还原，不用服务器收到的时间。
+    func testSessionStartAndKindTravelWithTurns() throws {
+        var library = HistoryLibrary()
+        let started = t0.addingTimeInterval(-600)
+        library.record(turn("t", "一"), sessionId: "s", kind: .faceToFace, startedAt: started)
+        let sent = try XCTUnwrap(library.outbox.first?.payload.flatMap { Data(base64Encoded: $0) })
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        XCTAssertEqual(object["session_kind"] as? String, "face_to_face")
+        XCTAssertEqual(object["session_started_at_millis"] as? Int64, 1_796_514_600_000)
+        XCTAssertEqual(HistoryTurnRecord(id: "t", payload: sent), turn("t", "一"))
+
+        var other = HistoryLibrary()
+        let payload = sent.base64EncodedString()
+        // 服务器的 created_at 比真实开始晚一个小时（离线后才推上去）。
+        other.apply(try page(#"{"changes":[{"cursor":1,"session":{"id":"s","created_at":"2026-12-06T01:00:00Z"},"turn":{"id":"t","session_id":"s","created_at":"2026-12-06T01:00:00Z","payload":"\#(payload)"}}],"next_cursor":1,"has_more":false}"#))
+        XCTAssertEqual(other.session("s")?.kind, .faceToFace)
+        XCTAssertEqual(other.session("s")?.createdAt, started)
+        XCTAssertEqual(other.session("s")?.displayTitle, "面对面翻译")
+    }
+
+    /// 安卓端上传的没有会话信息：开始时间至少不晚于最早的一轮。
+    func testSyncedSessionWithoutContextStartsAtFirstTurn() throws {
+        var library = HistoryLibrary()
+        let payload = turn("t", "云端", at: -300).payload().base64EncodedString()
+        library.apply(try page(#"{"changes":[{"cursor":1,"session":{"id":"r","created_at":"2026-12-06T01:00:00Z"},"turn":{"id":"t","session_id":"r","created_at":"2026-12-06T01:00:00Z","payload":"\#(payload)"}}],"next_cursor":1,"has_more":false}"#))
+        XCTAssertEqual(library.session("r")?.kind, .synced)
+        XCTAssertEqual(library.session("r")?.createdAt, t0.addingTimeInterval(-300))
+    }
+
     func testOlderRemoteTitleDoesNotOverrideNewerLocalTitle() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
@@ -116,10 +145,94 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertTrue(library.visibleSessions(matching: "机场").isEmpty)
     }
 
+    // MARK: 项目
+
+    func testProjectLifecycleQueuesOperationsInOrder() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        let project = try XCTUnwrap(library.createProject(name: " 海防港 ", color: 0xC99A5B, sourceLanguage: "zh", targetLanguage: "en"))
+        XCTAssertEqual(project.name, "海防港")
+        library.move("s", to: project.id)
+        XCTAssertEqual(library.sessions(inProject: project.id).map(\.id), ["s"])
+        var renamed = project
+        renamed.name = "海防港 · 进口"
+        library.updateProject(renamed)
+        // 旧的 upsert 就地换成新的，只留最新一份，而且还排在「移入」前面（服务器先见到项目）。
+        XCTAssertEqual(library.outbox.map(\.kind), [.turnUpsert, .projectUpsert, .sessionProject])
+        XCTAssertEqual(library.outbox[1].projectId, project.id)
+        library.deleteProject(project.id)
+        XCTAssertNil(library.sessions[0].projectId)
+        XCTAssertTrue(library.projects.isEmpty)
+        // 删了的项目，还没推上去的修改和移入都不推（移入服务器没见过的项目会被拒）。
+        XCTAssertEqual(library.outbox.map(\.kind), [.turnUpsert, .projectDelete])
+    }
+
+    func testNewSessionInProjectQueuesMoveAfterFirstTurn() {
+        var library = HistoryLibrary()
+        let project = library.createProject(name: "样品与质检", color: 0xA88DB5, sourceLanguage: "zh", targetLanguage: "ko")!
+        library.record(turn("t1", "一"), sessionId: "s", kind: .solo, startedAt: t0, projectId: project.id)
+        library.record(turn("t2", "二", at: 5), sessionId: "s", kind: .solo, startedAt: t0, projectId: project.id)
+        XCTAssertEqual(library.sessions[0].projectId, project.id)
+        XCTAssertEqual(library.outbox.map(\.kind), [.projectUpsert, .turnUpsert, .sessionProject, .turnUpsert])
+    }
+
+    func testProjectNameValidation() {
+        var library = HistoryLibrary()
+        XCTAssertEqual(HistoryProject.nameError("  "), "项目名称不能为空")
+        XCTAssertNil(library.createProject(name: "", color: 0, sourceLanguage: nil, targetLanguage: nil))
+        XCTAssertNotNil(HistoryProject.nameError(String(repeating: "长", count: 41)))
+        XCTAssertTrue(library.outbox.isEmpty)
+    }
+
+    func testPullAppliesProjectsAndAssignmentsOnlyWhenProjectAware() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.acknowledge(library.outbox)
+        let document = HistoryProject(id: "p", name: "海防港", color: 0xC99A5B).document().base64EncodedString()
+        let json = #"{"changes":[{"cursor":3,"project":{"id":"p","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-06T00:00:00Z","payload":"\#(document)"}},{"cursor":4,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","project_id":"p"}}],"next_cursor":4,"has_more":false}"#
+        library.apply(try page(json), includesProjects: true)
+        XCTAssertEqual(library.projects.map(\.name), ["海防港"])
+        XCTAssertEqual(library.sessions[0].projectId, "p")
+        // 不带 projects=1 拉到的会话没有 project_id，不能把本机的归属清掉。
+        library.apply(try page(#"{"changes":[{"cursor":5,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z"}}],"next_cursor":5,"has_more":false}"#))
+        XCTAssertEqual(library.sessions[0].projectId, "p")
+        // 云端删了项目：项目没了，记录还在，回到不在项目里。
+        library.apply(try page(#"{"changes":[{"cursor":6,"project":{"id":"p","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-06T00:00:00Z","deleted_at":"2026-12-06T01:00:00Z"}}],"next_cursor":6,"has_more":false}"#), includesProjects: true)
+        XCTAssertTrue(library.projects.isEmpty)
+        XCTAssertNil(library.sessions[0].projectId)
+        XCTAssertEqual(library.sessions.count, 1)
+        // 删了的项目不会被旧的拉取复活。
+        library.apply(try page(json), includesProjects: true)
+        XCTAssertTrue(library.projects.isEmpty)
+        XCTAssertNil(library.sessions[0].projectId)
+    }
+
+    func testPendingLocalMoveWinsOverPulledAssignment() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        let project = library.createProject(name: "甲", color: 0xC77A6B, sourceLanguage: nil, targetLanguage: nil)!
+        library.move("s", to: project.id)
+        library.apply(try page(#"{"changes":[{"cursor":2,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","project_id":null}}],"next_cursor":2,"has_more":false}"#), includesProjects: true)
+        XCTAssertEqual(library.sessions[0].projectId, project.id)
+    }
+
+    /// 老版本存的文件没有项目字段，照样能读。
+    func testLibraryWithoutProjectFieldsStillDecodes() throws {
+        let old = #"{"sessions":[{"id":"s","kind":"solo","createdAt":0,"turns":[]}],"outbox":[{"operationId":"o","kind":"session.delete","sessionId":"s"}],"tombstones":[],"cursor":3,"quotaExceeded":false}"#
+        let library = try JSONDecoder().decode(HistoryLibrary.self, from: Data(old.utf8))
+        XCTAssertEqual(library.sessions.map(\.id), ["s"])
+        XCTAssertNil(library.sessions[0].projectId)
+        XCTAssertEqual(library.outbox.map(\.kind), [.sessionDelete])
+        XCTAssertTrue(library.projects.isEmpty)
+        XCTAssertEqual(library.cursor, 3)
+    }
+
     func testLibraryRoundTripsThroughJSON() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
         library.delete("other")
+        let project = try XCTUnwrap(library.createProject(name: "甲", color: 0xC77A6B, sourceLanguage: "zh", targetLanguage: "en"))
+        library.move("s", to: project.id)
         let data = try JSONEncoder().encode(library)
         XCTAssertEqual(try JSONDecoder().decode(HistoryLibrary.self, from: data), library)
     }

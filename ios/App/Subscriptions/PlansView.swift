@@ -38,6 +38,8 @@ struct PlansView: View {
         ZStack {
             HStack {
                 GlassCircleButton(systemImage: "xmark", action: onClose)
+                    .accessibilityLabel("关闭")
+                    .accessibilityIdentifier("plans.close")
                 Spacer()
             }
             HStack(spacing: 0) {

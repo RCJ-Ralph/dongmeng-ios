@@ -1,0 +1,236 @@
+import SwiftUI
+import LiveTransCore
+
+/// 设置首页。结构按 Figma 13:204（532 原稿），尺寸见 `SettingsMetrics`（参考 Claude iOS 设置页）。
+/// 393 适配稿 466:35768 只把画布改窄、字号和控件没缩，是放大版，不要照抄。侧边菜单底部的账户行进入。
+///
+/// 只放后端已有接口的行（Ralph 2026-12-16：接口远少于设计稿，先呈现有接口的）：
+/// 个人资料（资料、删除账户）、订阅（选择方案 / 购买）、用量（权益与使用记录）、安全（关联设备）、关于、退出登录。
+/// 设计稿上的翻译模型、离线语言包、播报声音、通知、存储、隐私等等后端有了再加。
+struct SettingsHomeView: View {
+    @EnvironmentObject private var app: AppModel
+    @ObservedObject var model: AccountCenterModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmLogout = false
+    @State private var showPlans = false
+    /// 用量全屏打开（2026-12-16 Ralph：用量几页图表多，弹窗里太挤）。
+    @State private var showUsage = false
+
+    private typealias L = SettingsMetrics
+
+    enum Destination: Hashable { case profile, security, about }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let u = proxy.size.width / 393
+            NavigationStack {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header(u)
+                        accountCard(u)
+                            // 关闭键底 → 账户卡顶 26。
+                            .padding(.top, 26 * u)
+                        SettingsSection(title: "账户") {
+                            NavigationLink(value: Destination.profile) {
+                                SettingsRow(title: "个人资料", icon: AnyView(FigmaIcon.circleUser()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.profile")
+                            SettingsDivider()
+                            Button { showPlans = true } label: {
+                                SettingsRow(title: "订阅", value: planValue, icon: AnyView(FigmaIcon.creditCard()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.subscription")
+                            SettingsDivider()
+                            Button { showUsage = true } label: {
+                                SettingsRow(title: "用量", value: remainingValue, icon: AnyView(FigmaIcon.chartLine()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.usage")
+                        }
+                        SettingsSection(title: "隐私与安全") {
+                            NavigationLink(value: Destination.security) {
+                                SettingsRow(title: "安全", icon: AnyView(FigmaIcon.shieldCheck()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.security")
+                        }
+                        SettingsSection(title: "帮助") {
+                            NavigationLink(value: Destination.about) {
+                                SettingsRow(title: "关于", icon: AnyView(FigmaIcon.info()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.about")
+                        }
+                        SettingsSection {
+                            Button { confirmLogout = true } label: {
+                                SettingsRow(title: "退出登录", icon: AnyView(FigmaIcon.logOut(color: LT.Color.danger)),
+                                            titleColor: LT.Color.danger, chevron: false)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.logout")
+                        }
+                        Color.clear.frame(height: 32 * u)
+                    }
+                    .frame(width: proxy.size.width, alignment: .leading)
+                }
+                .environment(\.settingsUnit, u)
+                .background(LT.Color.page)
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: Destination.self) { destination in
+                    switch destination {
+                    case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
+                    case .security: AccountSecurityPage(model: model)
+                    case .about: AppAboutPage()
+                    }
+                }
+            }
+        }
+        // 拖动条用系统的：固定在弹窗顶上，推进二级页（个人资料、安全…）也一直在；用量是全屏打开的，不在这个弹窗里，提示下拉能关掉整个设置（Ralph 2026-12-16：每页都加）。
+        .presentationDragIndicator(.visible)
+        .presentationBackground(LT.Color.page)
+        .task { await model.refresh() }
+        .fullScreenCover(isPresented: $showUsage) {
+            NavigationStack {
+                AccountUsagePage(model: model)
+                    .modifier(UsageCloseButton())
+            }
+            .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false })
+        }
+        .alert("确认退出登录", isPresented: $confirmLogout) {
+            Button("退出登录", role: .destructive) {
+                dismiss()
+                Task { await app.logout() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后将撤销本机登录令牌并清除本地数据，需要重新登录才能继续使用云翻译。")
+        }
+    }
+
+    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）
+
+    private func header(_ u: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Button { dismiss() } label: {
+                FigmaIcon.close()
+                    .frame(width: 18 * u, height: 18 * u)
+                    .frame(width: L.close * u, height: L.close * u)
+                    .background(Circle().fill(LT.Color.glassTint))
+                    .overlay { Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+            .accessibilityIdentifier("settings.close")
+            .offset(x: L.margin * u, y: L.closeTop * u)
+            Text("设置")
+                .font(LTFont.hanFixed(17 * u, .bold))
+                .foregroundStyle(LT.Color.title)
+                .frame(width: 393 * u, height: L.close * u)
+                .offset(y: L.closeTop * u)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .frame(width: 393 * u, height: (L.closeTop + L.close) * u, alignment: .topLeading)
+    }
+
+    // MARK: 账户卡 361×72，头像 43（#090909），邮箱 17，副标题 15
+
+    private func accountCard(_ u: CGFloat) -> some View {
+        NavigationLink(value: Destination.profile) {
+            HStack(spacing: 0) {
+                ZStack {
+                    Circle().fill(LT.Color.scrim)
+                    Text(initials)
+                        .font(LTFont.soraFixed(15 * u, .semibold))
+                        .foregroundStyle(LT.Color.text)
+                }
+                .frame(width: 43 * u, height: 43 * u)
+                .padding(.leading, 15 * u)
+                VStack(alignment: .leading, spacing: 2 * u) {
+                    Text(email)
+                        .font(LTFont.hanFixed(L.title * u))
+                        .foregroundStyle(LT.Color.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(subtitle)
+                        .font(LTFont.hanFixed(15 * u))
+                        .foregroundStyle(LT.Color.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 16 * u)
+                Spacer(minLength: 8 * u)
+                FigmaIcon.chevronRight()
+                    .frame(width: L.chevron * u, height: L.chevron * u)
+                    .padding(.trailing, L.chevronRight * u)
+            }
+            .frame(width: L.cardWidth * u, height: 72 * u)
+            .background(RoundedRectangle(cornerRadius: L.radius * u, style: .continuous).fill(LT.Color.card))
+            .contentShape(RoundedRectangle(cornerRadius: L.radius * u, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, L.margin * u)
+        .accessibilityIdentifier("settings.accountCard")
+    }
+
+    // MARK: 数据
+
+    private var username: String {
+        model.overview.value?.username ?? model.user.value?.username ?? "—"
+    }
+
+    private var email: String {
+        if let email = model.user.value?.email, !email.isEmpty { return email }
+        return username
+    }
+
+    private var subtitle: String {
+        if let plan = planValue { return "\(username) 的个人账户 · \(plan)" }
+        return "\(username) 的个人账户"
+    }
+
+    private var planValue: String? {
+        guard let entitlement = model.overview.value?.entitlement,
+              entitlement.active || entitlement.expiresAt != nil else { return nil }
+        return AccountFormat.kind(entitlement)
+    }
+
+    private var remainingValue: String? {
+        guard let entitlement = model.overview.value?.entitlement, entitlement.active else { return nil }
+        return AccountFormat.remaining(entitlement)
+    }
+
+    private var initials: String {
+        let words = username.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "_" || $0 == "-" })
+        guard let first = words.first?.first else { return "?" }
+        if !first.isASCII { return String(first) }
+        if words.count > 1, let second = words[1].first { return String([first, second]).uppercased() }
+        return String(words[0].prefix(2)).uppercased()
+    }
+}
+
+/// 全屏用量页栈底的返回键：点了收起全屏、回到设置。
+/// iOS 26 以前设置页外壳（settingsBackButton）在弹出的栈底已经放了圆形返回键、点了也是收起，
+/// 这里只给 iOS 26 补一个（系统会画成圆钮），免得左上角出现两个。
+private struct UsageCloseButton: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("usage.close")
+                }
+            }
+        } else {
+            content
+        }
+    }
+}

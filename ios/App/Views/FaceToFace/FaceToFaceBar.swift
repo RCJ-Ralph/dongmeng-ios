@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import LiveTransCore
 
 /// 面对面模式的底栏：空闲 `466:32400`，选语言 `21:15492`。坐标见 `FaceToFaceLayout`。
 ///
@@ -26,6 +27,11 @@ struct FaceToFaceBar: View {
     var onArchive: () -> Void
     /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
     var onBroadcast: () -> Void
+    /// 面对面对话进行中：右键从存档换成我方话筒（2026-12-16 Ralph 定，存档从侧边菜单进）。
+    var inConversation: Bool
+    /// 正在收音的一方，nil 是没人在说。
+    var talking: SubtitleTranscript.Side?
+    var onTalk: (SubtitleTranscript.Side) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 刻度尺和字母条停在哪种语言上（`DialLanguage.dialOrder` 的下标，动画时是小数）。
@@ -53,7 +59,10 @@ struct FaceToFaceBar: View {
          breathFrozenAt: Double? = nil,
          onRecord: @escaping () -> Void,
          onArchive: @escaping () -> Void,
-         onBroadcast: @escaping () -> Void) {
+         onBroadcast: @escaping () -> Void,
+         inConversation: Bool = false,
+         talking: SubtitleTranscript.Side? = nil,
+         onTalk: @escaping (SubtitleTranscript.Side) -> Void = { _ in }) {
         _source = source
         _target = target
         _editing = editing
@@ -65,6 +74,9 @@ struct FaceToFaceBar: View {
         self.onRecord = onRecord
         self.onArchive = onArchive
         self.onBroadcast = onBroadcast
+        self.inConversation = inConversation
+        self.talking = talking
+        self.onTalk = onTalk
         let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
         _position = State(initialValue: CGFloat(DialLanguage.index(of: initial)))
     }
@@ -111,7 +123,13 @@ struct FaceToFaceBar: View {
             broadcastKey(u, board: board)
             faceKey(u, board: board)
             cornerKey(u, board: board, isRecord: true)
-            cornerKey(u, board: board, isRecord: false)
+            if inConversation {
+                DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
+                    FaceToFaceMicKey(side: .near, talking: talking == .near, unit: u) { onTalk(.near) }
+                }
+            } else {
+                cornerKey(u, board: board, isRecord: false)
+            }
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
     }

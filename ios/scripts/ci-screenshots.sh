@@ -31,13 +31,24 @@ for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disa
 done
 
 # 设计稿还没出、先照师兄安卓端结构用原生控件顶上的几屏（示例数据，不联网）。
-for screen in account account-security account-settings history f2f-conversation f2f-split; do
+# usage-*：用量统计（画布 C 版），示例数据和画布同一个种子、同一天（2026-12-16），和画布逐屏对照。
+for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new f2f-split f2f-split-far; do
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen "$screen" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
   sleep 4
   xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$screen.png"
   echo "截图：$screen"
 done
+
+# 录一段弹出设置的视频（主屏启动 2.5 秒后自动弹出），逐帧看弹窗是不是冲过头再落回，还是掉帧。
+xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen main -LTOpenSettings -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
+xcrun simctl io "$UDID" recordVideo --codec=h264 --force screenshots/settings-sheet.mp4 &
+REC=$!
+sleep 6
+kill -INT "$REC"
+wait "$REC" || true
+echo "录屏：settings-sheet.mp4"
 
 # 英文界面的面对面：刻度尺用英文名、按英文名排序。
 for screen in main-f2f main-f2f-dial; do

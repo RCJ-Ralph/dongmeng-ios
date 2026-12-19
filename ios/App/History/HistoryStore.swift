@@ -22,9 +22,15 @@ final class HistoryStore: ObservableObject {
     /// 有一轮没存进本机（写盘失败或云端满了）。翻译界面顶部提示「部分文字未能保存到本机」。
     @Published var saveFailed = false
 
+    /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
+    @Published var pendingProject: String?
+
     private let api: CloudAPIClient?
     private let fileURL: URL?
     private var syncTask: Task<Void, Never>?
+    /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
+    /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
+    private var projectsSupported: Bool?
 
     init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL) {
         self.api = api
@@ -35,26 +41,46 @@ final class HistoryStore: ObservableObject {
     /// 截图和预览用：内存里的示例记录，不存盘、不联网。
     static func preview() -> HistoryStore {
         let store = HistoryStore(api: nil, fileURL: nil)
-        let base = Date(timeIntervalSince1970: 1_796_515_200)
-        let lines: [(String, String)] = [
-            ("您好，请问这批货什么时候到港？", "Hello, when will this shipment arrive at the port?"),
-            ("这批货为什么延迟了？", "Why has this shipment been delayed?"),
-            ("海关最近查得比较严。", "Customs inspections have been stricter recently."),
-        ]
-        let solo = "preview-solo"
-        for (offset, line) in lines.enumerated() {
-            store.library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: line.0, translatedText: line.1,
-                                                   completedAt: base.addingTimeInterval(-7_200 + Double(offset) * 20)),
-                                 sessionId: solo, kind: .solo, startedAt: base.addingTimeInterval(-7_200))
+        // 本地时间 2026-12-05，存档月历和单日时间轴照设计稿那天（20:1445 / 21:17104）摆。
+        let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 5)) ?? Date(timeIntervalSince1970: 1_796_428_800)
+        func at(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600 + minute * 60)) }
+        func add(_ id: String, _ kind: HistorySessionRecord.Kind, start: Date, _ turns: [(String, String, String, String, Date)], title: String?) {
+            for turn in turns {
+                store.library.record(HistoryTurnRecord(sourceLanguage: turn.0, targetLanguage: turn.1, sourceText: turn.2,
+                                                       translatedText: turn.3, completedAt: turn.4),
+                                     sessionId: id, kind: kind, startedAt: start)
+            }
+            if let title { store.library.rename(id, to: title, at: start) }
         }
-        let f2f = "preview-f2f"
-        store.library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "fr", sourceText: "请问洗手间在哪里？",
-                                               translatedText: "Où sont les toilettes, s'il vous plaît ?", completedAt: base.addingTimeInterval(-600)),
-                             sessionId: f2f, kind: .faceToFace, startedAt: base.addingTimeInterval(-620))
-        store.library.record(HistoryTurnRecord(sourceLanguage: "fr", targetLanguage: "zh", sourceText: "Au bout du couloir, à gauche.",
-                                               translatedText: "走廊尽头左手边。", completedAt: base.addingTimeInterval(-590)),
-                             sessionId: f2f, kind: .faceToFace, startedAt: base.addingTimeInterval(-620))
-        store.library.rename(solo, to: "港口提货", at: base)
+        add("preview-solo", .solo, start: at(8, 0), [
+            ("zh", "en", "您好，请问这批货什么时候到港？", "Hello, when will this shipment arrive at the port?", at(8, 1)),
+            ("zh", "en", "这批货为什么延迟了？", "Why has this shipment been delayed?", at(8, 12)),
+            ("zh", "en", "海关最近查得比较严。", "Customs inspections have been stricter recently.", at(8, 25)),
+        ], title: "港口提货")
+        add("preview-port", .solo, start: at(9, 5), [
+            ("zh", "en", "船期确认了吗？", "Has the sailing schedule been confirmed?", at(9, 6)),
+            ("en", "zh", "The vessel arrives on Thursday morning.", "船周四上午到港。", at(9, 30)),
+            ("zh", "en", "那我们周四下午去提柜。", "Then we will pick up the container on Thursday afternoon.", at(9, 50)),
+        ], title: "港口到货时间确认")
+        add("preview-customs", .solo, start: at(10, 40), [
+            ("zh", "ja", "报关单还缺一份原产地证明。", "通関書類には原産地証明書がもう一部必要です。", at(11, 0)),
+        ], title: "清关文件准备")
+        add("preview-sample", .solo, start: at(10, 50), [
+            ("zh", "ko", "样品的颜色和合同不一致。", "샘플 색상이 계약서와 다릅니다.", at(11, 40)),
+        ], title: "样品质检反馈")
+        add("preview-quote", .solo, start: at(13, 20), [
+            ("zh", "vi", "这个报价能再低一点吗？", "Giá này có thể thấp hơn một chút không?", at(14, 35)),
+        ], title: "供应商报价沟通")
+        add("preview-f2f", .faceToFace, start: at(21, 49), [
+            ("zh", "fr", "请问洗手间在哪里？", "Où sont les toilettes, s'il vous plaît ?", at(21, 49)),
+            ("fr", "zh", "Au bout du couloir, à gauche.", "走廊尽头左手边。", at(21, 50)),
+        ], title: nil)
+        // 两个项目，照设计稿（21:14478）：港口三条进「海防港 · 进口」，样品和报价进「样品与质检」，面对面那条不在项目里。
+        if let port = store.library.createProject(name: "海防港 · 进口", color: 0xC99A5B, sourceLanguage: "zh", targetLanguage: "en"),
+           let sample = store.library.createProject(name: "样品与质检", color: 0xA88DB5, sourceLanguage: "zh", targetLanguage: "ko") {
+            for id in ["preview-solo", "preview-port", "preview-customs"] { store.library.move(id, to: port.id) }
+            for id in ["preview-sample", "preview-quote"] { store.library.move(id, to: sample.id) }
+        }
         return store
     }
 
@@ -68,10 +94,13 @@ final class HistoryStore: ObservableObject {
 
     /// 翻译会话里一轮定稿了。
     func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date) {
-        guard library.record(turn, sessionId: sessionId, kind: kind, startedAt: startedAt) else {
+        let isNew = library.session(sessionId) == nil
+        guard library.record(turn, sessionId: sessionId, kind: kind, startedAt: startedAt,
+                             projectId: isNew ? pendingProject : nil) else {
             saveFailed = true
             return
         }
+        if isNew { pendingProject = nil }
         saveFailed = false
         persist()
         scheduleSync()
@@ -85,6 +114,36 @@ final class HistoryStore: ObservableObject {
 
     func delete(_ sessionId: String) {
         library.delete(sessionId)
+        persist()
+        scheduleSync()
+    }
+
+    // MARK: - 项目
+
+    @discardableResult
+    func createProject(name: String, color: Int, sourceLanguage: String?, targetLanguage: String?) -> HistoryProject? {
+        let project = library.createProject(name: name, color: color, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
+        if project != nil { changed() }
+        return project
+    }
+
+    func updateProject(_ project: HistoryProject) {
+        library.updateProject(project)
+        changed()
+    }
+
+    func deleteProject(_ projectId: String) {
+        library.deleteProject(projectId)
+        if pendingProject == projectId { pendingProject = nil }
+        changed()
+    }
+
+    func move(_ sessionId: String, to projectId: String?) {
+        library.move(sessionId, to: projectId)
+        changed()
+    }
+
+    private func changed() {
         persist()
         scheduleSync()
     }
@@ -111,25 +170,13 @@ final class HistoryStore: ObservableObject {
         guard let api, syncState != .syncing else { return }
         syncState = .syncing
         do {
-            while !library.outbox.isEmpty {
-                let batch = Array(library.outbox.prefix(100))
-                do {
-                    try await api.pushHistory(batch)
-                } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-                    // 满了：这批里的新内容推不上去。标记满，不再写新记录；删除操作照常留着下次推。
-                    library.quotaExceeded = true
-                    persist()
-                    throw error
-                }
-                library.acknowledge(batch)
-                persist()
+            try await push(api)
+            try await pull(api)
+            // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
+            if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
+                try await push(api)
+                try await pull(api)
             }
-            var page: HistoryPage
-            repeat {
-                page = try await api.pullHistory(after: library.cursor)
-                library.apply(page)
-                persist()
-            } while page.hasMore
             syncState = .synced
         } catch let error as CloudAPIError where error.statusCode == 404 {
             syncState = .unavailable
@@ -137,6 +184,44 @@ final class HistoryStore: ObservableObject {
             syncState = .failed("云端历史已满，请删除一些记录后再继续翻译")
         } catch {
             syncState = .failed(Self.syncMessage(error))
+        }
+    }
+
+    /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
+    private func push(_ api: CloudAPIClient) async throws {
+        let sendsProjects = projectsSupported == true
+        while true {
+            let pending = library.outbox.filter { sendsProjects || !$0.kind.isProject }
+            guard !pending.isEmpty else { return }
+            let batch = Array(pending.prefix(100))
+            do {
+                try await api.pushHistory(batch)
+            } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
+                // 满了：这批里的新内容推不上去。标记满，不再写新记录；删除操作照常留着下次推。
+                library.quotaExceeded = true
+                persist()
+                throw error
+            }
+            library.acknowledge(batch)
+            persist()
+        }
+    }
+
+    /// 拉到没有更多为止。先带 projects=1；老服务器回 400 就记下不支持，这次和以后都不带。
+    private func pull(_ api: CloudAPIClient) async throws {
+        while true {
+            let withProjects = projectsSupported != false
+            let page: HistoryPage
+            do {
+                page = try await api.pullHistory(after: library.cursor, includeProjects: withProjects)
+                if withProjects { projectsSupported = true }
+            } catch let error as CloudAPIError where error.statusCode == 400 && withProjects && projectsSupported == nil {
+                projectsSupported = false
+                continue
+            }
+            library.apply(page, includesProjects: withProjects)
+            persist()
+            if !page.hasMore { return }
         }
     }
 
