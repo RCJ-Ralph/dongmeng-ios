@@ -67,6 +67,17 @@ public struct AgentProtocolError: Error, Equatable, CustomStringConvertible {
 
 public enum AgentProtocol {
     public static let finishMessage = #"{"type":"finish"}"#
+
+    /// 网关启动上游失败时总是返回同一句英文，具体原因只在 code 里。
+    public static func errorText(code: String, message: String) -> String {
+        guard message == "translation service is unavailable" else { return message }
+        let title = "翻译服务启动失败"
+        guard code != "UNKNOWN", (1...64).contains(code.utf8.count),
+              code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
+        else { return title }
+        return "\(title)\n\(code)"
+    }
+
     /// WebSocket 子协议：版本 + 会话令牌。令牌只出现在握手里。
     public static func subprotocols(token: String) -> [String] {
         ["translation.v1", "translation.jwt.\(token)"]

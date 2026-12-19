@@ -233,9 +233,9 @@ final class TranslationController: ObservableObject {
             phase = .failed(reason == .replaced ? "已在另一台设备开始翻译" : "翻译已结束")
             teardown()
             releaseSession(reporting: usage)
-        case .error(_, let message):
+        case .error(let code, let message):
             // 例如 INVALID_START：会话已在 Cloud 建好，也要 /end 释放名额。
-            phase = .failed(message)
+            phase = .failed(AgentProtocol.errorText(code: code, message: message))
             teardown()
             releaseSession()
         case .detectedLanguage:

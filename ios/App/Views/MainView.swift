@@ -304,12 +304,16 @@ struct MainView: View {
                     .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                     .frame(width: w, height: h, alignment: .topTrailing)
                 if let status = interimStatus {
+                    // 两侧预留菜单键和面对面模式的话筒，长错误码可以换行。
+                    let inset = (ArchiveTopBarMetrics.inset + 44 + 8) * sx
                     Text(status)
-                        .font(LTFont.han(15 * sx, .medium))
+                        .font(LTFont.han(15, .medium))
                         .foregroundStyle(LT.Color.secondary)
-                        .lineLimit(1)
-                        // 面对面右上角是对方话筒，提示放到中间。
-                        .position(x: mode == .faceToFace ? w / 2 : w - 90 * sx, y: Self.topRowY * sy)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.75)
+                        .multilineTextAlignment(.center)
+                        .frame(width: max(0, w - 2 * inset))
+                        .position(x: w / 2, y: Self.topRowY * sy)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {

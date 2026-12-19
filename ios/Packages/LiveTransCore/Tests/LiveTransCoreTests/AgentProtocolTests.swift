@@ -57,6 +57,16 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertEqual(try AgentProtocol.parse(#"{"type":"error","code":"X"}"#), .error(code: "X", message: "翻译服务错误。"))
     }
 
+    func testStartupErrorShowsTheGatewayCodeInsteadOfClippedEnglish() throws {
+        for code in ["QWEN_CONNECT_FAILED", "QWEN_CONFIGURATION_MISSING", "AccessDenied"] {
+            let event = try AgentProtocol.parse(#"{"type":"error","code":"\#(code)","message":"translation service is unavailable"}"#)
+            guard case let .error(received, message) = event else { return XCTFail("Expected an error event") }
+            XCTAssertEqual(AgentProtocol.errorText(code: received, message: message), "翻译服务启动失败\n\(code)")
+        }
+        XCTAssertEqual(AgentProtocol.errorText(code: "UNKNOWN", message: "translation service is unavailable"), "翻译服务启动失败")
+        XCTAssertEqual(AgentProtocol.errorText(code: "OTHER", message: "请稍后重试"), "请稍后重试")
+    }
+
     func testRejectsUnknownAndInvalid() {
         XCTAssertThrowsError(try AgentProtocol.parse("not json"))
         XCTAssertThrowsError(try AgentProtocol.parse(#"{"type":"mystery"}"#))
