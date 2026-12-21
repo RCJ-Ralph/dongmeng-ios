@@ -27,7 +27,7 @@ struct FaceToFaceBar: View {
     var onArchive: () -> Void
     /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
     var onBroadcast: () -> Void
-    /// 面对面对话进行中：右键从存档换成我方话筒（2026-12-16 Ralph 定，存档从侧边菜单进）。
+    /// 对话期间用两个模式键的位置放话筒，双方都暂停时也保留。
     var inConversation: Bool
     /// 正在收音的一方，nil 是没人在说。
     var talking: SubtitleTranscript.Side?
@@ -120,16 +120,15 @@ struct FaceToFaceBar: View {
             }
             letterStrip(u, board: board)
             codeRow(u, board: board)
-            broadcastKey(u, board: board)
-            faceKey(u, board: board)
-            cornerKey(u, board: board, isRecord: true)
             if inConversation {
-                DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
-                    FaceToFaceMicKey(side: .near, talking: talking == .near, unit: u) { onTalk(.near) }
-                }
+                micKey(.near, unit: u, board: board)
+                micKey(.far, unit: u, board: board)
             } else {
-                cornerKey(u, board: board, isRecord: false)
+                broadcastKey(u, board: board)
+                faceKey(u, board: board)
             }
+            cornerKey(u, board: board, isRecord: true)
+            cornerKey(u, board: board, isRecord: false)
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
     }
@@ -368,6 +367,30 @@ struct FaceToFaceBar: View {
     }
 
     // MARK: - 按键
+
+    private func micKey(_ side: SubtitleTranscript.Side, unit u: CGFloat, board: CGSize) -> some View {
+        let center = side == .near ? L.broadcast : L.faceToFace
+        let active = talking == side
+        return DialSpot(center: CGPoint(x: center.x * u, y: center.y * u), board: board) {
+            Button { onTalk(side) } label: {
+                ZStack {
+                    Circle().fill(LT.Color.pressed)
+                    FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
+                        .frame(width: 19.207 * u, height: 19.207 * u)
+                    if active {
+                        Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
+                    }
+                }
+                .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
+                .contentShape(Circle())
+            }
+            .buttonStyle(LTPressStyle())
+            .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
+            .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
+            .accessibilityValue(active ? "正在说" : "点一下开始说")
+            .accessibilityAddTraits(active ? AccessibilityTraits.isSelected : AccessibilityTraits())
+        }
+    }
 
     private func broadcastKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.broadcast.x * u, y: L.broadcast.y * u), board: board) {

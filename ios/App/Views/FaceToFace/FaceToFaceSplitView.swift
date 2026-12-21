@@ -21,7 +21,7 @@ struct FaceToFaceSplitView: View {
         static let currentSize: CGFloat = 22.16
         static let lineSize: CGFloat = 12.56
         static let historyGap: CGFloat = 16.25
-        // 预留顶部话筒和底部语言选择区，文字在边缘渐隐。
+        // 预留顶栏和底部语言选择区，文字在边缘渐隐。
         static let contentHeight: CGFloat = 236
         static let fadeHeight: CGFloat = 40
     }
@@ -83,37 +83,5 @@ struct FaceToFaceSplitView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(side == .near ? "我方看的一半" : "对方看的一半（倒置）")
-    }
-}
-
-/// 面对面的话筒键。正在说的一方显示橙色光圈。
-struct FaceToFaceMicKey: View {
-    var side: SubtitleTranscript.Side
-    var talking: Bool
-    var unit: CGFloat
-    var action: () -> Void
-
-    var body: some View {
-        let u = unit
-        let ring = 2.95 * u
-        Button(action: action) {
-            ZStack {
-                Circle().fill(LT.Color.pressed)
-                FigmaIcon.mic(color: talking ? LT.Color.accent : LT.Color.icon)
-                    .frame(width: 19.207 * u, height: 19.207 * u)
-            }
-            .frame(width: FaceToFaceLayout.keyDiameter * u, height: FaceToFaceLayout.keyDiameter * u)
-            .overlay {
-                if talking {
-                    Circle().inset(by: -ring / 2).stroke(LT.Color.accent, lineWidth: ring)
-                }
-            }
-            .contentShape(Circle())
-        }
-        .buttonStyle(LTPressStyle())
-        .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
-        .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-        .accessibilityValue(talking ? "正在说" : "点一下开始说")
-        .accessibilityAddTraits(talking ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 }

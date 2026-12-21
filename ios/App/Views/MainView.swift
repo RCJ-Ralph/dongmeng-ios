@@ -307,7 +307,7 @@ struct MainView: View {
                                             near: source, far: target, sx: sx, sy: sy)
                     case .conversation:
                         FaceToFaceConversationView(lines: translator.lines, near: source, far: target)
-                            .padding(.top, (inConversation ? 152 : 116) * sy)
+                            .padding(.top, 116 * sy)
                             .padding(.bottom, h - (editing == nil ? barTop : openTop) * sx)
                     }
                 } else {
@@ -319,7 +319,7 @@ struct MainView: View {
                 menuButton
                     .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
                 if mode == .faceToFace {
-                    conversationControls(sx: sx, sy: sy)
+                    conversationLayoutMenu
                         .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                         .frame(width: w, alignment: .trailing)
                         .position(x: w / 2, y: Self.topRowY * sy)
@@ -330,17 +330,16 @@ struct MainView: View {
                     .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                     .frame(width: w, height: h, alignment: .topTrailing)
                 if let status = interimStatus {
-                    // 两侧预留菜单键和面对面模式的话筒，长错误码可以换行。
+                    // 两侧预留菜单键和视图切换键，长错误码可以换行。
                     let inset = (ArchiveTopBarMetrics.inset + 8) * sx + 44
-                    let micWidth = inConversation ? (FaceToFaceLayout.keyDiameter + 12) * sx : 0
                     Text(status)
                         .font(LTFont.han(15, .medium))
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(3)
                         .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.center)
-                        .frame(width: max(0, w - 2 * inset - micWidth))
-                        .position(x: (w - micWidth) / 2, y: Self.topRowY * sy)
+                        .frame(width: max(0, w - 2 * inset))
+                        .position(x: w / 2, y: Self.topRowY * sy)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
@@ -414,35 +413,27 @@ struct MainView: View {
     /// 和存档页顶栏同一行，左右边距都 16。
     static let topRowY: CGFloat = 82
 
-    private func conversationControls(sx: CGFloat, sy: CGFloat) -> some View {
-        HStack(spacing: 12 * sx) {
-            if inConversation {
-                FaceToFaceMicKey(side: .far, talking: talkingSide == .far, unit: sx) { talk(.far) }
-                    .rotationEffect(.degrees(conversationLayout == .split ? 180 : 0))
-                    // 65pt 话筒的中心仍在 y 111，避开状态栏。
-                    .offset(y: (111 - Self.topRowY) * sy)
-            }
-            Menu {
-                Picker("视图", selection: $conversationLayout) {
-                    ForEach(ConversationLayout.allCases, id: \.self) { layout in
-                        Label(layout.rawValue, systemImage: layout.symbol).tag(layout)
-                    }
+    private var conversationLayoutMenu: some View {
+        Menu {
+            Picker("视图", selection: $conversationLayout) {
+                ForEach(ConversationLayout.allCases, id: \.self) { layout in
+                    Label(layout.rawValue, systemImage: layout.symbol).tag(layout)
                 }
-                .pickerStyle(.inline)
-            } label: {
-                Image(systemName: conversationLayout.symbol)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(LT.Color.icon)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(LT.Color.glassTint))
-                    .overlay { Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75) }
-                    .contentShape(Circle())
             }
-            .help("切换视图")
-            .accessibilityLabel("切换视图")
-            .accessibilityValue(conversationLayout.rawValue)
-            .accessibilityIdentifier("f2f.layout")
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: conversationLayout.symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(LT.Color.icon)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(LT.Color.glassTint))
+                .overlay { Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75) }
+                .contentShape(Circle())
         }
+        .help("切换视图")
+        .accessibilityLabel("切换视图")
+        .accessibilityValue(conversationLayout.rawValue)
+        .accessibilityIdentifier("f2f.layout")
     }
 
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），

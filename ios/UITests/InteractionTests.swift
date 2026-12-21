@@ -603,7 +603,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(layout.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(layout.frame.midX, app.frame.width * 0.8)
         XCTAssertLessThan(layout.frame.midY, app.frame.height * 0.2)
-        XCTAssertFalse(layout.frame.intersects(app.buttons["f2f.mic.far"].frame))
+        assertBottomMicrophones(app)
 
         func select(_ title: String) {
             layout.tap()
@@ -624,7 +624,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(far.label.contains("需要提前准备哪些文件"))
         XCTAssertLessThan(near.frame.minX, far.frame.minX)
         XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
-        XCTAssertTrue(app.buttons["f2f.mic.far"].isHittable)
+        assertBottomMicrophones(app)
         save(app, "f2f-conversation.png")
 
         select("面对面视图")
@@ -634,14 +634,31 @@ final class InteractionTests: XCTestCase {
         XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
         XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
         app.buttons["f2f.record"].tap()
-        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["f2f.mode.broadcast"].waitForExistence(timeout: 4))
         select("对话视图")
         XCTAssertTrue(near.waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
     }
 
-    /// 面对面翻译中（21:15858）：上下分屏，每半只显示这一方的语言；底部右键是我方话筒，顶部是对方话筒。
-    /// 点正在说的一方的话筒停止；录音键结束整次对话，右键换回存档。
+    private func assertBottomMicrophones(_ app: XCUIApplication) {
+        let record = app.buttons["f2f.record"]
+        let near = app.buttons["f2f.mic.near"]
+        let far = app.buttons["f2f.mic.far"]
+        let archive = app.buttons["f2f.archive"]
+        XCTAssertTrue(near.isHittable)
+        XCTAssertTrue(far.isHittable)
+        XCTAssertTrue(archive.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.broadcast"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.facetoface"].exists)
+        XCTAssertGreaterThan(record.frame.midY, app.frame.height * 0.8)
+        XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 2)
+        XCTAssertEqual(far.frame.midY, record.frame.midY, accuracy: 2)
+        XCTAssertLessThan(record.frame.maxX, near.frame.minX)
+        XCTAssertLessThan(near.frame.maxX, far.frame.minX)
+        XCTAssertLessThan(far.frame.maxX, archive.frame.minX)
+    }
+
+    /// 停止一方收音时保留两个话筒，结束对话才恢复模式键。
     func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -650,12 +667,8 @@ final class InteractionTests: XCTestCase {
         let far = app.buttons["f2f.mic.far"]
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertTrue(far.exists)
-        XCTAssertFalse(app.buttons["f2f.archive"].exists)
         XCTAssertEqual(near.value as? String, "正在说")
         XCTAssertEqual(far.value as? String, "点一下开始说")
-        // 对方话筒在上半、我方话筒在下半。
-        XCTAssertLessThan(far.frame.midY, app.windows.firstMatch.frame.midY)
-        XCTAssertGreaterThan(near.frame.midY, app.windows.firstMatch.frame.midY)
         // 下半是中文（我方原文 + 对方的译文），上半是英文。
         XCTAssertTrue(app.staticTexts["提单和装箱单都要准备好。"].exists)
         XCTAssertTrue(app.staticTexts["需要提前准备哪些文件？"].exists)
@@ -667,12 +680,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(waitForValue(near, "点一下开始说"))
         XCTAssertEqual(far.value as? String, "点一下开始说")
         // 两边都停了，对话还在：话筒都在，录音键还是停止。
-        XCTAssertEqual(app.buttons["f2f.record"].label, "停止翻译")
+        let record = app.buttons["f2f.record"]
+        XCTAssertEqual(record.label, "停止翻译")
+        assertBottomMicrophones(app)
 
-        app.buttons["f2f.record"].tap()
-        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["f2f.mic.near"].exists)
-        XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
+        record.tap()
+        let broadcast = app.buttons["f2f.mode.broadcast"]
+        let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
+        XCTAssertTrue(broadcast.waitForExistence(timeout: 4))
+        XCTAssertTrue(face.exists)
+        XCTAssertEqual(record.label, "开始翻译")
+        XCTAssertFalse(near.exists)
+        XCTAssertFalse(far.exists)
+
+        let leftX = broadcast.frame.midX
+        let rightX = face.frame.midX
+        record.tap()
+        XCTAssertTrue(near.waitForExistence(timeout: 4))
+        assertBottomMicrophones(app)
+        XCTAssertEqual(near.frame.midX, leftX, accuracy: 2)
+        XCTAssertEqual(far.frame.midX, rightX, accuracy: 2)
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 4) -> Bool {
