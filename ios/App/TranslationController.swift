@@ -44,6 +44,7 @@ final class TranslationController: ObservableObject {
     private var grant: TranslationSessionGrant?
     private let capture = AudioCapture()
     private let player = TTSPlayer()
+    private var conversation: FaceToFaceSession?
     private var packetizer = PCMPacketizer()
     /// 播报期间不往上推音频，避免把自己的播报再翻一遍。
     private var muted = false
@@ -107,33 +108,48 @@ final class TranslationController: ObservableObject {
         return controller
     }
 
-    /// `kind`：单向播报（`.solo`）只存「录音中」时定稿的句子；面对面（`.faceToFace`）没有胶囊，句句都存（和安卓端一样默认存）。
-    /// 换人时只重建方向绑定的 WebSocket，沿用同一段对话的有效授权和存档。
-    func start(source: String, target: String, kind: HistorySessionRecord.Kind = .solo, side: Side = .near,
-               continuesHistory: Bool = false) async {
-        guard let api else { return }
-        let nextTurn = continuesHistory && kind == .faceToFace && historySession?.kind == .faceToFace
-        guard !isActive || (nextTurn && self.side != side) else { return }
-        if nextTurn, phase == .connecting, grant == nil {
-            // 仍在等授权，尚未发送方向。沿用在途请求，只更新最终要说的一方。
-            self.side = side
-            historySession?.source = source
-            historySession?.target = target
-            return
+    func beginConversation(source: String, target: String) {
+        guard !isActive, conversation == nil, let api else { return }
+        phase = .idle
+        let previous = lines
+        let session = FaceToFaceSession(api: api, installId: installId, history: history, capture: capture, player: player)
+        session.onLines = { [weak self] newLines in
+            self?.transcript = SubtitleTranscript(lines: previous + newLines)
         }
+        session.onCapture = { [weak self] speaker in
+            guard let self else { return }
+            if let speaker { side = speaker }
+            phase = speaker == nil ? .idle : .listening
+        }
+        session.onError = { [weak self] message in
+            guard let self, !isActive else { return }
+            phase = .failed(message)
+        }
+        conversation = session
+        session.prepare(source: source, target: target)
+    }
+
+    func setMicrophone(_ side: Side, pressed: Bool, source: String, target: String) {
+        if let conversation {
+            if pressed { conversation.press(side, source: source, target: target) }
+            else { conversation.release(side) }
+        } else if api == nil {
+            // 截图和界面测试预览不打开真实麦克风。
+            self.side = side
+            phase = pressed ? .listening : .idle
+        }
+    }
+
+    /// 单向听写。面对面的连接和音频由 FaceToFaceSession 独立处理。
+    func start(source: String, target: String) async {
+        guard let api, !isActive, conversation == nil else { return }
         stageStarted = .now
-        if isActive { stopTurn(keepAudioSession: true) }
-        if let grant, !nextTurn || !grant.canStartNextTurn(at: Date()) { finish() }
         attempt += 1
         let attempt = self.attempt
         phase = .connecting
-        self.side = side
+        side = .near
         transcript.beginSession()
-        if continuesHistory, let previous = historySession, previous.kind == kind {
-            historySession = (previous.id, previous.startedAt, kind, source, target)
-        } else {
-            historySession = (UUID().uuidString.lowercased(), Date(), kind, source, target)
-        }
+        historySession = (UUID().uuidString.lowercased(), Date(), .solo, source, target)
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
@@ -144,27 +160,18 @@ final class TranslationController: ObservableObject {
         guard attempt == self.attempt else { return }
         markStage("prepare")
         do {
-            let grant: TranslationSessionGrant
-            if let current = self.grant {
-                grant = current
-                markStage("reuse-grant")
-            } else {
-                // 当前 Cloud API 只接收 install_id。翻译方向由下方 StartMessage 传递。
-                let created = try await api.createTranslationSession(installId: installId)
-                guard attempt == self.attempt else {
-                    endSession(created)
-                    return
-                }
-                self.grant = created
-                grant = created
-                markStage("create-grant")
+            let grant = try await api.createTranslationSession(installId: installId)
+            guard attempt == self.attempt else {
+                endSession(grant)
+                return
             }
+            self.grant = grant
+            markStage("create-grant")
             let request = api.translationSocketRequest(token: grant.token)
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
-            let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: historySession?.source ?? source,
-                                     targetLanguage: historySession?.target ?? target,
+            let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: source, targetLanguage: target,
                                      userId: grant.userId, installId: grant.installId)
             try await socket.send(.string(start.jsonString()))
             guard attempt == self.attempt else {
@@ -215,21 +222,18 @@ final class TranslationController: ObservableObject {
         stop()
     }
 
-    /// 暂停本轮，保留授权和累计用量。直接换人时保持音频路由。
-    func stopTurn(keepAudioSession: Bool = false) {
-        guard isActive else { return }
-        status.pause(at: Date())
-        finishStream()
-        closeTurn(keepAudioSession: keepAudioSession)
-        phase = .idle
-    }
-
     private func finishStream() {
         if let tail = packetizer.flush() { socket?.send(.data(tail)) { _ in } }
         socket?.send(.string(AgentProtocol.finishMessage)) { _ in }
     }
 
     func stop() {
+        if let conversation {
+            conversation.stop()
+            self.conversation = nil
+            phase = .idle
+            return
+        }
         guard isActive || grant != nil else { return }
         finishStream()
         finish()
@@ -250,7 +254,7 @@ final class TranslationController: ObservableObject {
                     self.handle(text)
                     self.receive()
                 case .success(.data(let data)):
-                    self.player.enqueue(data, speaker: self.historySession?.kind == .faceToFace ? self.side : nil)
+                    self.player.enqueue(data, speaker: nil)
                     self.receive()
                 case .success:
                     self.receive()
@@ -313,7 +317,7 @@ final class TranslationController: ObservableObject {
                 }
             }
             try capture.start()
-            if status.isPaused { status.resume(at: Date()) } else { status.begin(at: Date()) }
+            status.begin(at: Date())
             markStage("audio")
             phase = .listening
         } catch {
@@ -359,7 +363,7 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    private func closeTurn(keepAudioSession: Bool) {
+    private func teardown() {
         // 正在连接的那次 start() 回来后看到号变了，就不会再接着连。
         attempt += 1
         capture.stop()
@@ -368,11 +372,7 @@ final class TranslationController: ObservableObject {
         socket = nil
         packetizer = PCMPacketizer()
         muted = false
-        if !keepAudioSession { AudioSessionSetup.deactivate() }
-    }
-
-    private func teardown() {
-        closeTurn(keepAudioSession: false)
+        AudioSessionSetup.deactivate()
         status.end()
         characters = 0
     }

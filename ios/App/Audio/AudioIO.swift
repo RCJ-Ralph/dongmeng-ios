@@ -4,7 +4,8 @@ import LiveTransCore
 /// 麦克风收音：把硬件格式转换成 16 kHz 单声道 PCM16 交给回调。
 final class AudioCapture {
     private let engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
+    private enum CaptureError: Error { case unavailable }
+    private var tapped = false
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16,
                                        sampleRate: Double(AudioFormat.sampleRate),
                                        channels: 1, interleaved: true)!
@@ -14,21 +15,27 @@ final class AudioCapture {
     func start() throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        converter = AVAudioConverter(from: format, to: target)
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
-            self?.convert(buffer)
+        guard format.channelCount > 0, format.sampleRate > 0,
+              let converter = AVAudioConverter(from: format, to: target) else {
+            throw CaptureError.unavailable
         }
+        // 固定本轮的转换器和收音回调，上一轮的尾帧不能交给新话筒。
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self, onSamples] buffer, _ in
+            self?.convert(buffer, using: converter, onSamples: onSamples)
+        }
+        tapped = true
         engine.prepare()
         try engine.start()
     }
 
     func stop() {
+        guard tapped else { return }
+        tapped = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
 
-    private func convert(_ buffer: AVAudioPCMBuffer) {
-        guard let converter else { return }
+    private func convert(_ buffer: AVAudioPCMBuffer, using converter: AVAudioConverter, onSamples: (([Int16]) -> Void)?) {
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }

@@ -658,7 +658,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertLessThan(far.frame.maxX, archive.frame.minX)
     }
 
-    /// 停止一方收音时保留两个话筒，结束对话才恢复模式键。
+    /// 松开只停止当前话筒的收音，结束对话才恢复模式键。
     func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -668,7 +668,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertTrue(far.exists)
         XCTAssertEqual(near.value as? String, "正在说")
-        XCTAssertEqual(far.value as? String, "点一下开始说")
+        XCTAssertEqual(far.value as? String, "按住说话")
         // 下半是中文（我方原文 + 对方的译文），上半是英文。
         XCTAssertTrue(app.staticTexts["提单和装箱单都要准备好。"].exists)
         XCTAssertTrue(app.staticTexts["需要提前准备哪些文件？"].exists)
@@ -676,9 +676,9 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What documents should be prepared in advance?"].exists)
         save(app, "f2f-split.png")
 
-        near.tap()
-        XCTAssertTrue(waitForValue(near, "点一下开始说"))
-        XCTAssertEqual(far.value as? String, "点一下开始说")
+        near.press(forDuration: 0.35)
+        XCTAssertTrue(waitForValue(near, "按住说话"))
+        XCTAssertEqual(far.value as? String, "按住说话")
         // 两边都停了，对话还在：话筒都在，录音键还是停止。
         let record = app.buttons["f2f.record"]
         XCTAssertEqual(record.label, "停止翻译")
@@ -700,6 +700,12 @@ final class InteractionTests: XCTestCase {
         assertBottomMicrophones(app)
         XCTAssertEqual(near.frame.midX, leftX, accuracy: 2)
         XCTAssertEqual(far.frame.midX, rightX, accuracy: 2)
+        XCTAssertEqual(near.value as? String, "按住说话")
+        XCTAssertEqual(far.value as? String, "按住说话")
+        far.press(forDuration: 0.25, thenDragTo: near)
+        XCTAssertTrue(waitForValue(far, "按住说话"))
+        XCTAssertEqual(near.value as? String, "按住说话")
+        XCTAssertEqual(record.label, "停止翻译")
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 4) -> Bool {

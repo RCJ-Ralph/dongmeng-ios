@@ -31,9 +31,12 @@ struct FaceToFaceBar: View {
     var inConversation: Bool
     /// 正在收音的一方，nil 是没人在说。
     var talking: SubtitleTranscript.Side?
-    var onTalk: (SubtitleTranscript.Side) -> Void
+    /// true 为按下，false 为松开或中断。
+    var onTalk: (SubtitleTranscript.Side, Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var heldMic: SubtitleTranscript.Side?
     /// 刻度尺和字母条停在哪种语言上（`DialLanguage.dialOrder` 的下标，动画时是小数）。
     @State private var position: CGFloat
     @State private var selectionTicks = 0
@@ -62,7 +65,7 @@ struct FaceToFaceBar: View {
          onBroadcast: @escaping () -> Void,
          inConversation: Bool = false,
          talking: SubtitleTranscript.Side? = nil,
-         onTalk: @escaping (SubtitleTranscript.Side) -> Void = { _ in }) {
+         onTalk: @escaping (SubtitleTranscript.Side, Bool) -> Void = { _, _ in }) {
         _source = source
         _target = target
         _editing = editing
@@ -101,6 +104,15 @@ struct FaceToFaceBar: View {
         .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
         .onChange(of: anchoredIndex) { _, newIndex in
             withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(newIndex) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, let heldMic { pressMic(heldMic, down: false) }
+        }
+        .onChange(of: inConversation) { _, active in
+            if !active { heldMic = nil }
+        }
+        .onDisappear {
+            if let heldMic { pressMic(heldMic, down: false) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("面对面")
@@ -368,26 +380,40 @@ struct FaceToFaceBar: View {
 
     // MARK: - 按键
 
+    /// 只接受先按下的手指，避免另一侧的松手事件结束本轮。
+    private func pressMic(_ side: SubtitleTranscript.Side, down: Bool) {
+        if down {
+            guard inConversation, scenePhase == .active, heldMic == nil else { return }
+            heldMic = side
+        } else {
+            guard heldMic == side else { return }
+            heldMic = nil
+        }
+        onTalk(side, down)
+    }
+
     private func micKey(_ side: SubtitleTranscript.Side, unit u: CGFloat, board: CGSize) -> some View {
         let center = side == .near ? L.broadcast : L.faceToFace
         let active = talking == side
         return DialSpot(center: CGPoint(x: center.x * u, y: center.y * u), board: board) {
-            Button { onTalk(side) } label: {
-                ZStack {
-                    Circle().fill(LT.Color.pressed)
-                    FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
-                        .frame(width: 19.207 * u, height: 19.207 * u)
-                    if active {
-                        Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
-                    }
+            ZStack {
+                Circle().fill(LT.Color.pressed)
+                FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
+                    .frame(width: 19.207 * u, height: 19.207 * u)
+                if active {
+                    Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
                 }
-                .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
-                .contentShape(Circle())
             }
-            .buttonStyle(LTPressStyle())
+            .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
+            .contentShape(Circle())
+            .modifier(MicPress { down in pressMic(side, down: down) })
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
             .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-            .accessibilityValue(active ? "正在说" : "点一下开始说")
+            .accessibilityValue(active ? "正在说" : "按住说话")
+            .accessibilityHint(heldMic == side ? "轻点两下停止收音" : "轻点两下开始收音")
+            .accessibilityAction { pressMic(side, down: heldMic != side) }
             .accessibilityAddTraits(active ? AccessibilityTraits.isSelected : AccessibilityTraits())
         }
     }
@@ -617,6 +643,23 @@ struct FaceToFaceBar: View {
     private static func textWidth(_ text: String, font: UIFont?, kern: CGFloat) -> CGFloat {
         guard let font else { return 0 }
         return (text as NSString).size(withAttributes: [.font: font, .kern: kern]).width
+    }
+}
+
+/// 零距离按下，系统取消手势时 GestureState 也会复位。每个话筒独立跟踪一根手指。
+private struct MicPress: ViewModifier {
+    let changed: (Bool) -> Void
+    @GestureState private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
+            .animation(LT.Motion.press(reduceMotion), value: pressed)
+            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in
+                state = true
+            })
+            .onChange(of: pressed) { _, down in changed(down) }
     }
 }
 

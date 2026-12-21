@@ -605,7 +605,7 @@ struct MainView: View {
     /// 名单变了以后，源或目标语言没开通就换成开通的（优先中文 / 英语）。
     /// 截图和界面测试用固定名单，`-LTLanguage` 指定的语言原样保留。
     private func reconcileSelection() {
-        guard languages.source != .fixed, !translator.isActive else { return }
+        guard languages.source != .fixed, !translator.isActive, !inConversation else { return }
         let enabled = languages.enabledCodes
         let usable = DialLanguage.all.filter { $0.isEnabled(in: enabled) }
         if !source.isEnabled(in: enabled) {
@@ -620,25 +620,10 @@ struct MainView: View {
 
     // MARK: - 翻译
 
-    /// 换人时只切换翻译方向，同一次面对面对话共用授权和存档。
-    private func startConversation(_ side: TranslationController.Side, continuing: Bool) {
-        let from = side == .near ? source : target
-        let to = side == .near ? target : source
-        Task {
-            guard inConversation else { return }
-            await translator.start(source: from.bcp47, target: to.bcp47, kind: .faceToFace, side: side,
-                                   continuesHistory: continuing)
-        }
-    }
-
-    /// 点一方的话筒：这一方正在说就停；否则换成这一方说（另一方正在说会先结束）。
-    private func talk(_ side: TranslationController.Side) {
-        recordTicks += 1
-        if translator.isActive, translator.side == side {
-            translator.stopTurn()
-        } else {
-            startConversation(side, continuing: true)
-        }
+    private func talk(_ side: TranslationController.Side, down: Bool) {
+        guard inConversation else { return }
+        if down { recordTicks += 1 }
+        translator.setMicrophone(side, pressed: down, source: source.bcp47, target: target.bcp47)
     }
 
     private func endConversation() {
@@ -651,12 +636,12 @@ struct MainView: View {
         // Figma 21:6108：单向播报会话中点底栏录音键 → 已暂停；已暂停再点 → 继续（DECISIONS 2026-11-27）。
         // 结束只走胶囊里的「结束并保存」。面对面没有胶囊，仍是开始 / 结束；连接中仍可取消。
         if mode == .faceToFace {
-            // 面对面：录音键开始一次对话（先由拿手机的人说），对话中再点就结束整次对话。
+            // 面对面：录音键准备对话，按住一侧话筒收音，对话中再点就结束整次对话。
             if inConversation {
                 endConversation()
             } else {
                 inConversation = true
-                startConversation(.near, continuing: false)
+                translator.beginConversation(source: source.bcp47, target: target.bcp47)
             }
             return
         }
@@ -669,8 +654,7 @@ struct MainView: View {
         } else if translator.isActive {
             translator.stop()
         } else {
-            let kind: HistorySessionRecord.Kind = mode == .faceToFace ? .faceToFace : .solo
-            Task { await translator.start(source: source.bcp47, target: target.bcp47, kind: kind) }
+            Task { await translator.start(source: source.bcp47, target: target.bcp47) }
         }
     }
 }
