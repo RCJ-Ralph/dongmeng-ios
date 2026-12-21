@@ -7,6 +7,28 @@ public enum AudioFormat {
     public static let bytesPerPacket = samplesPerPacket * 2
 }
 
+/// 面对面时，译音送到说话人对侧的耳机。单向播报、外放和单声道设备保留完整译音。
+public enum TTSPlaybackRoute: Sendable {
+    case both, left, right
+
+    public init(speaker: SubtitleTranscript.Side?, headphones: Bool, outputChannels: Int) {
+        guard let speaker, headphones, outputChannels == 2 else {
+            self = .both
+            return
+        }
+        self = speaker == .near ? .right : .left
+    }
+
+    public func frame(_ sample: Int16) -> (left: Float, right: Float) {
+        let value = Float(sample) / 32_768
+        switch self {
+        case .both: return (value, value)
+        case .left: return (value, 0)
+        case .right: return (0, value)
+        }
+    }
+}
+
 /// 把任意长度的采样块攒成固定 80 ms 的包。
 public struct PCMPacketizer: Sendable {
     private var pending: [Int16] = []

@@ -98,6 +98,22 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "fil"], ["install_id": "i"]])
     }
 
+    func testNextTurnRequiresEnoughTimeToConnectBeforeExpiry() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([
+            (201, #"{"session_id":"s","user_id":"u","install_id":"i","token":"t","expires_at":"2026-12-22T01:00:00Z"}"#),
+            (201, #"{"session_id":"s2","user_id":"u","install_id":"i","token":"t2"}"#)
+        ])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let grant = try await client.createTranslationSession(installId: "i")
+        let expiry = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-22T01:00:00Z"))
+        XCTAssertTrue(grant.canStartNextTurn(at: expiry.addingTimeInterval(-60)))
+        XCTAssertFalse(grant.canStartNextTurn(at: expiry.addingTimeInterval(-15)))
+        XCTAssertFalse(grant.canStartNextTurn(at: expiry))
+        let legacy = try await client.createTranslationSession(installId: "i")
+        XCTAssertFalse(legacy.canStartNextTurn(at: expiry.addingTimeInterval(-60)))
+    }
+
     func testSessionRetriesWithoutLanguagesWhenLegacyServerRejectsThePair() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let transport = FakeTransport([

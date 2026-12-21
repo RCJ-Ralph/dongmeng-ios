@@ -52,8 +52,9 @@ final class AudioCapture {
 final class TTSPlayer {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: Double(AudioFormat.sampleRate), channels: 1)!
+    private let format = AVAudioFormat(standardFormatWithSampleRate: Double(AudioFormat.sampleRate), channels: 2)!
     private var pending = 0
+    private var generation = 0
     /// 播放队列清空时回调（主线程），用来恢复收音，避免把自己的播报录回去。
     var onDrained: (() -> Void)?
 
@@ -64,18 +65,32 @@ final class TTSPlayer {
 
     var isPlaying: Bool { pending > 0 }
 
-    func enqueue(_ data: Data) {
+    func enqueue(_ data: Data, speaker: SubtitleTranscript.Side?) {
         let samples = PCMPacketizer.decode(data)
         guard !samples.isEmpty,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let channel = buffer.floatChannelData else { return }
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs
+        let headphones = outputs.count == 1 && [AVAudioSession.Port.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+            .contains(outputs[0].portType)
+        let route = TTSPlaybackRoute(speaker: speaker, headphones: headphones, outputChannels: session.outputNumberOfChannels)
         buffer.frameLength = AVAudioFrameCount(samples.count)
-        for (index, sample) in samples.enumerated() { channel[0][index] = Float(sample) / 32_768 }
-        if !engine.isRunning { try? engine.start() }
+        for (index, sample) in samples.enumerated() {
+            let frame = route.frame(sample)
+            channel[0][index] = frame.left
+            channel[1][index] = frame.right
+        }
+        if !engine.isRunning {
+            do { try engine.start() } catch {
+                if pending == 0 { onDrained?() }
+                return
+            }
+        }
         pending += 1
-        node.scheduleBuffer(buffer) { [weak self] in
+        node.scheduleBuffer(buffer) { [weak self, generation] in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.generation == generation else { return }
                 self.pending -= 1
                 if self.pending == 0 { self.onDrained?() }
             }
@@ -84,6 +99,8 @@ final class TTSPlayer {
     }
 
     func stop() {
+        // stop 也会触发旧缓冲区的完成回调，不能让它扣掉下一轮的待播数量。
+        generation &+= 1
         node.stop()
         engine.stop()
         pending = 0

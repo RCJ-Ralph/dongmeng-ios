@@ -620,14 +620,12 @@ struct MainView: View {
 
     // MARK: - 翻译
 
-    /// 面对面里换一方说：正在说的那一方先结束，再按这一方的方向开一次。
-    /// 后端协议里没有「说话方」，每个账户同时只留一个会话，所以一次只开一个方向（DECISIONS 2026-12-06）。
-    /// `continuing`：同一次对话里两边轮流开的会话，存档里是一条。
+    /// 换人时只切换翻译方向，同一次面对面对话共用授权和存档。
     private func startConversation(_ side: TranslationController.Side, continuing: Bool) {
-        if translator.isActive { translator.stop() }
         let from = side == .near ? source : target
         let to = side == .near ? target : source
         Task {
+            guard inConversation else { return }
             await translator.start(source: from.bcp47, target: to.bcp47, kind: .faceToFace, side: side,
                                    continuesHistory: continuing)
         }
@@ -637,7 +635,7 @@ struct MainView: View {
     private func talk(_ side: TranslationController.Side) {
         recordTicks += 1
         if translator.isActive, translator.side == side {
-            translator.stop()
+            translator.stopTurn()
         } else {
             startConversation(side, continuing: true)
         }

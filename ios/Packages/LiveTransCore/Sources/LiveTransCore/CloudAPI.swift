@@ -33,6 +33,25 @@ public struct TranslationSessionGrant: Codable, Equatable, Sendable {
     public var userId: String
     public var installId: String
     public var token: String
+    public var expiresAt: Date? = nil
+
+    /// 留出 WebSocket 握手时间。没有过期时间的旧授权只使用一次。
+    public func canStartNextTurn(at now: Date) -> Bool {
+        guard let expiresAt else { return false }
+        return expiresAt.timeIntervalSince(now) > 15
+    }
+}
+
+extension TranslationSessionGrant {
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try fields.decode(String.self, forKey: .sessionId)
+        userId = try fields.decode(String.self, forKey: .userId)
+        installId = try fields.decode(String.self, forKey: .installId)
+        token = try fields.decode(String.self, forKey: .token)
+        // 老接口可能缺少有效的时间戳，首次连接仍可使用本次授权。
+        expiresAt = try? fields.decode(Date.self, forKey: .expiresAt)
+    }
 }
 
 /// 当前订阅（后端 GET /subscriptions/current、POST /purchases/apple 返回）。

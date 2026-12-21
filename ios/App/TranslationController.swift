@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import LiveTransCore
 
 /// 一次翻译会话：向 Cloud API 申请令牌 → 连翻译服务 WebSocket → 推音频、收字幕和播报。
@@ -50,6 +51,16 @@ final class TranslationController: ObservableObject {
     /// 每次 `start()` 领一个号；`teardown()`（停止、失败、结束都会走）把号作废。
     /// `start()` 每个 await 回来都核对一次：号变了说明用户已经取消或换了一次新的，这次尝试拿到的东西自己收拾掉。
     private var attempt = 0
+    private static let timing = Logger(subsystem: "com.livetrans.ios", category: "TranslationStartup")
+    private var stageStarted = ContinuousClock.now
+
+    private func markStage(_ stage: String) {
+        let now = ContinuousClock.now
+        let elapsed = (now - stageStarted).components
+        let ms = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+        Self.timing.info("\(stage, privacy: .public) \(ms, privacy: .public) ms")
+        stageStarted = now
+    }
 
     /// 上报给 POST usage 的用量：秒数只算麦克风开着的时间（见 `SessionStatus.activeSeconds`）。
     private struct Usage {
@@ -97,11 +108,22 @@ final class TranslationController: ObservableObject {
     }
 
     /// `kind`：单向播报（`.solo`）只存「录音中」时定稿的句子；面对面（`.faceToFace`）没有胶囊，句句都存（和安卓端一样默认存）。
-    /// `continuesHistory`：面对面换人说话时重新开会话，但存档里仍算同一次对话。
+    /// 换人时只重建方向绑定的 WebSocket，沿用同一段对话的有效授权和存档。
     func start(source: String, target: String, kind: HistorySessionRecord.Kind = .solo, side: Side = .near,
                continuesHistory: Bool = false) async {
-        // 连接中（.connecting）也算 isActive，再点一次直接忽略。
-        guard !isActive, let api else { return }
+        guard let api else { return }
+        let nextTurn = continuesHistory && kind == .faceToFace && historySession?.kind == .faceToFace
+        guard !isActive || (nextTurn && self.side != side) else { return }
+        if nextTurn, phase == .connecting, grant == nil {
+            // 仍在等授权，尚未发送方向。沿用在途请求，只更新最终要说的一方。
+            self.side = side
+            historySession?.source = source
+            historySession?.target = target
+            return
+        }
+        stageStarted = .now
+        if isActive { stopTurn(keepAudioSession: true) }
+        if let grant, !nextTurn || !grant.canStartNextTurn(at: Date()) { finish() }
         attempt += 1
         let attempt = self.attempt
         phase = .connecting
@@ -113,23 +135,36 @@ final class TranslationController: ObservableObject {
             historySession = (UUID().uuidString.lowercased(), Date(), kind, source, target)
         }
         guard await AudioSessionSetup.requestMicrophone() else {
-            if attempt == self.attempt { phase = .failed("麦克风权限被关闭") }
+            if attempt == self.attempt {
+                finish()
+                phase = .failed("麦克风权限被关闭")
+            }
             return
         }
         guard attempt == self.attempt else { return }
+        markStage("prepare")
         do {
-            let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: source, targetLanguage: target)
-            guard attempt == self.attempt else {
-                // 等令牌期间用户已经取消：这个会话没人用了，直接 /end，不碰当前状态。
-                endSession(grant)
-                return
+            let grant: TranslationSessionGrant
+            if let current = self.grant {
+                grant = current
+                markStage("reuse-grant")
+            } else {
+                // 当前 Cloud API 只接收 install_id。翻译方向由下方 StartMessage 传递。
+                let created = try await api.createTranslationSession(installId: installId)
+                guard attempt == self.attempt else {
+                    endSession(created)
+                    return
+                }
+                self.grant = created
+                grant = created
+                markStage("create-grant")
             }
-            self.grant = grant
             let request = api.translationSocketRequest(token: grant.token)
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
-            let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: source, targetLanguage: target,
+            let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: historySession?.source ?? source,
+                                     targetLanguage: historySession?.target ?? target,
                                      userId: grant.userId, installId: grant.installId)
             try await socket.send(.string(start.jsonString()))
             guard attempt == self.attempt else {
@@ -137,6 +172,7 @@ final class TranslationController: ObservableObject {
                 socket.cancel(with: .normalClosure, reason: nil)
                 return
             }
+            markStage("socket-start")
             receive()
         } catch {
             guard attempt == self.attempt else { return }
@@ -179,11 +215,23 @@ final class TranslationController: ObservableObject {
         stop()
     }
 
-    func stop() {
+    /// 暂停本轮，保留授权和累计用量。直接换人时保持音频路由。
+    func stopTurn(keepAudioSession: Bool = false) {
         guard isActive else { return }
-        capture.stop()
+        status.pause(at: Date())
+        finishStream()
+        closeTurn(keepAudioSession: keepAudioSession)
+        phase = .idle
+    }
+
+    private func finishStream() {
         if let tail = packetizer.flush() { socket?.send(.data(tail)) { _ in } }
         socket?.send(.string(AgentProtocol.finishMessage)) { _ in }
+    }
+
+    func stop() {
+        guard isActive || grant != nil else { return }
+        finishStream()
         finish()
     }
 
@@ -202,7 +250,7 @@ final class TranslationController: ObservableObject {
                     self.handle(text)
                     self.receive()
                 case .success(.data(let data)):
-                    self.player.enqueue(data)
+                    self.player.enqueue(data, speaker: self.historySession?.kind == .faceToFace ? self.side : nil)
                     self.receive()
                 case .success:
                     self.receive()
@@ -216,6 +264,7 @@ final class TranslationController: ObservableObject {
         do { event = try AgentProtocol.parse(text) } catch { return }
         switch event {
         case .ready:
+            markStage("waiting-ready")
             beginCapture()
         case .finished:
             finish()
@@ -235,9 +284,8 @@ final class TranslationController: ObservableObject {
             releaseSession(reporting: usage)
         case .error(let code, let message):
             // 例如 INVALID_START：会话已在 Cloud 建好，也要 /end 释放名额。
+            finish()
             phase = .failed(AgentProtocol.errorText(code: code, message: message))
-            teardown()
-            releaseSession()
         case .detectedLanguage:
             break
         }
@@ -257,11 +305,16 @@ final class TranslationController: ObservableObject {
     private func beginCapture() {
         do {
             try AudioSessionSetup.activate()
+            let turn = attempt
             capture.onSamples = { [weak self] samples in
-                Task { @MainActor in self?.push(samples) }
+                Task { @MainActor in
+                    guard let self, self.attempt == turn else { return }
+                    self.push(samples)
+                }
             }
             try capture.start()
-            status.begin(at: Date())
+            if status.isPaused { status.resume(at: Date()) } else { status.begin(at: Date()) }
+            markStage("audio")
             phase = .listening
         } catch {
             fail(error)
@@ -306,7 +359,7 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    private func teardown() {
+    private func closeTurn(keepAudioSession: Bool) {
         // 正在连接的那次 start() 回来后看到号变了，就不会再接着连。
         attempt += 1
         capture.stop()
@@ -315,14 +368,17 @@ final class TranslationController: ObservableObject {
         socket = nil
         packetizer = PCMPacketizer()
         muted = false
+        if !keepAudioSession { AudioSessionSetup.deactivate() }
+    }
+
+    private func teardown() {
+        closeTurn(keepAudioSession: false)
         status.end()
         characters = 0
-        AudioSessionSetup.deactivate()
     }
 
     private func fail(_ error: Error) {
-        teardown()
+        finish()
         phase = .failed(AppModel.describe(error))
-        releaseSession()
     }
 }
