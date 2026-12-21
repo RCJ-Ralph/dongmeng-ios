@@ -45,6 +45,7 @@ final class TranslationController: ObservableObject {
     private let capture = AudioCapture()
     private let player = TTSPlayer()
     private var conversation: FaceToFaceSession?
+    var hasConversation: Bool { conversation != nil }
     private var packetizer = PCMPacketizer()
     /// 播报期间不往上推音频，避免把自己的播报再翻一遍。
     private var muted = false
@@ -112,7 +113,7 @@ final class TranslationController: ObservableObject {
         guard !isActive, conversation == nil, let api else { return }
         phase = .idle
         let previous = lines
-        let session = FaceToFaceSession(api: api, installId: installId, history: history, capture: capture, player: player)
+        let session = FaceToFaceSession(api: api, installId: installId, history: history, player: player)
         session.onLines = { [weak self] newLines in
             self?.transcript = SubtitleTranscript(lines: previous + newLines)
         }
@@ -121,12 +122,17 @@ final class TranslationController: ObservableObject {
             if let speaker { side = speaker }
             phase = speaker == nil ? .idle : .listening
         }
-        session.onError = { [weak self] message in
-            guard let self, !isActive else { return }
+        session.onError = { [weak self, weak session] message in
+            guard let self, let session, conversation === session, !isActive else { return }
+            if session.stopped { conversation = nil }
             phase = .failed(message)
         }
         conversation = session
         session.prepare(source: source, target: target)
+    }
+
+    func setConversationInputVisible(_ visible: Bool) {
+        conversation?.setInputVisible(visible)
     }
 
     func setMicrophone(_ side: Side, pressed: Bool, source: String, target: String) {

@@ -108,6 +108,9 @@ struct FaceToFaceBar: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active, let heldMic { pressMic(heldMic, down: false) }
         }
+        .onChange(of: talking) { previous, current in
+            if previous == heldMic && current == nil { heldMic = nil }
+        }
         .onChange(of: inConversation) { _, active in
             if !active { heldMic = nil }
         }
@@ -650,16 +653,30 @@ struct FaceToFaceBar: View {
 private struct MicPress: ViewModifier {
     let changed: (Bool) -> Void
     @GestureState private var pressed = false
+    @State private var sentDown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
-            .animation(LT.Motion.press(reduceMotion), value: pressed)
-            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in
-                state = true
-            })
-            .onChange(of: pressed) { _, down in changed(down) }
+            .animation(pressed ? nil : LT.Motion.press(reduceMotion), value: pressed)
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($pressed) { _, state, _ in state = true }
+                .onChanged { _ in
+                    guard !sentDown else { return }
+                    sentDown = true
+                    changed(true)
+                }
+                .onEnded { _ in release() })
+            .onChange(of: pressed) { _, down in
+                if !down { release() }
+            }
+    }
+
+    private func release() {
+        guard sentDown else { return }
+        sentDown = false
+        changed(false)
     }
 }
 

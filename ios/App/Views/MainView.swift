@@ -104,6 +104,10 @@ struct MainView: View {
         translator.lines.isEmpty && !inConversation
     }
 
+    private var conversationInputVisible: Bool {
+        scenePhase == .active && !showArchive && !showProjects && accountCenter == nil
+    }
+
     /// 面对面里正在收音的一方。
     private var talkingSide: TranslationController.Side? {
         inConversation && translator.isActive ? translator.side : nil
@@ -388,6 +392,13 @@ struct MainView: View {
             accountCenter = app.makeAccountCenter()
         }
         #endif
+        .onChange(of: conversationInputVisible, initial: true) { _, visible in
+            translator.setConversationInputVisible(visible)
+        }
+        .onDisappear { translator.setConversationInputVisible(false) }
+        .onReceive(translator.$phase) { phase in
+            if case .failed = phase, !translator.hasConversation { inConversation = false }
+        }
         // 第一次没取到（例如国区联网授权弹窗还没点）时，回到前台再试；已经取到过就不再联网。
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await loadLanguages() } }

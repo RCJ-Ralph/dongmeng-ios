@@ -3,7 +3,7 @@ import LiveTransCore
 
 /// 麦克风收音：把硬件格式转换成 16 kHz 单声道 PCM16 交给回调。
 final class AudioCapture {
-    private let engine = AVAudioEngine()
+    fileprivate let engine = AVAudioEngine()
     private enum CaptureError: Error { case unavailable }
     private var tapped = false
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16,
@@ -13,16 +13,61 @@ final class AudioCapture {
     var onSamples: (([Int16]) -> Void)?
 
     func start() throws {
+        try start { [weak self, onSamples] converter in
+            { buffer, _ in
+                if let samples = self?.convert(buffer, using: converter) { onSamples?(samples) }
+            }
+        }
+    }
+
+    func start(turns: MicrophoneTurns, onAudio: @escaping (UUID, [Int16], Bool) -> Void) throws {
+        try start { [weak self] converter in
+            var previous: UUID?
+            return { buffer, time in
+                guard let self else { return }
+                let rate = buffer.format.sampleRate
+                let count = Int(buffer.frameLength)
+                let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime)
+                    : Self.now - Double(count) / rate
+                for slice in turns.take(start: start, frameCount: count, sampleRate: rate) {
+                    if previous != slice.id {
+                        converter.reset()
+                        previous = slice.id
+                    }
+                    let samples = Self.trim(buffer, to: slice.frames).map { self.convert($0, using: converter) } ?? []
+                    if !samples.isEmpty || slice.isLast { onAudio(slice.id, samples, slice.isLast) }
+                }
+            }
+        }
+    }
+
+    static var now: TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
+
+    /// 只在按下和松开的边界裁掉未按住的采样，整块属于同一轮时直接复用。
+    private static func trim(_ buffer: AVAudioPCMBuffer, to range: Range<Int>) -> AVAudioPCMBuffer? {
+        guard !range.isEmpty else { return nil }
+        if range.count == Int(buffer.frameLength) { return buffer }
+        let format = buffer.format
+        guard let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(range.count)) else { return nil }
+        result.frameLength = result.frameCapacity
+        let stride = Int(format.streamDescription.pointee.mBytesPerFrame)
+        let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let destination = UnsafeMutableAudioBufferListPointer(result.mutableAudioBufferList)
+        for (input, output) in zip(source, destination) {
+            guard let src = input.mData, let dst = output.mData else { return nil }
+            dst.copyMemory(from: src.advanced(by: range.lowerBound * stride), byteCount: range.count * stride)
+        }
+        return result
+    }
+
+    private func start(tap: (AVAudioConverter) -> AVAudioNodeTapBlock) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0,
               let converter = AVAudioConverter(from: format, to: target) else {
             throw CaptureError.unavailable
         }
-        // 固定本轮的转换器和收音回调，上一轮的尾帧不能交给新话筒。
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self, onSamples] buffer, _ in
-            self?.convert(buffer, using: converter, onSamples: onSamples)
-        }
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format, block: tap(converter))
         tapped = true
         engine.prepare()
         try engine.start()
@@ -35,10 +80,10 @@ final class AudioCapture {
         engine.stop()
     }
 
-    private func convert(_ buffer: AVAudioPCMBuffer, using converter: AVAudioConverter, onSamples: (([Int16]) -> Void)?) {
+    private func convert(_ buffer: AVAudioPCMBuffer, using converter: AVAudioConverter) -> [Int16] {
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return [] }
         var supplied = false
         var error: NSError?
         converter.convert(to: output, error: &error) { _, status in
@@ -50,8 +95,73 @@ final class AudioCapture {
             status.pointee = .haveData
             return buffer
         }
-        guard error == nil, let channel = output.int16ChannelData, output.frameLength > 0 else { return }
-        onSamples?(Array(UnsafeBufferPointer(start: channel[0], count: Int(output.frameLength))))
+        guard error == nil, let channel = output.int16ChannelData, output.frameLength > 0 else { return [] }
+        return Array(UnsafeBufferPointer(start: channel[0], count: Int(output.frameLength)))
+    }
+}
+
+/// 对话期间只预热一次。硬件启停和系统音频配置串行执行，按压只更新采样区间。
+@MainActor
+final class ConversationMicrophone {
+    private let turns = MicrophoneTurns()
+    private var capture: AudioCapture?
+    private var startup: DispatchWorkItem?
+    private var observer: NSObjectProtocol?
+
+    func start(onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
+               onFailure: @escaping @MainActor (Error) -> Void) {
+        guard capture == nil else { return }
+        let capture = AudioCapture()
+        let turns = self.turns
+        self.capture = capture
+        let receive: @Sendable (UUID, [Int16], Bool) -> Void = { id, samples, last in
+            DispatchQueue.main.async { onAudio(id, samples, last) }
+        }
+        let start = DispatchWorkItem { @Sendable [weak self] in
+            do {
+                try AudioSessionSetup.configure(forConversation: true)
+                try capture.start(turns: turns, onAudio: receive)
+            } catch {
+                capture.stop()
+                DispatchQueue.main.async {
+                    guard self?.capture === capture else { return }
+                    onFailure(error)
+                }
+            }
+        }
+        startup = start
+        AudioSessionSetup.queue.async(execute: start)
+
+        // 切换耳机等情况会使系统停止引擎，需要使用新的输入格式重装 tap。
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                          object: capture.engine, queue: nil) { [weak self] _ in
+            AudioSessionSetup.queue.async {
+                guard !capture.engine.isRunning else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.capture === capture else { return }
+                    self.suspend()
+                    self.start(onAudio: onAudio, onFailure: onFailure)
+                }
+            }
+        }
+    }
+
+    func begin(_ id: UUID) { turns.begin(id, at: AudioCapture.now) }
+    func end(_ id: UUID) { turns.end(id, at: AudioCapture.now) }
+    func cancel(_ id: UUID) { turns.cancel(id) }
+
+    func suspend() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        startup?.cancel()
+        startup = nil
+        if let capture { AudioSessionSetup.queue.async { capture.stop() } }
+        capture = nil
+    }
+
+    func stop() {
+        suspend()
+        AudioSessionSetup.queue.async { AudioSessionSetup.deactivateOnQueue() }
     }
 }
 
@@ -115,14 +225,25 @@ final class TTSPlayer {
 }
 
 enum AudioSessionSetup {
+    static let queue = DispatchQueue(label: "com.livetrans.ios.audio-session", qos: .userInitiated)
+
     /// 收音 + 播报同时进行；允许蓝牙耳机播报（A2DP），默认用手机麦克风收音。
     static func activate() throws {
+        try queue.sync { try configure(forConversation: false) }
+    }
+
+    static func configure(forConversation: Bool) throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(forConversation)
         try session.setActive(true)
     }
 
     static func deactivate() {
+        queue.sync { deactivateOnQueue() }
+    }
+
+    static func deactivateOnQueue() {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

@@ -19,6 +19,8 @@ final class FaceToFaceSession {
         let target: String
         let socket: ConversationSocket
         var authorization: Authorization?
+        var waitingForTail = false
+        var sealed = false
         var samples = 0
 
         init(id: UUID, side: Side, source: String, target: String, socket: ConversationSocket) {
@@ -33,7 +35,7 @@ final class FaceToFaceSession {
     private let api: CloudAPIClient
     private let installId: String
     private let history: HistoryStore?
-    private let capture: AudioCapture
+    private let microphone = ConversationMicrophone()
     private let player: TTSPlayer
     private let historyId = UUID().uuidString.lowercased()
     private let startedAt = Date()
@@ -42,7 +44,8 @@ final class FaceToFaceSession {
     private var recording: Turn?
     private var held: Side?
     private var enabled = false
-    private var stopped = false
+    private(set) var stopped = false
+    private var inputVisible = true
     private var authorization: Authorization?
     private var opening: Task<Void, Never>?
     private var limit: Task<Void, Never>?
@@ -50,11 +53,10 @@ final class FaceToFaceSession {
     var onLines: (([SubtitleTranscript.Line]) -> Void)?
     var onError: ((String) -> Void)?
 
-    init(api: CloudAPIClient, installId: String, history: HistoryStore?, capture: AudioCapture, player: TTSPlayer) {
+    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer) {
         self.api = api
         self.installId = installId
         self.history = history
-        self.capture = capture
         self.player = player
     }
 
@@ -63,18 +65,45 @@ final class FaceToFaceSession {
             let granted = await AudioSessionSetup.requestMicrophone()
             guard let self, !stopped else { return }
             guard granted else {
+                stop()
                 onError?("麦克风权限被关闭")
                 return
             }
             enabled = true
+            if inputVisible { startInput() }
+            guard !stopped else { return }
             // 在进入面对面时预取授权。按下话筒时不等这个请求。
             requestAuthorization()
             if let held { record(held, source: source, target: target) }
         }
     }
 
+    private func startInput() {
+        microphone.start(onAudio: { [weak self] id, samples, isLast in
+            guard let self, let turn = turns[id], !turn.sealed else { return }
+            if !samples.isEmpty {
+                turn.samples += samples.count
+                turn.socket.append(samples)
+            }
+            if isLast { seal(turn) }
+        }, onFailure: { [weak self] error in
+            guard let self, !stopped else { return }
+            stop()
+            onError?(AppModel.describe(error))
+        })
+    }
+
+    func setInputVisible(_ visible: Bool) {
+        guard !stopped, inputVisible != visible else { return }
+        inputVisible = visible
+        if !visible, let held { release(held) }
+        guard enabled else { return }
+        if visible { startInput() }
+        else { microphone.suspend() }
+    }
+
     func press(_ side: Side, source: String, target: String) {
-        guard !stopped, held == nil else { return }
+        guard !stopped, inputVisible, held == nil else { return }
         held = side
         if enabled { record(side, source: source, target: target) }
     }
@@ -87,22 +116,7 @@ final class FaceToFaceSession {
             onFailure: { [weak self] error in self?.failTurn(id, error: error) })
         let turn = Turn(id: id, side: side, source: side == .near ? source : target,
                         target: side == .near ? target : source, socket: socket)
-        do {
-            try AudioSessionSetup.activate()
-            capture.onSamples = { [weak self] samples in
-                DispatchQueue.main.async {
-                    guard let self, self.turns[id] === turn else { return }
-                    turn.samples += samples.count
-                    socket.append(samples)
-                }
-            }
-            try capture.start()
-        } catch {
-            capture.stop()
-            held = nil
-            onError?(AppModel.describe(error))
-            return
-        }
+        microphone.begin(id)
         recording = turn
         turns[id] = turn
         timeline.begin(id, side: side)
@@ -123,24 +137,29 @@ final class FaceToFaceSession {
         guard held == side else { return }
         held = nil
         guard let turn = recording else { return }
-        stopCapture()
-        // 停掉 tap 前已投递到主线程的尾帧先入队，再封口。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.turns[turn.id] === turn else { return }
-            if turn.samples == 0 {
-                self.complete(turn.id)
-            } else {
-                turn.socket.seal()
-            }
+        turn.waitingForTail = true
+        microphone.end(turn.id)
+        clearRecording()
+        // 切后台或系统音频中断时可能不再收到下一帧。只给这一轮兜底，不阻塞下一次按下。
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak self, weak turn] in
+            guard let self, let turn, turn.waitingForTail else { return }
+            self.microphone.cancel(turn.id)
+            self.seal(turn)
         }
     }
 
-    private func stopCapture() {
+    private func seal(_ turn: Turn) {
+        guard turn.waitingForTail, turns[turn.id] === turn else { return }
+        turn.waitingForTail = false
+        turn.sealed = true
+        if turn.samples == 0 { complete(turn.id) }
+        else { turn.socket.seal() }
+    }
+
+    private func clearRecording() {
         limit?.cancel()
         limit = nil
         recording = nil
-        capture.stop()
-        capture.onSamples = nil
         onCapture?(nil)
     }
 
@@ -225,9 +244,10 @@ final class FaceToFaceSession {
 
     private func complete(_ id: UUID) {
         guard let turn = turns.removeValue(forKey: id) else { return }
+        microphone.cancel(id)
         if recording === turn {
             held = nil
-            stopCapture()
+            clearRecording()
         }
         turn.socket.cancel()
         if let owner = turn.authorization {
@@ -263,6 +283,6 @@ final class FaceToFaceSession {
             retireIfUnused(current)
         }
         player.stop()
-        AudioSessionSetup.deactivate()
+        microphone.stop()
     }
 }
