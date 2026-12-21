@@ -595,7 +595,52 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["港口提货"].exists)
     }
 
-    /// 面对面翻译中（21:15858）：上下分屏，每半只显示这一方的语言；底部右键是我方话筒，右上角是对方话筒。
+    func testFaceToFaceConversationLayouts() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let layout = app.descendants(matching: .any)["f2f.layout"]
+        XCTAssertTrue(layout.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(layout.frame.midX, app.frame.width * 0.8)
+        XCTAssertLessThan(layout.frame.midY, app.frame.height * 0.2)
+        XCTAssertFalse(layout.frame.intersects(app.buttons["f2f.mic.far"].frame))
+
+        func select(_ title: String) {
+            layout.tap()
+            let choice = app.buttons[title]
+            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            choice.tap()
+        }
+
+        select("对话视图")
+        let near = app.descendants(matching: .any).matching(identifier: "f2f.bubble.near")
+            .matching(NSPredicate(format: "label CONTAINS %@", "提单和装箱单")).firstMatch
+        let far = app.descendants(matching: .any).matching(identifier: "f2f.bubble.far")
+            .matching(NSPredicate(format: "label CONTAINS %@", "What documents")).firstMatch
+        XCTAssertTrue(near.waitForExistence(timeout: 4))
+        XCTAssertTrue(near.isHittable)
+        XCTAssertTrue(far.isHittable)
+        XCTAssertTrue(near.label.contains("Please prepare the bill of lading"))
+        XCTAssertTrue(far.label.contains("需要提前准备哪些文件"))
+        XCTAssertLessThan(near.frame.minX, far.frame.minX)
+        XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
+        XCTAssertTrue(app.buttons["f2f.mic.far"].isHittable)
+        save(app, "f2f-conversation.png")
+
+        select("面对面视图")
+        let current = app.staticTexts["f2f.near.current"]
+        XCTAssertTrue(current.waitForExistence(timeout: 4))
+        XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
+        XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
+        XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
+        app.buttons["f2f.record"].tap()
+        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
+        select("对话视图")
+        XCTAssertTrue(near.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
+    }
+
+    /// 面对面翻译中（21:15858）：上下分屏，每半只显示这一方的语言；底部右键是我方话筒，顶部是对方话筒。
     /// 点正在说的一方的话筒停止；录音键结束整次对话，右键换回存档。
     func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()

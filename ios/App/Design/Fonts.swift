@@ -6,6 +6,10 @@ import SwiftUI
 /// - Noto Sans SC：思源黑体的 Google 发行版，中文界面和中文字幕。
 /// - Literata：问候语。转盘、问候语不跟随系统字号放大（设计稿约定）。
 enum LTFont {
+    static func subtitle(_ size: CGFloat, for language: DialLanguage) -> Font {
+        language == .chinese ? han(size, .bold) : sora(size, .semibold)
+    }
+
     static func sora(_ size: CGFloat, _ weight: SoraWeight = .regular) -> Font {
         .custom(weight.name, size: size)
     }

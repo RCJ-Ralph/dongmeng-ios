@@ -11,7 +11,7 @@ private struct GreetingWidthKey: PreferenceKey {
 /// 主界面。单向播报空闲态是 466:31136，语言转盘在 `LanguageDial`；
 /// 面对面空闲态是 466:32400，底栏在 `FaceToFaceBar`。
 ///
-/// 面对面翻译中是上下分屏（21:15858，`FaceToFaceSplitView`），两边各一个话筒轮流说。
+/// 面对面翻译可以在上下分屏和左右对话气泡间切换，两边各一个话筒轮流说。
 /// 还没做、不要在这一步补的部分：历史刻度条。状态胶囊在 `StatusCapsule`（静态，没有伸缩动效）。
 /// 菜单键或向右滑打开侧边菜单（80:6848，`SideMenuPanel`），菜单底部账户行进设置首页（466:35768，`SettingsHomeView`）。
 /// 存档键全屏打开存档（`ArchiveScreen`，Figma 存档页 8:146：月历、单日时间轴、记录详情）。
@@ -23,10 +23,23 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    private enum ConversationLayout: String, CaseIterable {
+        case conversation = "对话视图"
+        case split = "面对面视图"
+
+        var symbol: String {
+            switch self {
+            case .conversation: "bubble.left.and.bubble.right"
+            case .split: "rectangle.split.1x2"
+            }
+        }
+    }
+
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
     @State private var editing: DialSide?
     @State private var mode: MainMode = .broadcast
+    @State private var conversationLayout: ConversationLayout = .split
     @State private var showArchive = false
     /// 从侧边菜单「最近使用」点进来时直接打开的那条。
     @State private var archiveSession: String?
@@ -288,8 +301,15 @@ struct MainView: View {
                             withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
                         }
                 } else if mode == .faceToFace {
-                    FaceToFaceSplitView(lines: translator.lines, talking: talkingSide, showsKeys: inConversation,
-                                        sx: sx, sy: sy, onTalk: talk)
+                    switch conversationLayout {
+                    case .split:
+                        FaceToFaceSplitView(lines: translator.lines, talking: talkingSide,
+                                            near: source, far: target, sx: sx, sy: sy)
+                    case .conversation:
+                        FaceToFaceConversationView(lines: translator.lines, near: source, far: target)
+                            .padding(.top, (inConversation ? 152 : 116) * sy)
+                            .padding(.bottom, h - (editing == nil ? barTop : openTop) * sx)
+                    }
                 } else {
                     // TODO: 翻译中的字幕视口、顶部渐隐和右侧刻度条按 466:31655 重做。
                     subtitles
@@ -298,6 +318,12 @@ struct MainView: View {
                 }
                 menuButton
                     .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
+                if mode == .faceToFace {
+                    conversationControls(sx: sx, sy: sy)
+                        .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
+                        .frame(width: w, alignment: .trailing)
+                        .position(x: w / 2, y: Self.topRowY * sy)
+                }
                 // 状态胶囊：右边距 16（和菜单键左边距对称），高 52，中心和菜单键同一行，393 原生尺寸。
                 statusCapsule
                     .padding(.top, (Self.topRowY - 26) * sy)
@@ -305,15 +331,16 @@ struct MainView: View {
                     .frame(width: w, height: h, alignment: .topTrailing)
                 if let status = interimStatus {
                     // 两侧预留菜单键和面对面模式的话筒，长错误码可以换行。
-                    let inset = (ArchiveTopBarMetrics.inset + 44 + 8) * sx
+                    let inset = (ArchiveTopBarMetrics.inset + 8) * sx + 44
+                    let micWidth = inConversation ? (FaceToFaceLayout.keyDiameter + 12) * sx : 0
                     Text(status)
                         .font(LTFont.han(15, .medium))
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(3)
                         .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.center)
-                        .frame(width: max(0, w - 2 * inset))
-                        .position(x: w / 2, y: Self.topRowY * sy)
+                        .frame(width: max(0, w - 2 * inset - micWidth))
+                        .position(x: (w - micWidth) / 2, y: Self.topRowY * sy)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
@@ -386,6 +413,37 @@ struct MainView: View {
     /// 2026-12-16 Ralph 定：从设计稿的 111 往上挪到 82（Claude App 侧栏顶部圆钮量出来的中心），
     /// 和存档页顶栏同一行，左右边距都 16。
     static let topRowY: CGFloat = 82
+
+    private func conversationControls(sx: CGFloat, sy: CGFloat) -> some View {
+        HStack(spacing: 12 * sx) {
+            if inConversation {
+                FaceToFaceMicKey(side: .far, talking: talkingSide == .far, unit: sx) { talk(.far) }
+                    .rotationEffect(.degrees(conversationLayout == .split ? 180 : 0))
+                    // 65pt 话筒的中心仍在 y 111，避开状态栏。
+                    .offset(y: (111 - Self.topRowY) * sy)
+            }
+            Menu {
+                Picker("视图", selection: $conversationLayout) {
+                    ForEach(ConversationLayout.allCases, id: \.self) { layout in
+                        Label(layout.rawValue, systemImage: layout.symbol).tag(layout)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Image(systemName: conversationLayout.symbol)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(LT.Color.icon)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(LT.Color.glassTint))
+                    .overlay { Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75) }
+                    .contentShape(Circle())
+            }
+            .help("切换视图")
+            .accessibilityLabel("切换视图")
+            .accessibilityValue(conversationLayout.rawValue)
+            .accessibilityIdentifier("f2f.layout")
+        }
+    }
 
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
     /// 中心 (38, 82)（同日 Ralph 定：边距 16，往上挪到和 Claude App 一样的高度），
