@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 25
+    strategy:
+      # arm64 机器常排不到，Intel 上有同一版 Xcode，两边一起排队。
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -86,7 +91,7 @@ jobs:
       - name: Upload the IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: livetrans-unsigned-ipa
+          name: livetrans-unsigned-ipa-${{ matrix.runner }}
           path: ${{ runner.temp }}/LiveTrans-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
