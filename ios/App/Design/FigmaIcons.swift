@@ -91,6 +91,40 @@ enum FigmaIcon {
         ], viewBox: CGSize(width: 24, height: 24), stroke: 1.846, color: color)
     }
 
+    /// 提示胶囊「麦克风权限已关闭」（Figma `20:5921`，Lucide MicOff）。24 画板，线宽 2。
+    static func micOff(color: Color = LT.Color.accent) -> some View {
+        Stroke(draws: [
+            "M2 2L22 22",
+            "M18.89 13.23C18.96 12.82 19 12.41 19 12L19 10",
+            "M5 10L5 12C4.98 13.4 5.38 14.77 6.15 15.94C6.92 17.11 8.02 18.03 9.31 18.56C10.6 19.1 12.02 19.24 13.39 18.96C14.77 18.68 16.02 18 17 17",
+            "M15 9.34L15 5C15 4.33 14.77 3.68 14.35 3.15C13.93 2.62 13.34 2.25 12.68 2.1C12.03 1.95 11.34 2.02 10.73 2.3C10.12 2.59 9.62 3.07 9.32 3.67",
+            "M9 9L9 12C9 12.59 9.18 13.17 9.51 13.67C9.84 14.16 10.3 14.54 10.85 14.77C11.4 15 12 15.06 12.58 14.94C13.17 14.82 13.7 14.54 14.12 14.12",
+            "M12 19L12 22",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
+    }
+
+    /// 断网（Figma `Icon / WifiOff`，Lucide WifiOff，弧线换成三次贝塞尔）。24 画板，线宽 2。
+    static func wifiOff(color: Color = LT.Color.accent) -> some View {
+        Stroke(draws: [
+            "M12 20L12.01 20",
+            "M8.5 16.429C10.44 14.52 13.56 14.52 15.5 16.43",
+            "M5 12.859C6.42 11.47 8.22 10.53 10.17 10.17",
+            "M19 12.859C18.4 12.27 17.72 11.76 16.99 11.34",
+            "M2 8.82C3.24 7.71 4.65 6.82 6.18 6.18",
+            "M22 8.82C18.92 6.06 14.83 4.7 10.71 5.06",
+            "M2 2L22 22",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
+    }
+
+    /// 其他出错（Lucide CircleAlert）。Figma 没给通用的出错图标，**待设计确认**。
+    static func circleAlert(color: Color = LT.Color.accent) -> some View {
+        Stroke(draws: [
+            "M22 12C22 17.523 17.523 22 12 22C6.477 22 2 17.523 2 12C2 6.477 6.477 2 12 2C17.523 2 22 6.477 22 12Z",
+            "M12 8L12 12",
+            "M12 16L12.01 16",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
+    }
+
     /// 单向模式键。圆环按产品决定用图标色，不用橙色。
     struct BroadcastButton: View {
         var showsRing = true

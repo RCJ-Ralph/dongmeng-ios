@@ -12,6 +12,9 @@ final class TranslationController: ObservableObject {
         case failed(String)
     }
 
+    /// 没给麦克风权限。文案照 Figma `21:17876`；主屏按这句给「去设置」。
+    nonisolated static let microphoneDenied = "麦克风权限已关闭"
+
     /// `near` 是拿手机的人，`far` 是对面的人。单向播报用 `near`。
     typealias Side = SubtitleTranscript.Side
     typealias Line = SubtitleTranscript.Line
@@ -45,7 +48,9 @@ final class TranslationController: ObservableObject {
     private let capture = AudioCapture()
     private let player = TTSPlayer()
     private var conversation: FaceToFaceSession?
-    var hasConversation: Bool { conversation != nil }
+    /// 截图用：没有真的对话，但主屏要停在对话中。
+    private var previewsConversation = false
+    var hasConversation: Bool { conversation != nil || previewsConversation }
     private var packetizer = PCMPacketizer()
     /// 播报期间不往上推音频，避免把自己的播报再翻一遍。
     private var muted = false
@@ -88,6 +93,14 @@ final class TranslationController: ObservableObject {
             Line(source: "提单和装箱单都要准备好。", translation: "Please prepare the bill of lading and the packing list."),
         ])
         controller.phase = .listening
+        return controller
+    }
+
+    /// 截图用：固定停在某个阶段（连接中、出错）。`conversation`：面对面对话还在进行，只是这一句失败了。
+    static func preview(phase: Phase, conversation: Bool = false) -> TranslationController {
+        let controller = TranslationController(api: nil, installId: "preview")
+        controller.previewsConversation = conversation
+        controller.phase = phase
         return controller
     }
 
@@ -159,7 +172,7 @@ final class TranslationController: ObservableObject {
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
-                phase = .failed("麦克风权限被关闭")
+                phase = .failed(Self.microphoneDenied)
             }
             return
         }
@@ -226,6 +239,11 @@ final class TranslationController: ObservableObject {
             }
         }
         stop()
+    }
+
+    /// 用户看过失败提示，收掉胶囊。
+    func clearFailure() {
+        if case .failed = phase { phase = .idle }
     }
 
     private func finishStream() {

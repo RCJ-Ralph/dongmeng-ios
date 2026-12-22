@@ -18,6 +18,7 @@ struct LiveTransApp: App {
 /// 以及置灰态 `main-dial-disabled|main-f2f-dial-disabled`（目标语言停在法语，两边邻居多是没开通的灰色），
 /// 和状态胶囊 `main-capsule-recording|main-capsule-paused|main-capsule-translating`（空闲主屏右上角固定一枚胶囊，
 /// 计时取 Figma 的 03:12 / 12:48 / 05:21，不开会话）。
+/// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
 /// 截图模式的可用语言固定为内置四种（中、英、法、越），不联网。
 /// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（设置首页 466:35768）、`side-menu`（侧边菜单 80:6848）、`account-security`、`account-settings`、`account-usage`、
 /// `history`（历史列表）、`f2f-conversation`（面对面对话视图）、`f2f-split`（面对面视图）。都用示例数据，不联网。
@@ -55,6 +56,11 @@ struct RootView: View {
             case "main-capsule-recording": MainView(translator: screenshotTranslator, capsulePreview: .recording)
             case "main-capsule-paused": MainView(translator: screenshotTranslator, capsulePreview: .paused)
             case "main-capsule-translating": MainView(translator: screenshotTranslator, capsulePreview: .translating)
+            case "main-notice-connecting": NoticeScreenshot(phase: .connecting)
+            case "main-notice-mic": NoticeScreenshot(phase: .failed(TranslationController.microphoneDenied))
+            case "main-notice-error": NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"))
+            case "main-notice-f2f":
+                NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"), conversation: true)
             // 底栏录音键固定在录音中（20:3959），光环冻结在 t=0（100%）或 t=1.6（15%）。
             case "main-key-recording": MainView(translator: screenshotTranslator, keyPreview: .full)
             case "main-key-dim": MainView(translator: screenshotTranslator, keyPreview: .dim)
@@ -132,6 +138,21 @@ private struct ConversationScreenshot: View {
 
     var body: some View {
         MainView(translator: translator, faceToFace: true, conversation: true)
+    }
+}
+
+/// 提示胶囊的截图：会话固定停在连接中或出错。
+private struct NoticeScreenshot: View {
+    @StateObject private var translator: TranslationController
+    private let conversation: Bool
+
+    init(phase: TranslationController.Phase, conversation: Bool = false) {
+        _translator = StateObject(wrappedValue: TranslationController.preview(phase: phase, conversation: conversation))
+        self.conversation = conversation
+    }
+
+    var body: some View {
+        MainView(translator: translator, faceToFace: conversation, conversation: conversation)
     }
 }
 

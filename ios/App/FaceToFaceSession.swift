@@ -66,7 +66,7 @@ final class FaceToFaceSession {
             guard let self, !stopped else { return }
             guard granted else {
                 stop()
-                onError?("麦克风权限被关闭")
+                onError?(TranslationController.microphoneDenied)
                 return
             }
             enabled = true

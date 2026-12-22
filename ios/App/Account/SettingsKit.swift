@@ -5,7 +5,8 @@ import SwiftUI
 enum SettingsMetrics {
     static let margin: CGFloat = 16
     static let cardWidth: CGFloat = 361
-    static let radius: CGFloat = 24
+    /// 卡片圆角和用量页、项目页统一（CardRadius，393 屏 26pt）。原来按 Claude 设置页是 24。
+    static let radius: CGFloat = CardRadius.at393
     static let rowHeight: CGFloat = 50
     static let icon: CGFloat = 20
     /// 图标左缘、文字左缘，都从卡片左缘量；没有图标的行文字从 iconX 起。

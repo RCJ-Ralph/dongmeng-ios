@@ -22,6 +22,7 @@ struct MainView: View {
     @ObservedObject private var languages = SupportedLanguagesStore.app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     private enum ConversationLayout: String, CaseIterable {
         case conversation = "对话视图"
@@ -62,6 +63,11 @@ struct MainView: View {
     /// 面对面对话进行中：录音键是停止，两边各有话筒。中间没人说话（两边都停了）也算进行中。
     @State private var inConversation = false
     @State private var recordTicks = 0
+    /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
+    @State private var openedNotice: TopNotice?
+    @State private var showsNotice = false
+    /// `app.history.saveFailed` 的副本：主屏不直接观察存档，变了要自己收。
+    @State private var saveFailed = false
     /// 只给截图入口用：固定显示某一态的胶囊，不看会话状态。
     private let capsulePreview: StatusCapsulePreview?
     /// 只给截图入口用：底栏录音键固定在「录音中」，呼吸冻结在某一刻。
@@ -332,23 +338,14 @@ struct MainView: View {
                         .frame(width: w, alignment: .trailing)
                         .position(x: w / 2, y: Self.topRowY * sy)
                 }
-                // 状态胶囊：右边距 16（和菜单键左边距对称），高 52，中心和菜单键同一行，393 原生尺寸。
+                // 状态胶囊：右边距 16（和菜单键左边距对称），高度和菜单键一样是 44，中心同一行，393 原生尺寸。
+                // 高度不随屏幕缩放，所以先算中心再减半高，不同机型上才和菜单键齐平。
                 statusCapsule
-                    .padding(.top, (Self.topRowY - 26) * sy)
+                    .padding(.top, Self.topRowY * sy - ArchiveTopBarMetrics.key / 2)
                     .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                     .frame(width: w, height: h, alignment: .topTrailing)
-                if let status = interimStatus {
-                    // 面对面上方留给对方话筒，提示放在我方字幕与底栏之间。
-                    let inset = splitMicrophones ? 20 * sx : (ArchiveTopBarMetrics.inset + 8) * sx + 44
-                    let statusY = splitMicrophones ? h - (FaceToFaceLayout.barHeight + 24) * sx : Self.topRowY * sy
-                    Text(status)
-                        .font(LTFont.han(15, .medium))
-                        .foregroundStyle(LT.Color.secondary)
-                        .lineLimit(splitMicrophones ? 2 : 3)
-                        .minimumScaleFactor(0.75)
-                        .multilineTextAlignment(.center)
-                        .frame(width: max(0, w - 2 * inset))
-                        .position(x: w / 2, y: statusY)
+                if let notice = topNotice {
+                    noticeCapsule(notice, w: w, h: h, sx: sx, sy: sy)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
@@ -420,6 +417,12 @@ struct MainView: View {
         }
         .sheet(item: $accountCenter) { model in
             SettingsHomeView(model: model)
+        }
+        .onReceive(app.history.$saveFailed) { saveFailed = $0 }
+        .alert(openedNotice?.title ?? "", isPresented: $showsNotice, presenting: openedNotice) { _ in
+            Button("好", role: .cancel) {}
+        } message: { notice in
+            if let explanation = notice.explanation { Text(explanation) }
         }
     }
 
@@ -496,11 +499,110 @@ struct MainView: View {
         }
     }
 
-    private var interimStatus: String? {
+    /// 顶栏提示胶囊的内容：连接中、出错、没存进本机。
+    private enum TopNotice: Equatable {
+        case connecting
+        /// `inConversation`：面对面只是这一句失败，对话还在，再按住话筒就能接着说。
+        case failed(FailureNotice, inConversation: Bool)
+        case notSaved
+
+        private var isMicrophoneDenied: Bool {
+            if case .failed(let failure, _) = self { return failure.title == TranslationController.microphoneDenied }
+            return false
+        }
+
+        var title: String {
+            switch self {
+            case .connecting: DialLanguage.prefersEnglish ? "Connecting" : "连接中"
+            case .failed(let failure, _): failure.title
+            case .notSaved: "部分文字没有保存"
+            }
+        }
+
+        var icon: NoticeCapsule.Icon? {
+            switch self {
+            case .connecting: nil
+            case .failed(let failure, _):
+                if isMicrophoneDenied { .micOff } else if failure.title == AppModel.networkUnavailable { .wifiOff } else { .alert }
+            case .notSaved: .alert
+            }
+        }
+
+        var actionTitle: String? {
+            switch self {
+            case .connecting: nil
+            case .failed(_, let inConversation): isMicrophoneDenied ? "去设置" : (inConversation ? "知道了" : "重试")
+            case .notSaved: "知道了"
+            }
+        }
+
+        /// 点文字后弹窗的正文；nil 就不能点。
+        var explanation: String? {
+            switch self {
+            case .connecting: nil
+            case .failed(let failure, _): failure.explanation
+            case .notSaved: "本机写入失败，或云端历史已满。翻译不受影响。"
+            }
+        }
+    }
+
+    /// 单向播报收音时这个位置是状态胶囊，「没有保存」等这一段结束再提示（组件说明：同一屏不要同时出现两条）。
+    private var topNotice: TopNotice? {
         switch translator.phase {
-        case .idle, .listening: return app.history.saveFailed ? "部分文字未能保存到本机" : nil
-        case .connecting: return "连接中"
-        case .failed(let message): return message
+        case .connecting: return .connecting
+        case .failed(let message): return .failed(FailureNotice(message: message), inConversation: inConversation)
+        case .idle: return saveFailed ? .notSaved : nil
+        case .listening: return saveFailed && mode == .faceToFace ? .notSaved : nil
+        }
+    }
+
+    /// 提示胶囊和它的位置。
+    @ViewBuilder private func noticeCapsule(_ notice: TopNotice, w: CGFloat, h: CGFloat, sx: CGFloat, sy: CGFloat) -> some View {
+        let capsule = NoticeCapsule(text: notice.title, icon: notice.icon, actionTitle: notice.actionTitle,
+                                    onAction: { act(on: notice) },
+                                    onDetails: notice.explanation == nil ? nil : { showDetails(notice) })
+        let key = ArchiveTopBarMetrics.key
+        let inset = ArchiveTopBarMetrics.inset * sx
+        if splitMicrophones {
+            // 分屏对话中顶栏正中是对方话筒，胶囊放到我方字幕和底栏之间，离底栏 12。
+            capsule
+                .frame(maxWidth: max(0, w - 2 * inset))
+                .position(x: w / 2, y: h - FaceToFaceLayout.barHeight * sx - 12 - key / 2)
+        } else {
+            // 面对面右上角是切换视图键，胶囊让到它左边，隔 8；离左边菜单键也至少 8。
+            let trailing = inset + (mode == .faceToFace ? key + 8 : 0)
+            let leading = inset + 22 * sx + key / 2 + 8
+            capsule
+                .frame(maxWidth: max(0, w - leading - trailing), alignment: .trailing)
+                .padding(.top, Self.topRowY * sy - key / 2)
+                .padding(.trailing, trailing)
+                .frame(width: w, height: h, alignment: .topTrailing)
+        }
+    }
+
+    private func showDetails(_ notice: TopNotice) {
+        openedNotice = notice
+        showsNotice = true
+    }
+
+    /// 提示胶囊的白色按键。
+    private func act(on notice: TopNotice) {
+        switch notice {
+        case .connecting:
+            break
+        case .notSaved:
+            app.history.saveFailed = false
+        case .failed(let failure, let inConversation):
+            if failure.title == TranslationController.microphoneDenied {
+                // 改了麦克风权限系统会重启 App；没改就回来，胶囊先收掉，再点录音键会重新检查。
+                translator.clearFailure()
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            } else if inConversation {
+                translator.clearFailure()
+            } else {
+                // 等于重新点录音键。
+                toggleRecording()
+            }
         }
     }
 

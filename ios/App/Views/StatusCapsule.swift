@@ -3,9 +3,10 @@ import LiveTransCore
 
 /// 顶栏状态胶囊（Figma 组件 `7:138`，画板 `21:5985` 翻译中未录音 / `21:6108` 录音中 / `21:6237` 已暂停）。
 ///
-/// 尺寸是 393 原生值，不再乘 393/532（总监 2026-11-27 定：和菜单键 52 对齐）。
-/// 高 52，宽度由内容决定：左 19 + 信息组 + 间距 14 + 尾部按钮 + 右 4（已暂停 7）。
-/// 计时用 Sora Regular 17 的比例数字，所以宽度随数字变：03:12 / 05:21 → 203，12:48 → 273（已暂停）。
+/// 尺寸是 393 原生值，不再乘 393/532。高度和左边菜单键一致：44（2026-12-22 Ralph 定；
+/// Figma 组件还是 52，菜单键 12-16 从 52 改 44 时漏了胶囊）。文字字号不变，内边距和尾部按钮跟着收。
+/// 宽度由内容决定：左 16 + 信息组 + 间距 12 + 尾部按钮 + 右 4（已暂停 7）。
+/// 计时用 Sora Regular 17 的比例数字，所以宽度随数字变：03:12 / 05:21 → 190，12:48 → 262（已暂停）。
 /// 只有静态样式，没有「顶部状态岛伸缩」动效（那条动效 Figma 里没有参数）。
 struct StatusCapsule: View {
     typealias Kind = SessionStatus.Capsule
@@ -20,21 +21,28 @@ struct StatusCapsule: View {
     /// 翻译中未录音：深灰「开始录音」键。
     var onStartRecording: () -> Void = {}
 
-    private enum L {
-        static let height: CGFloat = 52
-        static let leading: CGFloat = 19
-        static let spacing: CGFloat = 14
+    fileprivate enum L {
+        static let height = ArchiveTopBarMetrics.key
+        static let leading: CGFloat = 16
+        static let spacing: CGFloat = 12
         static let infoSpacing: CGFloat = 10
         static let infoHeight: CGFloat = 26
         static let dot: CGFloat = 8
         /// 中文状态文字上移 1/3pt（3× 屏上正好 1 像素）。
         static let hanTextLift: CGFloat = -1.0 / 3.0
-        static let roundKey: CGFloat = 44
-        static let stopSquare: CGFloat = 14
+        /// 上下各留 4，和右边距一样。
+        static let roundKey: CGFloat = 36
+        /// 圆键画 36，可点区域向外补到 44。
+        static let tapOutset: CGFloat = 4
+        static let stopSquare: CGFloat = 12
         static let stopRadius: CGFloat = 3
-        static let icon: CGFloat = 24
-        static let pillHeight: CGFloat = 38
-        static let pillPadding: CGFloat = 19
+        static let icon: CGFloat = 20
+        /// 提示胶囊左边的图标（原稿 24）。
+        static let noticeIcon: CGFloat = 20
+        /// 上下各留 7，和右边距一样。
+        static let pillHeight: CGFloat = 30
+        static let pillPadding: CGFloat = 16
+        static let pillTapOutset: CGFloat = 7
         /// Figma 投影 0 4 16 rgba(0,0,0,0.30)。SwiftUI 的 radius 约等于模糊的一半。
         static let shadowRadius: CGFloat = 8
         static let shadowY: CGFloat = 4
@@ -109,7 +117,7 @@ struct StatusCapsule: View {
                         .frame(width: L.stopSquare, height: L.stopSquare)
                 }
                 .frame(width: L.roundKey, height: L.roundKey)
-                .contentShape(Circle())
+                .contentShape(Circle().inset(by: -L.tapOutset))
             }
             .buttonStyle(LTPressStyle())
             .accessibilityIdentifier("capsule.stopRecording")
@@ -126,7 +134,7 @@ struct StatusCapsule: View {
                     .padding(.horizontal, L.pillPadding)
                     .frame(height: L.pillHeight)
                     .background(Capsule().fill(LT.Color.primaryButton))
-                    .contentShape(Capsule())
+                    .contentShape(Capsule().inset(by: -L.pillTapOutset))
             }
             .buttonStyle(LTPressStyle())
             .accessibilityIdentifier("capsule.endAndSave")
@@ -136,12 +144,100 @@ struct StatusCapsule: View {
                     .frame(width: L.icon, height: L.icon)
                     .frame(width: L.roundKey, height: L.roundKey)
                     .background(Circle().fill(LT.Color.raised))
-                    .contentShape(Circle())
+                    .contentShape(Circle().inset(by: -L.tapOutset))
             }
             .buttonStyle(LTPressStyle())
             .accessibilityIdentifier("capsule.startRecording")
             .accessibilityLabel(english ? "Start recording" : "开始录音")
         }
+    }
+}
+
+/// 顶栏提示胶囊（Figma 组件 `20:5920`「提示 / 提示胶囊」，画板 `21:17876` 麦克风权限被关）：
+/// 左边橙色图标 + 文字 + 右边白色按键。要点的提示都用这一种（2026-12-22 Ralph 定）。
+///
+/// 组件原稿高 52，这里和菜单键、`StatusCapsule` 一样是 44，内部尺寸按同一套收。
+/// 组件说明：句尾不加句号；胶囊本身不缩放，只有按键缩到 0.96；同一屏不要同时出现两条。
+struct NoticeCapsule: View {
+    enum Icon {
+        case micOff, wifiOff, alert
+    }
+
+    var text: String
+    /// nil 是「连接中」：灰点，和 `StatusCapsule` 的圆点一样。
+    var icon: Icon?
+    /// 白色按键的文字；nil 就没有按键。
+    var actionTitle: String?
+    var onAction: () -> Void = {}
+    /// 点文字看原因和错误代码；没有更多可说时是 nil。
+    var onDetails: (() -> Void)?
+
+    private typealias L = StatusCapsule.L
+    private let spacing: CGFloat = 8
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            info
+            if let actionTitle {
+                Button(action: onAction) {
+                    Text(actionTitle)
+                        .font(LTFont.han(15, .bold))
+                        .foregroundStyle(LT.Color.onLight)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, L.pillPadding)
+                        .frame(height: L.pillHeight)
+                        .background(Capsule().fill(LT.Color.primaryButton))
+                        .contentShape(Capsule().inset(by: -L.pillTapOutset))
+                }
+                .buttonStyle(LTPressStyle())
+                .accessibilityIdentifier("capsule.notice.action")
+            }
+        }
+        .padding(.leading, L.leading)
+        .padding(.trailing, actionTitle == nil ? L.leading : L.pillTapOutset)
+        .frame(height: L.height)
+        .background(Capsule().fill(LT.Color.glassTint))
+        .overlay { Capsule().strokeBorder(LT.glassEdge, lineWidth: L.edgeWidth).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.30), radius: L.shadowRadius, y: L.shadowY)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("capsule.notice")
+    }
+
+    @ViewBuilder private var info: some View {
+        if let onDetails {
+            Button(action: onDetails) { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel(text)
+                .accessibilityHint("查看原因")
+                .accessibilityIdentifier("capsule.notice.text")
+        } else {
+            label
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
+                .accessibilityIdentifier("capsule.notice.text")
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: spacing) {
+            Group {
+                switch icon {
+                case .micOff: FigmaIcon.micOff().frame(width: L.noticeIcon, height: L.noticeIcon)
+                case .wifiOff: FigmaIcon.wifiOff().frame(width: L.noticeIcon, height: L.noticeIcon)
+                case .alert: FigmaIcon.circleAlert().frame(width: L.noticeIcon, height: L.noticeIcon)
+                case nil: Circle().fill(LT.Color.icon).frame(width: L.dot, height: L.dot)
+                }
+            }
+            // 服务器原话可能很长：先缩到 0.8，再长就截断，全文在点开的弹窗里。
+            Text(text)
+                .font(LTFont.han(16, .bold))
+                .foregroundStyle(LT.Color.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(height: L.height)
+        .contentShape(Rectangle())
     }
 }
 
@@ -157,7 +253,7 @@ struct StatusCapsulePreview: Equatable {
 
 /// Figma 自动宽度的文字框把宽度向上取整到整 pt（实测：Sora 17 的 03:12 字宽 45.17 → 框 46，
 /// 12:48 43.84 → 44，05:21 45.32 → 46；EN 的 Translating 92.11 → 93，胶囊 248）。
-/// 胶囊是按这些整数框排出来的，所以这里也取整，宽度才和 Figma 的 203 / 273 / 248 对上。文字靠左，多出来的在右边。
+/// 胶囊是按这些整数框排出来的，所以这里也取整（高 52 时和 Figma 的 203 / 273 / 248 对得上）。文字靠左，多出来的在右边。
 private struct FigmaTextBox: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let text = subviews.first else { return .zero }

@@ -96,6 +96,9 @@ final class AppModel: ObservableObject {
 
     func message(for error: Error) -> String { Self.describe(error) }
 
+    /// 主屏提示胶囊按这句换成断网图标。
+    nonisolated static let networkUnavailable = "网络不可用"
+
     nonisolated static func describe(_ error: Error) -> String {
         if let error = error as? CloudAPIError {
             switch error.code {
@@ -114,7 +117,7 @@ final class AppModel: ObservableObject {
             default: return "服务暂时不可用（\(error.code)）"
             }
         }
-        if (error as? URLError) != nil { return "网络不可用" }
+        if (error as? URLError) != nil { return networkUnavailable }
         return "出错了，请重试"
     }
 

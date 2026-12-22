@@ -494,6 +494,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["项目名称不能为空"].waitForExistence(timeout: 4))
         name.tap()
         name.typeText("日本客户")
+        // 键盘弹着也要直接点得到「创建」「取消」（不用先往上滑）。
+        XCTAssertTrue(app.buttons["project.editor.save"].isHittable)
+        XCTAssertTrue(app.buttons["project.editor.cancel"].isHittable)
+        save(app, "project-new-typing.png")
         app.buttons["project.editor.save"].tap()
         XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "project.record").count, 0)
@@ -1156,14 +1160,14 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
-    /// 状态胶囊三态（只看截图入口，不开会话）：文案、计时和尾部按钮都对；胶囊右缘 377（右边距 16）、顶 56（中心 y 82）、高 52。
+    /// 状态胶囊三态（只看截图入口，不开会话）：文案、计时和尾部按钮都对；胶囊右缘 377（右边距 16）、顶 60（中心 y 82）、高 44，和左边菜单键一样高、同一行。
     /// 2026-12-16 Ralph 定：顶部一行上移到 y 82、左右边距 16，原设计稿是右缘 371、顶 85。
-    /// 宽度由布局算出（比例数字），应和 Figma 一致：录音中 / 翻译中 203，已暂停 273。
+    /// 2026-12-22 Ralph 定：高度跟菜单键一致，52 改 44。宽度由布局算出（比例数字）：录音中 / 翻译中 190，已暂停 262。
     func testStatusCapsuleScreens() {
         let cases: [(screen: String, label: String, timer: String, button: String, width: CGFloat)] = [
-            ("main-capsule-recording", "录音中", "03:12", "capsule.stopRecording", 203),
-            ("main-capsule-paused", "已暂停", "12:48", "capsule.endAndSave", 273),
-            ("main-capsule-translating", "翻译中", "05:21", "capsule.startRecording", 203),
+            ("main-capsule-recording", "录音中", "03:12", "capsule.stopRecording", 190),
+            ("main-capsule-paused", "已暂停", "12:48", "capsule.endAndSave", 262),
+            ("main-capsule-translating", "翻译中", "05:21", "capsule.startRecording", 190),
         ]
         for item in cases {
             let app = XCUIApplication()
@@ -1177,10 +1181,73 @@ final class InteractionTests: XCTestCase {
             let frame = capsule.frame
             print("capsule \(item.screen): x \(frame.minX) y \(frame.minY) w \(frame.width) h \(frame.height) maxX \(frame.maxX)")
             XCTAssertEqual(frame.maxX, 377, accuracy: 0.5, item.screen)
-            XCTAssertEqual(frame.minY, 56, accuracy: 0.5, item.screen)
-            XCTAssertEqual(frame.height, 52, accuracy: 0.5, item.screen)
+            XCTAssertEqual(frame.minY, 60, accuracy: 0.5, item.screen)
+            XCTAssertEqual(frame.height, 44, accuracy: 0.5, item.screen)
+            let menu = app.buttons["菜单"].frame
+            XCTAssertEqual(frame.height, menu.height, accuracy: 0.5, "\(item.screen) 胶囊和菜单键一样高")
+            XCTAssertEqual(frame.midY, menu.midY, accuracy: 0.5, "\(item.screen) 胶囊和菜单键同一行")
             XCTAssertEqual(frame.width, item.width, accuracy: 0.5, "\(item.screen) 宽 \(frame.width)")
             XCTAssertTrue(app.descendants(matching: .any)["greeting"].exists, "胶囊不能把问候语挤掉")
+            app.terminate()
+        }
+    }
+
+    /// 提示胶囊（Figma 20:5920）：图标 + 文字 + 白色按键，和菜单键一样高、同一行、右边距 16。
+    /// 连接中没有按键；点文字看错误代码；面对面对话中让开右上角的对方话筒。
+    func testNoticeCapsule() {
+        func open(_ screen: String) -> (app: XCUIApplication, capsule: XCUIElement) {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
+            XCTAssertTrue(capsule.waitForExistence(timeout: 8), screen)
+            return (app, capsule)
+        }
+        let connecting = open("main-notice-connecting").app
+        XCTAssertEqual(connecting.descendants(matching: .any)["capsule.notice.text"].firstMatch.label, "连接中")
+        XCTAssertFalse(connecting.buttons["capsule.notice.action"].exists)
+        connecting.terminate()
+
+        // 分屏对话中：胶囊在底栏上面。对话还在，按「知道了」只收掉胶囊。
+        let f2f = open("main-notice-f2f")
+        let action = f2f.app.buttons["capsule.notice.action"]
+        let layout = f2f.app.descendants(matching: .any)["f2f.layout"]
+        XCTAssertEqual(f2f.capsule.frame.midX, f2f.app.frame.midX, accuracy: 1)
+        XCTAssertEqual(f2f.capsule.frame.maxY, 852 - 151.438 - 12, accuracy: 1)
+        XCTAssertEqual(action.label, "知道了")
+        save(f2f.app, "main-notice-f2f-split.png")
+        // 对话视图：胶囊回到顶栏，夹在菜单键和切换视图键之间。
+        layout.tap()
+        let bubbles = f2f.app.buttons["对话视图"]
+        XCTAssertTrue(bubbles.waitForExistence(timeout: 3))
+        bubbles.tap()
+        XCTAssertTrue(f2f.app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
+        XCTAssertEqual(f2f.capsule.frame.midY, layout.frame.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(f2f.capsule.frame.maxX, layout.frame.minX, "不能压到切换视图键")
+        XCTAssertGreaterThanOrEqual(f2f.capsule.frame.minX, f2f.app.buttons["菜单"].frame.maxX, "不能压到菜单键")
+        save(f2f.app, "main-notice-f2f-bubbles.png")
+        action.tap()
+        XCTAssertTrue(f2f.capsule.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(f2f.app.buttons["f2f.mic.near"].exists, "对话还在，话筒还在")
+        f2f.app.terminate()
+
+        for (screen, text, action) in [("main-notice-mic", "麦克风权限已关闭", "去设置"),
+                                       ("main-notice-error", "翻译服务启动失败", "重试")] {
+            let (app, capsule) = open(screen)
+            let menu = app.buttons["菜单"].frame
+            XCTAssertEqual(capsule.frame.height, menu.height, accuracy: 0.5, screen)
+            XCTAssertEqual(capsule.frame.midY, menu.midY, accuracy: 0.5, screen)
+            XCTAssertEqual(capsule.frame.maxX, 377, accuracy: 0.5, screen)
+            XCTAssertEqual(app.descendants(matching: .any)["capsule.notice.text"].firstMatch.label, text)
+            XCTAssertEqual(app.buttons["capsule.notice.action"].label, action)
+            if screen == "main-notice-error" {
+                app.buttons["capsule.notice.text"].tap()
+                let alert = app.alerts[text]
+                XCTAssertTrue(alert.waitForExistence(timeout: 4))
+                XCTAssertTrue(alert.staticTexts["错误代码：QWEN_SESSION_REJECTED"].exists)
+                alert.buttons["好"].tap()
+                XCTAssertTrue(capsule.exists, "看完原因，胶囊还在，可以重试")
+            }
             app.terminate()
         }
     }
@@ -1196,8 +1263,9 @@ final class InteractionTests: XCTestCase {
         let request = requests.appendingPathComponent("\(name).req")
         try? FileManager.default.removeItem(at: done)
         FileManager.default.createFile(atPath: request.path, contents: Data())
-        // 8 秒在慢的 CI 机器上偶尔不够（49768158618 dial-disabled-drag.png）。
-        let deadline = Date().addingTimeInterval(15)
+        // 8 秒在慢的 CI 机器上偶尔不够（49768158618 dial-disabled-drag.png），
+        // 15 秒也偶尔不够（49811663262 account-plans.png）。
+        let deadline = Date().addingTimeInterval(30)
         while !FileManager.default.fileExists(atPath: done.path), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }

@@ -50,8 +50,7 @@ struct PlansView: View {
             .background(LT.Color.well, in: Capsule())
             .contentShape(Capsule())
             .overlay(alignment: .topTrailing) {
-                Text("省17%")
-                    .font(.system(size: 10, weight: .semibold))
+                ProjectText.mixed("省17%", size: 11, han: .bold, sora: .semibold)
                     .foregroundStyle(LT.Color.page)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(LT.Color.accent, in: Capsule())
@@ -67,9 +66,10 @@ struct PlansView: View {
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {
         Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { period = value } } label: {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(LTFont.hanFixed(16, .medium))
                 .foregroundStyle(period == value ? LT.Color.text : LT.Color.secondary)
-                .frame(width: 66, height: 32)
+                // 定稿（③ 08）两段各约 82pt 宽、32 高。
+                .frame(width: 82, height: 32)
                 .background(period == value ? LT.Color.pressed : Color.clear, in: Capsule())
                 .contentShape(Capsule())
         }
@@ -103,18 +103,19 @@ struct PlansView: View {
 
     private func planPage(_ plan: CloudSubscription.Plan) -> some View {
         VStack(spacing: 6) {
+            // 定稿里方案名：英文 Sora SemiBold，「免费版」思源黑体 Bold；页面大标题 34。
             Text(plan.displayName)
-                .font(.system(size: 34, weight: .semibold))
+                .font(plan == .free ? LTFont.hanFixed(34, .bold) : LTFont.soraFixed(34, .semibold))
                 .foregroundStyle(LT.Color.title)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(price(plan))
-                    .font(.system(size: 17, weight: .medium))
+                    .font(LTFont.soraFixed(17, .semibold))
                     .foregroundStyle(LT.Color.secondary)
                     .accessibilityIdentifier(plan == current ? "plan.price" : "plan.price.\(plan.rawValue)")
-                Text(period == .monthly ? "/ 月" : "/ 年").font(.system(size: 13)).foregroundStyle(LT.Color.secondary)
+                Text(period == .monthly ? "/ 月" : "/ 年").font(LTFont.hanFixed(15)).foregroundStyle(LT.Color.secondary)
             }
-            Text(summary(plan))
-                .font(.system(size: 13))
+            // 数字和「·」用 Sora，和项目页一样。
+            ProjectText.mixed(summary(plan), size: 14)
                 .foregroundStyle(LT.Color.secondary)
                 .lineLimit(2).minimumScaleFactor(0.8)
                 .accessibilityIdentifier(plan == current ? "plan.summary" : "plan.summary.\(plan.rawValue)")
@@ -179,18 +180,20 @@ struct PlansView: View {
             Button(action: perform) {
                 ZStack {
                     if store.busy { ProgressView().tint(LT.Color.text) }
-                    else { Text(buttonTitle).font(.system(size: 17, weight: .medium)) }
+                    else { ProjectText.mixed(buttonTitle, size: 19, han: .medium, sora: .semibold) }
                 }
                 .foregroundStyle(buttonIsPrimary ? LT.Color.page : (buttonEnabled ? LT.Color.text : LT.Color.secondary))
                 .frame(maxWidth: .infinity).frame(height: 52)
-                .background(buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed, in: Capsule())
+                // 定稿：「当前方案」是描边空心胶囊，其余是实心。
+                .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule())
+                .overlay { if buttonIsCurrent { Capsule().strokeBorder(LT.Color.divider, lineWidth: 1.5) } }
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(!buttonEnabled)
 
             Text(footnote)
-                .font(.system(size: 12))
+                .font(LTFont.hanFixed(12))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(LT.Color.secondary)
                 .tint(LT.Color.secondary)
@@ -212,6 +215,11 @@ struct PlansView: View {
         case .downgrade: return "降级至免费版"
         case .purchase: return "选择 \(current.displayName)"
         }
+    }
+
+    private var buttonIsCurrent: Bool {
+        if case .current = action { return !store.busy }
+        return false
     }
 
     private var buttonIsPrimary: Bool {
@@ -280,12 +288,13 @@ struct MembershipCard: View {
             .aspectRatio(410.0 / 617.0, contentMode: .fit)
             .overlay(alignment: .topTrailing) {
                 VStack(alignment: .trailing, spacing: 0) {
-                    Text(credits).font(.system(size: 22, weight: .semibold))
-                    Text("per month").font(.system(size: 11))
+                    // 卡面文字按定稿用 Sora。
+                    Text(credits).font(LTFont.soraFixed(22, .semibold))
+                    Text("per month").font(LTFont.soraFixed(12))
                     if plan != .free {
                         Rectangle().fill(.white.opacity(0.35)).frame(width: 84, height: 1).padding(.vertical, 9)
-                        Text("Offline").font(.system(size: 22, weight: .semibold))
-                        Text("language packs").font(.system(size: 11))
+                        Text("Offline").font(LTFont.soraFixed(22, .semibold))
+                        Text("language packs").font(LTFont.soraFixed(12))
                     }
                 }
                 .foregroundStyle(.white)
@@ -295,8 +304,8 @@ struct MembershipCard: View {
                 HStack(spacing: 10) {
                     BrandMark(color: .white.opacity(0.9)).frame(width: 26, height: 26)
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(plan.rawValue.uppercased()).font(.system(size: 15, weight: .semibold)).tracking(4)
-                        Text("Membership").font(.system(size: 11))
+                        Text(plan.rawValue.uppercased()).font(LTFont.soraFixed(16, .semibold)).tracking(4)
+                        Text("Membership").font(LTFont.soraFixed(12))
                     }
                     .foregroundStyle(.white)
                 }
@@ -305,13 +314,14 @@ struct MembershipCard: View {
             .overlay(alignment: .topLeading) {
                 if isCurrent {
                     Text("当前方案")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(LTFont.hanFixed(12, .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.45), in: Capsule())
                         .padding(14)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            // 定稿卡宽约 302、圆角约 20（连续圆角）。
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }

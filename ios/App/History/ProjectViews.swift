@@ -630,6 +630,9 @@ struct ProjectEditorSheet: View {
     /// 弹卡宽度（量到之前按 393）；21:14591 高 822，按 532 原稿换算。
     @State private var width: CGFloat = 393
     @FocusState private var nameFocused: Bool
+    /// 打字时拉到整屏：原稿高度的弹卡在键盘上面只剩约 270pt，名称框和按钮放不下。
+    /// 新建一打开就聚焦名称框，所以直接从整屏开始。
+    @State private var expanded: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(store: HistoryStore, project: HistoryProject?, onSaved: @escaping (HistoryProject) -> Void) {
@@ -643,6 +646,14 @@ struct ProjectEditorSheet: View {
         _color = State(initialValue: project?.color ?? unused)
         _source = State(initialValue: project?.sourceLanguage ?? DialLanguage.chinese.id)
         _target = State(initialValue: project?.targetLanguage ?? DialLanguage.english.id)
+        _expanded = State(initialValue: project == nil)
+    }
+
+    private var compactDetent: PresentationDetent { .height(822 * width / 532) }
+
+    private var detent: Binding<PresentationDetent> {
+        Binding(get: { expanded ? .large : compactDetent },
+                set: { expanded = $0 == .large })
     }
 
     var body: some View {
@@ -674,22 +685,33 @@ struct ProjectEditorSheet: View {
                         .foregroundStyle(LT.Color.secondary)
                         .padding(.leading, 59 * u)
                         .padding(.top, 11 * u)
-                    sheetButton(project == nil ? "创建" : "保存", primary: true, u, id: "project.editor.save", action: save)
-                        .padding(.top, 30 * u)
-                    sheetButton("取消", primary: false, u, id: "project.editor.cancel") { dismiss() }
-                        .padding(.top, 11 * u)
-                        .padding(.bottom, 36 * u)
                 }
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            // 「创建」「取消」钉在底部，键盘弹出时跟着停在键盘上面，不用往上滑才点得到。
+            // 不弹键盘时和原稿一样：离弹卡底 36（原来是滚动内容的最后一段，位置不变）。
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 11 * u) {
+                    sheetButton(project == nil ? "创建" : "保存", primary: true, u, id: "project.editor.save", action: save)
+                    sheetButton("取消", primary: false, u, id: "project.editor.cancel") { dismiss() }
+                }
+                .padding(.top, 30 * u)
+                .padding(.bottom, 36 * u)
+                .background(LT.Color.card)
+            }
             .onAppear { width = geo.size.width }
             .onChange(of: geo.size.width) { _, value in width = value }
         }
+        // 只让开键盘，不让开底部 Home 条（原稿按钮离弹卡底 36，已经算上它）。
+        .ignoresSafeArea(.container, edges: .bottom)
         .background(LT.Color.card.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        // 不是整屏：原稿弹卡从 338 开始，上面露出压暗的项目列表；出错提示多一行时可以拉到整屏。
-        .presentationDetents([.height(822 * width / 532), .large])
+        .onChange(of: nameFocused) { _, focused in
+            if focused { expanded = true } else if error == nil { expanded = false }
+        }
+        // 不打字时不是整屏：原稿弹卡从 338 开始，上面露出压暗的项目列表；出错提示多一行时可以拉到整屏。
+        .presentationDetents([compactDetent, .large], selection: detent)
         .presentationDragIndicator(.visible)
         .presentationBackground(LT.Color.card)
         .presentationCornerRadius(40 * 393 / 532)
@@ -866,7 +888,8 @@ struct MoveToProjectSheet: View {
                         option(u, selected: project.id == current, id: "move.project") {
                             ProjectSheetIcon.folder(color: project.tint).frame(width: 30 * u, height: 30 * u)
                         } title: {
-                            Text(project.name).foregroundStyle(LT.Color.text)
+                            // 和项目列表一样：数字、冒号和「·」用 Sora（「海防港 · 进口」）。
+                            ProjectText.mixed(project.name, size: 21 * u).foregroundStyle(LT.Color.text)
                         } action: {
                             store.move(sessionId, to: project.id)
                             dismiss()
