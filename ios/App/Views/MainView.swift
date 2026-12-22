@@ -104,6 +104,10 @@ struct MainView: View {
         translator.lines.isEmpty && !inConversation
     }
 
+    private var splitMicrophones: Bool {
+        inConversation && conversationLayout == .split
+    }
+
     private var conversationInputVisible: Bool {
         scenePhase == .active && !showArchive && !showProjects && accountCenter == nil
     }
@@ -312,7 +316,7 @@ struct MainView: View {
                     case .conversation:
                         FaceToFaceConversationView(lines: translator.lines, near: source, far: target)
                             .padding(.top, 116 * sy)
-                            .padding(.bottom, h - (editing == nil ? barTop : openTop) * sx)
+                            .padding(.bottom, (FaceToFaceLayout.pageHeight - (editing == nil ? barTop : openTop)) * sx)
                     }
                 } else {
                     // TODO: 翻译中的字幕视口、顶部渐隐和右侧刻度条按 466:31655 重做。
@@ -334,16 +338,17 @@ struct MainView: View {
                     .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
                     .frame(width: w, height: h, alignment: .topTrailing)
                 if let status = interimStatus {
-                    // 两侧预留菜单键和视图切换键，长错误码可以换行。
-                    let inset = (ArchiveTopBarMetrics.inset + 8) * sx + 44
+                    // 面对面上方留给对方话筒，提示放在我方字幕与底栏之间。
+                    let inset = splitMicrophones ? 20 * sx : (ArchiveTopBarMetrics.inset + 8) * sx + 44
+                    let statusY = splitMicrophones ? h - (FaceToFaceLayout.barHeight + 24) * sx : Self.topRowY * sy
                     Text(status)
                         .font(LTFont.han(15, .medium))
                         .foregroundStyle(LT.Color.secondary)
-                        .lineLimit(3)
+                        .lineLimit(splitMicrophones ? 2 : 3)
                         .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.center)
                         .frame(width: max(0, w - 2 * inset))
-                        .position(x: w / 2, y: Self.topRowY * sy)
+                        .position(x: w / 2, y: statusY)
                 }
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
@@ -375,6 +380,7 @@ struct MainView: View {
                                   onArchive: { openArchive(nil) },
                                   onBroadcast: { switchMode(to: .broadcast) },
                                   inConversation: inConversation,
+                                  splitMicrophones: splitMicrophones,
                                   talking: talkingSide,
                                   onTalk: talk)
                 }

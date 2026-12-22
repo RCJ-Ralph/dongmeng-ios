@@ -27,8 +27,9 @@ struct FaceToFaceBar: View {
     var onArchive: () -> Void
     /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
     var onBroadcast: () -> Void
-    /// 对话期间用两个模式键的位置放话筒，双方都暂停时也保留。
+    /// 对话期间隐藏两个模式键，双方都暂停时也保留话筒。
     var inConversation: Bool
+    var splitMicrophones: Bool
     /// 正在收音的一方，nil 是没人在说。
     var talking: SubtitleTranscript.Side?
     /// true 为按下，false 为松开或中断。
@@ -64,6 +65,7 @@ struct FaceToFaceBar: View {
          onArchive: @escaping () -> Void,
          onBroadcast: @escaping () -> Void,
          inConversation: Bool = false,
+         splitMicrophones: Bool = false,
          talking: SubtitleTranscript.Side? = nil,
          onTalk: @escaping (SubtitleTranscript.Side, Bool) -> Void = { _, _ in }) {
         _source = source
@@ -78,6 +80,7 @@ struct FaceToFaceBar: View {
         self.onArchive = onArchive
         self.onBroadcast = onBroadcast
         self.inConversation = inConversation
+        self.splitMicrophones = splitMicrophones
         self.talking = talking
         self.onTalk = onTalk
         let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
@@ -98,7 +101,12 @@ struct FaceToFaceBar: View {
         GeometryReader { proxy in
             let u = proxy.size.width / L.pageWidth
             content(u)
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+            if inConversation {
+                let centers = L.microphoneCenters(in: proxy.size, split: splitMicrophones)
+                micKey(.near, unit: u).position(centers.near)
+                micKey(.far, unit: u).position(centers.far)
+            }
         }
         .sensoryFeedback(.selection, trigger: selectionTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
@@ -135,10 +143,7 @@ struct FaceToFaceBar: View {
             }
             letterStrip(u, board: board)
             codeRow(u, board: board)
-            if inConversation {
-                micKey(.near, unit: u, board: board)
-                micKey(.far, unit: u, board: board)
-            } else {
+            if !inConversation {
                 broadcastKey(u, board: board)
                 faceKey(u, board: board)
             }
@@ -153,6 +158,7 @@ struct FaceToFaceBar: View {
     private func paintBar(_ context: GraphicsContext, _ u: CGFloat) {
         let bar = CGRect(x: 0, y: L.barTop * u, width: L.pageWidth * u, height: L.barHeight * u)
         context.fill(Path(bar), with: .color(LT.Color.sheet))
+        if inConversation && splitMicrophones { return }
         let slot = CGRect(x: (L.slot.x - L.slotWidth / 2) * u,
                           y: (L.slot.y - L.slotHeight / 2) * u,
                           width: L.slotWidth * u,
@@ -395,30 +401,34 @@ struct FaceToFaceBar: View {
         onTalk(side, down)
     }
 
-    private func micKey(_ side: SubtitleTranscript.Side, unit u: CGFloat, board: CGSize) -> some View {
-        let center = side == .near ? L.broadcast : L.faceToFace
+    private func micKey(_ side: SubtitleTranscript.Side, unit u: CGFloat) -> some View {
         let active = talking == side
-        return DialSpot(center: CGPoint(x: center.x * u, y: center.y * u), board: board) {
-            ZStack {
-                Circle().fill(LT.Color.pressed)
-                FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
-                    .frame(width: 19.207 * u, height: 19.207 * u)
-                if active {
-                    Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
-                }
+        return ZStack {
+            Circle().fill(LT.Color.pressed)
+            FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
+                .frame(width: 19.207 * u, height: 19.207 * u)
+                .rotationEffect(.degrees(splitMicrophones && side == .far ? 180 : 0))
+            if active {
+                Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
             }
-            .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
-            .contentShape(Circle())
-            .modifier(MicPress { down in pressMic(side, down: down) })
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
-            .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-            .accessibilityValue(active ? "正在说" : "按住说话")
-            .accessibilityHint(heldMic == side ? "轻点两下停止收音" : "轻点两下开始收音")
-            .accessibilityAction { pressMic(side, down: heldMic != side) }
-            .accessibilityAddTraits(active ? AccessibilityTraits.isSelected : AccessibilityTraits())
         }
+        .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
+        .background {
+            if splitMicrophones {
+                Circle().fill(LT.Color.well)
+                    .frame(width: L.slotHeight * u, height: L.slotHeight * u)
+            }
+        }
+        .contentShape(Circle())
+        .modifier(MicPress { down in pressMic(side, down: down) })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
+        .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
+        .accessibilityValue(active ? "正在说" : "按住说话")
+        .accessibilityHint(heldMic == side ? "轻点两下停止收音" : "轻点两下开始收音")
+        .accessibilityAction { pressMic(side, down: heldMic != side) }
+        .accessibilityAddTraits(active ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 
     private func broadcastKey(_ u: CGFloat, board: CGSize) -> some View {

@@ -603,7 +603,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(layout.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(layout.frame.midX, app.frame.width * 0.8)
         XCTAssertLessThan(layout.frame.midY, app.frame.height * 0.2)
-        assertBottomMicrophones(app)
+        assertMicrophones(app, layout: .split)
 
         func select(_ title: String) {
             layout.tap()
@@ -624,7 +624,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(far.label.contains("需要提前准备哪些文件"))
         XCTAssertLessThan(near.frame.minX, far.frame.minX)
         XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
-        assertBottomMicrophones(app)
+        assertMicrophones(app, layout: .conversation)
         save(app, "f2f-conversation.png")
 
         select("面对面视图")
@@ -633,29 +633,53 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
         XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
         XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
+        assertMicrophones(app, layout: .split)
         app.buttons["f2f.record"].tap()
         XCTAssertTrue(app.buttons["f2f.mode.broadcast"].waitForExistence(timeout: 4))
         select("对话视图")
         XCTAssertTrue(near.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["f2f.mic.near"].exists)
         XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
+        let leftX = app.buttons["f2f.mode.broadcast"].frame.midX
+        let rightX = app.descendants(matching: .any)["f2f.mode.facetoface"].frame.midX
+        app.buttons["f2f.record"].tap()
+        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
+        assertMicrophones(app, layout: .conversation)
+        XCTAssertEqual(app.buttons["f2f.mic.near"].frame.midX, leftX, accuracy: 2)
+        XCTAssertEqual(app.buttons["f2f.mic.far"].frame.midX, rightX, accuracy: 2)
     }
 
-    private func assertBottomMicrophones(_ app: XCUIApplication) {
+    private enum MicrophoneLayout { case split, conversation }
+
+    private func assertMicrophones(_ app: XCUIApplication, layout: MicrophoneLayout) {
         let record = app.buttons["f2f.record"]
         let near = app.buttons["f2f.mic.near"]
         let far = app.buttons["f2f.mic.far"]
         let archive = app.buttons["f2f.archive"]
+        XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.near").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.far").count, 1)
+        XCTAssertTrue(record.isHittable)
         XCTAssertTrue(near.isHittable)
         XCTAssertTrue(far.isHittable)
         XCTAssertTrue(archive.isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.broadcast"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.facetoface"].exists)
         XCTAssertGreaterThan(record.frame.midY, app.frame.height * 0.8)
-        XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 2)
-        XCTAssertEqual(far.frame.midY, record.frame.midY, accuracy: 2)
         XCTAssertLessThan(record.frame.maxX, near.frame.minX)
-        XCTAssertLessThan(near.frame.maxX, far.frame.minX)
-        XCTAssertLessThan(far.frame.maxX, archive.frame.minX)
+        switch layout {
+        case .split:
+            XCTAssertEqual(near.frame.midX, app.frame.midX, accuracy: 2)
+            XCTAssertEqual(far.frame.midX, app.frame.midX, accuracy: 2)
+            XCTAssertGreaterThan(near.frame.midY, app.frame.height * 0.8)
+            XCTAssertLessThan(far.frame.midY, app.frame.height * 0.2)
+            XCTAssertLessThan(near.frame.maxX, archive.frame.minX)
+            XCTAssertLessThan(far.frame.maxX, app.descendants(matching: .any)["f2f.layout"].frame.minX)
+        case .conversation:
+            XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 2)
+            XCTAssertEqual(far.frame.midY, record.frame.midY, accuracy: 2)
+            XCTAssertLessThan(near.frame.maxX, far.frame.minX)
+            XCTAssertLessThan(far.frame.maxX, archive.frame.minX)
+        }
     }
 
     /// 松开只停止当前话筒的收音，结束对话才恢复模式键。
@@ -682,7 +706,7 @@ final class InteractionTests: XCTestCase {
         // 两边都停了，对话还在：话筒都在，录音键还是停止。
         let record = app.buttons["f2f.record"]
         XCTAssertEqual(record.label, "停止翻译")
-        assertBottomMicrophones(app)
+        assertMicrophones(app, layout: .split)
 
         record.tap()
         let broadcast = app.buttons["f2f.mode.broadcast"]
@@ -693,19 +717,28 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(near.exists)
         XCTAssertFalse(far.exists)
 
-        let leftX = broadcast.frame.midX
-        let rightX = face.frame.midX
         record.tap()
         XCTAssertTrue(near.waitForExistence(timeout: 4))
-        assertBottomMicrophones(app)
-        XCTAssertEqual(near.frame.midX, leftX, accuracy: 2)
-        XCTAssertEqual(far.frame.midX, rightX, accuracy: 2)
+        assertMicrophones(app, layout: .split)
         XCTAssertEqual(near.value as? String, "按住说话")
         XCTAssertEqual(far.value as? String, "按住说话")
+        XCTAssertEqual(record.label, "停止翻译")
+    }
+
+    func testFaceToFaceUpperMicrophoneRelease() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-far", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"]
+        let far = app.buttons["f2f.mic.far"]
+        XCTAssertTrue(far.waitForExistence(timeout: 8))
+        assertMicrophones(app, layout: .split)
+        XCTAssertEqual(far.value as? String, "正在说")
+        XCTAssertEqual(near.value as? String, "按住说话")
         far.press(forDuration: 0.25, thenDragTo: near)
         XCTAssertTrue(waitForValue(far, "按住说话"))
         XCTAssertEqual(near.value as? String, "按住说话")
-        XCTAssertEqual(record.label, "停止翻译")
+        XCTAssertEqual(app.buttons["f2f.record"].label, "停止翻译")
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 4) -> Bool {

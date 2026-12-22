@@ -102,6 +102,18 @@ enum FaceToFaceLayout {
     static let broadcastArt: CGFloat = 59.0977
     static let faceArt: CGFloat = 63.4323
 
+    /// 底栏按宽度缩放并贴底。上方话筒留在状态栏和倒置字幕之间。
+    static func microphoneCenters(in size: CGSize, split: Bool) -> (near: CGPoint, far: CGPoint) {
+        let u = size.width / pageWidth
+        let bottom = size.height - (pageHeight - broadcast.y) * u
+        if split {
+            return (CGPoint(x: size.width / 2, y: bottom),
+                    CGPoint(x: size.width / 2, y: 105 * size.height / pageHeight))
+        }
+        return (CGPoint(x: broadcast.x * u, y: bottom),
+                CGPoint(x: faceToFace.x * u, y: bottom))
+    }
+
     /// 532 → 393，只换一次。
     static func from532(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
         CGPoint(x: x * 0.738722, y: y * 0.738722 - 4.626)
