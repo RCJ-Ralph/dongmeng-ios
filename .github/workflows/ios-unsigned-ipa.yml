@@ -2,7 +2,7 @@ name: LiveTrans unsigned IPA
 
 on:
   push:
-    branches: [codex/ios-unsigned-ipa-pr5]
+    branches: [codex/ios-unsigned-ipa-pr5, claude/ios-notice-capsule]
     paths:
       - 'ios/**'
       - '.github/workflows/ios-unsigned-ipa.yml'
