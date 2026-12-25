@@ -60,6 +60,9 @@ struct MainView: View {
     @State private var inConversation = false
     /// 正按着哪一侧的话筒。只认先按下的手指，两侧共用。
     @State private var heldMic: TranslationController.Side?
+    @State private var pressedAt = Date.distantPast
+    /// 还没有句子时只轻点了一下话筒：「按住话筒说话」多留一会儿，不然一闪就没了。每点一次加一，留完归零。
+    @State private var tapHint = 0
     /// 系统里的麦克风权限关着。进主屏、回到前台、开口失败时各看一次。
     @State private var microphoneDenied = false
     /// 权限关着时又按了话筒或录音键：让提示胶囊重新展开。
@@ -142,7 +145,8 @@ struct MainView: View {
     /// 没有字幕就一直显示问候语。拒绝麦克风只是失败，不能把问候语收掉。
     private var showsGreeting: Bool {
         guard translator.lines.isEmpty else { return false }
-        return mode == .broadcast || (!isRecording && talkingSide == nil && heldMic == nil)
+        let showsHint = inConversation && tapHint > 0
+        return mode == .broadcast || (!isRecording && talkingSide == nil && heldMic == nil && !showsHint)
     }
 
     private var conversationInputVisible: Bool {
@@ -529,6 +533,10 @@ struct MainView: View {
         }
         .onChange(of: inConversation) { _, active in
             if !active { heldMic = nil }
+        }
+        .task(id: tapHint) {
+            guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+            tapHint = 0
         }
         .onReceive(translator.$phase) { phase in
             if case .failed = phase, inConversation, !translator.hasConversation { setConversation(false) }
@@ -963,9 +971,11 @@ struct MainView: View {
                 beginConversation()
             }
             heldMic = side
+            pressedAt = Date()
         } else {
             guard heldMic == side else { return }
             heldMic = nil
+            if translator.lines.isEmpty, Date().timeIntervalSince(pressedAt) < TalkTurn.minimum { tapHint += 1 }
         }
         talk(side, down: down)
     }

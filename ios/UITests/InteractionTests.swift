@@ -663,6 +663,25 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app, locked: false)
     }
 
+    /// 只轻点一下话筒：告诉人要按住，过两秒多回到问候语，不多出句子。
+    func testTappingMicrophoneShowsHowToSpeak() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-lines-0", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"]
+        let hint = app.staticTexts["f2f.near.hint"]
+        let greeting = app.staticTexts["f2f.near.greeting"].firstMatch
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        XCTAssertTrue(greeting.waitForExistence(timeout: 4))
+        near.tap()
+        // `waitForExistence` 头一次要等一秒才看，这句只留两秒多，自己盯着。
+        let deadline = Date().addingTimeInterval(2)
+        while !hint.exists, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertTrue(hint.exists)
+        XCTAssertTrue(greeting.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.near.current"].exists, "没说话就没有句子")
+    }
+
     /// 随时开始录音、随时停；录音中照样说话。停了自动存好，胶囊说一声就消失，存档里能回放。
     func testRecordingIsIndependentAndSaved() {
         let app = XCUIApplication()
