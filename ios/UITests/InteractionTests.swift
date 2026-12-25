@@ -815,7 +815,10 @@ final class InteractionTests: XCTestCase {
         // 点外面缩回。
         tapPage(120, 430)
         XCTAssertTrue(name.waitForNonExistence(timeout: 4), "点面板外面缩回")
-        XCTAssertEqual(app.descendants(matching: .any)["f2f.targetCode"].label, "CHN")
+        XCTAssertEqual(app.descendants(matching: .any)["f2f.targetCode"].label, "中文", "收成一条时写完整的语言名")
+        XCTAssertEqual(app.descendants(matching: .any)["f2f.sourceCode"].label, "英语")
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.selectedLetter"].exists, "收成一条时没有字母条")
+        save(app, "f2f-bar-names.png")
 
         // 点左边改我方语言；按住话筒立刻缩回，这一下照样算说话。
         tapPage(48, 735)

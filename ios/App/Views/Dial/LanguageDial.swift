@@ -292,6 +292,7 @@ struct LanguageDial: View {
                 .foregroundStyle(selected ? LT.Color.onLight : LT.Color.archiveSecondary)
                 .lineLimit(1)
                 .fixedSize()
+                .offset(y: layout.s(selected ? fontSize * FaceToFaceLayout.codeDrop : 0))
                 .padding(.horizontal, layout.s(selected ? 10.84 : 0))
                 .frame(height: layout.s(selected ? 23.64 : 20))
                 // 未选中的 CHN / USA 墨迹比画板大约 0.67pt，绕中心收到 0.975。

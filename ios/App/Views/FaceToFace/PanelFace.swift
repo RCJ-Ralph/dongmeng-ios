@@ -54,7 +54,10 @@ struct PanelFace: View, Animatable {
             if progress > 0.02 {
                 names
             }
-            letters
+            // 选语言交给展开的转盘，收成一条时不放字母条（2026-12-25 Ralph 定）。
+            if progress > 0.02 {
+                letters
+            }
             code(.source)
             code(.target)
             if progress > 0.02 {
@@ -202,6 +205,8 @@ struct PanelFace: View, Animatable {
     private var letters: some View {
         LetterBelt(bend: bend, letter: letter, unit: unit, fontSize: F.letterSize * bend.mix(1, 0.94),
                    prefix: isOpen ? "dial" : "f2f", onLetter: onLetter)
+            .opacity(Double(bend.ramp(0.25, 0.85)))
+            .accessibilityHidden(!isOpen)
     }
 
     // MARK: - 两侧语言代码
@@ -213,14 +218,23 @@ struct PanelFace: View, Animatable {
         return (code as NSString).size(withAttributes: [.font: codeFont, .kern: FaceToFaceLayout.codeTracking]).width
     }
 
-    /// 收起时左边以左缘、右边以右缘为准（同 `FaceToFaceBar.codeRow`），展开后落到转盘两侧。
+    private static let nameFont = UIFont(name: LTFont.HanWeight.medium.name, size: FaceToFaceLayout.nameSize)
+
+    private static func nameWidth(_ name: String) -> CGFloat {
+        guard let nameFont else { return FaceToFaceLayout.nameSize * CGFloat(name.count) }
+        return (name as NSString).size(withAttributes: [.font: nameFont]).width
+    }
+
+    /// 收成一条时写完整的语言名，左边以左缘、右边以右缘为准；
+    /// 展开时在途中换成三字母代码，落到转盘两侧（弧上放不下全名）。
     private func code(_ side: DialSide) -> some View {
         let language = side == .source ? source : target
         let selected = editing == side
         let width = Self.codeWidth(language.code)
+        let nameWidth = Self.nameWidth(language.displayName)
         let flatX = side == .source
-            ? F.codeLeading + F.codePadding + width * F.codeInkScale / 2
-            : F.codeTrailing - F.codePadding - width / 2
+            ? F.codeLeading + F.codePadding + nameWidth / 2
+            : F.codeTrailing - F.codePadding - nameWidth / 2
         let round = side == .source
             ? (selected ? D.chnPill : D.chn)
             : (selected ? D.usaPill : D.usa)
@@ -236,7 +250,10 @@ struct PanelFace: View, Animatable {
                 .foregroundStyle(selected ? LT.Color.onLight : LT.Color.archiveSecondary)
                 .lineLimit(1)
                 .fixedSize()
+                // Sora 的行框中心比大写字母中心低，不补就偏上。
+                .offset(y: F.codeSize * F.codeDrop * unit)
                 .scaleEffect(scale)
+                .opacity(Double(bend.ramp(0.2, 0.5)))
                 .frame(width: (width * 11.82 / F.codeSize + 21.68) * unit, height: 23.64 * unit)
                 .background {
                     ZStack {
@@ -245,12 +262,21 @@ struct PanelFace: View, Animatable {
                     }
                     .opacity(selected ? 1 : 0)
                 }
+                .overlay {
+                    Text(language.displayName)
+                        .font(LTFont.hanFixed(F.nameSize * unit, .medium))
+                        .foregroundStyle(LT.Color.icon)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .opacity(Double(1 - bend.ramp(0.02, 0.22)))
+                }
                 .animation(.easeOut(duration: 0.25), value: selected)
                 .contentShape(Capsule())
                 .onTapGesture { onSide(side) }
                 .rotationEffect(.degrees(Double(turn)))
+                .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier(side == .source ? "\(prefix).sourceCode" : "\(prefix).targetCode")
-                .accessibilityLabel(language.code)
+                .accessibilityLabel(isOpen ? language.code : language.displayName)
                 .accessibilityAddTraits(selected ? AccessibilityTraits([.isButton, .isSelected]) : AccessibilityTraits.isButton)
         }
     }

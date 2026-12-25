@@ -33,6 +33,11 @@ enum FaceToFaceLayout {
     /// 左边以左缘为准，右边以中心为准（3× 实测：CHN 34.0–64.33 → 34.0–63.33，USA 中心 343.5 对 343.33）。
     static let codeInkScale: CGFloat = 0.967
     static let codeTracking: CGFloat = 0.1477
+    /// 代码往下让字号的这么多，大写字母在胶囊里上下正好居中（截图实测原来偏上 0.39）。
+    static let codeDrop: CGFloat = 0.031
+    /// 收成一条时的完整语言名：Noto Sans SC Medium 14。
+    static let nameSize: CGFloat = 14
+
     // MARK: 字母条 163:31240
 
     /// 字母间距 29.372（532 的 39.76）。选中芯片在 (197.00, 735.67)。
