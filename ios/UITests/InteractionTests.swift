@@ -652,8 +652,8 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app, locked: false)
         let current = app.staticTexts["f2f.near.current"]
         XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
-        // 字号 22、行高 29；定位条的橙格对准这一行正中。
-        XCTAssertEqual(current.frame.height, 29, accuracy: 0.7)
+        // 字号 22、行高 29；字往下挪 1.43 才在行的正中，读到的框连这一段一起算。
+        XCTAssertEqual(current.frame.height, 30.43, accuracy: 0.7)
         for (mic, count) in [(far, 8), (near, 9)] {
             mic.press(forDuration: 0.8)
             XCTAssertTrue(waitForValue(nearBar, "从新到旧第 1 句，共 \(count) 句"), "这一下就算说话")
@@ -1324,6 +1324,7 @@ final class InteractionTests: XCTestCase {
         let name = app.descendants(matching: .any)["dial.selectedLanguage"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         XCTAssertEqual(name.label, "英语")
+        XCTAssertLessThan(app.buttons["dial.swap"].frame.width, 60, "对调键只占自己那一小块")
 
         // 中文界面点 X：拼音顺序里 X 的第一种是西班牙语。
         let target = app.descendants(matching: .any)["dial.targetCode"]

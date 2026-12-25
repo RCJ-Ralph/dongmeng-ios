@@ -117,7 +117,10 @@ struct NoticeCapsule: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: notice) { old, new in change(from: old, to: new) }
-        .onChange(of: reminder) { _, _ in setCollapsed(false) }
+        .onChange(of: reminder) { _, _ in
+            // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
+            DispatchQueue.main.async { setCollapsed(false) }
+        }
         .task(id: IdleKey(text: notice?.text, isCollapsed: isCollapsed, isPressed: isPressed,
                           isExplaining: isExplaining, reminder: reminder)) {
             guard let notice else { return }

@@ -168,13 +168,13 @@ struct FaceToFaceBar: View {
         return ZStack(alignment: .topLeading) {
             dial(board: board)
                 .allowsHitTesting(isRound)
+            if !isRound {
+                expandArea(u, board: board)
+            }
             broadcastKey(u, board: board)
                 .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
             faceKey(u, board: board)
                 .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
-            if !isRound {
-                expandArea(u, board: board)
-            }
             recordKey(u, board: board)
                 .offset(slide(from: L.record, to: DialLayout.record, u))
             nearMic(u, board: board)
@@ -193,7 +193,7 @@ struct FaceToFaceBar: View {
     private func expandArea(_ u: CGFloat, board: CGSize) -> some View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
-            .contentShape(Rectangle())
+            .contentShape(PanelTapShape(unit: u), eoFill: true)
             .onTapGesture { location in
                 expand(location.x < L.panelSourceWidth * u ? .source : .target)
             }
@@ -297,6 +297,22 @@ struct FaceToFaceBar: View {
         guard languagesEnabled else { return }
         modeTicks += 1
         withAnimation(LT.Motion.panel(reduceMotion)) { editing = side }
+    }
+}
+
+/// 底栏里能点开转盘的地方：整条，挖掉录音键、单向播报键和话筒。
+/// 只靠排在它们下面不够：话筒用不了时轻点一下，这里也会收到，提示原因的同时面板弹了出来。
+private struct PanelTapShape: Shape {
+    let unit: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        typealias L = FaceToFaceLayout
+        var path = Path(rect)
+        for (center, size) in [(L.record, L.keyDiameter), (L.broadcast, L.broadcastArt), (L.archive, L.keyDiameter)] {
+            path.addEllipse(in: CGRect(x: (center.x - size / 2) * unit, y: (center.y - L.barTop - size / 2) * unit,
+                                       width: size * unit, height: size * unit))
+        }
+        return path
     }
 }
 

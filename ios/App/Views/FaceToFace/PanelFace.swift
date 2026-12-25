@@ -58,8 +58,9 @@ struct PanelFace: View, Animatable {
                 .allowsHitTesting(false)
             scrim
             chrome
-            if progress > 0.02 {
-                names
+            // 弧形上没有语言环：藏着的时候不留在那里，免得看不见却点得到、旁白读得到。
+            if progress > 0.02, ringShown > 0.005 {
+                names.transition(.identity)
             }
             // 选语言交给展开的转盘，收成一条时不放字母条（2026-12-25 Ralph 定）。
             if progress > 0.02 {
@@ -305,9 +306,10 @@ struct PanelFace: View, Animatable {
             .scaleEffect(bend.mix(0.5, 1))
             .accessibilityIdentifier("dial.swap")
             .accessibilityLabel("交换源语言和目标语言")
+            // 加在按键上：加在外面那层，旁白认到的就是整个屏幕。
+            .accessibilityHidden(!isRound)
         }
         .opacity(Double(bend.ramp(0.3, 0.95)))
-        .accessibilityHidden(!isRound)
     }
 
     private func spot<V: View>(_ point: CGPoint, @ViewBuilder _ content: @escaping () -> V) -> some View {
