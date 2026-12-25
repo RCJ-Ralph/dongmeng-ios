@@ -323,8 +323,8 @@ struct MainView: View {
     private func startInProject(_ project: HistoryProject) {
         showProjects = false
         if needsEnding {
+            // 等项目页完全收起再问，两个弹层叠着换，系统会把后一个丢掉。
             projectToStart = project
-            confirmNewTranslation = true
         } else {
             startOver()
             prepare(in: project)
@@ -569,7 +569,7 @@ struct MainView: View {
             ArchiveScreen(store: app.history, openSession: archiveSession, initialRoute: archiveRoute,
                           micBusy: translator.isActive || isRecording, onClose: { showArchive = false })
         }
-        .sheet(isPresented: $showProjects) {
+        .sheet(isPresented: $showProjects, onDismiss: { if projectToStart != nil { confirmNewTranslation = true } }) {
             ProjectsScreen(store: app.history, initialProject: projectToOpen, onNewTranslation: startInProject,
                            onClose: { showProjects = false })
         }

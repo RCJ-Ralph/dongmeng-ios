@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OSLog
 import LiveTransCore
@@ -58,6 +59,9 @@ final class TranslationController: ObservableObject {
     private var socket: URLSessionWebSocketTask?
     private var grant: TranslationSessionGrant?
     private let capture = AudioCapture()
+    private var audioObservers: [NSObjectProtocol] = []
+    /// 是电话、闹钟让它暂停的，不是用户按的。
+    private var pausedByInterruption = false
     private let player = TTSPlayer()
     private var conversation: FaceToFaceSession?
     /// 有人正按着话筒说话时，前一句翻译失败了：先记着，松手再提示，不然那一句就无声无息地没了。
@@ -441,10 +445,59 @@ final class TranslationController: ObservableObject {
     func resume() {
         guard phase == .listening, status.isPaused else { return }
         do {
+            // 来过电话的话，音频会话已经被系统关掉，要重新打开。
+            try AudioSessionSetup.activate()
             try capture.start()
             status.resume(at: Date())
+            pausedByInterruption = false
         } catch {
-            fail(error)
+            capture.stop()
+            // 电话还没挂断：留在「已暂停」，不结束这一段。
+            if !pausedByInterruption { fail(error) }
+        }
+    }
+
+    /// 单向播报时来电话、闹钟响：先暂停（不计用量），结束后自己接着收。插拔耳机会让收音引擎停下，换上新的输入格式重开。
+    private func watchAudio() {
+        stopWatchingAudio()
+        let center = NotificationCenter.default
+        audioObservers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+                MainActor.assumeIsolated {
+                    self?.interruptionChanged(began: raw == AVAudioSession.InterruptionType.began.rawValue)
+                }
+            },
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: capture.engine, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restartCapture() }
+            },
+        ]
+    }
+
+    private func stopWatchingAudio() {
+        audioObservers.forEach(NotificationCenter.default.removeObserver)
+        audioObservers = []
+        pausedByInterruption = false
+    }
+
+    private func interruptionChanged(began: Bool) {
+        if began {
+            guard phase == .listening, !status.isPaused else { return }
+            pause()
+            pausedByInterruption = true
+        } else if pausedByInterruption {
+            resume()
+        }
+    }
+
+    private func restartCapture() {
+        guard phase == .listening, !status.isPaused, !capture.engine.isRunning else { return }
+        capture.stop()
+        do {
+            try capture.start()
+        } catch {
+            pause()
+            pausedByInterruption = true
         }
     }
 
@@ -563,6 +616,7 @@ final class TranslationController: ObservableObject {
             }
             try capture.start()
             status.begin(at: Date())
+            watchAudio()
             markStage("audio")
             phase = .listening
         } catch {
@@ -611,6 +665,7 @@ final class TranslationController: ObservableObject {
     private func teardown() {
         // 正在连接的那次 start() 回来后看到号变了，就不会再接着连。
         attempt += 1
+        stopWatchingAudio()
         capture.stop()
         finishRecording()
         player.stop()

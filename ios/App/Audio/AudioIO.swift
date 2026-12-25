@@ -3,7 +3,7 @@ import LiveTransCore
 
 /// 麦克风收音：把硬件格式转换成 16 kHz 单声道 PCM16 交给回调。
 final class AudioCapture {
-    fileprivate let engine = AVAudioEngine()
+    let engine = AVAudioEngine()
     private enum CaptureError: Error { case unavailable }
     private var tapped = false
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16,
@@ -223,6 +223,12 @@ final class TTSPlayer {
     init() {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        // 插拔耳机、来电话会让播放引擎停下，没播完的不会再回调；不清掉的话收音一直以为还在播报。
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.pending > 0, !self.engine.isRunning else { return }
+            self.stop()
+            self.onDrained?()
+        }
     }
 
     var isPlaying: Bool { pending > 0 }

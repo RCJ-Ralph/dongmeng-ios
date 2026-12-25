@@ -714,6 +714,32 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app, locked: false)
     }
 
+    /// 录着音时从项目页「新建翻译」：项目页收起后要问一声；确认了才停录音、清屏。
+    func testNewTranslationInProjectAsksWhileRecording() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let record = app.buttons["f2f.record"]
+        XCTAssertTrue(record.waitForExistence(timeout: 8))
+        record.tap()
+        XCTAssertTrue(waitForLabel(record, "停止录音"))
+        app.buttons["菜单"].tap()
+        let projects = app.descendants(matching: .any)["menu.projects"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 4))
+        projects.tap()
+        let row = app.buttons.matching(identifier: "projects.row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        row.tap()
+        let start = app.buttons["project.newTranslation"]
+        XCTAssertTrue(start.waitForExistence(timeout: 4))
+        start.tap()
+        let confirm = app.buttons["结束并保存"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4), "录着音，要先问")
+        confirm.tap()
+        XCTAssertTrue(waitForLabel(record, "开始录音"))
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.near.bar"].waitForNonExistence(timeout: 4), "旧句子收掉了")
+    }
+
     /// 录过音的记录有播放器：能播、能拖、能跳 15 秒，播完停在末尾。
     func testArchiveRecordingPlayback() {
         let app = XCUIApplication()
