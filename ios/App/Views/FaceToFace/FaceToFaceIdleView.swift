@@ -81,6 +81,8 @@ struct FaceToFaceIdleView: View {
                         .font(language.nativeNameFont(L.nameSize * sx))
                         .lineLimit(1)
                         .fixedSize()
+                        // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
+                        .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
                     Chevron()
                         .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
                         .frame(width: 10 * sx, height: 6 * sx)

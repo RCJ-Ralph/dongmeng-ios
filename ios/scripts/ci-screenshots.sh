@@ -34,7 +34,7 @@ done
 
 # 设计稿还没出、先照师兄安卓端结构用原生控件顶上的几屏（示例数据，不联网）。
 # usage-*：用量统计（画布 C 版），示例数据和画布同一个种子、同一天（2026-12-16），和画布逐屏对照。
-for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-rec; do
+for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-rec f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-rec; do
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   extra=()
   case "$screen" in f2f-lines-*-dial) extra=(-LTSpeechLanguages all) ;; esac

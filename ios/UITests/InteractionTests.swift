@@ -1232,6 +1232,8 @@ final class InteractionTests: XCTestCase {
         while !remaining.isEmpty {
             steps += 1
             XCTAssertLessThan(steps, 80, "\(language) 字母点不完，还剩 \(remaining)")
+            // 等转盘停稳：刚点完 V 会选中 W，半路上看到的 W 一会儿就不是能点的字母了。
+            Thread.sleep(forTimeInterval: 0.4)
             let visible = remaining.filter { app.descendants(matching: .any)["dial.letter.\($0)"].exists }
             if let letter = visible.sorted().first {
                 app.descendants(matching: .any)["dial.letter.\(letter)"].tap()

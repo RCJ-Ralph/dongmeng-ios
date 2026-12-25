@@ -806,7 +806,7 @@ struct MainView: View {
     }()
 
     /// 截图把状态栏锁在 9:41，问候语固定成早上的第一句。
-    private static let fixesGreeting = LaunchScreen.name?.hasPrefix("main") == true
+    private static let fixesGreeting = LaunchScreen.name.map { $0.hasPrefix("main") || $0.hasPrefix("f2f-lines-") } == true
 
     /// 单向播报：问候语按时段从语言库里随机挑，标志旁边这句保持设计稿的英文。
     private var greetingText: String {
