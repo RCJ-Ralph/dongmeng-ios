@@ -180,6 +180,17 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(greeting.waitForExistence(timeout: 8))
         XCTAssertEqual(greeting.label, "Night owl mode")
         save(app, "greeting-nightowl.png")
+        let oneLine = greeting.frame.height
+        app.terminate()
+
+        // 放不下的一句换成两行，字号不变，不超出屏幕。
+        app.launchArguments[2] = "What a lovely evening"
+        app.launch()
+        XCTAssertTrue(greeting.waitForExistence(timeout: 8))
+        XCTAssertEqual(greeting.label, "What a lovely evening")
+        XCTAssertGreaterThan(greeting.frame.height, oneLine * 1.6, "没有换行")
+        XCTAssertLessThanOrEqual(greeting.frame.maxX, app.frame.maxX - 16)
+        save(app, "greeting-two-lines.png")
         app.terminate()
 
         let dial = XCUIApplication()

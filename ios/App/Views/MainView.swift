@@ -27,6 +27,7 @@ struct MainView: View {
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
     @State private var editing: DialSide?
+    @State private var greeting = Greeting()
     @State private var mode: MainMode = .broadcast
     @State private var showArchive = false
     /// 从侧边菜单「最近使用」点进来时直接打开的那条。
@@ -312,7 +313,7 @@ struct MainView: View {
                     HStack(spacing: 17 * sx) {
                         greetingMark
                             .frame(width: 40.46 * sx, height: 35.7 * sy)
-                        GreetingLine(text: greetingText, size: 34 * sx)
+                        GreetingLine(text: greetingText, size: 34 * sx, maxWidth: 270 * sx)
                     }
                     .fixedSize()
                     // 字宽按比例收进布局之后，Good morning 落在画板中心。
@@ -413,6 +414,16 @@ struct MainView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: releaseTicks)
         .task { await loadLanguages() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                refreshGreeting()
+            }
+        }
+        // 收起的时候就换好，回来时直接是新的一句。
+        .onChange(of: showsGreeting) { _, shows in
+            if !shows { refreshGreeting(always: true) }
+        }
         #if DEBUG || PREVIEW_BYPASS
         // CI 录屏用：`-LTOpenSettings` 启动 2.5 秒后弹出设置，逐帧看弹出动画（正式包里没有）。
         .task {
@@ -681,14 +692,28 @@ struct MainView: View {
     private struct GreetingLine: View {
         var text: String
         var size: CGFloat
+        var maxWidth: CGFloat
         private let factor: CGFloat = 233.67 / 235.0
         @State private var rawWidth: CGFloat = 0
 
+        /// 长的一句换成两行，断在词之间，两行尽量一样长；字号不变。
+        private var wrapped: String {
+            guard let font = UIFont(name: "Literata-Regular", size: size) else { return text }
+            let width = { (line: String) in (line as NSString).size(withAttributes: [.font: font]).width }
+            let words = text.split(separator: " ").map(String.init)
+            guard width(text) > maxWidth, words.count > 1 else { return text }
+            let splits = (1..<words.count).map { cut in
+                (words[..<cut].joined(separator: " "), words[cut...].joined(separator: " "))
+            }
+            guard let best = splits.min(by: { max(width($0.0), width($0.1)) < max(width($1.0), width($1.1)) }) else { return text }
+            return best.0 + "\n" + best.1
+        }
+
         var body: some View {
-            Text(text)
+            Text(wrapped)
                 .font(LTFont.literata(size))
                 .foregroundStyle(LT.Color.text)
-                .lineLimit(1)
+                .lineLimit(2)
                 .fixedSize()
                 .background {
                     GeometryReader { proxy in
@@ -698,6 +723,7 @@ struct MainView: View {
                 .onPreferenceChange(GreetingWidthKey.self) { rawWidth = $0 }
                 .scaleEffect(x: factor, y: 1, anchor: .leading)
                 .padding(.trailing, -rawWidth * (1 - factor))
+                .accessibilityLabel(text)
                 .accessibilityIdentifier("greeting")
         }
     }
@@ -708,19 +734,31 @@ struct MainView: View {
             .accessibilityHidden(true)
     }
 
-    /// 问候语跟时间走，文案保持设计稿的英文。截图把状态栏锁在 9:41，所以固定成 Good morning。
+    /// 问候语按时段从语言库里随机挑，标志旁边这句保持设计稿的英文。截图把状态栏锁在 9:41，所以固定成 Good morning。
     private var greetingText: String {
         let args = ProcessInfo.processInfo.arguments
         if let index = args.firstIndex(of: "-LTGreeting"), index + 1 < args.count {
             return args[index + 1]
         }
         if LaunchScreen.name?.hasPrefix("main") == true { return "Good morning" }
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return "Good morning"
-        case 12..<18: return "Good afternoon"
-        case 18..<22: return "Good evening"
-        default: return "Night owl mode"
+        return greeting.text
+    }
+
+    /// 同一时段里不变，免得看着看着跳字；过了时段，或者一次翻译把它收掉之后，才换一句。
+    private func refreshGreeting(always: Bool = false) {
+        let time = GreetingTime(date: Date())
+        guard always || time != greeting.time else { return }
+        greeting = Greeting(time: time, avoiding: greeting.text)
+    }
+
+    private struct Greeting {
+        let time: GreetingTime
+        let text: String
+
+        init(time: GreetingTime = GreetingTime(date: Date()), avoiding last: String? = nil) {
+            var generator = SystemRandomNumberGenerator()
+            self.time = time
+            text = GreetingLibrary.pick(for: "en", at: time, avoiding: last, using: &generator)
         }
     }
 
