@@ -19,6 +19,7 @@ struct ArchiveSearchView: View {
     @StateObject private var dictation = SearchDictation()
     @Environment(\.archiveUnit) private var u
     @Environment(\.archiveMicBusy) private var micBusy
+    @Environment(\.openURL) private var openURL
 
     init(store: HistoryStore, initialQuery: String, onClose: @escaping () -> Void, open: @escaping (ArchiveRoute) -> Void) {
         self.store = store
@@ -50,6 +51,22 @@ struct ArchiveSearchView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if !startsWithQuery { focused = true } }
         .onDisappear { dictation.stop() }
+        // 自己打字了就不再听，免得识别结果盖掉刚打的字。
+        .onChange(of: focused) { _, typing in if typing { dictation.stop() } }
+        .alert(dictation.problem?.title ?? "", isPresented: Binding(get: { dictation.problem != nil },
+                                                                   set: { if !$0 { dictation.problem = nil } }),
+               presenting: dictation.problem) { problem in
+            if problem == .denied {
+                Button("去设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                Button("取消", role: .cancel) {}
+            } else {
+                Button("好", role: .cancel) {}
+            }
+        } message: { problem in
+            Text(problem.detail)
+        }
     }
 
     // MARK: 头部（21:12501）：搜索栏 + 关闭键，和存档顶栏同一行、同一套 44pt
@@ -218,7 +235,24 @@ extension EnvironmentValues {
 /// 第一次用会弹系统的语音识别和麦克风授权；没授权或识别不可用时什么也不做。
 @MainActor
 final class SearchDictation: ObservableObject {
+    /// 点了却听不了的原因。
+    enum Problem {
+        case denied, unavailable
+
+        var title: String { self == .denied ? "还不能用语音输入" : "语音输入暂时用不了" }
+        var detail: String {
+            self == .denied ? "请在设置里打开「麦克风」和「语音识别」。" : "请检查网络后再试，也可以直接打字搜索。"
+        }
+    }
+
+    /// 还没开口时多等一会儿；说完停 1.5 秒就收。
+    private static let patience: TimeInterval = 5
+    private static let pause: TimeInterval = 1.5
+
     @Published private(set) var listening = false
+    @Published var problem: Problem?
+    /// 正在等系统的权限框。离开这一页就作废，免得回来后自己开始收音。
+    private var asking: UUID?
 
     private let engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
@@ -231,13 +265,28 @@ final class SearchDictation: ObservableObject {
             stop()
             return
         }
+        guard asking == nil else { return }
+        // 刚在系统弹框里选了不允许的，不再追着提示一次。
+        let wasDenied = Self.isDenied
+        let id = UUID()
+        asking = id
         Task {
-            guard await Self.authorized(), let recognizer, recognizer.isAvailable else { return }
-            start(recognizer, onText: onText)
+            let allowed = await Self.authorized()
+            guard asking == id else { return }
+            asking = nil
+            guard allowed else {
+                if wasDenied { problem = .denied }
+                return
+            }
+            guard let recognizer, recognizer.isAvailable, start(recognizer, onText: onText) else {
+                problem = .unavailable
+                return
+            }
         }
     }
 
     func stop() {
+        asking = nil
         silence?.cancel()
         silence = nil
         guard listening else { return }
@@ -251,6 +300,12 @@ final class SearchDictation: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    /// 之前就关掉了其中一项，系统不会再问。
+    private static var isDenied: Bool {
+        [.denied, .restricted].contains(SFSpeechRecognizer.authorizationStatus())
+            || AVAudioApplication.shared.recordPermission == .denied
+    }
+
     private static func authorized() async -> Bool {
         let speech = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
@@ -259,13 +314,13 @@ final class SearchDictation: ObservableObject {
         return await AVAudioApplication.requestRecordPermission()
     }
 
-    private func start(_ recognizer: SFSpeechRecognizer, onText: @escaping (String) -> Void) {
+    private func start(_ recognizer: SFSpeechRecognizer, onText: @escaping (String) -> Void) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            return
+            return false
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -276,19 +331,20 @@ final class SearchDictation: ObservableObject {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            return
+            return false
         }
         self.request = request
         listening = true
-        armSilence()
+        armSilence(after: Self.patience)
         task = Self.recognize(recognizer, request) { [weak self] text, done in
             guard let self else { return }
             if let text, !text.isEmpty {
                 onText(text)
-                self.armSilence()
+                self.armSilence(after: Self.pause)
             }
             if done { self.stop() }
         }
+        return true
     }
 
     /// 录音回调在音频线程上跑，不能带主线程隔离，所以放在 nonisolated 里装。
@@ -309,11 +365,11 @@ final class SearchDictation: ObservableObject {
         }
     }
 
-    /// 1.5 秒没有新的识别结果就停。
-    private func armSilence() {
+    /// 这么久没有新的识别结果就停。
+    private func armSilence(after seconds: TimeInterval) {
         silence?.cancel()
         let item = DispatchWorkItem { [weak self] in Task { @MainActor in self?.stop() } }
         silence = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
 }

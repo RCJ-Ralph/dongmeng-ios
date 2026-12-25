@@ -594,6 +594,79 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["archive.month"].waitForExistence(timeout: 4))
     }
 
+    /// 没给权限时点语音输入：要说明原因，并给「去设置」。刚在系统框里拒绝的那一下不追着提示。
+    func testSearchDictationExplainsMissingPermission() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "archive-search", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let mic = app.buttons["archive.search.mic"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        mic.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for title in ["不允许", "Don’t Allow", "Don't Allow"] {
+            let deny = springboard.buttons[title]
+            if deny.waitForExistence(timeout: 3) {
+                deny.tap()
+                break
+            }
+        }
+        let alert = app.alerts["还不能用语音输入"]
+        if !alert.waitForExistence(timeout: 2) { mic.tap() }
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.buttons["去设置"].exists)
+        save(app, "archive-search-mic-denied.png")
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(mic.label, "语音输入")
+    }
+
+    /// 项目的默认语言：只列开通了的；选了对面那一种就两边对调。「重命名」直接能打字。
+    func testProjectEditorSwapsLanguagesAndFocusesName() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "project-page", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let languages = app.buttons["project.languages"]
+        XCTAssertTrue(languages.waitForExistence(timeout: 8))
+        languages.tap()
+        let source = app.buttons["project.editor.source"]
+        let target = app.buttons["project.editor.target"]
+        XCTAssertTrue(source.waitForExistence(timeout: 4))
+        XCTAssertEqual(source.label, "我说，中文")
+        source.tap()
+        let english = app.buttons["英语"]
+        XCTAssertTrue(english.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["日语"].exists, "没开通的语言不列出来")
+        save(app, "project-editor-languages.png")
+        english.tap()
+        expectLabel(source, "我说，英语")
+        XCTAssertEqual(target.label, "对方说，中文")
+        app.buttons["project.editor.cancel"].tap()
+
+        app.buttons["project.more"].tap()
+        app.buttons["重命名"].tap()
+        let name = app.textFields["project.editor.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: name)
+        waitForExpectations(timeout: 4)
+        save(app, "project-rename.png")
+    }
+
+    /// 登录：键盘上的「下一项」到密码；键盘弹着也点得到登录键。
+    func testEmailLoginReturnKeyMovesToPassword() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "email", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let identifier = app.textFields.firstMatch
+        XCTAssertTrue(identifier.waitForExistence(timeout: 8))
+        identifier.tap()
+        identifier.typeText("someone@example.com\n")
+        let password = app.secureTextFields.firstMatch
+        expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: password)
+        waitForExpectations(timeout: 4)
+        XCTAssertTrue(app.buttons["登录"].isHittable)
+        save(app, "email-typing.png")
+    }
+
     /// 历史列表（存档的列表键进来）：搜索、打开详情、删除后 5 秒内能撤销。
     func testHistorySearchDetailAndUndoDelete() {
         let app = XCUIApplication()

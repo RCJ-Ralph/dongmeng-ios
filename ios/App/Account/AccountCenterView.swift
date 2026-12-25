@@ -179,7 +179,7 @@ struct AccountSettingsPage: View {
                             typed = ""
                             confirming = true
                         } label: {
-                            SettingsRow(title: "删除账户", titleColor: LT.Color.danger, chevron: false)
+                            SettingsRow(title: model.isDeleting ? "正在删除…" : "删除账户", titleColor: LT.Color.danger, chevron: false)
                         }
                         .buttonStyle(.plain)
                         .disabled(model.confirmationUsername == nil || model.isDeleting)

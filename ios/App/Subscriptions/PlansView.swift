@@ -24,6 +24,7 @@ struct PlansView: View {
         }
         .background(LT.Color.page.ignoresSafeArea())
         .onAppear { if selected == nil { selected = store.status.plan == .free ? .pro : store.status.plan } }
+        .task { await store.loadProductsIfNeeded() }
         .manageSubscriptionsSheet(isPresented: $manageSubscriptions)
         .alert(store.message ?? "", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
             Button("好", role: .cancel) {}
@@ -182,7 +183,7 @@ struct PlansView: View {
                     if store.busy { ProgressView().tint(LT.Color.text) }
                     else { ProjectText.mixed(buttonTitle, size: 19, han: .medium, sora: .semibold) }
                 }
-                .foregroundStyle(buttonIsPrimary ? LT.Color.page : (buttonEnabled ? LT.Color.text : LT.Color.secondary))
+                .foregroundStyle(buttonIsPrimary ? LT.Color.page : (buttonIsDimmed ? LT.Color.secondary : LT.Color.text))
                 .frame(maxWidth: .infinity).frame(height: 52)
                 // 定稿：「当前方案」是描边空心胶囊，其余是实心。
                 .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule())
@@ -230,16 +231,25 @@ struct PlansView: View {
     private var buttonEnabled: Bool {
         switch action {
         case .current: return false
-        case .downgrade: return !store.busy
-        case .purchase(let product): return product != nil && !store.busy
+        case .downgrade, .purchase: return !store.busy
         }
+    }
+
+    /// 价格没取到时按钮照旧是灰的，但点得动：再取一次，取不到就说明原因。
+    private var buttonIsDimmed: Bool {
+        if case .purchase(nil) = action { return true }
+        return !buttonEnabled
     }
 
     private func perform() {
         switch action {
         case .current: break
         case .downgrade: manageSubscriptions = true
-        case .purchase(let product): if let product { Task { await store.purchase(product) } }
+        case .purchase(let product):
+            let plan = current, period = period
+            Task {
+                if let product { await store.purchase(product) } else { await store.retryProduct(plan: plan, period: period) }
+            }
         }
     }
 

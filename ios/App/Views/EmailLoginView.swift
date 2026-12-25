@@ -22,7 +22,7 @@ struct EmailLoginView: View {
                 .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(LT.Color.title)
                 .padding(.top, 28)
-            Text("暂时使用账户密码登录，验证码登录等后端接口上线后启用")
+            Text("输入你的账户和密码")
                 .font(.system(size: 15))
                 .foregroundStyle(LT.Color.secondary)
                 .padding(.top, 8)
@@ -31,8 +31,12 @@ struct EmailLoginView: View {
                 field("邮箱或用户名", text: $identifier, secure: false, focus: .identifier)
                     .textContentType(.username)
                     .keyboardType(.emailAddress)
+                    .submitLabel(.next)
+                    .onSubmit { focused = .password }
                 field("密码", text: $password, secure: true, focus: .password)
                     .textContentType(.password)
+                    .submitLabel(.go)
+                    .onSubmit { if canSubmit { submit() } }
             }
             .padding(.top, 28)
 
@@ -62,6 +66,10 @@ struct EmailLoginView: View {
         .padding(.horizontal, LT.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(LT.Color.page)
+        .onChange(of: identifier) { error = nil }
+        .onChange(of: password) { error = nil }
+        // 截图要看完整的一屏，不弹键盘。
+        .onAppear { if LaunchScreen.name == nil { focused = .identifier } }
     }
 
     private var canSubmit: Bool { !busy && !identifier.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }

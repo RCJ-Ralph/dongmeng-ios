@@ -71,8 +71,23 @@ final class SubscriptionStore: ObservableObject {
             let loaded = try await Product.products(for: ProductID.all)
             products = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
         } catch {
-            products = [:]
+            // 没取到就留着原来的，打开方案页或者点按钮时再取。
         }
+    }
+
+    /// 启动时没网，价格一直是空的：打开方案页时补取一次。
+    func loadProductsIfNeeded() async {
+        guard api != nil, products.isEmpty else { return }
+        await loadProducts()
+    }
+
+    /// 点了还没有价格的方案：再取一次，还是没有就说明原因。
+    func retryProduct(plan: CloudSubscription.Plan, period: Period) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        await loadProducts()
+        if product(plan: plan, period: period) == nil { message = "暂时拿不到 App Store 的价格，请稍后再试" }
     }
 
     func product(plan: CloudSubscription.Plan, period: Period) -> Product? {
@@ -119,6 +134,8 @@ final class SubscriptionStore: ObservableObject {
             let result = try await api.submitPurchases(signedTransactions: Array(signed.prefix(20)))
             status = result.subscription
             message = result.subscription.plan == .free ? "没有找到可以恢复的购买" : "已恢复 \(result.subscription.plan.displayName) 订阅"
+        } catch StoreKitError.userCancelled {
+            // 自己关掉了 Apple 的登录框，不算出错。
         } catch {
             message = AppModel.describe(error)
         }

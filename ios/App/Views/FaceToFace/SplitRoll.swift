@@ -22,6 +22,9 @@ import LiveTransCore
     /// 上次滑到位时，这一句放不下的部分有多少；比它多了就是又变长了。
     @ObservationIgnored var aimed: CGFloat = 0
 
+    /// 系统量停靠位置时，比从第一句顶上量少多少，见 `SplitSnap`。
+    @ObservationIgnored var snapShift: CGFloat = 0
+
     /// 正在自己滑到位（松手、点一格、来新句子）时用的动画；没在滑是 nil。
     @ObservationIgnored private(set) var glide: Animation?
     @ObservationIgnored var rows: [SplitRowSpot] = []
@@ -171,9 +174,17 @@ struct SplitSnap: ScrollTargetBehavior {
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         var aligned = target
         ViewAlignedScrollTargetBehavior().updateTarget(&aligned, context: context)
-        // `rect` 从哪量起，看对齐后的结果落在哪：正好是某一句的顶，就是从第一句顶上量；否则要加上顶部留白。
+        // `rect` 从第一句顶上量起，还是把顶部留白也算在里面，看系统对齐到一句开头时落在哪，认出来就记住。
+        // 高过半页的句子系统不对齐，原样还回来，这时认不出来，照上次的算。
         let top = aligned.rect.minY
-        let shift = roll.rows.contains(where: { abs($0.y - top) < 1 }) ? 0 : inset
+        if abs(top - target.rect.minY) > 1 {
+            if roll.rows.contains(where: { abs($0.y - top) < 1 }) {
+                roll.snapShift = 0
+            } else if roll.rows.contains(where: { abs($0.y - inset - top) < 1 }) {
+                roll.snapShift = inset
+            }
+        }
+        let shift = roll.snapShift
         if let y = roll.settle(at: target.rect.minY + shift, inset: inset, large: large) {
             target.rect.origin.y = y - shift
         } else {
