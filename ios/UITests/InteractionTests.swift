@@ -1134,7 +1134,7 @@ final class InteractionTests: XCTestCase {
     /// 面对面收成一条时，从字母条上起手拖不动字母，只有点一下会展开；展开后拖字母环和单向转盘一样。
     /// 拖到一半圆牌也不能盖住旁边的名字：圆牌是取景框，名字从里面滑过去。
     func testFaceToFaceDialFollowsFinger() {
-        let app = launch(skipLogin: true, allLanguages: true)
+        let app = launch(skipLogin: true, allLanguages: true, panelIdle: 120)
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
         XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
         faceKey.tap()
@@ -1146,8 +1146,12 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         // 等弹簧停稳，圆心才量得准。
         Thread.sleep(forTimeInterval: 1)
-        let before = (name: name.label, letter: letter.label)
+        // 字母环往后拖到头：停在 Z 的中文，外圈跟着到。
+        dragAroundDial(app, radius: 200, from: 20, to: -20, holding: 0.6)
+        expectation(for: NSPredicate { _, _ in letter.label == "Z" && name.label == "中文" }, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
 
+        let before = (name: name.label, letter: letter.label)
         dragAroundDial(app, radius: 266, from: -18, to: 18)
         expectation(for: NSPredicate { _, _ in name.label != before.name }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
@@ -1161,7 +1165,7 @@ final class InteractionTests: XCTestCase {
 
     /// 面对面：从转盘切过去，展开、点字母、换到源语言，再切回单向转盘。
     func testFaceToFaceRoundTrip() {
-        let app = launch(skipLogin: true, allLanguages: true)
+        let app = launch(skipLogin: true, allLanguages: true, panelIdle: 120)
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
         XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
         faceKey.tap()
@@ -1346,7 +1350,8 @@ final class InteractionTests: XCTestCase {
     /// 圆心按选中字母圆片推：画板里圆片中心 (197.00, 624.27)，圆心 (196.50, 822.0)。
     /// XCUITest 只会走直线，弦的中点离圆心近一点（36° 时约 0.95 倍），仍在同一个环带里；
     /// 判断是哪个环只看按下的位置。
-    private func dragAroundDial(_ app: XCUIApplication, radius: CGFloat, from: CGFloat, to: CGFloat) {
+    private func dragAroundDial(_ app: XCUIApplication, radius: CGFloat, from: CGFloat, to: CGFloat,
+                                holding: TimeInterval = 0) {
         let chip = app.descendants(matching: .any)["dial.selectedLetter"].frame
         let unit = app.frame.width / 393
         let center = CGPoint(x: chip.midX + (196.5 - 197.0) * unit, y: chip.midY + (822.0 - 624.27) * unit)
@@ -1356,12 +1361,14 @@ final class InteractionTests: XCTestCase {
             return origin.withOffset(CGVector(dx: center.x + radius * unit * sin(radians),
                                               dy: center.y - radius * unit * cos(radians)))
         }
-        point(from).press(forDuration: 0.1, thenDragTo: point(to))
+        point(from).press(forDuration: 0.1, thenDragTo: point(to), withVelocity: .default, thenHoldForDuration: holding)
     }
 
-    private func launch(skipLogin: Bool, allLanguages: Bool = false) -> XCUIApplication {
+    /// `panelIdle`：面对面面板几秒没人碰才收起；截图慢，要连着操作面板的测试放长。
+    private func launch(skipLogin: Bool, allLanguages: Bool = false, panelIdle: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        if let panelIdle { app.launchArguments += ["-LTPanelIdle", "\(panelIdle)"] }
         if skipLogin { app.launchArguments.append("-skipLogin") }
         if allLanguages { app.launchArguments += Self.allLanguages }
         app.launch()
