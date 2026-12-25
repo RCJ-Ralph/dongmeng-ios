@@ -19,7 +19,7 @@ struct FaceToFaceBar: View {
     /// 后端开通的语言代码。没开通的名称画成灰色，点不了，拖动和点字母都跳过。
     var enabledLanguages: Set<String>
     var isRecording: Bool
-    /// 面对面会话正在收音时，录音键外的光环呼吸（2026-11-29 Ralph 决定）。
+    /// 对话进行中，录音键边缘的光呼吸（2026-12-25 Ralph 定）。
     var isBreathing: Bool
     /// 只给截图入口用：呼吸冻结在第几秒。
     var breathFrozenAt: Double?
@@ -27,17 +27,19 @@ struct FaceToFaceBar: View {
     var onArchive: () -> Void
     /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
     var onBroadcast: () -> Void
-    /// 对话期间隐藏两个模式键，双方都暂停时也保留话筒。
+    /// 对话期间存档键变成我方话筒；录音键和两个模式键位置不变（2026-12-25 Ralph 定）。
+    /// 对方话筒在右上角，见 `MainView.conversationKey`。
     var inConversation: Bool
-    var splitMicrophones: Bool
-    /// 正在收音的一方，nil 是没人在说。
-    var talking: SubtitleTranscript.Side?
-    /// true 为按下，false 为松开或中断。
-    var onTalk: (SubtitleTranscript.Side, Bool) -> Void
+    /// 我方正在收音。
+    var isTalking: Bool
+    /// 对方正在说：一次只收一个人的音，我方话筒先变暗。
+    var isOtherTalking: Bool
+    /// 我方话筒正按着（含旁白的「轻点两下」）。
+    var isHeld: Bool
+    /// 我方话筒：true 为按下，false 为松开或中断。
+    var onTalk: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var heldMic: SubtitleTranscript.Side?
     /// 刻度尺和字母条停在哪种语言上（`DialLanguage.dialOrder` 的下标，动画时是小数）。
     @State private var position: CGFloat
     @State private var selectionTicks = 0
@@ -65,9 +67,10 @@ struct FaceToFaceBar: View {
          onArchive: @escaping () -> Void,
          onBroadcast: @escaping () -> Void,
          inConversation: Bool = false,
-         splitMicrophones: Bool = false,
-         talking: SubtitleTranscript.Side? = nil,
-         onTalk: @escaping (SubtitleTranscript.Side, Bool) -> Void = { _, _ in }) {
+         isTalking: Bool = false,
+         isOtherTalking: Bool = false,
+         isHeld: Bool = false,
+         onTalk: @escaping (Bool) -> Void = { _ in }) {
         _source = source
         _target = target
         _editing = editing
@@ -80,8 +83,9 @@ struct FaceToFaceBar: View {
         self.onArchive = onArchive
         self.onBroadcast = onBroadcast
         self.inConversation = inConversation
-        self.splitMicrophones = splitMicrophones
-        self.talking = talking
+        self.isTalking = isTalking
+        self.isOtherTalking = isOtherTalking
+        self.isHeld = isHeld
         self.onTalk = onTalk
         let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
         _position = State(initialValue: CGFloat(DialLanguage.index(of: initial)))
@@ -100,34 +104,20 @@ struct FaceToFaceBar: View {
     var body: some View {
         GeometryReader { proxy in
             let u = proxy.size.width / L.pageWidth
+            // 旁白的分组只框住底栏（打开选语言时到刻度尺顶），不盖住上面的字幕和按键。
+            let top = editing == nil ? L.barTop : L.rulerTop
             content(u)
+                .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("面对面")
+                .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
-            if inConversation {
-                let centers = L.microphoneCenters(in: proxy.size, split: splitMicrophones)
-                micKey(.near, unit: u).position(centers.near)
-                micKey(.far, unit: u).position(centers.far)
-            }
         }
         .sensoryFeedback(.selection, trigger: selectionTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
         .onChange(of: anchoredIndex) { _, newIndex in
             withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(newIndex) }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active, let heldMic { pressMic(heldMic, down: false) }
-        }
-        .onChange(of: talking) { previous, current in
-            if previous == heldMic && current == nil { heldMic = nil }
-        }
-        .onChange(of: inConversation) { _, active in
-            if !active { heldMic = nil }
-        }
-        .onDisappear {
-            if let heldMic { pressMic(heldMic, down: false) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("面对面")
-        .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
     }
 
     private func content(_ u: CGFloat) -> some View {
@@ -143,12 +133,10 @@ struct FaceToFaceBar: View {
             }
             letterStrip(u, board: board)
             codeRow(u, board: board)
-            if !inConversation {
-                broadcastKey(u, board: board)
-                faceKey(u, board: board)
-            }
-            cornerKey(u, board: board, isRecord: true)
-            cornerKey(u, board: board, isRecord: false)
+            broadcastKey(u, board: board)
+            faceKey(u, board: board)
+            recordKey(u, board: board)
+            archiveKey(u, board: board)
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
     }
@@ -158,7 +146,6 @@ struct FaceToFaceBar: View {
     private func paintBar(_ context: GraphicsContext, _ u: CGFloat) {
         let bar = CGRect(x: 0, y: L.barTop * u, width: L.pageWidth * u, height: L.barHeight * u)
         context.fill(Path(bar), with: .color(LT.Color.sheet))
-        if inConversation && splitMicrophones { return }
         let slot = CGRect(x: (L.slot.x - L.slotWidth / 2) * u,
                           y: (L.slot.y - L.slotHeight / 2) * u,
                           width: L.slotWidth * u,
@@ -389,48 +376,6 @@ struct FaceToFaceBar: View {
 
     // MARK: - 按键
 
-    /// 只接受先按下的手指，避免另一侧的松手事件结束本轮。
-    private func pressMic(_ side: SubtitleTranscript.Side, down: Bool) {
-        if down {
-            guard inConversation, scenePhase == .active, heldMic == nil else { return }
-            heldMic = side
-        } else {
-            guard heldMic == side else { return }
-            heldMic = nil
-        }
-        onTalk(side, down)
-    }
-
-    private func micKey(_ side: SubtitleTranscript.Side, unit u: CGFloat) -> some View {
-        let active = talking == side
-        return ZStack {
-            Circle().fill(LT.Color.pressed)
-            FigmaIcon.mic(color: active ? LT.Color.accent : LT.Color.icon)
-                .frame(width: 19.207 * u, height: 19.207 * u)
-                .rotationEffect(.degrees(splitMicrophones && side == .far ? 180 : 0))
-            if active {
-                Circle().stroke(LT.Color.accent, lineWidth: 2.95 * u)
-            }
-        }
-        .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
-        .background {
-            if splitMicrophones {
-                Circle().fill(LT.Color.well)
-                    .frame(width: L.slotHeight * u, height: L.slotHeight * u)
-            }
-        }
-        .contentShape(Circle())
-        .modifier(MicPress { down in pressMic(side, down: down) })
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
-        .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-        .accessibilityValue(active ? "正在说" : "按住说话")
-        .accessibilityHint(heldMic == side ? "轻点两下停止收音" : "轻点两下开始收音")
-        .accessibilityAction { pressMic(side, down: heldMic != side) }
-        .accessibilityAddTraits(active ? AccessibilityTraits.isSelected : AccessibilityTraits())
-    }
-
     private func broadcastKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.broadcast.x * u, y: L.broadcast.y * u), board: board) {
             Button {
@@ -442,6 +387,8 @@ struct FaceToFaceBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(LTPressStyle())
+            // 对话中不能换模式，先点录音键结束；样子不变。
+            .disabled(inConversation)
             .accessibilityIdentifier("f2f.mode.broadcast")
             .accessibilityLabel("单向播报")
             .accessibilityHint("切换到单向播报")
@@ -461,30 +408,62 @@ struct FaceToFaceBar: View {
         }
     }
 
-    /// 录音键、存档键：井 65.008 `#2A2A29`。录音键键面见 `RecordKeyFace`（和单向转盘共用）。
-    private func cornerKey(_ u: CGFloat, board: CGSize, isRecord: Bool) -> some View {
-        let center = isRecord ? L.record : L.archive
-        return DialSpot(center: CGPoint(x: center.x * u, y: center.y * u), board: board) {
-            Button(action: isRecord ? onRecord : onArchive) {
-                ZStack {
-                    if isRecord {
-                        RecordKeyFace(showsStop: isRecording,
-                                      showsHalo: isBreathing,
-                                      frozenAt: breathFrozenAt,
-                                      unit: u)
-                    } else {
-                        Circle().fill(LT.Color.pressed)
-                        FigmaIcon.folder()
-                            .frame(width: 19.207 * u, height: 19.207 * u)
-                    }
-                }
-                .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
-                .contentShape(Circle())
+    /// 录音键：管整段对话的开始和结束。键面见 `RecordKeyFace`（和单向转盘共用）。
+    private func recordKey(_ u: CGFloat, board: CGSize) -> some View {
+        DialSpot(center: CGPoint(x: L.record.x * u, y: L.record.y * u), board: board) {
+            Button(action: onRecord) {
+                RecordKeyFace(isLit: isBreathing,
+                              frozenAt: breathFrozenAt,
+                              unit: u)
+                    .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
+                    .contentShape(Circle())
             }
             .buttonStyle(LTPressStyle())
-            .accessibilityIdentifier(isRecord ? "f2f.record" : "f2f.archive")
-            .accessibilityLabel(isRecord ? (isRecording ? "停止翻译" : "开始翻译") : "存档")
+            .accessibilityIdentifier("f2f.record")
+            .accessibilityLabel(isRecording ? "停止翻译" : "开始翻译")
         }
+    }
+
+    /// 存档键；对话中变成我方话筒，结束后变回来。井 65.008 `#2A2A29` 一直在，只换里面的图标。
+    private func archiveKey(_ u: CGFloat, board: CGSize) -> some View {
+        let diameter = L.keyDiameter * u
+        return DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
+            ZStack {
+                Circle().fill(LT.Color.pressed)
+                if inConversation {
+                    ZStack {
+                        FigmaIcon.mic(color: LT.Color.icon)
+                            .frame(width: 19.207 * u, height: 19.207 * u)
+                        if isTalking {
+                            TalkLight(unit: u)
+                        }
+                    }
+                    .frame(width: diameter, height: diameter)
+                    .contentShape(Circle())
+                    .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, press: onTalk))
+                    .transition(swapTransition)
+                } else {
+                    Button(action: onArchive) {
+                        FigmaIcon.folder()
+                            .frame(width: 19.207 * u, height: 19.207 * u)
+                            .frame(width: diameter, height: diameter)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(LTPressStyle())
+                    .accessibilityIdentifier("f2f.archive")
+                    .accessibilityLabel("存档")
+                    .transition(swapTransition)
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            .modifier(OtherTalking(isActive: isOtherTalking))
+            .modifier(HeldScale(isHeld: isHeld))
+            .animation(LT.Motion.letter(reduceMotion), value: inConversation)
+        }
+    }
+
+    private var swapTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity)
     }
 
     // MARK: - 交互
@@ -659,17 +638,58 @@ struct FaceToFaceBar: View {
     }
 }
 
-/// 零距离按下，系统取消手势时 GestureState 也会复位。每个话筒独立跟踪一根手指。
-private struct MicPress: ViewModifier {
-    let changed: (Bool) -> Void
-    @GestureState private var pressed = false
-    @State private var sentDown = false
+/// 按住说话键的手势和旁白，右下角（我方）和右上角（对方）共用。
+struct TalkKey: ViewModifier {
+    let side: SubtitleTranscript.Side
+    let isTalking: Bool
+    let isHeld: Bool
+    let press: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(MicPress(changed: press))
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
+            .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
+            .accessibilityValue(isTalking ? "正在说" : "按住说话")
+            .accessibilityHint(isHeld ? "轻点两下停止收音" : "轻点两下开始收音")
+            .accessibilityAction { press(!isHeld) }
+            .accessibilityAddTraits(isTalking ? AccessibilityTraits.isSelected : AccessibilityTraits())
+    }
+}
+
+/// 按住说话键时整枚（连键底）缩到 0.96，和其他按键一样。
+struct HeldScale: ViewModifier {
+    let isHeld: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
-            .animation(pressed ? nil : LT.Motion.press(reduceMotion), value: pressed)
+            .scaleEffect(isHeld && !reduceMotion ? 0.96 : 1)
+            .animation(isHeld ? nil : LT.Motion.press(reduceMotion), value: isHeld)
+    }
+}
+
+/// 另一方正在说时，这一侧话筒变暗（2026-12-25 Ralph 定）。
+struct OtherTalking: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isActive ? 0.38 : 1)
+            .animation(.easeOut(duration: 0.2), value: isActive)
+    }
+}
+
+/// 零距离按下，系统取消手势时 GestureState 也会复位。每个话筒独立跟踪一根手指。
+struct MicPress: ViewModifier {
+    let changed: (Bool) -> Void
+    @GestureState private var pressed = false
+    @State private var sentDown = false
+
+    func body(content: Content) -> some View {
+        content
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($pressed) { _, state, _ in state = true }
                 .onChanged { _ in

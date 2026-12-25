@@ -121,8 +121,15 @@ final class FaceToFaceSession {
         turns[id] = turn
         timeline.begin(id, side: side)
         onCapture?(side)
+        // 按住够久才先占一句的位置（两边显示三个点）；一碰就松开的不算。
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(TalkTurn.minimum))
+            guard let self, recording?.id == id else { return }
+            timeline.reveal(id)
+            onLines?(timeline.shown)
+        }
         limit = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(25))
+            try? await Task.sleep(for: .seconds(TalkTurn.limit))
             guard let self, recording?.id == id else { return }
             release(side)
         }
@@ -152,7 +159,8 @@ final class FaceToFaceSession {
         guard turn.waitingForTail, turns[turn.id] === turn else { return }
         turn.waitingForTail = false
         turn.sealed = true
-        if turn.samples == 0 { complete(turn.id) }
+        // 误碰：收到的声音太短，不送去翻译。
+        if turn.samples < Int(TalkTurn.minimum * Double(AudioFormat.sampleRate)) { complete(turn.id) }
         else { turn.socket.seal() }
     }
 
@@ -204,7 +212,7 @@ final class FaceToFaceSession {
         case .subtitle(let kind, let text, let segmentId, _):
             guard let update = timeline.apply(id, kind: kind, text: text, segmentId: segmentId) else { return }
             turn.authorization?.characters += update.characterDelta
-            onLines?(timeline.lines)
+            onLines?(timeline.shown)
             let line = update.line
             if line.isSourceFinal, let date = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty {
                 let record = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: turn.source,
@@ -257,6 +265,8 @@ final class FaceToFaceSession {
         for item in timeline.finish(id) where !stopped {
             player.enqueue(item.data, speaker: item.side)
         }
+        // 没等到文字的占位句在这里消失。
+        onLines?(timeline.shown)
     }
 
     /// 一份授权只能上报一次。等使用它的最后一轮结束后再结算。

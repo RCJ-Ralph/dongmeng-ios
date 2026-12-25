@@ -7,9 +7,17 @@ public struct ConversationTimeline: Sendable {
     private struct Turn: Sendable {
         let id: UUID
         let side: SubtitleTranscript.Side
-        var transcript = SubtitleTranscript()
+        var transcript: SubtitleTranscript
         var audio: [Data] = []
         var finished = false
+        /// 按住够久，不是误碰，先占一句的位置。
+        var revealed = false
+
+        init(id: UUID, side: SubtitleTranscript.Side) {
+            self.id = id
+            self.side = side
+            transcript = SubtitleTranscript(firstLineID: id)
+        }
 
         var lines: [SubtitleTranscript.Line] {
             transcript.lines.filter { !$0.source.isEmpty || !$0.translation.isEmpty }
@@ -23,6 +31,22 @@ public struct ConversationTimeline: Sendable {
 
     public var lines: [SubtitleTranscript.Line] {
         history + turns.flatMap(\.lines)
+    }
+
+    /// 屏幕上显示的句子：比 `lines` 多一句还没有文字、正在等的（两边先显示三个点）。
+    public var shown: [SubtitleTranscript.Line] {
+        history + turns.flatMap { turn -> [SubtitleTranscript.Line] in
+            var lines = turn.lines
+            guard !turn.finished else { return lines }
+            if lines.isEmpty, turn.revealed { lines = [SubtitleTranscript.Line(id: turn.id, side: turn.side)] }
+            for index in lines.indices { lines[index].isOpen = true }
+            return lines
+        }
+    }
+
+    public mutating func reveal(_ id: UUID) {
+        guard let index = activeIndex(id) else { return }
+        turns[index].revealed = true
     }
 
     public mutating func begin(_ id: UUID, side: SubtitleTranscript.Side) {

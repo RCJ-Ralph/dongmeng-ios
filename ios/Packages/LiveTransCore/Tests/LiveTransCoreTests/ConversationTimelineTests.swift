@@ -45,6 +45,42 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertTrue(timeline.audio(a, data: Data([99])).isEmpty)
     }
 
+    func testWaitingLineKeepsItsIdentityWhenTextArrives() throws {
+        var timeline = ConversationTimeline()
+        let a = UUID()
+        timeline.begin(a, side: .near)
+        XCTAssertTrue(timeline.shown.isEmpty, "误碰不能多出一句")
+        timeline.reveal(a)
+        let waiting = try XCTUnwrap(timeline.shown.first)
+        XCTAssertTrue(waiting.isOpen)
+        XCTAssertEqual(waiting.source, "")
+        XCTAssertEqual(waiting.side, .near)
+        XCTAssertTrue(timeline.lines.isEmpty)
+
+        timeline.apply(a, kind: .sourceFinal, text: "你好", segmentId: 1)
+        XCTAssertEqual(timeline.shown.map(\.id), [waiting.id])
+        XCTAssertEqual(timeline.shown.first?.isOpen, true)
+        timeline.apply(a, kind: .translationFinal, text: "Hello", segmentId: 1)
+        timeline.apply(a, kind: .sourceFinal, text: "再见", segmentId: 2)
+        XCTAssertEqual(Set(timeline.shown.map(\.id)).count, 2)
+        _ = timeline.finish(a)
+        XCTAssertEqual(timeline.shown.map(\.source), ["你好", "再见"])
+        XCTAssertEqual(timeline.shown.first?.id, waiting.id)
+        XCTAssertFalse(timeline.shown.contains { $0.isOpen })
+    }
+
+    func testWaitingLineDisappearsWhenNothingWasSaid() {
+        var timeline = ConversationTimeline()
+        let a = UUID()
+        timeline.begin(a, side: .far)
+        timeline.reveal(a)
+        XCTAssertEqual(timeline.shown.count, 1)
+        _ = timeline.finish(a)
+        XCTAssertTrue(timeline.shown.isEmpty)
+        timeline.reveal(a)
+        XCTAssertTrue(timeline.shown.isEmpty)
+    }
+
     func testEmptyTurnReleasesNextTurnWithoutCreatingBlankLines() {
         var timeline = ConversationTimeline()
         let a = UUID(), b = UUID()

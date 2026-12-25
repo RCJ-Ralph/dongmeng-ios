@@ -102,17 +102,12 @@ enum FaceToFaceLayout {
     static let broadcastArt: CGFloat = 59.0977
     static let faceArt: CGFloat = 63.4323
 
-    /// 底栏按宽度缩放并贴底。上方话筒留在状态栏和倒置字幕之间。
-    static func microphoneCenters(in size: CGSize, split: Bool) -> (near: CGPoint, far: CGPoint) {
-        let u = size.width / pageWidth
-        let bottom = size.height - (pageHeight - broadcast.y) * u
-        if split {
-            return (CGPoint(x: size.width / 2, y: bottom),
-                    CGPoint(x: size.width / 2, y: 105 * size.height / pageHeight))
-        }
-        return (CGPoint(x: broadcast.x * u, y: bottom),
-                CGPoint(x: faceToFace.x * u, y: bottom))
-    }
+    // MARK: 说话键（2026-12-25 Ralph 定，画板「右上角 = 对方，文件夹 = 我方」）
+
+    /// 右上角的切换视图键在对话中伸长成这么宽，整枚是对方话筒；高仍是 44。和顶栏一样不随屏幕缩放。
+    static let farMicWidth: CGFloat = 96
+    /// 顶栏正中的对话时长，字号 15。
+    static let clockSize: CGFloat = 15
 
     /// 532 → 393，只换一次。
     static func from532(_ x: CGFloat, _ y: CGFloat) -> CGPoint {

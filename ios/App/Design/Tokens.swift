@@ -18,6 +18,9 @@ enum LT {
         static let text = SwiftUI.Color(hex: 0xF9F9F7)
         static let icon = SwiftUI.Color(hex: 0xC3C2B7)
         static let archiveSecondary = SwiftUI.Color(hex: 0xB6B5AB)
+        /// 面对面分屏的历史句：对方说的亮一点，自己说的暗一点。
+        static let subtitleTheirs = SwiftUI.Color(hex: 0xCCCBC1)
+        static let subtitleMine = SwiftUI.Color(hex: 0xA8A79D)
         static let value = SwiftUI.Color(hex: 0x99999F)
         static let secondary = SwiftUI.Color(hex: 0x97958D)
         static let chevron = SwiftUI.Color(hex: 0x898781)
@@ -27,6 +30,8 @@ enum LT {
 
         static let accent = SwiftUI.Color(hex: 0xF9804F)
         static let accentLight = SwiftUI.Color(hex: 0xFFA27D)
+        /// 按住说话时的边框，深色模式的系统蓝；橙色只留给录音（2026-12-25 Ralph 定）。
+        static let talk = SwiftUI.Color(hex: 0x0A84FF)
         static let danger = SwiftUI.Color(hex: 0xEB544D)
         static let success = SwiftUI.Color(hex: 0x30D158)
 
@@ -53,6 +58,11 @@ enum LT {
 
         static func letter(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.3)
+        }
+
+        /// 右上角切换视图键伸长成对方话筒，末尾略微过冲。
+        static func stretch(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.3, 1.25, 0.5, 1, duration: 0.42)
         }
     }
 

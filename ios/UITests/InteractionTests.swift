@@ -603,20 +603,24 @@ final class InteractionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        // 对话中右上角是对方话筒，要先结束对话才能换视图。
+        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8))
+        assertMicrophones(app)
+        let current = app.staticTexts["f2f.near.current"]
+        XCTAssertTrue(current.waitForExistence(timeout: 4))
+        XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
+        XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
+
+        app.buttons["f2f.record"].tap()
         let layout = app.descendants(matching: .any)["f2f.layout"]
-        XCTAssertTrue(layout.waitForExistence(timeout: 8))
+        XCTAssertTrue(layout.waitForExistence(timeout: 4), "结束对话后右上角变回切换视图键")
         XCTAssertGreaterThan(layout.frame.midX, app.frame.width * 0.8)
         XCTAssertLessThan(layout.frame.midY, app.frame.height * 0.2)
-        assertMicrophones(app, layout: .split)
+        layout.tap()
+        let choice = app.buttons["对话视图"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 3))
+        choice.tap()
 
-        func select(_ title: String) {
-            layout.tap()
-            let choice = app.buttons[title]
-            XCTAssertTrue(choice.waitForExistence(timeout: 3))
-            choice.tap()
-        }
-
-        select("对话视图")
         let near = app.descendants(matching: .any).matching(identifier: "f2f.bubble.near")
             .matching(NSPredicate(format: "label CONTAINS %@", "提单和装箱单")).firstMatch
         let far = app.descendants(matching: .any).matching(identifier: "f2f.bubble.far")
@@ -627,66 +631,160 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.label.contains("Please prepare the bill of lading"))
         XCTAssertTrue(far.label.contains("需要提前准备哪些文件"))
         XCTAssertLessThan(near.frame.minX, far.frame.minX)
-        XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
-        assertMicrophones(app, layout: .conversation)
-        save(app, "f2f-conversation.png")
+        save(app, "f2f-conversation-ended.png")
 
-        select("面对面视图")
-        let current = app.staticTexts["f2f.near.current"]
-        XCTAssertTrue(current.waitForExistence(timeout: 4))
-        XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
-        XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
-        XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "正在说")
-        assertMicrophones(app, layout: .split)
-        app.buttons["f2f.record"].tap()
-        XCTAssertTrue(app.buttons["f2f.mode.broadcast"].waitForExistence(timeout: 4))
-        select("对话视图")
-        XCTAssertTrue(near.waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["f2f.mic.near"].exists)
-        XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
-        let leftX = app.buttons["f2f.mode.broadcast"].frame.midX
-        let rightX = app.descendants(matching: .any)["f2f.mode.facetoface"].frame.midX
         app.buttons["f2f.record"].tap()
         XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
-        assertMicrophones(app, layout: .conversation)
-        XCTAssertEqual(app.buttons["f2f.mic.near"].frame.midX, leftX, accuracy: 2)
-        XCTAssertEqual(app.buttons["f2f.mic.far"].frame.midX, rightX, accuracy: 2)
+        assertMicrophones(app)
+        XCTAssertTrue(near.exists, "换过的视图在下一段对话里保留")
+        save(app, "f2f-conversation.png")
     }
 
-    private enum MicrophoneLayout { case split, conversation }
+    /// 两边各自的快速定位条：点一格跳到那一句，另一半不动；自己那半页也能直接拉。
+    func testFaceToFacePositionBarsAreIndependent() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.staticTexts["f2f.near.current"]
+        let far = app.staticTexts["f2f.far.current"]
+        let nearBar = app.descendants(matching: .any)["f2f.near.bar"]
+        let farBar = app.descendants(matching: .any)["f2f.far.bar"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        XCTAssertTrue(nearBar.exists)
+        XCTAssertTrue(farBar.exists)
+        XCTAssertTrue(app.staticTexts["f2f.clock"].exists)
+        XCTAssertGreaterThan(nearBar.frame.midX, app.frame.width * 0.9)
+        XCTAssertLessThan(farBar.frame.midX, app.frame.width * 0.1)
+        let newestNear = "提单和装箱单都要准备好。"
+        let newestFar = "Please prepare the bill of lading and the packing list."
+        XCTAssertEqual(near.label, newestNear)
+        XCTAssertEqual(far.label, newestFar)
+        // 最新一句是我方说的：我方那半页有圆圈，对方那半页没有。
+        XCTAssertEqual(near.value as? String, "自己说的")
+        XCTAssertEqual(far.value as? String, "对方说的")
 
-    private func assertMicrophones(_ app: XCUIApplication, layout: MicrophoneLayout) {
+        // 7 句时格距 16。往中线拖 3 格是第 4 句：我方往上，对方往下。
+        drag(nearBar, by: -48)
+        expectLabel(near, "您好，请问这批货什么时候到港？")
+        XCTAssertEqual(far.label, newestFar, "我方定位不能带动对方那一半")
+        XCTAssertEqual(nearBar.value as? String, "从新到旧第 4 句，共 7 句")
+        XCTAssertEqual(farBar.value as? String, "从新到旧第 1 句，共 7 句")
+        save(app, "f2f-position-near.png")
+
+        drag(farBar, by: 48)
+        expectLabel(far, "Hello, when will this shipment arrive at the port?")
+        expectLabel(near, "您好，请问这批货什么时候到港？")
+
+        // 拖过头停在最新一句。
+        drag(nearBar, by: 120)
+        expectLabel(near, newestNear)
+        expectLabel(far, "Hello, when will this shipment arrive at the port?")
+
+        // 橙格对准当前句正中，往下 2 格是第 3 句，点一下就跳过去；再拖回来。
+        let tick = near.frame.midY + 32 - nearBar.frame.minY
+        nearBar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0)).withOffset(CGVector(dx: 0, dy: tick)).tap()
+        expectLabel(near, "预计下周三到达。")
+        drag(nearBar, by: 120)
+        expectLabel(near, newestNear)
+
+        // 直接拉我方那半页，定位条跟着走，对方不动。
+        near.swipeUp()
+        let moved = NSPredicate(format: "value != %@", "从新到旧第 1 句，共 7 句")
+        expectation(for: moved, evaluatedWith: nearBar)
+        waitForExpectations(timeout: 4)
+        XCTAssertEqual(farBar.value as? String, "从新到旧第 4 句，共 7 句")
+        // 像歌词：停下后，最前面那句就是放大的那句。
+        XCTAssertNotEqual(near.label, newestNear)
+        expectation(for: NSPredicate { _, _ in near.frame.height > 26 }, evaluatedWith: near)
+        waitForExpectations(timeout: 4)
+        save(app, "f2f-position-both.png")
+    }
+
+    /// 按住说话会多出一句：在看最新的那一半跟着走，往回看的那一半不动，只提示有新句子。
+    func testFaceToFaceNewSentenceWhileLookingBack() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.staticTexts["f2f.near.current"]
+        let far = app.staticTexts["f2f.far.current"]
+        let nearBar = app.descendants(matching: .any)["f2f.near.bar"]
+        let farMic = app.buttons["f2f.mic.far"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+
+        // 一碰就松开不算说话。
+        farMic.tap()
+        XCTAssertEqual(nearBar.value as? String, "从新到旧第 1 句，共 7 句")
+
+        drag(nearBar, by: -48)
+        expectLabel(near, "您好，请问这批货什么时候到港？")
+        farMic.press(forDuration: 0.8)
+        expectLabel(far, "How many copies do we need?")
+        expectLabel(near, "您好，请问这批货什么时候到港？")
+        let unseen = NSPredicate(format: "value == %@", "从新到旧第 5 句，共 8 句，有新的句子")
+        expectation(for: unseen, evaluatedWith: nearBar)
+        waitForExpectations(timeout: 4)
+        save(app, "f2f-unseen.png")
+
+        nearBar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0)).withOffset(CGVector(dx: 0, dy: 7)).tap()
+        expectLabel(near, "一共需要几份？")
+        let latest = NSPredicate(format: "value == %@", "从新到旧第 1 句，共 8 句")
+        expectation(for: latest, evaluatedWith: nearBar)
+        waitForExpectations(timeout: 4)
+
+        app.buttons["f2f.mic.near"].press(forDuration: 0.8)
+        expectLabel(near, "好的，我马上整理。")
+        expectLabel(far, "OK, I will get them ready now.")
+        save(app, "f2f-new-sentence.png")
+    }
+
+    /// 蓝边在最后 5 秒收短，只截图给人看。
+    func testFaceToFaceTalkLightShrinks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 22)
+        save(app, "f2f-talk-ending.png")
+    }
+
+    private func drag(_ bar: XCUIElement, by distance: CGFloat) {
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
+    }
+
+    private func expectLabel(_ element: XCUIElement, _ label: String) {
+        expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
+        waitForExpectations(timeout: 4)
+    }
+
+    /// 对话中两种视图的按键位置一样：右上角是对方话筒，存档的位置是我方话筒，录音键和模式键不动。
+    private func assertMicrophones(_ app: XCUIApplication) {
         let record = app.buttons["f2f.record"]
         let near = app.buttons["f2f.mic.near"]
         let far = app.buttons["f2f.mic.far"]
-        let archive = app.buttons["f2f.archive"]
+        let broadcast = app.buttons["f2f.mode.broadcast"]
+        let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
+        XCTAssertTrue(app.buttons["f2f.archive"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.layout"].waitForNonExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.near").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.far").count, 1)
         XCTAssertTrue(record.isHittable)
         XCTAssertTrue(near.isHittable)
         XCTAssertTrue(far.isHittable)
-        XCTAssertTrue(archive.isHittable)
-        XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.broadcast"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["f2f.mode.facetoface"].exists)
-        XCTAssertGreaterThan(record.frame.midY, app.frame.height * 0.8)
-        XCTAssertLessThan(record.frame.maxX, near.frame.minX)
-        switch layout {
-        case .split:
-            XCTAssertEqual(near.frame.midX, app.frame.midX, accuracy: 2)
-            XCTAssertEqual(far.frame.midX, app.frame.midX, accuracy: 2)
-            XCTAssertGreaterThan(near.frame.midY, app.frame.height * 0.8)
-            XCTAssertLessThan(far.frame.midY, app.frame.height * 0.2)
-            XCTAssertLessThan(near.frame.maxX, archive.frame.minX)
-            XCTAssertLessThan(far.frame.maxX, app.descendants(matching: .any)["f2f.layout"].frame.minX)
-        case .conversation:
-            XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 2)
-            XCTAssertEqual(far.frame.midY, record.frame.midY, accuracy: 2)
-            XCTAssertLessThan(near.frame.maxX, far.frame.minX)
-            XCTAssertLessThan(far.frame.maxX, archive.frame.minX)
-        }
+        XCTAssertTrue(broadcast.exists)
+        XCTAssertFalse(broadcast.isEnabled, "对话中不能换模式")
+        XCTAssertTrue(face.exists)
+        XCTAssertEqual(near.frame.midX, app.frame.width * 343.51 / 393, accuracy: 1)
+        XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 1)
+        XCTAssertLessThan(face.frame.maxX, near.frame.minX)
+        let menu = app.buttons["菜单"].frame
+        XCTAssertEqual(far.frame.midY, menu.midY, accuracy: 1)
+        XCTAssertEqual(far.frame.height, menu.height, accuracy: 1)
+        XCTAssertEqual(far.frame.width, 96, accuracy: 1)
+        XCTAssertEqual(far.frame.maxX, app.frame.width - menu.minX, accuracy: 1)
     }
 
-    /// 松开只停止当前话筒的收音，结束对话才恢复模式键。
+    /// 松开只停止当前话筒的收音，结束对话才变回存档键和切换视图键。
     func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -710,20 +808,22 @@ final class InteractionTests: XCTestCase {
         // 两边都停了，对话还在：话筒都在，录音键还是停止。
         let record = app.buttons["f2f.record"]
         XCTAssertEqual(record.label, "停止翻译")
-        assertMicrophones(app, layout: .split)
+        assertMicrophones(app)
 
         record.tap()
         let broadcast = app.buttons["f2f.mode.broadcast"]
         let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
-        XCTAssertTrue(broadcast.waitForExistence(timeout: 4))
+        XCTAssertTrue(near.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(far.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.layout"].waitForExistence(timeout: 4))
+        XCTAssertTrue(broadcast.isEnabled)
         XCTAssertTrue(face.exists)
         XCTAssertEqual(record.label, "开始翻译")
-        XCTAssertFalse(near.exists)
-        XCTAssertFalse(far.exists)
 
         record.tap()
         XCTAssertTrue(near.waitForExistence(timeout: 4))
-        assertMicrophones(app, layout: .split)
+        assertMicrophones(app)
         XCTAssertEqual(near.value as? String, "按住说话")
         XCTAssertEqual(far.value as? String, "按住说话")
         XCTAssertEqual(record.label, "停止翻译")
@@ -736,7 +836,7 @@ final class InteractionTests: XCTestCase {
         let near = app.buttons["f2f.mic.near"]
         let far = app.buttons["f2f.mic.far"]
         XCTAssertTrue(far.waitForExistence(timeout: 8))
-        assertMicrophones(app, layout: .split)
+        assertMicrophones(app)
         XCTAssertEqual(far.value as? String, "正在说")
         XCTAssertEqual(near.value as? String, "按住说话")
         far.press(forDuration: 0.25, thenDragTo: near)
@@ -1208,24 +1308,13 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(connecting.buttons["capsule.notice.action"].exists)
         connecting.terminate()
 
-        // 分屏对话中：胶囊在底栏上面。对话还在，按「知道了」只收掉胶囊。
+        // 对话中：胶囊在底栏上面，对话还在，按「知道了」只收掉胶囊。
         let f2f = open("main-notice-f2f")
         let action = f2f.app.buttons["capsule.notice.action"]
-        let layout = f2f.app.descendants(matching: .any)["f2f.layout"]
         XCTAssertEqual(f2f.capsule.frame.midX, f2f.app.frame.midX, accuracy: 1)
         XCTAssertEqual(f2f.capsule.frame.maxY, 852 - 151.438 - 12, accuracy: 1)
         XCTAssertEqual(action.label, "知道了")
         save(f2f.app, "main-notice-f2f-split.png")
-        // 对话视图：胶囊回到顶栏，夹在菜单键和切换视图键之间。
-        layout.tap()
-        let bubbles = f2f.app.buttons["对话视图"]
-        XCTAssertTrue(bubbles.waitForExistence(timeout: 3))
-        bubbles.tap()
-        XCTAssertTrue(f2f.app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
-        XCTAssertEqual(f2f.capsule.frame.midY, layout.frame.midY, accuracy: 1)
-        XCTAssertLessThanOrEqual(f2f.capsule.frame.maxX, layout.frame.minX, "不能压到切换视图键")
-        XCTAssertGreaterThanOrEqual(f2f.capsule.frame.minX, f2f.app.buttons["菜单"].frame.maxX, "不能压到菜单键")
-        save(f2f.app, "main-notice-f2f-bubbles.png")
         action.tap()
         XCTAssertTrue(f2f.capsule.waitForNonExistence(timeout: 4))
         XCTAssertTrue(f2f.app.buttons["f2f.mic.near"].exists, "对话还在，话筒还在")

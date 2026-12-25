@@ -14,7 +14,7 @@ struct LanguageDial: View {
     var isRecording: Bool
     /// 已暂停：键上回到橙色圆点（Figma 21:6237，和待机一样），点一下继续。
     var isPaused: Bool
-    /// 正在录音（胶囊「录音中」）时，键外光环按 `Breathing` 呼吸；已暂停、待机、只翻译不录音都没有光环。
+    /// 正在录音（胶囊「录音中」）时，键边缘的光按 `Breathing` 呼吸；已暂停、待机、只翻译不录音都没有光。
     var isBreathing: Bool
     /// 只给截图入口用：呼吸冻结在第几秒。
     var breathFrozenAt: Double?
@@ -504,8 +504,7 @@ struct LanguageDial: View {
         Button(action: isRecord ? onRecord : onArchive) {
             ZStack {
                 if isRecord {
-                    RecordKeyFace(showsStop: isRecording && !isPaused,
-                                  showsHalo: isBreathing,
+                    RecordKeyFace(isLit: isBreathing,
                                   frozenAt: breathFrozenAt,
                                   unit: layout.s(1))
                 } else {

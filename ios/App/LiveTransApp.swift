@@ -106,6 +106,8 @@ struct RootView: View {
             // 面对面翻译中（21:15858）：f2f-split 我方在说（和设计稿一样），f2f-split-far 对方在说。
             case "f2f-split": ConversationScreenshot(talking: .near)
             case "f2f-split-far": ConversationScreenshot(talking: .far)
+            // f2f-split-live 没人在说，按住话筒会多出一句。
+            case "f2f-split-live": ConversationScreenshot(talking: .near, live: true)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -132,8 +134,8 @@ struct RootView: View {
 private struct ConversationScreenshot: View {
     @StateObject private var translator: TranslationController
 
-    init(talking: TranslationController.Side) {
-        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking))
+    init(talking: TranslationController.Side, live: Bool = false) {
+        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking, live: live))
     }
 
     var body: some View {

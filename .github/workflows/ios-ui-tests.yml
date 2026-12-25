@@ -2,7 +2,7 @@ name: LiveTrans UI tests
 
 on:
   push:
-    branches: [claude/ios-ui-tests]
+    branches: [claude/ios-ui-tests, claude/ios-f2f-redesign]
     paths:
       - 'ios/**'
       - '.github/workflows/ios-ui-tests.yml'
@@ -35,6 +35,21 @@ env:
     -----END PUBLIC KEY-----
 
 jobs:
+  core:
+    name: 核心包单元测试
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: 单元测试
+        run: swift test --package-path Packages/LiveTransCore
+
   uitest:
     name: 界面测试
     runs-on: macos-15

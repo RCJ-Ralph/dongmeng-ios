@@ -105,7 +105,8 @@ final class TranslationController: ObservableObject {
     }
 
     /// 面对面翻译中的截图数据：设计稿 21:15858 的句子，两边轮流说；`talking` 这一方正在收音。
-    static func conversationPreview(talking: Side) -> TranslationController {
+    /// `live`：没人在说，按住任意一侧话筒会多出一句，界面测试用。
+    static func conversationPreview(talking: Side, live: Bool = false) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
         let now = Date()
         controller.transcript = SubtitleTranscript(lines: [
@@ -118,8 +119,36 @@ final class TranslationController: ObservableObject {
             Line(side: .near, source: "提单和装箱单都要准备好。", translation: "Please prepare the bill of lading and the packing list.", completedAt: now),
         ])
         controller.side = talking
-        controller.phase = .listening
+        controller.phase = live ? .idle : .listening
+        controller.previewsTurns = live
         return controller
+    }
+
+    private var previewsTurns = false
+    private var previewTurnID: UUID?
+
+    /// 界面测试用的一轮：按住先出占位句，松手后原文和译文一起到。
+    private func previewTurn(_ side: Side, pressed: Bool) {
+        if pressed {
+            let id = UUID()
+            var timeline = ConversationTimeline()
+            timeline.begin(id, side: side)
+            timeline.reveal(id)
+            let waiting = timeline.shown
+            previewTurnID = id
+            Task {
+                try? await Task.sleep(for: .seconds(TalkTurn.minimum))
+                guard previewTurnID == id else { return }
+                transcript = SubtitleTranscript(lines: lines + waiting)
+            }
+        } else if let id = previewTurnID {
+            previewTurnID = nil
+            guard lines.last?.id == id else { return }
+            let isNear = side == .near
+            let done = Line(id: id, side: side, source: isNear ? "好的，我马上整理。" : "How many copies do we need?",
+                            translation: isNear ? "OK, I will get them ready now." : "一共需要几份？", completedAt: Date())
+            transcript = SubtitleTranscript(lines: Array(lines.dropLast()) + [done])
+        }
     }
 
     func beginConversation(source: String, target: String) {
@@ -156,6 +185,7 @@ final class TranslationController: ObservableObject {
             // 截图和界面测试预览不打开真实麦克风。
             self.side = side
             phase = pressed ? .listening : .idle
+            if previewsTurns { previewTurn(side, pressed: pressed) }
         }
     }
 
