@@ -310,7 +310,8 @@ private struct SplitHalf: View {
     // MARK: - 快速定位条
 
     /// 一格一句，像拨轮：橙色那格最长，始终对准正在看的那句的正中，换句子时是刻度在动。
-    /// 左右各四格逐格变短，其余一样短；拖的时候刻度连续跟手，长短和颜色一起过渡；刻度铺满半页，两头淡出。
+    /// 左右各四格逐格变短，其余一样短；拖的时候刻度连续跟手，长短和颜色一起过渡；两头淡出。
+    /// 句子少就短，多一句在远端长出一格；格距、粗细、颜色从头到尾不变（2026-12-25 Ralph 定）。
     /// 这一方按住说话时，最长那格跟着麦克风边框变蓝，松手变回橙色。
     /// 没有单独的「回到最新」键，把刻度拖回头就回去（2026-12-25 Ralph 定）。
     private var positionBar: some View {
@@ -324,11 +325,13 @@ private struct SplitHalf: View {
             ForEach(ticks, id: \.self) { tick in
                 mark(distance: abs(Double(tick) - position))
                     .offset(y: anchor + CGFloat((Double(tick) - position) * bar.pitch) - L.tickHeight * sy / 2)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.01, anchor: .topTrailing).combined(with: .opacity))
             }
             .padding(.trailing, L.tickTrailing * sx)
         }
         .animation(scrubPosition == nil ? .easeOut(duration: 0.25) : nil, value: position)
         .animation(.easeOut(duration: 0.25), value: anchor)
+        .animation(.easeOut(duration: 0.3), value: texts.count)
         .frame(width: L.barWidth * sx, height: height)
         .mask {
             // 顶端有小点时，刻度让出位置。

@@ -6,11 +6,11 @@ final class PositionBarTests: XCTestCase {
         PositionBar(count: count, pitch: 11, travel: 260)
     }
 
-    /// 句子多少都一样：格距不变，刻度铺满半页。
-    func testTicksFillTheHalfWhateverTheCount() {
-        for count in [2, 7, 25, 200] {
+    /// 多一句长一格，铺满半页为止；格距从头到尾不变。
+    func testGrowsWithTheConversationAtTheSamePitch() {
+        for (count, ticks) in [(2, 2), (7, 7), (20, 20), (25, 21), (200, 21)] {
             XCTAssertEqual(bar(count).pitch, 11)
-            XCTAssertEqual(bar(count).visible(around: 0, before: 36, after: 230), 0..<21)
+            XCTAssertEqual(bar(count).visible(around: 0, before: 36, after: 230), 0..<ticks)
         }
     }
 
@@ -52,13 +52,13 @@ final class PositionBarTests: XCTestCase {
         XCTAssertEqual(bar.index(tappedAt: 3 * bar.pitch + 4, current: 2), 5)
         XCTAssertEqual(bar.index(tappedAt: -bar.pitch, current: 2), 1)
         XCTAssertEqual(bar.index(tappedAt: -500, current: 2), 0)
-        // 点到句子后面多出来的刻度，停在最早一句。
+        // 点在最早一格后面的空处，也停在最早一句。
         XCTAssertEqual(self.bar(3).index(tappedAt: 150, current: 0), 2)
     }
 
     func testVisibleTicks() {
         XCTAssertEqual(bar(200).visible(around: 100, before: 36, after: 230), 97..<121)
-        XCTAssertEqual(bar(7).visible(around: 6, before: 36, after: 230), 3..<27)
+        XCTAssertEqual(bar(7).visible(around: 6, before: 36, after: 230), 3..<7)
         XCTAssertEqual(bar(0).visible(around: 0, before: 36, after: 230), 0..<0)
     }
 

@@ -1,8 +1,7 @@
 import Foundation
 
 /// 快速定位条的换算：一格一句，第 0 句是最新一句。像拨轮：正在看的那句固定在一个位置，
-/// 其余按格距排在两边，越早离中线越远。刻度总是铺满半页，和句子多少无关：
-/// 句子不够时后面照样有刻度，拖到、点到那里就停在最早一句。
+/// 其余按格距排在两边，越早离中线越远。句子少就短，多一句长一格，直到铺满半页；格距始终一样。
 public struct PositionBar: Equatable, Sendable {
     public let count: Int
     /// 格距，不随句子多少变。
@@ -47,11 +46,11 @@ public struct PositionBar: Equatable, Sendable {
         clamp(current + Int((offset / pitch).rounded()))
     }
 
-    /// 当前格前面 `before`、后面 `after` 这段距离里画哪几格。最新一句前面没有；最早一句后面继续画，铺满为止。
+    /// 当前格前面 `before`、后面 `after` 这段距离里放得下哪几格。
     public func visible(around current: Int, before: Double, after: Double) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         let current = clamp(current)
-        return clamp(current - Int(before / pitch))..<(current + Int(after / pitch) + 1)
+        return clamp(current - Int(before / pitch))..<(clamp(current + Int(after / pitch)) + 1)
     }
 }
 
