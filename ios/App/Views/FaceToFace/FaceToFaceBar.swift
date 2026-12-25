@@ -119,7 +119,8 @@ struct FaceToFaceBar: View {
         if override > 0 { return override }
         // 停在展开状态的截图入口不自动缩回。
         let screen = UserDefaults.standard.string(forKey: "LTScreen") ?? ""
-        if screen.hasPrefix("main-f2f-dial") || screen == "main-f2f-arc" { return 600 }
+        if screen.hasPrefix("main-f2f-dial") || screen == "main-f2f-arc" || screen.hasPrefix("main-notice")
+            || screen.hasPrefix("f2f-lines") { return 600 }
         #endif
         return L.panelIdle
     }

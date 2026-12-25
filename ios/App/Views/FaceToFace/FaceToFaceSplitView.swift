@@ -150,6 +150,15 @@ private struct SplitHalf: View {
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
         .sensoryFeedback(.selection, trigger: scrubTicks)
         .onAppear { seenID = texts.first?.id }
+        #if DEBUG || PREVIEW_BYPASS
+        .task {
+            // 截图入口 `f2f-lines-24-at11`：往回看到第几句（0 是最新）。
+            guard let part = LaunchScreen.name?.split(separator: "-").first(where: { $0.hasPrefix("at") && Int($0.dropFirst(2)) != nil }),
+                  let index = Int(part.dropFirst(2)) else { return }
+            try? await Task.sleep(for: .seconds(0.6))
+            glide(to: index, duration: 0.3)
+        }
+        #endif
         .onChange(of: texts.first?.id) { _, latest in
             // 正在看最新一句就跟着走；往回看的这一半不动。
             // 自己开口多出来的一句也跟着走，不亮小点。

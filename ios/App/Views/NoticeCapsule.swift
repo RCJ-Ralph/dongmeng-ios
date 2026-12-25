@@ -9,7 +9,9 @@ enum NoticeTiming {
         #if DEBUG || PREVIEW_BYPASS
         let value = UserDefaults.standard.double(forKey: "LTNoticeIdle")
         if value > 0 { return value }
-        if LaunchScreen.name?.hasPrefix("main-notice") == true { return 600 }
+        if let screen = LaunchScreen.name, screen.hasPrefix("main-notice") || screen.hasPrefix("f2f-lines") {
+            return screen.hasSuffix("-circle") ? 0.5 : 600
+        }
         #endif
         return nil
     }()

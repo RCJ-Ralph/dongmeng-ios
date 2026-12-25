@@ -40,7 +40,7 @@ struct RootView: View {
 
     private var forcedScreen: String? { LaunchScreen.name }
     /// 状态胶囊的 18 种（2026-12-25 Ralph 定稿）里，截图入口要单独摆出来的几种。
-    private static func notice(_ screen: String?) -> CapsuleNotice? {
+    static func notice(_ screen: String?) -> CapsuleNotice? {
         guard let screen, screen.hasPrefix("main-notice-") else { return nil }
         switch screen.dropFirst("main-notice-".count) {
         case "saved": return .saved
@@ -142,6 +142,7 @@ struct RootView: View {
             case "f2f-split-far": ConversationScreenshot(talking: .far)
             // f2f-split-live 没人在说、没在录音，按住话筒会多出一句；录音停下会存进示例存档。
             case "f2f-split-live": ConversationScreenshot(talking: .near, live: true, history: app.history)
+            case let screen? where screen.hasPrefix("f2f-lines-"): BoardScreenshot(screen: screen)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -177,6 +178,25 @@ private struct ConversationScreenshot: View {
 
     var body: some View {
         MainView(translator: translator, faceToFace: true, conversation: true)
+    }
+}
+
+/// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
+/// `circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+private struct BoardScreenshot: View {
+    @StateObject private var translator: TranslationController
+    private let opensDial: Bool
+    private let notice: CapsuleNotice?
+
+    init(screen: String) {
+        let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        _translator = StateObject(wrappedValue: TranslationController.boardPreview(count: parts.first.flatMap { Int($0) } ?? 7))
+        opensDial = parts.contains("dial")
+        notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
+    }
+
+    var body: some View {
+        MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice)
     }
 }
 

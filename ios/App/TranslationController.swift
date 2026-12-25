@@ -140,6 +140,47 @@ final class TranslationController: ObservableObject {
         return controller
     }
 
+    /// 和画板「我方状态胶囊 · 整屏效果」同一批句子，新的在前。截图逐屏对照用。
+    private static let boardLines: [(Side, String, String)] = [
+        (.near, "提单和装箱单都要准备好。", "Please prepare the bill of lading and the packing list."),
+        (.far, "需要提前准备哪些文件？", "What documents should be prepared in advance?"),
+        (.near, "预计下周三到达。", "It is expected to arrive next Wednesday."),
+        (.far, "您好，请问这批货什么时候到港？", "Hello, when will this shipment arrive at the port?"),
+        (.near, "不用，直接过来就行。", "No, just come over."),
+        (.far, "需要预约吗？", "Do I need an appointment?"),
+        (.near, "可以，请带上身份证。", "Yes, please bring your ID."),
+        (.far, "可以明天早上来取吗？", "Can I pick it up tomorrow morning?"),
+        (.near, "下午六点。", "At six in the evening."),
+        (.far, "仓库今天几点关门？", "What time does the warehouse close today?"),
+        (.near, "有新消息我会马上通知您。", "I will let you know as soon as there is news."),
+        (.near, "货物可能要在港口多停几天。", "The goods may stay at the port for a few more days."),
+        (.near, "海关最近查得比较严。", "Customs inspections have been stricter recently."),
+        (.far, "这批货为什么延迟了？", "Why has this shipment been delayed?"),
+        (.near, "请把箱号发给我。", "Please send me the container number."),
+        (.near, "好的，我们马上安排。", "OK, we will arrange it right away."),
+        (.far, "运费已经付过了。", "The freight has already been paid."),
+        (.far, "我是上周下的单。", "I placed the order last week."),
+        (.near, "没关系，慢慢来。", "No problem, take your time."),
+        (.far, "发票上有，我找一下。", "It is on the invoice, let me find it."),
+        (.near, "订单号是多少？", "What is the order number?"),
+        (.near, "请稍等，我帮您查。", "One moment, let me check for you."),
+        (.far, "你好，我想查一下货物的情况。", "Hello, I would like to check on my shipment."),
+        (.near, "早上好，有什么可以帮您？", "Good morning, how can I help you?"),
+    ]
+
+    /// 截图用：面对面对话中有 `count` 句，没人在说，也没在录音。
+    static func boardPreview(count: Int) -> TranslationController {
+        let controller = TranslationController(api: nil, installId: "preview")
+        let now = Date()
+        controller.transcript = SubtitleTranscript(lines: boardLines.prefix(count).reversed().map { side, near, far in
+            side == .near ? Line(side: .near, source: near, translation: far, completedAt: now)
+                : Line(side: .far, source: far, translation: near, completedAt: now)
+        })
+        controller.previewsConversation = true
+        controller.previewsTurns = true
+        return controller
+    }
+
     private var previewsTurns = false
     private var previewTurnID: UUID?
 
