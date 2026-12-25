@@ -3,7 +3,7 @@ import UIKit
 import LiveTransCore
 
 /// 面对面的底部面板：一条底栏和完整转盘是同一个画面，按 `progress` 连续变形。
-/// 每一帧都由四个数算出来，SwiftUI 只插值这四个数，所以圆弧、刻度、文字始终对得上。
+/// 每一帧都由五个数算出来，SwiftUI 只插值这五个数，所以圆弧、刻度、文字始终对得上。
 /// 选语言的规则和拖动在 `LanguageDial`，按键在 `FaceToFaceBar`。
 struct PanelFace: View, Animatable {
     /// 0 收起，1 展开。
@@ -14,11 +14,15 @@ struct PanelFace: View, Animatable {
     var letter: CGFloat
     /// 互换图标转过的角度。
     var iconAngle: Double
+    /// 语言环（刻度、指针、语言名）长出来多少。刚切进面对面时只有弧形底，是 0；点开后到 1。
+    var ring: CGFloat = 1
 
     let unit: CGFloat
     let source: DialLanguage
     let target: DialLanguage
     let editing: DialSide?
+    /// 底是圆的：展开着，或者刚切进来的弧形。
+    let isRound: Bool
     let languagesEnabled: Bool
     let enabledLanguages: Set<String>
     let onSelect: (DialLanguage) -> Void
@@ -26,13 +30,14 @@ struct PanelFace: View, Animatable {
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
 
-    typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, Double>>
+    typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
     var animatableData: Pair {
-        get { Pair(AnimatablePair(progress, position), AnimatablePair(letter, iconAngle)) }
+        get { Pair(AnimatablePair(progress, position), AnimatablePair(AnimatablePair(letter, ring), iconAngle)) }
         set {
             progress = newValue.first.first
             position = newValue.first.second
-            letter = newValue.second.first
+            letter = newValue.second.first.first
+            ring = newValue.second.first.second
             iconAngle = newValue.second.second
         }
     }
@@ -42,6 +47,8 @@ struct PanelFace: View, Animatable {
 
     private var bend: PanelBend { PanelBend(progress) }
     private var isOpen: Bool { editing != nil }
+    /// 弹簧可能略微超出 1。
+    private var ringShown: CGFloat { min(1, max(0, ring)) }
     private var board: CGSize { CGSize(width: D.pageWidth * unit, height: D.pageHeight * unit) }
 
     var body: some View {
@@ -77,7 +84,7 @@ struct PanelFace: View, Animatable {
                        startPoint: .top, endPoint: .bottom)
             .frame(width: board.width, height: 230 * unit)
             .offset(y: (486 + 108 * (1 - min(1, bend.progress))) * unit)
-            .opacity(bend.ramp(0, 0.3))
+            .opacity(bend.ramp(0, 0.3) * ringShown)
             .allowsHitTesting(false)
     }
 
@@ -91,7 +98,7 @@ struct PanelFace: View, Animatable {
             board.translateBy(x: 0, y: -Self.chromeTop)
             paintSheet(board)
             paintSlot(board)
-            if bend.progress > 0.02 {
+            if bend.progress > 0.02, ringShown > 0.005 {
                 paintTicks(board)
                 paintPointer(board)
             }
@@ -152,7 +159,7 @@ struct PanelFace: View, Animatable {
     private func paintTicks(_ context: GraphicsContext) {
         let curvature = bend.curvature(outward: 6 * bend.progress)
         let apex = CGPoint(x: D.tickCenter.x, y: bend.top - 7.4 * bend.progress)
-        let half = D.tickLength / 2 * min(1, bend.progress)
+        let half = D.tickLength / 2 * min(1, bend.progress) * ringShown
         let pitch = D.tickRadius * D.tickPitch * .pi / 180
         let turn = LanguageDial.NameTrack.degrees(at: position) * .pi / 180 * D.tickRadius
         let phase = turn.truncatingRemainder(dividingBy: pitch)
@@ -187,7 +194,7 @@ struct PanelFace: View, Animatable {
         var pointer = context
         pointer.opacity = Double(bend.ramp(0.1, 0.5))
         pointer.translateBy(x: x, y: D.pointerBase + bend.top - PanelBend.roundTop)
-        let scale = bend.ramp(0.1, 0.95)
+        let scale = bend.ramp(0.1, 0.95) * ringShown
         pointer.scaleBy(x: scale, y: scale)
         pointer.fill(path, with: .color(LT.Color.accent))
     }
@@ -196,7 +203,8 @@ struct PanelFace: View, Animatable {
 
     private var names: some View {
         NameBelt(bend: bend, position: position, unit: unit, enabledLanguages: enabledLanguages, onSelect: onSelect)
-            .opacity(Double(bend.ramp(0.3, 0.95)))
+            .offset(y: 12 * (1 - ringShown) * unit)
+            .opacity(Double(bend.ramp(0.3, 0.95) * ringShown))
             .accessibilityHidden(!isOpen)
     }
 
@@ -204,9 +212,9 @@ struct PanelFace: View, Animatable {
 
     private var letters: some View {
         LetterBelt(bend: bend, letter: letter, unit: unit, fontSize: F.letterSize * bend.mix(1, 0.94),
-                   prefix: isOpen ? "dial" : "f2f", onLetter: onLetter)
+                   prefix: isRound ? "dial" : "f2f", onLetter: onLetter)
             .opacity(Double(bend.ramp(0.25, 0.85)))
-            .accessibilityHidden(!isOpen)
+            .accessibilityHidden(!isRound)
     }
 
     // MARK: - 两侧语言代码
@@ -242,7 +250,7 @@ struct PanelFace: View, Animatable {
         let turn = (side == .source ? -D.codeRotation : D.codeRotation) * bend.progress
         // 选中时转盘用 11.82 的字；同一行字只缩放，不换字号，途中不会跳。
         let scale = selected ? 11.82 / F.codeSize : bend.mix(F.codeInkScale, 0.975)
-        let prefix = isOpen ? "dial" : "f2f"
+        let prefix = isRound ? "dial" : "f2f"
         return spot(center) {
             Text(language.code)
                 .font(LTFont.soraFixed(F.codeSize * unit, .semibold))
@@ -276,7 +284,7 @@ struct PanelFace: View, Animatable {
                 .rotationEffect(.degrees(Double(turn)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier(side == .source ? "\(prefix).sourceCode" : "\(prefix).targetCode")
-                .accessibilityLabel(isOpen ? language.code : language.displayName)
+                .accessibilityLabel(isRound ? language.code : language.displayName)
                 .accessibilityAddTraits(selected ? AccessibilityTraits([.isButton, .isSelected]) : AccessibilityTraits.isButton)
         }
     }
@@ -299,7 +307,7 @@ struct PanelFace: View, Animatable {
             .accessibilityLabel("交换源语言和目标语言")
         }
         .opacity(Double(bend.ramp(0.3, 0.95)))
-        .accessibilityHidden(!isOpen)
+        .accessibilityHidden(!isRound)
     }
 
     private func spot<V: View>(_ point: CGPoint, @ViewBuilder _ content: @escaping () -> V) -> some View {

@@ -12,9 +12,6 @@ enum FaceToFaceLayout {
     static let pageWidth: CGFloat = 393
     static let pageHeight: CGFloat = 852
 
-    /// 问候语整行中心。单向模式是 319，面对面的底栏矮，问候语往下 100。
-    static let greetingCenterY: CGFloat = 419
-
     // MARK: 底栏 552:33844
 
     static let barTop: CGFloat = 701
@@ -79,6 +76,6 @@ enum FaceToFaceLayout {
 
     /// 右上角整枚是对方话筒，这么宽；高仍是 44。和顶栏一样不随屏幕缩放。
     static let farMicWidth: CGFloat = 96
-    /// 顶栏正中的对话时长，字号 15。
+    /// 顶栏正中的录音时长，字号 15。
     static let clockSize: CGFloat = 15
 }

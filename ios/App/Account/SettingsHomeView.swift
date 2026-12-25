@@ -108,7 +108,7 @@ struct SettingsHomeView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("退出后将撤销本机登录令牌并清除本地数据，需要重新登录才能继续使用云翻译。")
+            Text("退出后将撤销本机登录令牌并清除本地数据。录音只存在这台手机里，会一起删除，无法恢复。")
         }
     }
 
@@ -215,7 +215,7 @@ struct SettingsHomeView: View {
 /// 全屏用量页栈底的返回键：点了收起全屏、回到设置。
 /// iOS 26 以前设置页外壳（settingsBackButton）在弹出的栈底已经放了圆形返回键、点了也是收起，
 /// 这里只给 iOS 26 补一个（系统会画成圆钮），免得左上角出现两个。
-private struct UsageCloseButton: ViewModifier {
+struct UsageCloseButton: ViewModifier {
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {

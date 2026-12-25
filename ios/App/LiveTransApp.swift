@@ -19,6 +19,7 @@ struct LiveTransApp: App {
 /// 和状态胶囊 `main-capsule-recording|main-capsule-paused|main-capsule-translating`（空闲主屏右上角固定一枚胶囊，
 /// 计时取 Figma 的 03:12 / 12:48 / 05:21，不开会话）。
 /// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
+/// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`；`main-f2f-arc` 是刚切进面对面的弧形底。
 /// 截图模式的可用语言固定为内置四种（中、英、法、越），不联网。
 /// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（设置首页 466:35768）、`side-menu`（侧边菜单 80:6848）、`account-security`、`account-settings`、`account-usage`、
 /// `history`（历史列表）、`f2f-conversation`（面对面对话视图）、`f2f-split`（面对面视图）。都用示例数据，不联网。
@@ -38,6 +39,28 @@ struct RootView: View {
     @StateObject private var screenshotTranslator = TranslationController(api: nil, installId: "preview")
 
     private var forcedScreen: String? { LaunchScreen.name }
+    /// 状态胶囊的 18 种（2026-12-25 Ralph 定稿）里，截图入口要单独摆出来的几种。
+    private static func notice(_ screen: String?) -> CapsuleNotice? {
+        guard let screen, screen.hasPrefix("main-notice-") else { return nil }
+        switch screen.dropFirst("main-notice-".count) {
+        case "saved": return .saved
+        case "cut": return .recordingCut
+        case "text": return .textCut
+        case "offline": return .failure("网络不可用")
+        case "timeout": return .failure("翻译连接超时，请重新说一次")
+        case "unavailable": return .failure("服务暂时不可用（internal_error）")
+        case "busy": return .failure("尝试太频繁，请稍后再试")
+        case "unknown": return .failure("出错了，请重试")
+        case "device": return .failure("已在另一台设备开始翻译")
+        case "ended": return .failure("翻译已结束")
+        case "login": return .failure("登录已过期，请重新登录")
+        case "disabled": return .failure("这个账户已停用")
+        case "usage80": return .usage(percent: 80)
+        case "usage90": return .usage(percent: 90)
+        case "usage100": return .usage(percent: 100)
+        default: return nil
+        }
+    }
     private static let french = DialLanguage.all.first { $0.id == "fr" }
 
     var body: some View {
@@ -48,6 +71,9 @@ struct RootView: View {
             case "main": MainView(translator: screenshotTranslator)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case "main-f2f": MainView(translator: screenshotTranslator, faceToFace: true)
+            case "main-f2f-arc": MainView(translator: screenshotTranslator, faceToFace: true, arc: true)
+            case let screen where Self.notice(screen) != nil:
+                MainView(translator: screenshotTranslator, faceToFace: true, noticePreview: Self.notice(screen))
             case "main-f2f-dial": MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true)
             case "main-dial-disabled":
                 MainView(translator: screenshotTranslator, opensDial: true, initialTarget: Self.french)
@@ -106,8 +132,8 @@ struct RootView: View {
             // 面对面翻译中（21:15858）：f2f-split 我方在说（和设计稿一样），f2f-split-far 对方在说。
             case "f2f-split": ConversationScreenshot(talking: .near)
             case "f2f-split-far": ConversationScreenshot(talking: .far)
-            // f2f-split-live 没人在说，按住话筒会多出一句。
-            case "f2f-split-live": ConversationScreenshot(talking: .near, live: true)
+            // f2f-split-live 没人在说、没在录音，按住话筒会多出一句；录音停下会存进示例存档。
+            case "f2f-split-live": ConversationScreenshot(talking: .near, live: true, history: app.history)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -123,7 +149,10 @@ struct RootView: View {
             #if DEBUG || PREVIEW_BYPASS
             if app.previewGuest != nil { return }
             #endif
-            if app.isLoggedIn && forcedScreen == nil { await app.subscriptions.start() }
+            if app.isLoggedIn && forcedScreen == nil {
+                await app.rememberOwner()
+                await app.subscriptions.start()
+            }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
@@ -134,8 +163,8 @@ struct RootView: View {
 private struct ConversationScreenshot: View {
     @StateObject private var translator: TranslationController
 
-    init(talking: TranslationController.Side, live: Bool = false) {
-        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking, live: live))
+    init(talking: TranslationController.Side, live: Bool = false, history: HistoryStore? = nil) {
+        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking, live: live, history: history))
     }
 
     var body: some View {

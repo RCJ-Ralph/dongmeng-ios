@@ -40,7 +40,7 @@ public enum GreetingLibrary {
     ms|Selamat pagi/Minum kopi dulu?/Pagi yang indah|Selamat tengah hari/Sudah makan?/Jom makan|Selamat petang/Jom minum petang/Petang yang indah|Selamat petang/Malam yang indah/Hari yang panjang?|Selamat sejahtera/Belum tidur?/Malam berbintang|Apa khabar?/Selamat berkenalan/Mari berbual
     my|မင်္ဂလာနံနက်ခင်းပါ|မင်္ဂလာနေ့လယ်ခင်းပါ/ထမင်းစားပြီးပြီလား|မင်္ဂလာနေ့လယ်ခင်းပါ|မင်္ဂလာညနေခင်းပါ|မင်္ဂလာပါ|မင်္ဂလာပါ
     pt|Bom dia/Dormiu bem?/Um cafezinho?/Que manhã linda|Boa tarde/Já almoçou?/Hora do almoço|Boa tarde/Pausa para o café?/Que tarde linda|Boa noite/Que noite linda/Dia longo?|Boa noite/Ainda sem sono?/Noite de estrelas|Olá/Muito prazer/Vamos conversar?
-    ja|おはようございます/いい朝ですね/よく眠れましたか|こんにちは/お昼どきですね/お昼はもう食べましたか|こんにちは/お茶でもどうですか/いい午後ですね|こんばんは/今日もお疲れさまです/いい夜ですね|こんばんは/夜更かしですか/遅くまでお疲れさまです/星がきれいですね|はじめまして/よろしくお願いします/何を話しましょうか
+    ja|おはようございます/いい朝ですね/よく眠れましたか|こんにちは/お昼どきですね/お昼はもう​食べましたか|こんにちは/お茶でもどうですか/いい午後ですね|こんばんは/今日も​お疲れさまです/いい夜ですね|こんばんは/夜更かしですか/遅くまで​お疲れさまです/星がきれいですね|はじめまして/よろしく​お願いします/何を話しましょうか
     sv|God morgon/Sovit gott?/Kaffe först?|God middag/Dags för lunch/Ätit lunch än?|God eftermiddag/Dags för fika?/Fin eftermiddag|God kväll/Vilken fin kväll/Lång dag?|God kväll/Fortfarande vaken?/Hej, nattuggla|Hej/Trevligt att träffas/Ska vi prata?
     th|สวัสดีตอนเช้า/อรุณสวัสดิ์/เช้านี้สดใสจัง|สวัสดีตอนเที่ยง/กินข้าวหรือยัง|สวัสดีตอนบ่าย/พักดื่มชากันไหม|สวัสดีตอนเย็น/วันนี้เหนื่อยไหม|สวัสดี/ยังไม่นอนเหรอ|สวัสดี/ยินดีที่ได้รู้จัก/มาคุยกันเถอะ
     tr|Günaydın/Önce kahve?/Güzel bir sabah|İyi günler/Yemek yediniz mi?/Öğle yemeği vakti|İyi günler/Çay vakti/Bir çay içer misiniz?|İyi akşamlar/Ne güzel bir akşam/Uzun bir gün müydü?|İyi akşamlar/Hâlâ uyanık mısınız?/Yıldızlı bir gece|Merhaba/Hoş geldiniz/Sohbet edelim mi?

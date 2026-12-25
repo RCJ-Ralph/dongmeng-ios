@@ -14,14 +14,15 @@ xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --
 xcrun simctl install "$UDID" "$APP"
 
 # main：单向空闲主屏。main-dial：语言转盘打开（中文环境，目标语言为英语）。
-# main-f2f：面对面空闲（466:32400）。main-f2f-dial：面对面选目标语言（21:15492）。
+# main-f2f：面对面空闲（466:32400）。main-f2f-dial：面对面面板展开选目标语言（和单向转盘同一套）。
 # 截图模式的可用语言固定为内置四种（中、英、法、越），不联网；没开通的语言画成 #4A4946。
 # main-dial-disabled / main-f2f-dial-disabled：置灰态，目标语言停在法语，邻居多是灰色。
 # main-capsule-recording / -paused / -translating：空闲主屏右上角的状态胶囊（21:6108 / 21:6237 / 21:5985），计时固定，不开会话。
 # main-notice-connecting / -mic / -error / -f2f：顶栏提示胶囊（连接中、没给麦克风权限 21:17876、启动失败、面对面对话中启动失败）。
+# main-f2f-arc：刚切进面对面，底部是弧形。main-notice 的其余几种：面对面我方这边的状态胶囊（2026-12-25 定稿）。
 # main-key-recording / main-key-dim / main-f2f-key-recording：底栏录音键固定在录音中（20:3959），呼吸光环冻结在 t=0（100%）/ t=1.6（15%）。
 # main-dial / main-f2f-dial 要和 Figma 原稿逐像素对照，原稿里 27 种都是可选的，所以这两屏开 27 种（只在 DEBUG 包里有这个开关）。
-for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-capsule-recording main-capsule-paused main-capsule-translating main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording; do
+for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-capsule-recording main-capsule-paused main-capsule-translating main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100; do
   extra=()
   case "$screen" in main-dial|main-f2f-dial) extra=(-LTSpeechLanguages all) ;; esac
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true

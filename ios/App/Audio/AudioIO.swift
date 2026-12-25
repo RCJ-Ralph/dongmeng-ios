@@ -20,11 +20,15 @@ final class AudioCapture {
         }
     }
 
-    func start(turns: MicrophoneTurns, onAudio: @escaping (UUID, [Int16], Bool) -> Void) throws {
-        try start { [weak self] converter in
+    /// 只有按住说话的那几段送去翻译；录音开着时，整条麦克风的声音都交给 `recorder`。
+    func start(turns: MicrophoneTurns, recorder: AudioRecorder, onAudio: @escaping (UUID, [Int16], Bool) -> Void) throws {
+        try start { [weak self, target] converter in
             var previous: UUID?
+            // 翻译那条每换一轮都要重置，录音用自己的转换器才不断。
+            let whole = AVAudioConverter(from: converter.inputFormat, to: target)
             return { buffer, time in
                 guard let self else { return }
+                if recorder.isOn, let whole { recorder.append(self.convert(buffer, using: whole)) }
                 let rate = buffer.format.sampleRate
                 let count = Int(buffer.frameLength)
                 let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime)
@@ -106,13 +110,21 @@ final class ConversationMicrophone {
     private let turns = MicrophoneTurns()
     private var capture: AudioCapture?
     private var startup: DispatchWorkItem?
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    private let recorder: AudioRecorder
 
+    init(recorder: AudioRecorder) { self.recorder = recorder }
+
+    /// 已经开着时什么都不做；开着却停了（来电话之后）就重开。
     func start(onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
                onFailure: @escaping @MainActor (Error) -> Void) {
-        guard capture == nil else { return }
+        if let capture {
+            restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure)
+            return
+        }
         let capture = AudioCapture()
         let turns = self.turns
+        let recorder = self.recorder
         self.capture = capture
         let receive: @Sendable (UUID, [Int16], Bool) -> Void = { id, samples, last in
             DispatchQueue.main.async { onAudio(id, samples, last) }
@@ -120,7 +132,7 @@ final class ConversationMicrophone {
         let start = DispatchWorkItem { @Sendable [weak self] in
             do {
                 try AudioSessionSetup.configure(forConversation: true)
-                try capture.start(turns: turns, onAudio: receive)
+                try capture.start(turns: turns, recorder: recorder, onAudio: receive)
             } catch {
                 capture.stop()
                 DispatchQueue.main.async {
@@ -133,15 +145,30 @@ final class ConversationMicrophone {
         AudioSessionSetup.queue.async(execute: start)
 
         // 切换耳机等情况会使系统停止引擎，需要使用新的输入格式重装 tap。
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                                                          object: capture.engine, queue: nil) { [weak self] _ in
-            AudioSessionSetup.queue.async {
-                guard !capture.engine.isRunning else { return }
-                DispatchQueue.main.async {
-                    guard let self, self.capture === capture else { return }
-                    self.suspend()
-                    self.start(onAudio: onAudio, onFailure: onFailure)
-                }
+        observers = [
+            NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                   object: capture.engine, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
+            },
+            // 来电话、闹钟响会打断收音，结束后接着收。
+            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                   object: nil, queue: .main) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard raw == AVAudioSession.InterruptionType.ended.rawValue else { return }
+                MainActor.assumeIsolated { self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
+            },
+        ]
+    }
+
+    /// 和启动排在同一条队列上，不会把正在启动的当成停了。
+    private func restartIfStopped(_ capture: AudioCapture, onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
+                                  onFailure: @escaping @MainActor (Error) -> Void) {
+        AudioSessionSetup.queue.async { [weak self] in
+            guard !capture.engine.isRunning else { return }
+            DispatchQueue.main.async {
+                guard let self, self.capture === capture else { return }
+                self.suspend()
+                self.start(onAudio: onAudio, onFailure: onFailure)
             }
         }
     }
@@ -151,8 +178,8 @@ final class ConversationMicrophone {
     func cancel(_ id: UUID) { turns.cancel(id) }
 
     func suspend() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         startup?.cancel()
         startup = nil
         if let capture { AudioSessionSetup.queue.async { capture.stop() } }
@@ -237,6 +264,18 @@ enum AudioSessionSetup {
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(forConversation)
         try session.setActive(true)
+    }
+
+    /// 回放录音：静音开关开着也出声，耳机、蓝牙照常。收音那边每次开始都会自己再设一遍。
+    @MainActor static func beginPlayback() -> Bool {
+        queue.sync {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio)
+                try session.setActive(true)
+                return true
+            } catch { return false }
+        }
     }
 
     static func deactivate() {

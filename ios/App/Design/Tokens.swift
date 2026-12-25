@@ -35,7 +35,9 @@ enum LT {
         static let accentLight = SwiftUI.Color(hex: 0xFFA27D)
         /// 按住说话时的边框，深色模式的系统蓝；橙色只留给录音（2026-12-25 Ralph 定）。
         static let talk = SwiftUI.Color(hex: 0x0A84FF)
-        static let danger = SwiftUI.Color(hex: 0xEB544D)
+        /// 红、黄、绿都用深色模式的系统色（2026-12-25 Ralph 定，红原来是 #EB544D）。
+        static let danger = SwiftUI.Color(hex: 0xFF453A)
+        static let warning = SwiftUI.Color(hex: 0xFFD60A)
         static let success = SwiftUI.Color(hex: 0x30D158)
 
         /// 浅色芯片上的字（选中字母、选中的语言名）。

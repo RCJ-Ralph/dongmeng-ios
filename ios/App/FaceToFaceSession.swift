@@ -19,6 +19,8 @@ final class FaceToFaceSession {
         let target: String
         let socket: ConversationSocket
         var authorization: Authorization?
+        /// 说这句时录音开着，就跟着存进那一段录音。
+        var archive: Archive?
         var waitingForTail = false
         var sealed = false
         var samples = 0
@@ -32,13 +34,32 @@ final class FaceToFaceSession {
         }
     }
 
+    /// 存档里的一条：一段录音一条。
+    struct Archive: Equatable {
+        var id = UUID().uuidString.lowercased()
+        var startedAt = Date()
+    }
+
     private let api: CloudAPIClient
     private let installId: String
     private let history: HistoryStore?
-    private let microphone = ConversationMicrophone()
+    private let recorder: AudioRecorder
+    private let microphone: ConversationMicrophone
     private let player: TTSPlayer
-    private let historyId = UUID().uuidString.lowercased()
-    private let startedAt = Date()
+    /// 没录音、最后点「结束并保存」时，这些句子存进这一条。
+    private let whole = Archive()
+    /// 翻完但没跟着录音存的句子，按说的先后。
+    private var unsaved: [HistoryTurnRecord] = []
+    /// 正在录的那一段。按着话筒时开始录，正在说的这句也算进去。
+    var archive: Archive? {
+        didSet {
+            if let archive, let recording, recording.archive == nil { recording.archive = archive }
+            // 安静一分钟后麦克风会关掉，开始录音时重新打开。
+            if archive != nil, enabled, inputVisible { startInput() }
+            restIfQuiet()
+            if archive == nil, !inputVisible { microphone.suspend() }
+        }
+    }
     private var timeline = ConversationTimeline()
     private var turns: [UUID: Turn] = [:]
     private var recording: Turn?
@@ -49,15 +70,22 @@ final class FaceToFaceSession {
     private var authorization: Authorization?
     private var opening: Task<Void, Never>?
     private var limit: Task<Void, Never>?
+    private var rest: Task<Void, Never>?
     var onCapture: ((Side?) -> Void)?
     var onLines: (([SubtitleTranscript.Line]) -> Void)?
     var onError: ((String) -> Void)?
+    /// 话已经说了、还没连上翻译服务，过了 0.8 秒才报，免得每次一闪。
+    var onWaiting: ((Bool) -> Void)?
+    private var waiting: Task<Void, Never>?
+    var hasUnsaved: Bool { !unsaved.isEmpty }
 
-    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer) {
+    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder) {
         self.api = api
         self.installId = installId
         self.history = history
         self.player = player
+        self.recorder = recorder
+        microphone = ConversationMicrophone(recorder: recorder)
     }
 
     func prepare(source: String, target: String) {
@@ -70,7 +98,8 @@ final class FaceToFaceSession {
                 return
             }
             enabled = true
-            if inputVisible { startInput() }
+            if inputVisible || recorder.isOn { startInput() }
+            restIfQuiet()
             guard !stopped else { return }
             // 在进入面对面时预取授权。按下话筒时不等这个请求。
             requestAuthorization()
@@ -99,7 +128,19 @@ final class FaceToFaceSession {
         if !visible, let held { release(held) }
         guard enabled else { return }
         if visible { startInput() }
-        else { microphone.suspend() }
+        // 录音开着时，切到别的 App、锁屏都接着录。
+        else if !recorder.isOn { microphone.suspend() }
+        restIfQuiet()
+    }
+
+    /// 一分钟没人说话、也没在录音，就把麦克风关掉，手机顶上的橙点跟着灭；再按话筒时重新打开。
+    private func restIfQuiet() {
+        rest?.cancel()
+        rest = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, let self, !stopped, held == nil, archive == nil else { return }
+            microphone.suspend()
+        }
     }
 
     func press(_ side: Side, source: String, target: String) {
@@ -109,6 +150,8 @@ final class FaceToFaceSession {
     }
 
     private func record(_ side: Side, source: String, target: String) {
+        rest?.cancel()
+        startInput()
         let id = UUID()
         let socket = ConversationSocket(
             onEvent: { [weak self] event in self?.handle(event, id: id) },
@@ -116,6 +159,7 @@ final class FaceToFaceSession {
             onFailure: { [weak self] error in self?.failTurn(id, error: error) })
         let turn = Turn(id: id, side: side, source: side == .near ? source : target,
                         target: side == .near ? target : source, socket: socket)
+        turn.archive = archive
         microphone.begin(id)
         recording = turn
         turns[id] = turn
@@ -137,6 +181,22 @@ final class FaceToFaceSession {
             connect(turn, using: authorization)
         } else {
             requestAuthorization()
+        }
+        reportWaiting()
+    }
+
+    private func reportWaiting() {
+        guard !stopped, turns.values.contains(where: { $0.authorization == nil }) else {
+            waiting?.cancel()
+            waiting = nil
+            onWaiting?(false)
+            return
+        }
+        guard waiting == nil else { return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            guard !Task.isCancelled else { return }
+            self?.onWaiting?(true)
         }
     }
 
@@ -168,6 +228,7 @@ final class FaceToFaceSession {
         limit?.cancel()
         limit = nil
         recording = nil
+        restIfQuiet()
         onCapture?(nil)
     }
 
@@ -188,6 +249,7 @@ final class FaceToFaceSession {
                 for turn in turns.values where turn.authorization == nil {
                     connect(turn, using: current)
                 }
+                reportWaiting()
             } catch {
                 guard let self, !stopped else { return }
                 opening = nil
@@ -218,7 +280,13 @@ final class FaceToFaceSession {
                 let record = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: turn.source,
                                                targetLanguage: turn.target, sourceText: line.source,
                                                translatedText: line.translation, completedAt: date)
-                history?.record(record, sessionId: historyId, kind: .faceToFace, startedAt: startedAt)
+                if let archive = turn.archive {
+                    save(record, in: archive)
+                } else if let index = unsaved.firstIndex(where: { $0.id == record.id }) {
+                    unsaved[index] = record
+                } else {
+                    unsaved.append(record)
+                }
             }
         case .finished:
             complete(id)
@@ -232,6 +300,16 @@ final class FaceToFaceSession {
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break
         }
+    }
+
+    private func save(_ record: HistoryTurnRecord, in archive: Archive) {
+        history?.record(record, sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt)
+    }
+
+    /// 「结束并保存」：没跟着录音存的句子也存下来。正在录就并进这段录音，没录就单独一条。
+    func saveUnsaved() {
+        for record in unsaved { save(record, in: archive ?? whole) }
+        unsaved = []
     }
 
     private func audio(_ data: Data, id: UUID) {
@@ -258,6 +336,7 @@ final class FaceToFaceSession {
             clearRecording()
         }
         turn.socket.cancel()
+        reportWaiting()
         if let owner = turn.authorization {
             owner.samples += turn.samples
             retireIfUnused(owner)
@@ -285,6 +364,7 @@ final class FaceToFaceSession {
         guard !stopped else { return }
         stopped = true
         held = nil
+        rest?.cancel()
         opening?.cancel()
         opening = nil
         for id in Array(turns.keys) { complete(id) }

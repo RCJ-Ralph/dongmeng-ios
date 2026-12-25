@@ -26,6 +26,10 @@ struct LanguageDial: View {
     /// 面对面的面板：0 是一条底栏，1 是完整转盘，画面交给 `PanelFace`，按键由 `FaceToFaceBar` 画。
     /// 单向播报为 nil。
     var panel: CGFloat?
+    /// 面板的语言环长出来多少，见 `PanelFace.ring`。
+    var ring: CGFloat
+    /// 面板的底是圆的（展开着，或者刚切进来的弧形）。
+    var isRound: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: CGFloat
@@ -48,7 +52,9 @@ struct LanguageDial: View {
          onRecord: @escaping () -> Void,
          onArchive: @escaping () -> Void,
          onFaceToFace: @escaping () -> Void = {},
-         panel: CGFloat? = nil) {
+         panel: CGFloat? = nil,
+         ring: CGFloat = 1,
+         isRound: Bool = true) {
         _source = source
         _target = target
         _editing = editing
@@ -62,6 +68,8 @@ struct LanguageDial: View {
         self.onArchive = onArchive
         self.onFaceToFace = onFaceToFace
         self.panel = panel
+        self.ring = ring
+        self.isRound = isRound
         let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
         _position = State(initialValue: CGFloat(DialLanguage.index(of: initial)))
     }
@@ -86,7 +94,8 @@ struct LanguageDial: View {
             }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 .clipped()
-                .contentShape(DialBandShape(isRound: panel != nil))
+                // 只有弧形、没有语言环时，圆收到底的边上。
+                .contentShape(DialBandShape(radius: panel == nil ? nil : (editing == nil ? 240 : 296)))
                 .simultaneousGesture(dragGesture(layout))
         }
         .sensoryFeedback(.selection, trigger: selectionTicks)
@@ -136,10 +145,12 @@ struct LanguageDial: View {
                   position: displayIndex,
                   letter: letterDrag ?? DialLanguage.letterPosition(at: displayIndex),
                   iconAngle: iconAngle,
+                  ring: ring,
                   unit: layout.unit,
                   source: source,
                   target: target,
                   editing: editing,
+                  isRound: isRound,
                   languagesEnabled: languagesEnabled,
                   enabledLanguages: enabledLanguages,
                   onSelect: { select($0) },
@@ -632,6 +643,8 @@ struct LanguageDial: View {
 
     private func jump(toLetterIndex index: Int) {
         guard languagesEnabled else { return }
+        // 弧形上点字母：语言环长出来，看得到选中了哪种。
+        if panel != nil, editing == nil { withAnimation(openMotion) { editing = .target } }
         let letter = Character(UnicodeScalar(65 + normalizedLetter(index))!)
         // 空字母落回当前语言所在的字母时保持不动；落到别的字母照常选那个字母下的第一种。
         let landed = DialLanguage.first(startingAt: letter, enabled: enabledLanguages, current: activeLanguage)
@@ -775,12 +788,13 @@ private struct DialRings: View, Animatable {
 /// 只让转盘下半部接到拖动手势，问候语和菜单仍能点。
 private struct DialBandShape: Shape {
     /// 只认语言名外沿以内的圆，圆外（两边的角落）算点在转盘外面。
-    var isRound = false
+    /// nil 是单向转盘，整条都算。
+    var radius: CGFloat?
 
     func path(in rect: CGRect) -> Path {
-        if isRound {
+        if let radius {
             let unit = rect.width / DialLayout.pageWidth
-            let radius: CGFloat = 296 * unit
+            let radius = radius * unit
             return Path(ellipseIn: CGRect(x: DialLayout.nameCenter.x * unit - radius,
                                           y: DialLayout.nameCenter.y * unit - radius,
                                           width: radius * 2, height: radius * 2))

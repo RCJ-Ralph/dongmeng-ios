@@ -2,7 +2,7 @@ import SwiftUI
 import LiveTransCore
 
 // 存档（Figma「存档」页 8:146）：月视图 20:1445、年视图 20:6332（ArchiveYearView）、单日详情 21:17104、
-// 记录详情 20:3574（只有文字，没有录音回放）。
+// 记录详情 20:3574（录过音的有播放器，见 RecordingPlayerView）。
 // 全屏打开。列表键进原来的「历史」列表（改名、删除、清空、分享都在那里），搜索键进搜索页（ArchiveSearchView）。
 // 记录的颜色跟所在项目（21:15981）；不在项目里的用中性灰。
 // 设计稿是 532 宽，尺寸都乘 `archiveUnit`（屏宽 / 532）。
@@ -48,7 +48,9 @@ enum ArchiveData {
     }
 
     static func entry(_ session: HistorySessionRecord, project: HistoryProject?) -> ArchiveEntry {
-        let end = max(session.turns.map(\.completedAt).max() ?? session.createdAt, session.createdAt)
+        // 录音可能比最后一句话长。
+        let end = max(session.turns.map(\.completedAt).max() ?? session.createdAt,
+                      session.createdAt.addingTimeInterval(session.audioSeconds ?? 0))
         var codes: [String] = []
         for pair in session.languagePairs {
             for id in [pair.source, pair.target] {
@@ -929,7 +931,11 @@ struct ArchiveRecordView: View {
     @State private var titleError: String?
     @State private var confirmDelete = false
     @State private var moving = false
+    @StateObject private var playback = RecordingPlayback()
     @Environment(\.archiveUnit) private var u
+    @Environment(\.archiveMicBusy) private var micBusy
+
+    private static let transcriptId = "archive.record.transcript"
 
     var body: some View {
         if let session = store.library.session(sessionId) {
@@ -940,12 +946,14 @@ struct ArchiveRecordView: View {
                               backId: "archive.record.back", onBack: onBack) {
                     moreMenu(session)
                 }
-                ScrollView {
-                    content(session, entry, project)
-                        .padding(.horizontal, 22 * u)
-                        .padding(.bottom, 120 * u)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        content(session, entry, project, scroll)
+                            .padding(.horizontal, 22 * u)
+                            .padding(.bottom, 120 * u)
+                    }
+                    .scrollIndicators(.hidden)
                 }
-                .scrollIndicators(.hidden)
                 .overlay(alignment: .bottom) { ArchiveBottomFade() }
             }
             .background(LT.Color.page.ignoresSafeArea())
@@ -963,9 +971,16 @@ struct ArchiveRecordView: View {
                     onBack()
                 }
             } message: {
-                Text("本机和云端的这条记录都会删除。")
+                Text(session.audioSeconds == nil ? "本机和云端的这条记录都会删除。"
+                     : "本机和云端的这条记录都会删除，这台手机上的录音也会删除。")
             }
             .sheet(isPresented: $moving) { MoveToProjectSheet(store: store, sessionId: sessionId) }
+            .onAppear { store.prepareAudio(sessionId) }
+            // 刚停下的录音还在压，压好了再装进播放器。
+            .onChange(of: store.processing.contains(sessionId), initial: true) { _, isBusy in
+                if !isBusy { playback.load(store.audio(sessionId)) }
+            }
+            .onDisappear { playback.stop() }
         } else {
             VStack(spacing: 0) {
                 ArchiveTopBar(backAccessibility: "返回", backId: "archive.record.back", onBack: onBack) { EmptyView() }
@@ -998,7 +1013,8 @@ struct ArchiveRecordView: View {
         .accessibilityIdentifier("archive.more")
     }
 
-    private func content(_ session: HistorySessionRecord, _ entry: ArchiveEntry, _ project: HistoryProject?) -> some View {
+    private func content(_ session: HistorySessionRecord, _ entry: ArchiveEntry, _ project: HistoryProject?,
+                         _ scroll: ScrollViewProxy) -> some View {
         let calendar = ArchiveData.calendar
         let first = calendar.component(.hour, from: entry.start)
         // 跨过午夜的会话，小时间轴画到当天 23 时为止（区间下界不能大于上界）。
@@ -1038,17 +1054,29 @@ struct ArchiveRecordView: View {
             }
             .padding(.top, 12 * u)
 
+            if let seconds = session.audioSeconds {
+                RecordingPlayerView(playback: playback, recordedSeconds: seconds, audio: store.audio(sessionId),
+                                    title: entry.title, isEnabled: !micBusy,
+                                    onTranscript: session.turns.isEmpty ? nil : {
+                                        withAnimation { scroll.scrollTo(Self.transcriptId, anchor: .top) }
+                                    })
+                    .padding(.top, 40 * u)
+            }
+
             ArchiveTimeline(day: calendar.startOfDay(for: entry.start), entries: [entry],
                             hours: max(first - 1, 0)...min(last + 1, 23), width: 488 * u)
                 .padding(.vertical, 18 * u)
                 .background(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous).fill(LT.Color.card))
-                .padding(.top, 28 * u)
+                .padding(.top, (session.audioSeconds == nil ? 28 : 35) * u)
 
-            Text("翻译记录")
-                .font(LTFont.han(19 * u, .medium))
-                .foregroundStyle(LT.Color.title)
-                .padding(.top, 32 * u)
-                .padding(.bottom, 4 * u)
+            if !session.turns.isEmpty {
+                Text("翻译记录")
+                    .font(LTFont.han(19 * u, .medium))
+                    .foregroundStyle(LT.Color.title)
+                    .padding(.top, 32 * u)
+                    .padding(.bottom, 4 * u)
+                    .id(Self.transcriptId)
+            }
             ForEach(session.turns) { turn in
                 VStack(alignment: .leading, spacing: 6 * u) {
                     Text("\(ArchiveData.time(turn.completedAt)) · \(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))")

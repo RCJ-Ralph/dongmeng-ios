@@ -18,11 +18,14 @@ import LiveTransCore
     @ObservationIgnored var rows: [SplitRowSpot] = []
     @ObservationIgnored weak var scrollView: UIScrollView?
     @ObservationIgnored var proxy: ScrollViewProxy?
+    /// 正在看的那句上次排在哪。它没滚动却挪了，就是前面插进了新句子，或者前面那句变长了。
+    @ObservationIgnored private var watched: (id: UUID, y: CGFloat)?
+    @ObservationIgnored private var holdUntil: ContinuousClock.Instant?
     @ObservationIgnored private var glideEnd: Task<Void, Never>?
     @ObservationIgnored private var rest: Task<Void, Never>?
 
     var isTouched: Bool { scrollView?.isTracking ?? false }
-    private var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
+    var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
 
     /// 屏幕上现在是第几句。
     func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat)? {
@@ -31,6 +34,14 @@ import LiveTransCore
         let row = rows[place.index]
         let next = rows.indices.contains(place.index + 1) ? rows[place.index + 1] : row
         return (row.id, place.fraction, row.height + (next.height - row.height) * place.fraction)
+    }
+
+    /// 往回看时前面多出内容，要不要把 `id` 按在原处。排版可能分几次到位，所以按住 0.3 秒。
+    func holds(_ id: UUID) -> Bool {
+        guard let y = rows.first(where: { $0.id == id })?.y else { return false }
+        if let watched, watched.id == id, abs(watched.y - y) > 0.3 { holdUntil = .now + .milliseconds(300) }
+        watched = (id, y)
+        return holdUntil.map { ContinuousClock.now < $0 } ?? false
     }
 
     func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {

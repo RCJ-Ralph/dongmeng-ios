@@ -64,12 +64,43 @@ final class AppModel: ObservableObject {
 
     func login(identifier: String, password: String) async throws {
         try await api.login(identifier: identifier.trimmingCharacters(in: .whitespaces), password: password)
-        isLoggedIn = true
+        try await finishLogin()
     }
 
     func signInWithApple(identityToken: String, nonce: AppleNonce) async throws {
         try await api.signInWithApple(identityToken: identityToken, rawNonce: nonce.raw)
+        try await finishLogin()
+    }
+
+    private static let ownerKey = "lt.historyOwner"
+
+    /// 登录过期后点「重新登录」：回到登录页，本机的记录和录音都留着。
+    func relogin() {
+        translator.stop()
+        translator.clearFailure()
+        #if DEBUG || PREVIEW_BYPASS
+        previewGuest = nil
+        #endif
+        isLoggedIn = false
+    }
+
+    /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去。
+    private func finishLogin() async throws {
+        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey) {
+            let user = try await api.me()
+            if user.id != owner {
+                history.discardLocal()
+                UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
+            }
+        }
         isLoggedIn = true
+    }
+
+    /// 登录着的时候记下账户编号，只存在这台手机上。
+    func rememberOwner() async {
+        guard UserDefaults.standard.string(forKey: Self.ownerKey) == nil, let user = try? await api.me() else { return }
+        guard isLoggedIn else { return }
+        UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
     }
 
     func logout() async {
@@ -83,6 +114,7 @@ final class AppModel: ObservableObject {
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
+        UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         await api.logout()
         isLoggedIn = false
     }
@@ -91,6 +123,7 @@ final class AppModel: ObservableObject {
     func didDeleteAccount() async {
         translator.stop()
         history.discardLocal()
+        UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
     }
 

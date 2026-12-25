@@ -263,6 +263,8 @@ private struct SplitHalf: View {
     private func rolled(_ rows: [SplitRowSpot]) {
         roll.rows = rows.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
+        if let topID, roll.holds(topID), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
+           roll.scroll(to: topID, fraction: roll.fraction) { return }
         guard let place = roll.place(inset: L.textTop * sy) else { return }
         if roll.lineHeight != place.lineHeight { roll.lineHeight = place.lineHeight }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。

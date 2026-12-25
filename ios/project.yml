@@ -33,7 +33,7 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
-        NSMicrophoneUsageDescription: 实时翻译需要用麦克风收音，录音只用于翻译
+        NSMicrophoneUsageDescription: 实时翻译需要用麦克风收音。你点录音时，声音会存进这台手机
         NSSpeechRecognitionUsageDescription: 在存档里搜索时可以用语音说出关键词，语音只用于识别搜索词
         # 设计稿字体：Sora（拉丁）、思源黑体 / Noto Sans SC（中文）、Literata（问候语）。
         # 字重做成独立文件，避免可变字体默认落到 Thin。
@@ -45,6 +45,7 @@ targets:
           - NotoSansSC-Medium.ttf
           - NotoSansSC-Bold.ttf
           - Literata-Regular.ttf
+          - NotoSerifSC-Greetings.ttf
         # 后端地址。默认是同事 dongmeng 仓库的调试服务器，正式版改成自己的域名。
         LTAPIBaseURL: $(LT_API_BASE_URL)
     entitlements:

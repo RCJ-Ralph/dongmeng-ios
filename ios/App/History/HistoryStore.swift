@@ -25,6 +25,12 @@ final class HistoryStore: ObservableObject {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
+    /// 录音文件，只在这台手机上；文件夹建不出来时是 nil。
+    let recordings: RecordingFiles?
+    /// 正在压缩的录音（会话编号），压好才能播。
+    @Published private(set) var processing: Set<String> = []
+    private let encoder = DispatchQueue(label: "com.livetrans.ios.recording-encoder", qos: .utility)
+
     private let api: CloudAPIClient?
     private let fileURL: URL?
     private var syncTask: Task<Void, Never>?
@@ -32,15 +38,21 @@ final class HistoryStore: ObservableObject {
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
 
-    init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL) {
+    init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL,
+         recordingsFolder: URL? = RecordingFiles.defaultFolder) {
         self.api = api
         self.fileURL = fileURL
+        recordings = RecordingFiles(folder: recordingsFolder)
         library = fileURL.flatMap(Self.load) ?? HistoryLibrary()
+        recoverRecordings()
     }
 
     /// 截图和预览用：内存里的示例记录，不存盘、不联网。
     static func preview() -> HistoryStore {
-        let store = HistoryStore(api: nil, fileURL: nil)
+        // 示例录音放临时文件夹，每次打开都重来，碰不到真的录音。
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("preview-recordings", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        let store = HistoryStore(api: nil, fileURL: nil, recordingsFolder: folder)
         // 本地时间 2026-12-05，存档月历和单日时间轴照设计稿那天（20:1445 / 21:17104）摆。
         let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 5)) ?? Date(timeIntervalSince1970: 1_796_428_800)
         func at(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600 + minute * 60)) }
@@ -81,6 +93,14 @@ final class HistoryStore: ObservableObject {
             for id in ["preview-solo", "preview-port", "preview-customs"] { store.library.move(id, to: port.id) }
             for id in ["preview-sample", "preview-quote"] { store.library.move(id, to: sample.id) }
         }
+        // 「港口到货时间确认」带一段 12 秒的示例录音。
+        let sample = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(9, 5))
+        if let files = store.recordings {
+            let tone = RecordingFiles.sampleTone(seconds: 12)
+            if (try? tone.withUnsafeBytes { Data($0) }.write(to: files.raw(sample))) != nil {
+                store.saveRecording(sample, seconds: 12)
+            }
+        }
         return store
     }
 
@@ -106,6 +126,57 @@ final class HistoryStore: ObservableObject {
         scheduleSync()
     }
 
+    // MARK: - 录音
+
+    /// 录音停了：记进存档，再在后台压小。
+    func saveRecording(_ name: RecordingName, seconds: Double) {
+        let isNew = library.session(name.sessionId) == nil
+        guard library.addRecording(sessionId: name.sessionId, kind: name.kind, startedAt: name.startedAt, seconds: seconds,
+                                   projectId: isNew ? pendingProject : nil) else {
+            // 录的时候这条已经被删掉了。
+            recordings?.delete(name.sessionId)
+            return
+        }
+        if isNew { pendingProject = nil }
+        persist()
+        encode(name)
+    }
+
+    /// 能播的声音文件；没有录音、还没压好时是 nil。
+    func audio(_ sessionId: String) -> URL? {
+        guard let recordings, recordings.hasAudio(sessionId) else { return nil }
+        return recordings.audio(sessionId)
+    }
+
+    /// 上次没压成的，打开这条记录时再试一次。
+    func prepareAudio(_ sessionId: String) {
+        guard let recordings, !recordings.hasAudio(sessionId),
+              let name = recordings.unfinished().first(where: { $0.sessionId == sessionId }) else { return }
+        encode(name)
+    }
+
+    /// 上次录到一半、压到一半 App 就关了：放回存档，接着压。
+    private func recoverRecordings() {
+        guard let recordings else { return }
+        for name in recordings.unfinished() {
+            let seconds = recordings.seconds(ofRaw: name)
+            if seconds < 1 { recordings.discard(name) } else { saveRecording(name, seconds: seconds) }
+        }
+    }
+
+    private func encode(_ name: RecordingName) {
+        guard let recordings, processing.insert(name.sessionId).inserted else { return }
+        encoder.async {
+            try? recordings.encode(name)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                processing.remove(name.sessionId)
+                // 压的时候这条被删了，把刚压好的也清掉。
+                if library.session(name.sessionId) == nil { recordings.delete(name.sessionId) }
+            }
+        }
+    }
+
     func rename(_ sessionId: String, to title: String) {
         library.rename(sessionId, to: title, at: Date())
         persist()
@@ -114,6 +185,7 @@ final class HistoryStore: ObservableObject {
 
     func delete(_ sessionId: String) {
         library.delete(sessionId)
+        recordings?.delete(sessionId)
         persist()
         scheduleSync()
     }
@@ -150,6 +222,7 @@ final class HistoryStore: ObservableObject {
 
     func deleteAll() {
         library.deleteAll()
+        recordings?.deleteAll()
         persist()
         scheduleSync()
     }
@@ -160,6 +233,7 @@ final class HistoryStore: ObservableObject {
         library = HistoryLibrary()
         syncState = .idle
         saveFailed = false
+        recordings?.deleteAll()
         if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
     }
 
@@ -220,6 +294,9 @@ final class HistoryStore: ObservableObject {
                 continue
             }
             library.apply(page, includesProjects: withProjects)
+            // 在别的设备上删掉的，这里的录音也删。
+            let deleted = library.tombstones
+            if !deleted.isEmpty { recordings?.delete { deleted.contains($0) } }
             persist()
             if !page.hasMore { return }
         }
@@ -289,7 +366,7 @@ enum HistoryFormat {
     /// 「中文 → English、中文 → Français」；没有时「语言待识别」。
     static func pairs(_ session: HistorySessionRecord) -> String {
         let pairs = session.languagePairs
-        guard !pairs.isEmpty else { return "语言待识别" }
+        guard !pairs.isEmpty else { return session.turns.isEmpty && session.audioSeconds != nil ? "只有录音" : "语言待识别" }
         return pairs.map { "\(language($0.source)) → \(language($0.target))" }.joined(separator: "、")
     }
 }

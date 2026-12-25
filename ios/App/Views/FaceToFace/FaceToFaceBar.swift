@@ -9,19 +9,21 @@ struct FaceToFaceBar: View {
     @Binding var source: DialLanguage
     @Binding var target: DialLanguage
     @Binding var editing: DialSide?
+    /// 刚切进面对面、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
+    @Binding var arc: Bool
     var languagesEnabled: Bool
     /// 后端开通的语言代码。没开通的名称画成灰色，点不了，拖动和点字母都跳过。
     var enabledLanguages: Set<String>
     var isRecording: Bool
-    /// 对话进行中，录音键边缘的光呼吸（2026-12-25 Ralph 定）。
+    /// 录音中，录音键边缘的光呼吸；和有没有人按着话筒无关（2026-12-25 Ralph 定）。
     var isBreathing: Bool
     /// 只给截图入口用：呼吸冻结在第几秒。
     var breathFrozenAt: Double?
     var onRecord: () -> Void
     /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
     var onBroadcast: () -> Void
-    /// 对话进行中不能换模式。
-    var inConversation: Bool
+    /// 正在录音、正在说话时不能换模式。
+    var modeLocked: Bool
     /// 我方正在收音。
     var isTalking: Bool
     /// 对方正在说：一次只收一个人的音，我方话筒先变暗。
@@ -35,12 +37,15 @@ struct FaceToFaceBar: View {
     /// 手指正按在展开的转盘上，这时不计时。
     @GestureState private var isTouchingDial = false
     @State private var modeTicks = 0
+    /// 从弧形开始的这一次：语言环先藏着，点开才长出来，压回一条以后复位。
+    @State private var hidesRing: Bool
 
     private typealias L = FaceToFaceLayout
 
     init(source: Binding<DialLanguage>,
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
+         arc: Binding<Bool> = .constant(false),
          languagesEnabled: Bool,
          enabledLanguages: Set<String>,
          isRecording: Bool,
@@ -48,7 +53,7 @@ struct FaceToFaceBar: View {
          breathFrozenAt: Double? = nil,
          onRecord: @escaping () -> Void,
          onBroadcast: @escaping () -> Void,
-         inConversation: Bool = false,
+         modeLocked: Bool = false,
          isTalking: Bool = false,
          isOtherTalking: Bool = false,
          isHeld: Bool = false,
@@ -56,6 +61,8 @@ struct FaceToFaceBar: View {
         _source = source
         _target = target
         _editing = editing
+        _arc = arc
+        _hidesRing = State(initialValue: arc.wrappedValue)
         self.languagesEnabled = languagesEnabled
         self.enabledLanguages = enabledLanguages
         self.isRecording = isRecording
@@ -63,7 +70,7 @@ struct FaceToFaceBar: View {
         self.breathFrozenAt = breathFrozenAt
         self.onRecord = onRecord
         self.onBroadcast = onBroadcast
-        self.inConversation = inConversation
+        self.modeLocked = modeLocked
         self.isTalking = isTalking
         self.isOtherTalking = isOtherTalking
         self.isHeld = isHeld
@@ -71,13 +78,14 @@ struct FaceToFaceBar: View {
     }
 
     private var isExpanded: Bool { editing != nil }
+    private var isRound: Bool { isExpanded || arc }
 
     private var panelProgress: CGFloat {
         #if DEBUG || PREVIEW_BYPASS
         // 截图用：`-LTPanelProgress 0.4` 停在变形的半路。
         if let still = Self.stillProgress { return still }
         #endif
-        return isExpanded ? 1 : 0
+        return isRound ? 1 : 0
     }
 
     #if DEBUG || PREVIEW_BYPASS
@@ -88,7 +96,7 @@ struct FaceToFaceBar: View {
     #endif
 
     private struct IdleKey: Equatable {
-        var isExpanded: Bool
+        var isRound: Bool
         var isTouching: Bool
         var editing: DialSide?
         var source: DialLanguage
@@ -97,7 +105,7 @@ struct FaceToFaceBar: View {
 
     /// 碰一下、换一边、换了语言都重新计时。
     private var idleKey: IdleKey {
-        IdleKey(isExpanded: isExpanded, isTouching: isTouchingDial, editing: editing, source: source, target: target)
+        IdleKey(isRound: isRound, isTouching: isTouchingDial, editing: editing, source: source, target: target)
     }
 
     private static var idleSeconds: Double {
@@ -106,7 +114,8 @@ struct FaceToFaceBar: View {
         let override = UserDefaults.standard.double(forKey: "LTPanelIdle")
         if override > 0 { return override }
         // 停在展开状态的截图入口不自动缩回。
-        if UserDefaults.standard.string(forKey: "LTScreen")?.hasPrefix("main-f2f-dial") == true { return 600 }
+        let screen = UserDefaults.standard.string(forKey: "LTScreen") ?? ""
+        if screen.hasPrefix("main-f2f-dial") || screen == "main-f2f-arc" { return 600 }
         #endif
         return L.panelIdle
     }
@@ -115,7 +124,7 @@ struct FaceToFaceBar: View {
         GeometryReader { proxy in
             let u = proxy.size.width / L.pageWidth
             // 旁白的分组只框住面板，不盖住上面的字幕和按键。
-            let top = isExpanded ? L.panelTop : L.barTop
+            let top = isRound ? L.panelTop : L.barTop
             content(u)
                 .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
                 .accessibilityElement(children: .contain)
@@ -126,10 +135,25 @@ struct FaceToFaceBar: View {
         .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
         .task(id: idleKey) {
             // 用旁白时不自动缩回，免得正在听的控件消失。
-            guard isExpanded, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
+            guard isRound, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
             try? await Task.sleep(for: .seconds(Self.idleSeconds))
             guard !Task.isCancelled else { return }
-            withAnimation(LT.Motion.panel(reduceMotion)) { editing = nil }
+            withAnimation(LT.Motion.panel(reduceMotion)) {
+                editing = nil
+                arc = false
+            }
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            guard expanded, hidesRing || arc else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+                hidesRing = false
+                arc = false
+            }
+        }
+        .task(id: isRound) {
+            // 压平的途中语言环一直藏着，压完再复位，下次点开直接带着语言环展开。
+            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+            hidesRing = false
         }
     }
 
@@ -138,12 +162,12 @@ struct FaceToFaceBar: View {
         // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
             dial(board: board)
-                .allowsHitTesting(isExpanded)
+                .allowsHitTesting(isRound)
             broadcastKey(u, board: board)
                 .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
             faceKey(u, board: board)
                 .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
-            if !isExpanded {
+            if !isRound {
                 expandArea(u, board: board)
             }
             recordKey(u, board: board)
@@ -183,10 +207,16 @@ struct FaceToFaceBar: View {
                      isRecording: isRecording,
                      onRecord: {},
                      onArchive: {},
-                     panel: panelProgress)
+                     panel: panelProgress,
+                     ring: hidesRing ? 0 : 1,
+                     isRound: isRound)
             .frame(width: board.width, height: board.height)
             .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($isTouchingDial) { _, touching, _ in touching = true })
+            // 弧形上字母、代码以外的地方也能点开；它们自己的点按优先。
+            .gesture(SpatialTapGesture().onEnded { tap in
+                expand(tap.location.x < L.panelSourceWidth * board.width / L.pageWidth ? .source : .target)
+            }, including: isExpanded ? .subviews : .all)
     }
 
     // MARK: - 按键
@@ -202,8 +232,8 @@ struct FaceToFaceBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(LTPressStyle())
-            // 对话中不能换模式，先点录音键结束；样子不变。
-            .disabled(inConversation)
+            // 录音中、说话中不能换模式；样子不变。
+            .disabled(modeLocked)
             .accessibilityIdentifier("f2f.mode.broadcast")
             .accessibilityLabel("单向播报")
             .accessibilityHint("切换到单向播报")
@@ -223,7 +253,7 @@ struct FaceToFaceBar: View {
         }
     }
 
-    /// 录音键：管整段对话的开始和结束。键面见 `RecordKeyFace`（和单向转盘共用）。
+    /// 录音键：随时开始、随时停，停了自动保存；和话筒各管各的（2026-12-25 Ralph 定）。键面见 `RecordKeyFace`（和单向转盘共用）。
     private func recordKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.record.x * u, y: L.record.y * u), board: board) {
             Button(action: onRecord) {
@@ -235,7 +265,7 @@ struct FaceToFaceBar: View {
             }
             .buttonStyle(LTPressStyle())
             .accessibilityIdentifier("f2f.record")
-            .accessibilityLabel(isRecording ? "停止翻译" : "开始翻译")
+            .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
         }
     }
 
