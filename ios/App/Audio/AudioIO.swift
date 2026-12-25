@@ -286,6 +286,9 @@ enum AudioSessionSetup {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    /// 用户关掉了麦克风权限；还没问过不算。
+    static var isMicrophoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
+
     static func requestMicrophone() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
     }

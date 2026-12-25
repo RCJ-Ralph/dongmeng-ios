@@ -104,10 +104,10 @@ private struct SplitHalf: View {
         static let barWidth: CGFloat = 44
     }
 
-    /// 上半一直排到顶栏后面，越远越淡、越模糊；下半到底栏上方为止。
-    private var height: CGFloat { side == .far ? 300 : 268 }
+    /// 上半一直排到顶栏后面，越远越淡、越模糊；下半到菜单键和状态胶囊那一行上方为止。
+    private var height: CGFloat { side == .far ? 300 : 236 }
     private var fade: CGFloat { side == .far ? 104 : 52 }
-    private var barHeight: CGFloat { side == .far ? 262 : 288 }
+    private var barHeight: CGFloat { side == .far ? 262 : 256 }
     private var name: String { side == .near ? "near" : "far" }
 
     private var bar: PositionBar {

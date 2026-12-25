@@ -28,6 +28,8 @@ struct FaceToFaceBar: View {
     var isTalking: Bool
     /// 对方正在说：一次只收一个人的音，我方话筒先变暗。
     var isOtherTalking: Bool
+    /// 麦克风权限关着：话筒变暗，按下去只提示原因（2026-12-26 Ralph 定）。
+    var isMicOff: Bool
     /// 我方话筒正按着（含旁白的「轻点两下」）。
     var isHeld: Bool
     /// 我方话筒：true 为按下，false 为松开或中断。
@@ -56,6 +58,7 @@ struct FaceToFaceBar: View {
          modeLocked: Bool = false,
          isTalking: Bool = false,
          isOtherTalking: Bool = false,
+         isMicOff: Bool = false,
          isHeld: Bool = false,
          onTalk: @escaping (Bool) -> Void = { _ in }) {
         _source = source
@@ -73,6 +76,7 @@ struct FaceToFaceBar: View {
         self.modeLocked = modeLocked
         self.isTalking = isTalking
         self.isOtherTalking = isOtherTalking
+        self.isMicOff = isMicOff
         self.isHeld = isHeld
         self.onTalk = onTalk
     }
@@ -282,8 +286,8 @@ struct FaceToFaceBar: View {
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
-            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, press: onTalk))
-            .modifier(OtherTalking(isActive: isOtherTalking))
+            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isOff: isMicOff, press: onTalk))
+            .modifier(DimmedMic(isActive: isOtherTalking || isMicOff))
             .modifier(HeldScale(isHeld: isHeld))
         }
     }
@@ -300,6 +304,7 @@ struct TalkKey: ViewModifier {
     let side: SubtitleTranscript.Side
     let isTalking: Bool
     let isHeld: Bool
+    var isOff = false
     let press: (Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -309,8 +314,8 @@ struct TalkKey: ViewModifier {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
             .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-            .accessibilityValue(isTalking ? "正在说" : "按住说话")
-            .accessibilityHint(isHeld ? "轻点两下停止收音" : "轻点两下开始收音")
+            .accessibilityValue(isOff ? TranslationController.microphoneDenied : isTalking ? "正在说" : "按住说话")
+            .accessibilityHint(isOff ? "到设置里打开麦克风权限后才能用" : isHeld ? "轻点两下停止收音" : "轻点两下开始收音")
             .accessibilityAction { press(!isHeld) }
             .accessibilityAddTraits(isTalking ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
@@ -328,8 +333,8 @@ struct HeldScale: ViewModifier {
     }
 }
 
-/// 另一方正在说时，这一侧话筒变暗（2026-12-25 Ralph 定）。
-struct OtherTalking: ViewModifier {
+/// 这只话筒现在用不了就变暗：另一方正在说（2026-12-25 Ralph 定），或者麦克风权限关着（两只一起暗，2026-12-26 Ralph 定）。
+struct DimmedMic: ViewModifier {
     let isActive: Bool
 
     func body(content: Content) -> some View {

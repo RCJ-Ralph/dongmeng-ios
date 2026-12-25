@@ -53,6 +53,7 @@ struct RootView: View {
         case "unknown": return .failure("出错了，请重试")
         case "device": return .failure("已在另一台设备开始翻译")
         case "ended": return .failure("翻译已结束")
+        case "denied": return .failure(TranslationController.microphoneDenied)
         case "login": return .failure("登录已过期，请重新登录")
         case "disabled": return .failure("这个账户已停用")
         case "usage80": return .usage(percent: 80)

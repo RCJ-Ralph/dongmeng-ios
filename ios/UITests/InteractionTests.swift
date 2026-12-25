@@ -1003,10 +1003,13 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 1)
         XCTAssertLessThan(face.frame.maxX, near.frame.minX)
         let menu = app.buttons["菜单"].frame
-        XCTAssertEqual(far.frame.midY, menu.midY, accuracy: 1)
+        XCTAssertEqual(far.frame.midY, 82, accuracy: 1)
         XCTAssertEqual(far.frame.height, menu.height, accuracy: 1)
         XCTAssertEqual(far.frame.width, 96, accuracy: 1)
-        XCTAssertEqual(far.frame.maxX, app.frame.width - menu.minX, accuracy: 1)
+        XCTAssertEqual(far.frame.maxX, menu.maxX, accuracy: 1)
+        XCTAssertEqual(menu.maxX, app.frame.width - 16, accuracy: 1)
+        XCTAssertGreaterThan(menu.minY, app.frame.midY, "菜单键在我方这半边，对方碰不到")
+        XCTAssertLessThan(menu.maxY, app.frame.height - 151.438, "菜单键在底栏上面")
     }
 
     /// 松开只停止当前话筒的收音，不结束对话；结束以后两只话筒还在。
@@ -1105,10 +1108,12 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(greeting.waitForExistence(timeout: 8))
         app.descendants(matching: .any)["dial.record"].tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        var denied = false
         for title in ["不允许", "Don’t Allow", "Don't Allow"] {
             let deny = springboard.buttons[title]
             if deny.waitForExistence(timeout: 2) {
                 deny.tap()
+                denied = true
                 break
             }
         }
@@ -1118,6 +1123,13 @@ final class InteractionTests: XCTestCase {
         app.descendants(matching: .any)["menu.close"].tap()
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         save(app, "greeting-mic-denied.png")
+        // 真的拒绝以后切到面对面：两只话筒都是关着的，提示还在。
+        guard denied else { return }
+        app.descendants(matching: .any)["dial.mode.facetoface"].tap()
+        for id in ["f2f.mic.near", "f2f.mic.far"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 4), id)
+            XCTAssertEqual(app.buttons[id].value as? String, "麦克风权限已关闭", id)
+        }
     }
 
     func testLongestLanguageNameIsNotTruncated() {
@@ -1522,8 +1534,31 @@ final class InteractionTests: XCTestCase {
         }
     }
 
-    /// 提示胶囊（Figma 20:5920）：图标 + 文字 + 白色按键，和菜单键一样高、同一行、右边距 16。
-    /// 连接中没有按键；点文字看错误代码；面对面的在我方这边、底栏上面 12。
+    /// 麦克风权限关着：两只话筒一起变暗，按话筒、按录音键都不开始，只把收起来的提示重新展开。
+    func testMicrophonesDimWhenPermissionIsOff() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-notice-denied", "-LTNoticeIdle", "3",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let action = app.buttons["capsule.notice.action"]
+        let circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        XCTAssertEqual(action.label, "去设置")
+        for id in ["f2f.mic.near", "f2f.mic.far"] {
+            XCTAssertEqual(app.buttons[id].value as? String, "麦克风权限已关闭", id)
+        }
+        for id in ["f2f.mic.near", "f2f.mic.far", "f2f.record"] {
+            XCTAssertTrue(circle.waitForExistence(timeout: 8), id)
+            if id == "f2f.mic.near" { save(app, "main-notice-denied-circle.png") }
+            app.buttons[id].tap()
+            XCTAssertTrue(action.waitForExistence(timeout: 4), id)
+            XCTAssertTrue(app.staticTexts["f2f.near.greeting"].firstMatch.exists, "没有开始翻译，问候语还在")
+            XCTAssertFalse(app.staticTexts["f2f.clock"].exists, "没有开始录音")
+        }
+    }
+
+    /// 提示胶囊（Figma 20:5920）：图标 + 文字 + 白色按键，和菜单键一样高、同一行；单向播报右边距 16。
+    /// 连接中没有按键；点文字看错误代码；面对面的在我方这边、底栏上面 12、菜单键左边 8。
     func testNoticeCapsule() {
         func open(_ screen: String) -> (app: XCUIApplication, capsule: XCUIElement) {
             let app = XCUIApplication()
@@ -1541,7 +1576,10 @@ final class InteractionTests: XCTestCase {
         // 对话中：胶囊在底栏上面，对话还在，按「知道了」只收掉胶囊。
         let f2f = open("main-notice-f2f")
         let action = f2f.app.buttons["capsule.notice.action"]
-        XCTAssertEqual(f2f.capsule.frame.maxX, 377, accuracy: 1)
+        let key = f2f.app.buttons["菜单"].frame
+        XCTAssertEqual(key.maxX, 377, accuracy: 1)
+        XCTAssertEqual(f2f.capsule.frame.maxX, key.minX - 8, accuracy: 1)
+        XCTAssertEqual(f2f.capsule.frame.midY, key.midY, accuracy: 1)
         XCTAssertEqual(f2f.capsule.frame.height, 44, accuracy: 0.5)
         XCTAssertEqual(f2f.capsule.frame.maxY, 852 - 151.438 - 12, accuracy: 1)
         XCTAssertEqual(action.label, "知道了")
@@ -1589,7 +1627,7 @@ final class InteractionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.8)
             XCTAssertEqual(circle.frame.width, 44, accuracy: 0.5, screen)
             XCTAssertEqual(circle.frame.height, 44, accuracy: 0.5, screen)
-            XCTAssertEqual(circle.frame.maxX, 377, accuracy: 1, screen)
+            XCTAssertEqual(circle.frame.maxX, 325, accuracy: 1, screen)
             save(app, "\(screen)-circle.png")
             circle.tap()
             XCTAssertTrue(action.waitForExistence(timeout: 4), screen)

@@ -60,6 +60,10 @@ struct MainView: View {
     @State private var inConversation = false
     /// 正按着哪一侧的话筒。只认先按下的手指，两侧共用。
     @State private var heldMic: TranslationController.Side?
+    /// 系统里的麦克风权限关着。进主屏、回到前台、开口失败时各看一次。
+    @State private var microphoneDenied = false
+    /// 权限关着时又按了话筒或录音键：让提示胶囊重新展开。
+    @State private var micReminder = 0
     @State private var recordTicks = 0
     /// 一句说完：松手，或者到 25 秒自动收住。
     @State private var releaseTicks = 0
@@ -143,6 +147,23 @@ struct MainView: View {
 
     private var conversationInputVisible: Bool {
         scenePhase == .active && !showArchive && !showProjects && accountCenter == nil
+    }
+
+    /// 面对面的两只话筒都用不了：一起变暗，提示胶囊一直在。
+    private var isMicOff: Bool {
+        let denied = TranslationController.microphoneDenied
+        if let noticePreview { return noticePreview == .failure(denied) }
+        return microphoneDenied || translator.phase == .failed(denied)
+    }
+
+    /// 截图和界面测试的固定画面不看这台机器的权限。
+    private func refreshMicrophoneAccess() {
+        guard LaunchScreen.name == nil else { return }
+        let wasDenied = microphoneDenied
+        microphoneDenied = AudioSessionSetup.isMicrophoneDenied
+        if wasDenied, !microphoneDenied, translator.phase == .failed(TranslationController.microphoneDenied) {
+            translator.clearFailure()
+        }
     }
 
     /// 面对面里正在收音的一方。
@@ -421,12 +442,19 @@ struct MainView: View {
                                   modeLocked: isRecording || talkingSide != nil || heldMic != nil,
                                   isTalking: talkingSide == .near,
                                   isOtherTalking: talkingSide == .far,
+                                  isMicOff: isMicOff,
                                   isHeld: heldMic == .near,
                                   onTalk: { pressMic(.near, down: $0) })
                 }
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
+                // 面对面时在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
                 menuButton
-                    .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
+                    .position(x: mode == .faceToFace
+                                ? w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2
+                                : (ArchiveTopBarMetrics.inset + 22) * sx,
+                              y: mode == .faceToFace
+                                ? h - nearRowBottom(sx) - ArchiveTopBarMetrics.key / 2
+                                : Self.topRowY * sy)
                 if mode == .faceToFace {
                     ZStack {
                         if let start = translator.recordingSince {
@@ -475,6 +503,7 @@ struct MainView: View {
         }
         #endif
         .onChange(of: conversationInputVisible, initial: true) { _, visible in
+            if visible { refreshMicrophoneAccess() }
             translator.setConversationInputVisible(visible)
         }
         .onDisappear {
@@ -491,6 +520,7 @@ struct MainView: View {
         }
         .onReceive(translator.$phase) { phase in
             if case .failed = phase, inConversation, !translator.hasConversation { setConversation(false) }
+            if phase == .failed(TranslationController.microphoneDenied) { refreshMicrophoneAccess() }
         }
         // 第一次没取到（例如国区联网授权弹窗还没点）时，回到前台再试；已经取到过就不再联网。
         .onChange(of: scenePhase) { _, phase in
@@ -570,8 +600,8 @@ struct MainView: View {
         }
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
-                          press: { pressMic(.far, down: $0) }))
-        .modifier(OtherTalking(isActive: talkingSide == .near))
+                          isOff: isMicOff, press: { pressMic(.far, down: $0) }))
+        .modifier(DimmedMic(isActive: talkingSide == .near || isMicOff))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
         .background(shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
         .modifier(HeldScale(isHeld: heldMic == .far))
@@ -642,6 +672,7 @@ struct MainView: View {
     private var notice: CapsuleNotice? {
         if let noticePreview { return noticePreview }
         if case .failed(let message) = translator.phase { return .failure(message) }
+        if mode == .faceToFace, isMicOff { return .failure(TranslationController.microphoneDenied) }
         let isFree = mode == .faceToFace || translator.phase == .idle
         if isFree, translator.recordingOutcome == .cut { return .recordingCut }
         if isFree, saveFailed { return .textCut }
@@ -650,28 +681,32 @@ struct MainView: View {
         return nil
     }
 
-    /// 提示胶囊和它的位置：面对面在我方这边、底栏上面 12，右边距 16；单向播报在右上角，和菜单键同一行。
+    /// 面对面我方这一行（状态胶囊、菜单键）离屏幕底多远：底栏上面 12。底栏、弧形、展开的转盘高度不一样，跟着让开。
+    private func nearRowBottom(_ sx: CGFloat) -> CGFloat {
+        let top = editing != nil ? FaceToFaceLayout.panelTop : (arc ? PanelBend.roundTop : FaceToFaceLayout.barTop)
+        return (FaceToFaceLayout.pageHeight - top) * sx + 12
+    }
+
+    /// 提示胶囊和它的位置：面对面在我方这边、菜单键左边 8、同一行；单向播报在右上角，和菜单键同一行。
     private func noticeLayer(w: CGFloat, h: CGFloat, sx: CGFloat, sy: CGFloat) -> some View {
         let key = ArchiveTopBarMetrics.key
         let inset = ArchiveTopBarMetrics.inset * sx
         let isFace = mode == .faceToFace
         // 离左边菜单键至少 8。
         let leading = isFace ? inset : inset + 22 * sx + key / 2 + 8
-        // 底栏、弧形、展开的转盘高度不一样，胶囊跟着让开。
-        let barTop = editing != nil ? FaceToFaceLayout.panelTop : (arc ? PanelBend.roundTop : FaceToFaceLayout.barTop)
-        let below = (FaceToFaceLayout.pageHeight - barTop) * sx + 12
+        let trailing = isFace ? inset + key + 8 : inset
         return ZStack(alignment: .trailing) {
             if let notice {
-                CollapsingNotice(notice: notice, onAction: { act(on: notice) },
+                CollapsingNotice(notice: notice, reminder: micReminder, onAction: { act(on: notice) },
                                  onDetails: notice.explanation == nil ? nil : { showDetails(notice) })
                     .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
             }
         }
-        .frame(maxWidth: max(0, w - leading - inset), alignment: .trailing)
+        .frame(maxWidth: max(0, w - leading - trailing), alignment: .trailing)
         .animation(LT.Motion.settle(reduceMotion, 0.42), value: notice)
         .padding(.top, isFace ? 0 : Self.topRowY * sy - key / 2)
-        .padding(.bottom, isFace ? below : 0)
-        .padding(.trailing, inset)
+        .padding(.bottom, isFace ? nearRowBottom(sx) : 0)
+        .padding(.trailing, trailing)
         .frame(width: w, height: h, alignment: isFace ? .bottomTrailing : .topTrailing)
     }
 
@@ -694,7 +729,7 @@ struct MainView: View {
                 translator.clearFailure()
             }
         case .openSettings:
-            // 改了麦克风权限系统会重启 App；没改就回来，胶囊收成圆留着，再按话筒会重新检查。
+            // 改了麦克风权限系统会重启 App；没改就回来，胶囊收成圆留着，按话筒会重新展开。
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .restart:
             translator.clearFailure()
@@ -906,6 +941,11 @@ struct MainView: View {
     private func pressMic(_ side: TranslationController.Side, down: Bool) {
         if down {
             guard mode == .faceToFace, scenePhase == .active, heldMic == nil else { return }
+            if isMicOff {
+                collapsePanel()
+                micReminder += 1
+                return
+            }
             if inConversation {
                 collapsePanel()
             } else {
@@ -947,6 +987,10 @@ struct MainView: View {
                 collapsePanel()
                 translator.stopRecording()
                 if translator.lines.isEmpty, talkingSide == nil, heldMic == nil { endConversation() }
+            } else if isMicOff {
+                // 没有麦克风也录不了音：只提示原因。
+                collapsePanel()
+                micReminder += 1
             } else {
                 if !inConversation { beginConversation() } else { collapsePanel() }
                 translator.startRecording()

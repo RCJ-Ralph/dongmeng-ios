@@ -155,6 +155,8 @@ enum NoticeTiming {
 /// 会自己收成圆的胶囊：弹出来 4 秒没人碰就收，点圆再展开。用旁白时不收。
 struct CollapsingNotice: View {
     var notice: CapsuleNotice
+    /// 数字一变就重新展开、重新计时：按了用不了的话筒，要让人看到原因。
+    var reminder = 0
     var onAction: () -> Void
     var onDetails: (() -> Void)?
 
@@ -166,6 +168,7 @@ struct CollapsingNotice: View {
     private struct IdleKey: Equatable {
         var text: String
         var isCollapsed: Bool
+        var reminder: Int
     }
 
     private var isUsage: Bool {
@@ -182,7 +185,8 @@ struct CollapsingNotice: View {
         .onChange(of: notice.text) { _, text in
             setCollapsed(isUsage && notice.collapses && shownUsage == text)
         }
-        .task(id: IdleKey(text: notice.text, isCollapsed: isCollapsed)) {
+        .onChange(of: reminder) { _, _ in setCollapsed(false) }
+        .task(id: IdleKey(text: notice.text, isCollapsed: isCollapsed, reminder: reminder)) {
             if isUsage { shownUsage = notice.text }
             guard notice.collapses, !isCollapsed, !UIAccessibility.isVoiceOverRunning else { return }
             try? await Task.sleep(for: .seconds(NoticeTiming.idle))
