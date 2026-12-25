@@ -28,6 +28,27 @@ final class PositionBarTests: XCTestCase {
         XCTAssertEqual(bar.position(from: 2, draggedBy: -9_999), 11)
     }
 
+    func testDragContinuesFromBetweenSentences() {
+        XCTAssertEqual(bar(12).position(from: 2.5, draggedBy: -11), 3.5, accuracy: 0.001)
+    }
+
+    func testPlaceBetweenSentences() {
+        let tops: [Double] = [22, 65, 98, 131]
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 22).index, 0)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 22).fraction, 0)
+        // 差一点点算对齐。
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 64.6).index, 1)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 64.6).fraction, 0)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 81.5).index, 1)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 81.5).fraction, 0.5, accuracy: 0.001)
+        // 两头拉过头。
+        XCTAssertEqual(PositionBar.place(tops: tops, at: -30).index, 0)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: -30).fraction, 0)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 400).index, 3)
+        XCTAssertEqual(PositionBar.place(tops: tops, at: 400).fraction, 0)
+        XCTAssertEqual(PositionBar.place(tops: [], at: 22).index, 0)
+    }
+
     func testTickValueInterpolates() {
         let widths: [Double] = [18, 15, 12, 6]
         XCTAssertEqual(PositionBar.value(widths, at: 0), 18)

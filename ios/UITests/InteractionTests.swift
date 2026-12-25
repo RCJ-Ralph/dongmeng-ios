@@ -599,45 +599,68 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["港口提货"].exists)
     }
 
-    func testFaceToFaceConversationLayouts() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    /// 切到面对面就是两只话筒，不用等开始翻译；没开始时按住哪只都直接开始，并算这一方在说。
+    func testFaceToFaceMicrophonesAreAlwaysThere() {
+        let app = launch(skipLogin: true)
+        let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
+        XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
+        faceKey.tap()
+        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["greeting"].exists)
+        assertMicrophones(app, inConversation: false)
+        save(app, "f2f-idle-mics.png")
+        app.terminate()
+
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        // 对话中右上角是对方话筒，要先结束对话才能换视图。
-        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8))
+        let near = app.buttons["f2f.mic.near"]
+        let far = app.buttons["f2f.mic.far"]
+        let record = app.buttons["f2f.record"]
+        let nearBar = app.descendants(matching: .any)["f2f.near.bar"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
         assertMicrophones(app)
         let current = app.staticTexts["f2f.near.current"]
-        XCTAssertTrue(current.waitForExistence(timeout: 4))
         XCTAssertEqual(current.label, "提单和装箱单都要准备好。")
-        XCTAssertGreaterThan(current.frame.height, 22, "我方最新一句应使用大字号")
-
-        app.buttons["f2f.record"].tap()
-        let layout = app.descendants(matching: .any)["f2f.layout"]
-        XCTAssertTrue(layout.waitForExistence(timeout: 4), "结束对话后右上角变回切换视图键")
-        XCTAssertGreaterThan(layout.frame.midX, app.frame.width * 0.8)
-        XCTAssertLessThan(layout.frame.midY, app.frame.height * 0.2)
-        layout.tap()
-        let choice = app.buttons["对话视图"]
-        XCTAssertTrue(choice.waitForExistence(timeout: 3))
-        choice.tap()
-
-        let near = app.descendants(matching: .any).matching(identifier: "f2f.bubble.near")
-            .matching(NSPredicate(format: "label CONTAINS %@", "提单和装箱单")).firstMatch
-        let far = app.descendants(matching: .any).matching(identifier: "f2f.bubble.far")
-            .matching(NSPredicate(format: "label CONTAINS %@", "What documents")).firstMatch
-        XCTAssertTrue(near.waitForExistence(timeout: 4))
-        XCTAssertTrue(near.isHittable)
-        XCTAssertTrue(far.isHittable)
-        XCTAssertTrue(near.label.contains("Please prepare the bill of lading"))
-        XCTAssertTrue(far.label.contains("需要提前准备哪些文件"))
-        XCTAssertLessThan(near.frame.minX, far.frame.minX)
-        save(app, "f2f-conversation-ended.png")
-
-        app.buttons["f2f.record"].tap()
-        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
+        // 字号 22、行高 29；定位条的橙格对准这一行正中。
+        XCTAssertEqual(current.frame.height, 29, accuracy: 0.7)
+        for (mic, count) in [(far, 8), (near, 9)] {
+            record.tap()
+            XCTAssertTrue(app.staticTexts["f2f.clock"].waitForNonExistence(timeout: 4))
+            XCTAssertEqual(record.label, "开始翻译")
+            assertMicrophones(app, inConversation: false)
+            mic.press(forDuration: 0.8)
+            XCTAssertTrue(app.staticTexts["f2f.clock"].waitForExistence(timeout: 4), "按住话筒就开始对话")
+            XCTAssertEqual(record.label, "停止翻译")
+            XCTAssertTrue(waitForValue(nearBar, "从新到旧第 1 句，共 \(count) 句"), "这一下就算说话")
+        }
         assertMicrophones(app)
-        XCTAssertTrue(near.exists, "换过的视图在下一段对话里保留")
-        save(app, "f2f-conversation.png")
+    }
+
+    /// 还没开始翻译时面板也一样：放着不动 4 秒收成一条，点外面立刻收。
+    func testIdleFaceToFacePanelCollapses() {
+        let app = launch(skipLogin: true)
+        let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
+        XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
+        faceKey.tap()
+        let bar = app.descendants(matching: .any)["f2f.targetCode"]
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 197.0 / 393, dy: 799.0 / 852)).tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        assertMicrophonesHittable(app)
+        save(app, "f2f-idle-panel.png")
+        XCTAssertTrue(name.waitForNonExistence(timeout: 12), "没人操作时自动收回")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 48.0 / 393, dy: 735.0 / 852)).tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        XCTAssertEqual(name.label, "中文", "点左边改我方语言")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 2), "点外面收回")
+    }
+
+    private func assertMicrophonesHittable(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["f2f.mic.near"].isHittable)
+        XCTAssertTrue(app.buttons["f2f.mic.far"].isHittable)
     }
 
     /// 两边各自的快速定位条：点一格跳到那一句，另一半不动；自己那半页也能直接拉。
@@ -688,7 +711,8 @@ final class InteractionTests: XCTestCase {
         expectLabel(near, newestNear)
 
         // 直接拉我方那半页，定位条跟着走，对方不动。
-        near.swipeUp()
+        let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -90)))
         let moved = NSPredicate(format: "value != %@", "从新到旧第 1 句，共 7 句")
         expectation(for: moved, evaluatedWith: nearBar)
         waitForExpectations(timeout: 4)
@@ -791,13 +815,17 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(waitForValue(near, "按住说话"))
         assertMicrophones(app)
 
-        // 展开时结束对话：回到平时的底栏，不留刻度尺。
+        // 展开时结束对话：面板缩回一条，两只话筒还在。
         tapPage(197, 799)
         XCTAssertTrue(name.waitForExistence(timeout: 4))
+        // 点选中的语言名没有动作，面板不收。
+        name.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(name.exists)
         record.tap()
-        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
-        XCTAssertFalse(name.exists)
-        XCTAssertFalse(app.descendants(matching: .any)["f2f.selectedLanguage"].exists)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 1)
+        assertMicrophones(app, inConversation: false)
 
         // 变形的半路停两帧给人看：弧、刻度、字母、按键要一起弯。
         for still in ["0.35", "0.65"] {
@@ -846,22 +874,20 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
-    /// 对话中两种视图的按键位置一样：右上角是对方话筒，存档的位置是我方话筒，录音键和模式键不动。
-    private func assertMicrophones(_ app: XCUIApplication) {
+    /// 面对面的按键位置一直一样：右上角是对方话筒，右下角是我方话筒，录音键和模式键不动。
+    private func assertMicrophones(_ app: XCUIApplication, inConversation: Bool = true) {
         let record = app.buttons["f2f.record"]
         let near = app.buttons["f2f.mic.near"]
         let far = app.buttons["f2f.mic.far"]
         let broadcast = app.buttons["f2f.mode.broadcast"]
         let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
-        XCTAssertTrue(app.buttons["f2f.archive"].waitForNonExistence(timeout: 4))
-        XCTAssertTrue(app.descendants(matching: .any)["f2f.layout"].waitForNonExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.near").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.far").count, 1)
         XCTAssertTrue(record.isHittable)
         XCTAssertTrue(near.isHittable)
         XCTAssertTrue(far.isHittable)
         XCTAssertTrue(broadcast.exists)
-        XCTAssertFalse(broadcast.isEnabled, "对话中不能换模式")
+        XCTAssertEqual(broadcast.isEnabled, !inConversation, "对话中不能换模式")
         XCTAssertTrue(face.exists)
         XCTAssertEqual(near.frame.midX, app.frame.width * 343.51 / 393, accuracy: 1)
         XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 1)
@@ -873,7 +899,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(far.frame.maxX, app.frame.width - menu.minX, accuracy: 1)
     }
 
-    /// 松开只停止当前话筒的收音，结束对话才变回存档键和切换视图键。
+    /// 松开只停止当前话筒的收音，不结束对话；结束以后两只话筒还在。
     func testFaceToFaceTurnTaking() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -900,18 +926,11 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app)
 
         record.tap()
-        let broadcast = app.buttons["f2f.mode.broadcast"]
-        let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
-        XCTAssertTrue(near.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(far.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.descendants(matching: .any)["f2f.layout"].waitForExistence(timeout: 4))
-        XCTAssertTrue(broadcast.isEnabled)
-        XCTAssertTrue(face.exists)
-        XCTAssertEqual(record.label, "开始翻译")
+        XCTAssertTrue(waitForLabel(record, "开始翻译"))
+        assertMicrophones(app, inConversation: false)
 
         record.tap()
-        XCTAssertTrue(near.waitForExistence(timeout: 4))
+        XCTAssertTrue(waitForLabel(record, "停止翻译"))
         assertMicrophones(app)
         XCTAssertEqual(near.value as? String, "按住说话")
         XCTAssertEqual(far.value as? String, "按住说话")
@@ -1112,28 +1131,35 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
-    /// 面对面：从转盘切过去，点字母、打开刻度尺、拖一格、换到源语言，再切回转盘。
-    /// 面对面字母条跟手：收起时从字母条上往右拖约 3 个字母，刻度尺打开，
-    /// 字母从 Y 退到 V；中文界面 V 没有语言，最近的是 W（乌克兰语）。
-    func testFaceToFaceLetterStripFollowsFinger() {
+    /// 面对面收成一条时，从字母条上起手拖不动字母，只有点一下会展开；展开后拖字母环和单向转盘一样。
+    /// 拖到一半圆牌也不能盖住旁边的名字：圆牌是取景框，名字从里面滑过去。
+    func testFaceToFaceDialFollowsFinger() {
         let app = launch(skipLogin: true, allLanguages: true)
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
         XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
         faceKey.tap()
-        let letter = app.descendants(matching: .any)["f2f.selectedLetter"]
-        XCTAssertTrue(letter.waitForExistence(timeout: 4))
-        XCTAssertEqual(letter.label, "Y")
-        let pitch = 29.372 / 393.0
-        let letterY = 735.95 / 852.0
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: letterY))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + 3 * pitch, dy: letterY)))
-        XCTAssertTrue(app.descendants(matching: .any)["f2f.selectedLanguage"].waitForExistence(timeout: 4), "拖字母条应当打开刻度尺")
         let target = app.descendants(matching: .any)["f2f.targetCode"]
-        expectation(for: NSPredicate { _, _ in letter.label == "W" && target.label == "UKR" }, evaluatedWith: nil)
+        XCTAssertTrue(target.waitForExistence(timeout: 4))
+        target.tap()
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        let letter = app.descendants(matching: .any)["dial.selectedLetter"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        // 等弹簧停稳，圆心才量得准。
+        Thread.sleep(forTimeInterval: 1)
+        let before = (name: name.label, letter: letter.label)
+
+        dragAroundDial(app, radius: 266, from: -18, to: 18)
+        expectation(for: NSPredicate { _, _ in name.label != before.name }, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
+        save(app, "f2f-ring-drag.png")
+
+        dragAroundDial(app, radius: 200, from: -25, to: 25)
+        expectation(for: NSPredicate { _, _ in letter.label != before.letter }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
         save(app, "f2f-letter-drag.png")
     }
 
+    /// 面对面：从转盘切过去，展开、点字母、换到源语言，再切回单向转盘。
     func testFaceToFaceRoundTrip() {
         let app = launch(skipLogin: true, allLanguages: true)
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
@@ -1147,50 +1173,45 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["greeting"].exists, "面对面空闲时问候语要在")
         save(app, "f2f-idle.png")
 
+        app.descendants(matching: .any)["f2f.targetCode"].tap()
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        XCTAssertEqual(name.label, "英语")
+
         // 中文界面点 X：拼音顺序里 X 的第一种是西班牙语。
-        app.descendants(matching: .any)["f2f.letter.X"].tap()
-        let targetCode = app.descendants(matching: .any)["f2f.targetCode"]
-        expectation(for: NSPredicate { _, _ in letter.label == "X" && targetCode.label == "ESP" }, evaluatedWith: nil)
+        let target = app.descendants(matching: .any)["dial.targetCode"]
+        app.descendants(matching: .any)["dial.letter.X"].tap()
+        expectation(for: NSPredicate { _, _ in name.label == "西班牙语" && target.label == "ESP" }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
         save(app, "f2f-letter-x.png")
 
-        targetCode.tap()
-        let name = app.descendants(matching: .any)["f2f.selectedLanguage"]
-        XCTAssertTrue(name.waitForExistence(timeout: 4))
-        XCTAssertEqual(name.label, "西班牙语")
-        save(app, "f2f-ruler-target.png")
+        // 点左边换去改源语言，转盘转到中文。
+        app.descendants(matching: .any)["dial.sourceCode"].tap()
+        XCTAssertTrue(waitForLabel(name, "中文"))
+        save(app, "f2f-panel-source.png")
 
-        // 名称条跟手：把右边的希腊语拖到指针下，松手停在希腊语。
-        let rulerY = 668.35 / 852.0
-        let greek = app.descendants(matching: .any)["f2f.name.el"]
-        XCTAssertTrue(greek.waitForExistence(timeout: 4))
-        greek.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: rulerY)))
-        expectation(for: NSPredicate { _, _ in name.label == "希腊语" && targetCode.label == "GRC" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
-        save(app, "f2f-ruler-step.png")
-
-        // 点左边换去改源语言，刻度尺滑到中文。
-        let sourceCode = app.descendants(matching: .any)["f2f.sourceCode"]
-        sourceCode.tap()
-        expectation(for: NSPredicate { _, _ in name.label == "中文" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
-        save(app, "f2f-ruler-source.png")
-
-        // 再点同一侧收起。
-        sourceCode.tap()
-        expectation(for: NSPredicate { _, _ in !name.exists }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
-
-        // 回到单向：转盘回来，目标语言保持希腊语。
+        // 收起，回到单向：转盘回来，目标语言保持西班牙语。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4))
         app.descendants(matching: .any)["f2f.mode.broadcast"].tap()
-        let dialTarget = app.descendants(matching: .any)["dial.targetCode"]
-        XCTAssertTrue(dialTarget.waitForExistence(timeout: 4))
-        XCTAssertEqual(dialTarget.label, "GRC")
+        XCTAssertTrue(app.buttons["dial.record"].waitForExistence(timeout: 4))
+        XCTAssertEqual(target.label, "ESP")
         XCTAssertFalse(app.descendants(matching: .any)["f2f.selectedLetter"].exists)
+        XCTAssertFalse(app.buttons["f2f.mic.near"].exists)
+        XCTAssertFalse(app.buttons["f2f.mic.far"].exists)
         save(app, "f2f-back-to-dial.png")
     }
 
+    /// 语言环首尾相接：从最后一种（中文）点到第一种（阿拉伯语）只转一格。看不到动画，只查落点和旁边的名字都对。
+    func testDialCrossesTheSeam() {
+        let app = openDial(id: "ar", language: "zh-Hans", locale: "zh_CN")
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertEqual(name.label, "阿拉伯语")
+        dragAroundDial(app, radius: 266, from: -10, to: 10)
+        expectation(for: NSPredicate { _, _ in name.label != "阿拉伯语" }, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
+        save(app, "dial-seam.png")
+    }
 
     // MARK: - 置灰（默认四种：中、英、法、越）
 
@@ -1283,38 +1304,36 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
-    /// 面对面刻度尺：灰色名称点不了；拖一格跳过没开通的。
-    func testDisabledFaceToFaceRulerSkips() {
+    /// 面对面的面板：灰色名称点不了；拖过去会跳过没开通的。
+    func testDisabledFaceToFacePanelSkips() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + Self.defaultFour
+        app.launchArguments = ["-skipLogin", "-LTPanelIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            + Self.defaultFour
         app.launch()
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
         XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
         faceKey.tap()
-        let targetCode = app.descendants(matching: .any)["f2f.targetCode"]
-        XCTAssertTrue(targetCode.waitForExistence(timeout: 4))
-        // X 没有开通的语言：去 Y 的英语，不变。
-        app.descendants(matching: .any)["f2f.letter.X"].tap()
-        Thread.sleep(forTimeInterval: 0.6)
-        XCTAssertEqual(targetCode.label, "USA")
-
-        targetCode.tap()
-        let name = app.descendants(matching: .any)["f2f.selectedLanguage"]
+        let bar = app.descendants(matching: .any)["f2f.targetCode"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        bar.tap()
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
-        let indonesian = app.descendants(matching: .any)["f2f.name.id"]
+        Thread.sleep(forTimeInterval: 1)
+        // X 没有开通的语言：去 Y 的英语，不变。
+        app.descendants(matching: .any)["dial.letter.X"].tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertEqual(name.label, "英语")
+
+        let indonesian = app.descendants(matching: .any)["印尼语"]
         XCTAssertTrue(indonesian.waitForExistence(timeout: 4))
         XCTAssertEqual(indonesian.value as? String, "未开通")
-        save(app, "f2f-disabled-ruler.png")
+        save(app, "f2f-disabled-panel.png")
         indonesian.tap()
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertEqual(name.label, "英语", "点灰色的印尼语不能选中")
 
-        // 名称条往右拖约两个名字：停在没开通的印尼语、印地语一带，顺着方向跳到法语。
-        let rulerY = 668.35 / 852.0
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: rulerY))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: rulerY)))
-        expectation(for: NSPredicate { _, _ in name.label == "法语" && targetCode.label == "FRA" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        dragAroundDial(app, radius: 266, from: -18, to: 18)
+        XCTAssertTrue(waitForLabel(name, "法语"))
         save(app, "f2f-disabled-step.png")
     }
 

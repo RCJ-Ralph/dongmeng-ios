@@ -24,23 +24,10 @@ struct MainView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
-    private enum ConversationLayout: String, CaseIterable {
-        case conversation = "对话视图"
-        case split = "面对面视图"
-
-        var symbol: String {
-            switch self {
-            case .conversation: "bubble.left.and.bubble.right"
-            case .split: "rectangle.split.1x2"
-            }
-        }
-    }
-
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
     @State private var editing: DialSide?
     @State private var mode: MainMode = .broadcast
-    @State private var conversationLayout: ConversationLayout = .split
     @State private var showArchive = false
     /// 从侧边菜单「最近使用」点进来时直接打开的那条。
     @State private var archiveSession: String?
@@ -59,6 +46,9 @@ struct MainView: View {
     @State private var menuOpen = false
     /// 手指拖动中的位移（打开时向右为正，关闭时向左为负）。
     @State private var menuDrag: CGFloat = 0
+    /// 这次拖动一开始是不是横着走的。竖着拖字幕、定位条时往右偏，不能把菜单带出来。
+    @State private var menuDragIsHorizontal: Bool?
+    @GestureState private var isDraggingMenu = false
     @State private var confirmNewTranslation = false
     /// 面对面对话进行中：录音键是停止，两边各有话筒。中间没人说话（两边都停了）也算进行中。
     @State private var inConversation = false
@@ -110,26 +100,21 @@ struct MainView: View {
     private var openTop: CGFloat {
         switch mode {
         case .broadcast: 520
-        case .faceToFace: FaceToFaceLayout.rulerTop
+        case .faceToFace: FaceToFaceLayout.panelTop
         }
     }
 
-    /// 对话中底栏正展开成转盘。
-    private var panelIsOpen: Bool { mode == .faceToFace && inConversation && editing != nil }
+    /// 面对面的底栏正展开成转盘。
+    private var panelIsOpen: Bool { mode == .faceToFace && editing != nil }
 
-    /// 点面板外面、开始说话，都把转盘缩回去。
+    /// 点面板外面、开始说话、开始或结束对话、打开菜单，都把转盘缩回去。
     private func collapsePanel() {
         guard panelIsOpen else { return }
         withAnimation(LT.Motion.panel(reduceMotion)) { editing = nil }
     }
 
-    /// 对话开始和结束时都先收起选语言：对话内外点开的样子不一样。
     private func setConversation(_ active: Bool) {
-        if panelIsOpen {
-            collapsePanel()
-        } else if editing != nil {
-            withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
-        }
+        collapsePanel()
         inConversation = active
     }
 
@@ -224,6 +209,7 @@ struct MainView: View {
 
     private func setMenu(_ open: Bool) {
         if open {
+            collapsePanel()
             if menuAccount == nil { menuAccount = app.makeAccountCenter() }
             if let model = menuAccount { Task { await model.refresh() } }
         }
@@ -236,11 +222,15 @@ struct MainView: View {
     /// 向右滑拉开：只认转盘以上起手、横向为主的拖动，免得和转盘、字幕的拖动打架。
     private func openDrag(panel: CGFloat, limitY: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .updating($isDraggingMenu) { _, dragging, _ in dragging = true }
             .onChanged { value in
-                guard !menuOpen, editing == nil, heldMic == nil, value.startLocation.y < limitY,
-                      value.translation.width > abs(value.translation.height) else { return }
+                if menuDragIsHorizontal == nil {
+                    menuDragIsHorizontal = value.translation.width > abs(value.translation.height)
+                }
+                guard menuDragIsHorizontal == true, !menuOpen, editing == nil, heldMic == nil,
+                      value.startLocation.y < limitY else { return }
                 if menuAccount == nil { menuAccount = app.makeAccountCenter() }
-                menuDrag = value.translation.width
+                menuDrag = max(0, value.translation.width)
             }
             .onEnded { value in
                 guard !menuOpen, menuDrag > 0 else { return }
@@ -339,16 +329,8 @@ struct MainView: View {
                             withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
                         }
                 } else if mode == .faceToFace {
-                    switch conversationLayout {
-                    case .split:
-                        FaceToFaceSplitView(lines: translator.lines, talking: talkingSide, inConversation: inConversation,
-                                            near: source, far: target, sx: sx, sy: sy)
-                    case .conversation:
-                        FaceToFaceConversationView(lines: translator.lines, near: source, far: target)
-                            .padding(.top, 116 * sy)
-                            .padding(.bottom, (FaceToFaceLayout.pageHeight
-                                               - (panelIsOpen ? FaceToFaceLayout.panelTop : (editing == nil ? barTop : openTop))) * sx)
-                    }
+                    FaceToFaceSplitView(lines: translator.lines, talking: talkingSide, inConversation: inConversation,
+                                        near: source, far: target, sx: sx, sy: sy)
                 } else {
                     // TODO: 翻译中的字幕视口、顶部渐隐和右侧刻度条按 466:31655 重做。
                     subtitles
@@ -363,28 +345,6 @@ struct MainView: View {
                         .gesture(DragGesture(minimumDistance: 0).onChanged { _ in collapsePanel() })
                         .accessibilityHidden(true)
                 }
-                menuButton
-                    .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
-                if mode == .faceToFace {
-                    ZStack {
-                        if inConversation {
-                            conversationClock
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(LT.Motion.letter(reduceMotion), value: inConversation)
-                    .position(x: w / 2, y: Self.topRowY * sy)
-                    conversationKey
-                        .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
-                        .frame(width: w, alignment: .trailing)
-                        .position(x: w / 2, y: Self.topRowY * sy)
-                }
-                // 状态胶囊：右边距 16（和菜单键左边距对称），高度和菜单键一样是 44，中心同一行，393 原生尺寸。
-                // 高度不随屏幕缩放，所以先算中心再减半高，不同机型上才和菜单键齐平。
-                statusCapsule
-                    .padding(.top, Self.topRowY * sy - ArchiveTopBarMetrics.key / 2)
-                    .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
-                    .frame(width: w, height: h, alignment: .topTrailing)
                 if let notice = topNotice {
                     noticeCapsule(notice, w: w, h: h, sx: sx, sy: sy)
                 }
@@ -416,7 +376,6 @@ struct MainView: View {
                                   isBreathing: inConversation || keyPreview != nil,
                                   breathFrozenAt: keyPreview?.frozenAt,
                                   onRecord: toggleRecording,
-                                  onArchive: { openArchive(nil) },
                                   onBroadcast: { switchMode(to: .broadcast) },
                                   inConversation: inConversation,
                                   isTalking: talkingSide == .near,
@@ -424,6 +383,29 @@ struct MainView: View {
                                   isHeld: heldMic == .near,
                                   onTalk: { pressMic(.near, down: $0) })
                 }
+                // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
+                menuButton
+                    .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
+                if mode == .faceToFace {
+                    ZStack {
+                        if inConversation {
+                            conversationClock
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(LT.Motion.letter(reduceMotion), value: inConversation)
+                    .position(x: w / 2, y: Self.topRowY * sy)
+                    farMic
+                        .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
+                        .frame(width: w, alignment: .trailing)
+                        .position(x: w / 2, y: Self.topRowY * sy)
+                }
+                // 状态胶囊：右边距 16（和菜单键左边距对称），高度和菜单键一样是 44，中心同一行，393 原生尺寸。
+                // 高度不随屏幕缩放，所以先算中心再减半高，不同机型上才和菜单键齐平。
+                statusCapsule
+                    .padding(.top, Self.topRowY * sy - ArchiveTopBarMetrics.key / 2)
+                    .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
+                    .frame(width: w, height: h, alignment: .topTrailing)
             }
             .frame(width: w, height: h)
         }
@@ -466,6 +448,12 @@ struct MainView: View {
             }
         }
         .onChange(of: languages.list) { _, _ in reconcileSelection() }
+        .onChange(of: isDraggingMenu) { _, dragging in
+            guard !dragging else { return }
+            menuDragIsHorizontal = nil
+            // 手势被系统打断时没有 `onEnded`，菜单不能停在半路。
+            if !menuOpen, menuDrag > 0 { setMenu(false) }
+        }
         .fullScreenCover(isPresented: $showArchive) {
             ArchiveScreen(store: app.history, openSession: archiveSession, initialRoute: archiveRoute,
                           micBusy: translator.isActive || inConversation, onClose: { showArchive = false })
@@ -492,42 +480,33 @@ struct MainView: View {
     /// 和存档页顶栏同一行，左右边距都 16。
     static let topRowY: CGFloat = 82
 
-    /// 右上角：平时是切换视图键；对话中向左伸长成胶囊，整枚是对方话筒，结束后变回来。
-    /// 所以对话中不能换视图（2026-12-25 Ralph 定）。
-    private var conversationKey: some View {
+    /// 右上角：整枚胶囊是对方话筒。切到面对面就在，不用等开始翻译；没开始时按住它就开始，并直接说这一句
+    /// （2026-12-25 Ralph 定，取代切换视图键）。
+    private var farMic: some View {
         let isTalking = talkingSide == .far
-        return ZStack(alignment: .trailing) {
-            if inConversation {
-                ZStack {
-                    // 分屏时图标倒过来，朝向对面的人。
-                    FigmaIcon.mic(color: LT.Color.icon)
-                        .frame(width: 21, height: 21)
-                        .rotationEffect(.degrees(conversationLayout == .split ? 180 : 0))
-                    if isTalking {
-                        // 分屏时从对方看到的正上方开始收短。
-                        TalkLight()
-                            .rotationEffect(.degrees(conversationLayout == .split ? 180 : 0))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Capsule())
-                .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
-                                  press: { pressMic(.far, down: $0) }))
-                .transition(.opacity)
-            } else {
-                conversationLayoutMenu
-                    .transition(.opacity)
+        let shape = Capsule(style: .circular)
+        return ZStack {
+            // 图标倒过来，朝向对面的人；蓝边也从对方看到的正上方开始收短。
+            FigmaIcon.mic(color: LT.Color.icon)
+                .frame(width: 21, height: 21)
+            TalkEdge(isTalking: isTalking)
+        }
+        .rotationEffect(.degrees(180))
+        .frame(width: FaceToFaceLayout.farMicWidth, height: ArchiveTopBarMetrics.key)
+        // 玻璃亮边在蓝边底下，说话时不会从蓝边外沿露出来。
+        .background {
+            ZStack {
+                shape.fill(LT.Color.glassTint)
+                shape.strokeBorder(LT.glassEdge, lineWidth: 0.75)
             }
         }
-        .frame(width: inConversation ? FaceToFaceLayout.farMicWidth : ArchiveTopBarMetrics.key,
-               height: ArchiveTopBarMetrics.key)
-        .background(Capsule().fill(LT.Color.glassTint))
-        .overlay { Capsule().strokeBorder(LT.glassEdge, lineWidth: 0.75).allowsHitTesting(false) }
+        .contentShape(shape)
+        .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
+                          press: { pressMic(.far, down: $0) }))
         .modifier(OtherTalking(isActive: talkingSide == .near))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
-        .background(Capsule().fill(LT.Color.page))
+        .background(shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
         .modifier(HeldScale(isHeld: heldMic == .far))
-        .animation(inConversation ? LT.Motion.stretch(reduceMotion) : LT.Motion.letter(reduceMotion), value: inConversation)
     }
 
     /// 对话时长，顶栏正中，和菜单键、对方话筒同一行；按整段对话算，不看有没有人在说（2026-12-25 Ralph 定）。
@@ -535,7 +514,7 @@ struct MainView: View {
         TimelineView(.periodic(from: conversationStart, by: 1)) { context in
             let seconds = clockFrozen ? 192 : Int(context.date.timeIntervalSince(conversationStart))
             Text(SessionStatus.format(seconds: seconds))
-                .font(LTFont.sora(FaceToFaceLayout.clockSize, .semibold))
+                .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
                 .monospacedDigit()
                 .foregroundStyle(LT.Color.archiveSecondary)
                 .fixedSize()
@@ -544,27 +523,6 @@ struct MainView: View {
                 .accessibilityIdentifier("f2f.clock")
         }
         .allowsHitTesting(false)
-    }
-
-    private var conversationLayoutMenu: some View {
-        Menu {
-            Picker("视图", selection: $conversationLayout) {
-                ForEach(ConversationLayout.allCases, id: \.self) { layout in
-                    Label(layout.rawValue, systemImage: layout.symbol).tag(layout)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: conversationLayout.symbol)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(LT.Color.icon)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .help("切换视图")
-        .accessibilityLabel("切换视图")
-        .accessibilityValue(conversationLayout.rawValue)
-        .accessibilityIdentifier("f2f.layout")
     }
 
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
@@ -675,19 +633,18 @@ struct MainView: View {
                                     onDetails: notice.explanation == nil ? nil : { showDetails(notice) })
         let key = ArchiveTopBarMetrics.key
         let inset = ArchiveTopBarMetrics.inset * sx
-        if inConversation {
-            // 对话中右上角是对方话筒，顶栏放不下，胶囊放到底栏上面，离底栏 12。
+        if mode == .faceToFace {
+            // 面对面右上角是对方话筒，顶栏放不下，胶囊放到底栏上面，离底栏 12。
             capsule
                 .frame(maxWidth: max(0, w - 2 * inset))
                 .position(x: w / 2, y: h - FaceToFaceLayout.barHeight * sx - 12 - key / 2)
         } else {
-            // 面对面右上角是切换视图键，胶囊让到它左边，隔 8；离左边菜单键也至少 8。
-            let trailing = inset + (mode == .faceToFace ? key + 8 : 0)
+            // 离左边菜单键至少 8。
             let leading = inset + 22 * sx + key / 2 + 8
             capsule
-                .frame(maxWidth: max(0, w - leading - trailing), alignment: .trailing)
+                .frame(maxWidth: max(0, w - leading - inset), alignment: .trailing)
                 .padding(.top, Self.topRowY * sy - key / 2)
-                .padding(.trailing, trailing)
+                .padding(.trailing, inset)
                 .frame(width: w, height: h, alignment: .topTrailing)
         }
     }
@@ -854,8 +811,14 @@ struct MainView: View {
     /// 只接受先按下的手指，避免另一侧的松手事件结束本轮。
     private func pressMic(_ side: TranslationController.Side, down: Bool) {
         if down {
-            guard inConversation, scenePhase == .active, heldMic == nil else { return }
-            collapsePanel()
+            guard mode == .faceToFace, scenePhase == .active, heldMic == nil else { return }
+            if inConversation {
+                collapsePanel()
+            } else {
+                // 没开始时直接按住话筒：开始一段对话，这一下就算说话。
+                guard !translator.isActive else { return }
+                beginConversation()
+            }
             heldMic = side
         } else {
             guard heldMic == side else { return }
@@ -870,6 +833,12 @@ struct MainView: View {
         translator.setMicrophone(side, pressed: down, source: source.bcp47, target: target.bcp47)
     }
 
+    private func beginConversation() {
+        conversationStart = .now
+        setConversation(true)
+        translator.beginConversation(source: source.bcp47, target: target.bcp47)
+    }
+
     private func endConversation() {
         translator.stop()
         setConversation(false)
@@ -880,13 +849,11 @@ struct MainView: View {
         // Figma 21:6108：单向播报会话中点底栏录音键 → 已暂停；已暂停再点 → 继续（DECISIONS 2026-11-27）。
         // 结束只走胶囊里的「结束并保存」。面对面没有胶囊，仍是开始 / 结束；连接中仍可取消。
         if mode == .faceToFace {
-            // 面对面：录音键准备对话，按住一侧话筒收音，对话中再点就结束整次对话。
+            // 面对面：录音键准备对话，按住一侧话筒收音（没准备也能直接按），对话中再点就结束整次对话。
             if inConversation {
                 endConversation()
             } else {
-                conversationStart = .now
-                setConversation(true)
-                translator.beginConversation(source: source.bcp47, target: target.bcp47)
+                beginConversation()
             }
             return
         }

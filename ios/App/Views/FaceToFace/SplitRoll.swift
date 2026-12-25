@@ -1,0 +1,294 @@
+import SwiftUI
+import UIKit
+import Observation
+import LiveTransCore
+
+/// 半页字幕滚到哪了。刻度、文字颜色、圆圈都看同一个带小数的位置，所以拖哪一个，其余的都一起连续地走。
+/// 位置记成「哪一句 + 滑过去几分之几」，不记序号：前面插进新的一句时，往回看的这一半不会动。
+@Observable final class SplitRoll {
+    /// 滑到最前面的那一句；nil 是最新一句。
+    var id: UUID?
+    /// 这一句往中线滑出去了几分之几，0..<1。
+    var fraction: Double = 0
+    /// 正在看的那句有多高（两句之间按比例），橙格对准它的正中。
+    var lineHeight: CGFloat = 0
+
+    /// 正在自己滑到位（松手、点一格、来新句子）时用的动画；没在滑是 nil。
+    @ObservationIgnored private(set) var glide: Animation?
+    @ObservationIgnored var rows: [SplitRowSpot] = []
+    @ObservationIgnored weak var scrollView: UIScrollView?
+    @ObservationIgnored var proxy: ScrollViewProxy?
+    @ObservationIgnored private var glideEnd: Task<Void, Never>?
+    @ObservationIgnored private var rest: Task<Void, Never>?
+
+    var isTouched: Bool { scrollView?.isTracking ?? false }
+    private var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
+
+    /// 屏幕上现在是第几句。
+    func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat)? {
+        let place = PositionBar.place(tops: rows.map { Double($0.top) }, at: Double(inset))
+        guard rows.indices.contains(place.index) else { return nil }
+        let row = rows[place.index]
+        let next = rows.indices.contains(place.index + 1) ? rows[place.index + 1] : row
+        return (row.id, place.fraction, row.height + (next.height - row.height) * place.fraction)
+    }
+
+    func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
+        rest?.cancel()
+        glideEnd?.cancel()
+        glide = animation
+        glideEnd = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil else { return }
+            self?.glide = nil
+            ended()
+        }
+    }
+
+    /// 手又按上来，接着跟手。
+    func cancelGlide() {
+        glideEnd?.cancel()
+        glide = nil
+    }
+
+    /// 手抬起、也不再滑了，再过 0.11 秒算停下。
+    func waitForRest(_ rested: @escaping @MainActor () -> Void) {
+        rest?.cancel()
+        rest = Task { @MainActor [weak self] in
+            repeat {
+                guard (try? await Task.sleep(for: .milliseconds(110))) != nil else { return }
+            } while self?.isMoving == true
+            rested()
+        }
+    }
+
+    /// 直接滚到 `id` 滑过去 `fraction` 的地方，不带动画。这一句或下一句还没排出来时返回 false。
+    @discardableResult
+    func scroll(to id: UUID, fraction: Double = 0) -> Bool {
+        guard let scrollView, let index = rows.firstIndex(where: { $0.id == id }) else { return false }
+        var y = rows[index].y
+        if fraction > 0 {
+            guard rows.indices.contains(index + 1) else { return false }
+            y += (rows[index + 1].y - y) * fraction
+        }
+        let offset = y - scrollView.adjustedContentInset.top
+        if abs(scrollView.contentOffset.y - offset) > 0.3 {
+            scrollView.contentOffset.y = offset
+        }
+        return true
+    }
+}
+
+/// 一句排在哪：`y` 从第一句顶上量，`top` 从中线量。
+struct SplitRowSpot: Equatable {
+    let id: UUID
+    let y: CGFloat
+    let top: CGFloat
+    let height: CGFloat
+}
+
+struct SplitRowSpots: PreferenceKey {
+    static let defaultValue: [SplitRowSpot] = []
+    static func reduce(value: inout [SplitRowSpot], nextValue: () -> [SplitRowSpot]) {
+        value += nextValue()
+    }
+}
+
+/// 放在滚动内容里，找到外面的 `UIScrollView`。iOS 17 的 SwiftUI 没有「手指在不在」「真的停了没有」，也不能滚到两句中间。
+struct ScrollViewFinder: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> FinderView {
+        let view = FinderView()
+        view.found = found
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: FinderView, context: Context) {}
+
+    final class FinderView: UIView {
+        var found: ((UIScrollView) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var view = superview
+            while let current = view {
+                if let scrollView = current as? UIScrollView {
+                    found?(scrollView)
+                    return
+                }
+                view = current.superview
+            }
+        }
+    }
+}
+
+/// 半页里的一句。大字 22（很长时 18），其余 15；正在看的一句是白色，相邻两句按滑过去的比例交接。
+/// 自己说的一句前面有个圆圈，对方说的没有（2026-12-25 Ralph 定）。
+struct SplitRow: View {
+    let line: FaceToFaceSplitView.Sentence
+    let index: Int
+    /// `roll.id` 是第几句。
+    let base: Int
+    let roll: SplitRoll
+    let isLarge: Bool
+    let isCurrent: Bool
+    let language: DialLanguage
+    let name: String
+    let sx: CGFloat
+    let sy: CGFloat
+
+    /// 「自己说的」圆圈：直径，和离正文左边多远。
+    private static let markSize: CGFloat = 8
+    private static let markOffset: CGFloat = -17
+    /// 大字和下面一句多隔一点。
+    private static let currentGap: CGFloat = 2
+
+    var body: some View {
+        let distance = abs(Double(index - base) - roll.fraction)
+        let weight = max(0, 1 - distance)
+        let style = SubtitleStyle(text: line.text, isLarge: isLarge, isMine: line.isMine, language: language)
+        Group {
+            if line.text.isEmpty {
+                WaitingDots(unit: sx).frame(height: style.lineHeight)
+            } else {
+                Text(line.text)
+                    .modifier(style)
+                    .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
+                    // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。
+                    .contentTransition(line.isOpen ? .identity : .interpolate)
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: SplitRowSpots.self,
+                                       value: [SplitRowSpot(id: line.id,
+                                                            y: proxy.frame(in: .named("lines")).minY,
+                                                            top: proxy.frame(in: .named("roll")).minY,
+                                                            height: proxy.size.height)])
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if line.isMine {
+                mark(weight)
+                    .offset(x: Self.markOffset * sx, y: (style.lineHeight - Self.markSize * sx) / 2)
+            }
+        }
+        .padding(.bottom, isLarge ? Self.currentGap * sy : 0)
+        // 离正在看的那句越远越淡，每句淡一点；最淡 0.72。
+        .opacity(distance <= 1 ? 1 : max(0.72, 1.07 - distance * 0.07))
+        .accessibilityValue(line.isMine ? "自己说的" : "对方说的")
+        .accessibilityIdentifier(isCurrent ? "f2f.\(name).current" : "f2f.\(name).line")
+    }
+
+    /// 用 Apple 蓝，灰白的空心圆会像句号（2026-12-25 Ralph 定）。平时是小空心圆；正在看的那句变大、变实心，和右边最长那格呼应。
+    private func mark(_ weight: Double) -> some View {
+        Circle()
+            .strokeBorder(LT.Color.talk, lineWidth: 1.5 * sx)
+            .background(Circle().fill(LT.Color.talk).opacity(weight))
+            .frame(width: Self.markSize * sx, height: Self.markSize * sx)
+            .scaleEffect(0.8 + 0.2 * weight)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 字幕的字号和行高：22/29、18/25、15/21，中英文一样，字在一行的正中。
+/// 字体自带的行高不一样（思源黑体 1.448、Sora 1.26），不管的话两半疏密不同，圆圈和橙格也对不准。
+struct SubtitleStyle: ViewModifier {
+    let lineHeight: CGFloat
+    private let font: Font
+    private let natural: CGFloat
+
+    init(text: String, isLarge: Bool, isMine: Bool, language: DialLanguage) {
+        let size: CGFloat = isLarge ? (SubtitleSize.isLong(text) ? 18 : 22) : 15
+        lineHeight = size == 22 ? 29 : (size == 18 ? 25 : 21)
+        let name: String
+        if language == .chinese {
+            let weight: LTFont.HanWeight = isLarge ? .bold : (isMine ? .regular : .medium)
+            font = LTFont.hanFixed(size, weight)
+            name = weight.name
+        } else {
+            let weight: LTFont.SoraWeight = isLarge ? .semibold : .regular
+            font = LTFont.soraFixed(size, weight)
+            name = weight.name
+        }
+        natural = UIFont(name: name, size: size)?.lineHeight ?? lineHeight
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .font(font)
+            .environment(\._lineHeightMultiple, lineHeight / natural)
+            .fixedSize(horizontal: false, vertical: true)
+            // 行高的增减都算在字的上方，挪一半回来，字才在正中。
+            .offset(y: (natural - lineHeight) / 2)
+    }
+}
+
+/// 快速定位条的刻度。一格一句，像拨轮：橙色那格最长，始终对准正在看的那句的正中，换句子时是刻度在动。
+/// 左右各四格逐格变短，其余一样短；长短和颜色一起过渡。
+/// 句子少就短，多一句长出一格；格距、粗细、颜色从头到尾不变（2026-12-25 Ralph 定）。
+struct SplitTicks: View {
+    let ids: [UUID]
+    let base: Int
+    let roll: SplitRoll
+    let bar: PositionBar
+    let isTalking: Bool
+    let height: CGFloat
+    /// 正文第一行的顶离中线多远。
+    let textTop: CGFloat
+    let sx: CGFloat
+    let sy: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let tickTrailing: CGFloat = 8.9
+    private static let tickHeight: CGFloat = 2
+
+    var body: some View {
+        let position = Double(base) + roll.fraction
+        let anchor = textTop + (roll.lineHeight > 0 ? roll.lineHeight : 29) / 2
+        let visible = bar.visible(around: Int(position.rounded()), before: Double(anchor), after: Double(height - anchor))
+        // 每格认自己的句子，不认序号：来了新句子，整条往外滚一格；往回看的这一半前后一样，自然不动。
+        let ticks = visible.filter(ids.indices.contains).map { Tick(id: ids[$0], index: $0) }
+        ZStack(alignment: .topTrailing) {
+            Color.clear
+            ForEach(ticks) { tick in
+                mark(distance: abs(Double(tick.index) - position))
+                    .transition(reduceMotion ? .opacity
+                                : .modifier(active: GrowAcross(scale: 0.01), identity: GrowAcross(scale: 1)).combined(with: .opacity))
+                    .offset(y: anchor + CGFloat((Double(tick.index) - position) * bar.pitch) - Self.tickHeight * sy / 2)
+            }
+            .padding(.trailing, Self.tickTrailing * sx)
+        }
+        .animation(roll.glide, value: roll.lineHeight)
+        .animation(LT.Motion.settle(reduceMotion, 0.46), value: ids.count)
+    }
+
+    private struct Tick: Identifiable {
+        let id: UUID
+        let index: Int
+    }
+
+    private func mark(distance: Double) -> some View {
+        let width = PositionBar.value([14, 11.5, 9.5, 8, 7, 6], at: distance)
+        let opacity = PositionBar.value([1, 0.85, 0.7, 0.57, 0.46, 0.38], at: distance)
+        let current = max(0, 1 - distance)
+        return ZStack {
+            Capsule().fill(LT.Color.icon).opacity(opacity * (1 - current))
+            Capsule().fill(isTalking ? LT.Color.talk : LT.Color.accent).opacity(current)
+                .animation(.easeOut(duration: 0.2), value: isTalking)
+        }
+        .frame(width: CGFloat(width) * sx, height: Self.tickHeight * sy)
+    }
+}
+
+/// 新刻度从右往左横着长出来，高低不变。
+private struct GrowAcross: ViewModifier {
+    let scale: CGFloat
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(x: scale, y: 1, anchor: .trailing)
+    }
+}

@@ -40,6 +40,21 @@ struct TalkLight: View {
     }
 }
 
+/// 话筒键上的蓝边：说话时淡入，松开淡出。
+struct TalkEdge: View {
+    let isTalking: Bool
+    var unit: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            if isTalking {
+                TalkLight(unit: unit).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: isTalking)
+    }
+}
+
 /// 从正上方起画一圈胶囊（宽高相等时是圆），两头同时往正下方收。
 private struct TalkArc: Shape {
     var gone: Double

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import LiveTransCore
 
-/// 面对面对话中的面板：一条底栏和完整转盘是同一个画面，按 `progress` 连续变形。
+/// 面对面的底部面板：一条底栏和完整转盘是同一个画面，按 `progress` 连续变形。
 /// 每一帧都由四个数算出来，SwiftUI 只插值这四个数，所以圆弧、刻度、文字始终对得上。
 /// 选语言的规则和拖动在 `LanguageDial`，按键在 `FaceToFaceBar`。
 struct PanelFace: View, Animatable {
@@ -25,7 +25,6 @@ struct PanelFace: View, Animatable {
     let onLetter: (Int) -> Void
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
-    let onClose: () -> Void
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, Double>>
     var animatableData: Pair {
@@ -54,7 +53,6 @@ struct PanelFace: View, Animatable {
             chrome
             if progress > 0.02 {
                 names
-                selectedName
             }
             letters
             code(.source)
@@ -193,160 +191,17 @@ struct PanelFace: View, Animatable {
 
     // MARK: - 语言名
 
-    private var nameOpacity: CGFloat { bend.ramp(0.3, 0.95) }
-    private var nameApex: CGPoint {
-        CGPoint(x: D.nameCenter.x, y: bend.top - bend.mix(13, 29.7))
-    }
-
     private var names: some View {
-        let selected = Int(position.rounded())
-        let here = LanguageDial.NameTrack.degrees(at: position)
-        return ZStack(alignment: .topLeading) {
-            Color.clear
-                .frame(width: board.width, height: board.height)
-                .allowsHitTesting(false)
-            ForEach(Array((selected - 6)...(selected + 6)), id: \.self) { index in
-                let angle = LanguageDial.NameTrack.degrees(at: CGFloat(index)) - here
-                let visibility = LanguageDial.nameVisibility(angle)
-                if index != selected, visibility > 0 {
-                    name(DialLanguage.at(index), angle: angle, visibility: visibility)
-                }
-            }
-        }
-        .frame(width: board.width, height: board.height, alignment: .topLeading)
-        .accessibilityHidden(!isOpen)
-    }
-
-    @ViewBuilder
-    private func name(_ language: DialLanguage, angle: CGFloat, visibility: Double) -> some View {
-        let usable = language.isEnabled(in: enabledLanguages)
-        let label = LanguageDial.NameTrack.label(language)
-        let curvature = bend.curvature(outward: 28.3)
-        let arc = angle * LanguageDial.NameTrack.arcPerDegree
-        let opacity = visibility * Double(nameOpacity)
-        ForEach(Array(label.glyphs.enumerated()), id: \.offset) { item in
-            let spot = PanelBend.spot(apex: nameApex, curvature: curvature, arc: arc + item.element.offset)
-            Text(item.element.text)
-                .font(LTFont.hanFixed(LanguageDial.nameSize * unit, .bold))
-                .foregroundStyle(usable ? LT.Color.secondary : LT.Color.disabled)
-                .fixedSize()
-                .scaleEffect(LanguageDial.labelScale(language))
-                .rotationEffect(.degrees(Double(spot.degrees)))
-                .position(x: spot.point.x * unit, y: spot.point.y * unit)
-                .opacity(opacity)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        if visibility > 0.5 {
-            let middle = PanelBend.spot(apex: nameApex, curvature: curvature, arc: arc)
-            spot(middle.point) {
-                Color.clear
-                    .frame(width: label.length * unit, height: 22 * unit)
-                    .contentShape(Rectangle())
-                    .rotationEffect(.degrees(Double(middle.degrees)))
-                    .onTapGesture { onSelect(language) }
-                    .accessibilityElement()
-                    .accessibilityLabel(language.displayName)
-                    .accessibilityValue(usable ? "" : "未开通")
-                    .accessibilityAddTraits(.isButton)
-            }
-        }
-    }
-
-    private var selectedName: some View {
-        let language = DialLanguage.at(Int(position.rounded()))
-        return spot(CGPoint(x: D.namePill.x, y: nameApex.y + 0.13)) {
-            Text(language.displayName)
-                .font(LTFont.hanFixed(12.3 * unit, .bold))
-                .foregroundStyle(LT.Color.onLight)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 8.19 * unit)
-                .frame(height: 22.97 * unit)
-                .background(Capsule().fill(LT.Color.icon))
-                .contentShape(Capsule())
-                .accessibilityIdentifier("dial.selectedLanguage")
-                .accessibilityLabel(language.displayName)
-                .accessibilityAddTraits(.isSelected)
-                .onTapGesture(perform: onClose)
-                .scaleEffect(bend.mix(0.8, 1))
-        }
-        .opacity(Double(nameOpacity))
-        .accessibilityHidden(!isOpen)
+        NameBelt(bend: bend, position: position, unit: unit, enabledLanguages: enabledLanguages, onSelect: onSelect)
+            .opacity(Double(bend.ramp(0.3, 0.95)))
+            .accessibilityHidden(!isOpen)
     }
 
     // MARK: - 字母
 
-    /// 间距一直是一个字母，只是从直的弯成弧。
     private var letters: some View {
-        let box = 29.549 * unit
-        let apex = CGPoint(x: bend.mix(F.letterX, D.letterCenter.x),
-                           y: bend.mix(F.letterY, D.letterCenter.y - D.letterRadius))
-        let curvature = bend.progress / D.letterRadius
-        let step = bend.mix(F.letterPitch, D.letterRadius * D.letterStep * .pi / 180)
-        let scale = bend.mix(1, 0.94)
-        let prefix = isOpen ? "dial" : "f2f"
-        return ZStack(alignment: .topLeading) {
-            Color.clear
-                .frame(width: board.width, height: board.height)
-                .allowsHitTesting(false)
-            ForEach(0..<26, id: \.self) { index in
-                let delta = CGFloat(index) - letter
-                let opacity = letterOpacity(abs(delta))
-                if abs(delta) > 0.45, opacity > 0.005 {
-                    let spot = PanelBend.spot(apex: apex, curvature: curvature, arc: delta * step)
-                    let glyph = Self.glyph(index)
-                    Button { onLetter(index) } label: {
-                        Text(glyph)
-                            .font(LTFont.soraFixed(F.letterSize * unit, .bold))
-                            .foregroundStyle(LT.Color.placeholder)
-                            .scaleEffect(scale)
-                            .opacity(opacity)
-                            .frame(width: box, height: box)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .rotationEffect(.degrees(Double(spot.degrees)))
-                    .offset(x: spot.point.x * unit - box / 2, y: spot.point.y * unit - box / 2)
-                    .accessibilityIdentifier("\(prefix).letter.\(glyph)")
-                    .accessibilityLabel(glyph)
-                }
-            }
-            chip(scale: scale, prefix: prefix)
-        }
-        .frame(width: board.width, height: board.height, alignment: .topLeading)
-    }
-
-    private func chip(scale: CGFloat, prefix: String) -> some View {
-        let glyph = Self.glyph(Int(letter.rounded()))
-        let size = D.letterChipSize * unit
-        let center = CGPoint(x: bend.mix(F.chip.x, D.letterChip.x), y: bend.mix(F.chip.y, D.letterChip.y))
-        // 收起时字比圆片低 0.28，展开后两个中心重合。
-        let nudge = (F.letterY - F.chip.y) * (1 - min(1, bend.progress))
-        return Text(glyph)
-            .font(LTFont.soraFixed(F.letterSize * unit, .bold))
-            .foregroundStyle(LT.Color.onLight)
-            .scaleEffect(scale)
-            .offset(y: nudge * unit)
-            .frame(width: size, height: size)
-            .background(Circle().fill(LT.Color.icon))
-            .offset(x: center.x * unit - size / 2, y: center.y * unit - size / 2)
-            .accessibilityIdentifier("\(prefix).selectedLetter")
-            .accessibilityLabel(glyph)
-            .accessibilityAddTraits(.isSelected)
-    }
-
-    /// 最外一档（±4）只有转盘上有，跟着展开慢慢出来。
-    private func letterOpacity(_ distance: CGFloat) -> Double {
-        if distance < 1.5 { return 0.75 }
-        if distance < 2.5 { return 0.45 }
-        if distance < 3.5 { return 0.15 }
-        if distance <= 4.15 { return 0.15 * Double(min(1, bend.progress)) }
-        return 0
-    }
-
-    private static func glyph(_ index: Int) -> String {
-        String(UnicodeScalar(UInt8(65 + min(25, max(0, index)))))
+        LetterBelt(bend: bend, letter: letter, unit: unit, fontSize: F.letterSize * bend.mix(1, 0.94),
+                   prefix: isOpen ? "dial" : "f2f", onLetter: onLetter)
     }
 
     // MARK: - 两侧语言代码
