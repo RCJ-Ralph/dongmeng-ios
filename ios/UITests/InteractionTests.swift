@@ -663,15 +663,15 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(near.value as? String, "自己说的")
         XCTAssertEqual(far.value as? String, "对方说的")
 
-        // 7 句时格距 16。往中线拖 3 格是第 4 句：我方往上，对方往下。
-        drag(nearBar, by: -48)
+        // 格距 11。往中线拖 3 格是第 4 句：我方往上，对方往下。
+        drag(nearBar, by: -33)
         expectLabel(near, "您好，请问这批货什么时候到港？")
         XCTAssertEqual(far.label, newestFar, "我方定位不能带动对方那一半")
         XCTAssertEqual(nearBar.value as? String, "从新到旧第 4 句，共 7 句")
         XCTAssertEqual(farBar.value as? String, "从新到旧第 1 句，共 7 句")
         save(app, "f2f-position-near.png")
 
-        drag(farBar, by: 48)
+        drag(farBar, by: 33)
         expectLabel(far, "Hello, when will this shipment arrive at the port?")
         expectLabel(near, "您好，请问这批货什么时候到港？")
 
@@ -681,7 +681,7 @@ final class InteractionTests: XCTestCase {
         expectLabel(far, "Hello, when will this shipment arrive at the port?")
 
         // 橙格对准当前句正中，往下 2 格是第 3 句，点一下就跳过去；再拖回来。
-        let tick = near.frame.midY + 32 - nearBar.frame.minY
+        let tick = near.frame.midY + 22 - nearBar.frame.minY
         nearBar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0)).withOffset(CGVector(dx: 0, dy: tick)).tap()
         expectLabel(near, "预计下周三到达。")
         drag(nearBar, by: 120)
@@ -715,7 +715,7 @@ final class InteractionTests: XCTestCase {
         farMic.tap()
         XCTAssertEqual(nearBar.value as? String, "从新到旧第 1 句，共 7 句")
 
-        drag(nearBar, by: -48)
+        drag(nearBar, by: -33)
         expectLabel(near, "您好，请问这批货什么时候到港？")
         farMic.press(forDuration: 0.8)
         expectLabel(far, "How many copies do we need?")

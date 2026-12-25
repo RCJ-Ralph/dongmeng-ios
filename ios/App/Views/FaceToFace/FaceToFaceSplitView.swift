@@ -114,7 +114,7 @@ private struct SplitHalf: View {
     private var name: String { side == .near ? "near" : "far" }
 
     private var bar: PositionBar {
-        PositionBar(count: texts.count, minPitch: 11 * sy, maxPitch: 16 * sy, length: 220 * sy, travel: 260 * sy)
+        PositionBar(count: texts.count, pitch: 11 * sy, travel: 260 * sy)
     }
 
     private var topIndex: Int {

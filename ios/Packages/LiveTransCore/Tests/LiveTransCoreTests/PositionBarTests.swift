@@ -3,13 +3,15 @@ import XCTest
 
 final class PositionBarTests: XCTestCase {
     private func bar(_ count: Int) -> PositionBar {
-        PositionBar(count: count, minPitch: 11, maxPitch: 16, length: 220, travel: 260)
+        PositionBar(count: count, pitch: 11, travel: 260)
     }
 
-    func testPitchFillsTheHalfAndStaysReadable() {
-        XCTAssertEqual(bar(7).pitch, 16)
-        XCTAssertEqual(bar(18).pitch, 220 / 17, accuracy: 0.001)
-        XCTAssertEqual(bar(200).pitch, 11)
+    /// 句子多少都一样：格距不变，刻度铺满半页。
+    func testTicksFillTheHalfWhateverTheCount() {
+        for count in [2, 7, 25, 200] {
+            XCTAssertEqual(bar(count).pitch, 11)
+            XCTAssertEqual(bar(count).visible(around: 0, before: 36, after: 230), 0..<21)
+        }
     }
 
     func testDraggingOnePitchMovesOneSentence() {
@@ -50,11 +52,13 @@ final class PositionBarTests: XCTestCase {
         XCTAssertEqual(bar.index(tappedAt: 3 * bar.pitch + 4, current: 2), 5)
         XCTAssertEqual(bar.index(tappedAt: -bar.pitch, current: 2), 1)
         XCTAssertEqual(bar.index(tappedAt: -500, current: 2), 0)
+        // 点到句子后面多出来的刻度，停在最早一句。
+        XCTAssertEqual(self.bar(3).index(tappedAt: 150, current: 0), 2)
     }
 
     func testVisibleTicks() {
         XCTAssertEqual(bar(200).visible(around: 100, before: 36, after: 230), 97..<121)
-        XCTAssertEqual(bar(7).visible(around: 0, before: 36, after: 230), 0..<7)
+        XCTAssertEqual(bar(7).visible(around: 6, before: 36, after: 230), 3..<27)
         XCTAssertEqual(bar(0).visible(around: 0, before: 36, after: 230), 0..<0)
     }
 
