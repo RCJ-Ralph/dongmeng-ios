@@ -117,4 +117,28 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertTrue(timeline.finish(b).isEmpty)
         XCTAssertEqual(timeline.lines.map(\.source), ["Hello"])
     }
+
+    /// 按下话筒：正在念的那句停掉，后面传来的声音也不要；文字还在，后面的句子照常念。
+    func testSilenceDropsOnlyTheSentenceBeingSpoken() {
+        var timeline = ConversationTimeline()
+        let first = UUID(), second = UUID()
+        timeline.begin(first, side: .near)
+        XCTAssertEqual(timeline.audio(first, data: Data([1])).map(\.data), [Data([1])])
+        timeline.silence()
+        timeline.begin(second, side: .far)
+        XCTAssertTrue(timeline.audio(first, data: Data([2])).isEmpty)
+        timeline.apply(first, kind: .translationFinal, text: "Hello", segmentId: 1)
+        XCTAssertTrue(timeline.audio(second, data: Data([3])).isEmpty, "还没轮到它")
+        XCTAssertEqual(timeline.finish(first).map(\.data), [Data([3])])
+        XCTAssertEqual(timeline.lines.first?.translation, "Hello")
+        XCTAssertEqual(timeline.audio(second, data: Data([4])).map(\.data), [Data([4])])
+    }
+
+    func testSilenceBeforeAnySoundKeepsTheSentence() {
+        var timeline = ConversationTimeline()
+        let id = UUID()
+        timeline.begin(id, side: .near)
+        timeline.silence()
+        XCTAssertEqual(timeline.audio(id, data: Data([1])).map(\.data), [Data([1])])
+    }
 }

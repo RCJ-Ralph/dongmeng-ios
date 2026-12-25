@@ -13,6 +13,15 @@ import LiveTransCore
     /// 正在看的那句有多高（两句之间按比例），橙格对准它的正中。
     var lineHeight: CGFloat = 0
 
+    /// 高过半页的句子怎么停，跟着半页的大小走。
+    @ObservationIgnored var long = LongSentence(page: .infinity, fade: 0)
+    /// 正在看的那句放不下半页时，开头已经滑出去多少。
+    @ObservationIgnored var slid: CGFloat = 0
+    /// 停在句尾。最新一句再变长就跟着走；自己往上翻了就不跟。
+    @ObservationIgnored var atTail = true
+    /// 上次滑到位时，这一句放不下的部分有多少；比它多了就是又变长了。
+    @ObservationIgnored var aimed: CGFloat = 0
+
     /// 正在自己滑到位（松手、点一格、来新句子）时用的动画；没在滑是 nil。
     @ObservationIgnored private(set) var glide: Animation?
     @ObservationIgnored var rows: [SplitRowSpot] = []
@@ -27,13 +36,33 @@ import LiveTransCore
     var isTouched: Bool { scrollView?.isTracking ?? false }
     var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
 
-    /// 屏幕上现在是第几句。
-    func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat)? {
-        let place = PositionBar.place(tops: rows.map { Double($0.top) }, at: Double(inset))
+    private func overflow(_ row: SplitRowSpot) -> CGFloat { CGFloat(long.overflow(row.height, line: row.line)) }
+
+    /// 这一句放不下半页的部分；放得下、还没排出来都是 0。
+    func overflow(of id: UUID) -> CGFloat {
+        guard let row = rows.first(where: { $0.id == id }) else { return 0 }
+        return overflow(row)
+    }
+
+    /// 屏幕上现在是第几句。`slid` 是放不下半页的一句已经滑出去多少。
+    func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat, slid: CGFloat)? {
+        let place = PositionBar.place(tops: rows.map { Double($0.top) }, overflows: rows.map { Double(overflow($0)) }, at: Double(inset))
         guard rows.indices.contains(place.index) else { return nil }
         let row = rows[place.index]
         let next = rows.indices.contains(place.index + 1) ? rows[place.index + 1] : row
-        return (row.id, place.fraction, row.height + (next.height - row.height) * place.fraction)
+        // 放不下的一句，橙格对准看得见的那部分的正中。
+        let clear = CGFloat(long.clear)
+        let height = min(row.height, clear), nextHeight = min(next.height, clear)
+        return (row.id, place.fraction, height + (nextHeight - height) * place.fraction, min(max(0, inset - row.top), overflow(row)))
+    }
+
+    /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句。
+    func settle(at proposed: CGFloat, inset: CGFloat, large: UUID?) -> CGFloat? {
+        guard let first = rows.first else { return nil }
+        let spots = rows.map { LongSentence.Row(top: Double($0.y), end: Double($0.y + overflow($0))) }
+        guard let y = LongSentence.rest(at: Double(proposed), from: Double(first.y - first.top + inset), rows: spots,
+                                        reading: rows.firstIndex(where: { $0.id == large })) else { return nil }
+        return CGFloat(y)
     }
 
     /// 往回看时前面多出内容，要不要把 `id` 按在原处。排版可能分几次到位，所以按住 0.3 秒。
@@ -72,17 +101,46 @@ import LiveTransCore
         }
     }
 
-    /// 直接滚到 `id` 滑过去 `fraction` 的地方，不带动画。这一句或下一句还没排出来时返回 false。
+    /// 直接滚到 `id` 滑过去 `fraction` 的地方；没滑过去时，停在开头滑出去 `slid` 的地方。
+    /// 这一句或下一句还没排出来时返回 false。`animated` 只在差得多时才有动画。
     @discardableResult
-    func scroll(to id: UUID, fraction: Double = 0) -> Bool {
-        guard let scrollView, let index = rows.firstIndex(where: { $0.id == id }) else { return false }
-        var y = rows[index].y
-        if fraction > 0 {
-            guard rows.indices.contains(index + 1) else { return false }
-            y += (rows[index + 1].y - y) * fraction
-        }
+    func scroll(to id: UUID, fraction: Double = 0, slid: CGFloat = 0, animated: Bool = false) -> Bool {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return false }
+        let row = rows[index]
+        guard fraction > 0 else { return scroll(to: row.y + min(slid, overflow(row)), animated: animated) }
+        guard rows.indices.contains(index + 1) else { return false }
+        let end = row.y + overflow(row)
+        return scroll(to: end + (rows[index + 1].y - end) * fraction, animated: animated)
+    }
+
+    /// 拖定位条时整句按比例走，长的句子也连续滑过去。`lead` 是开始拖时正文比这个比例多走的一段，拖满一句就补平。
+    @discardableResult
+    func scrub(to id: UUID, fraction: Double, lead: CGFloat) -> Bool {
+        guard let y = even(id, fraction) else { return false }
+        return scroll(to: y + lead, animated: false)
+    }
+
+    /// 开始拖定位条时，正文比按比例算的位置多走了多少。
+    func lead(id: UUID, fraction: Double, inset: CGFloat) -> CGFloat {
+        guard let first = rows.first, let y = even(id, fraction) else { return 0 }
+        return first.y - first.top + inset - y
+    }
+
+    private func even(_ id: UUID, _ fraction: Double) -> CGFloat? {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        let y = rows[index].y
+        guard fraction > 0 else { return y }
+        guard rows.indices.contains(index + 1) else { return nil }
+        return y + (rows[index + 1].y - y) * fraction
+    }
+
+    private func scroll(to y: CGFloat, animated: Bool) -> Bool {
+        guard let scrollView else { return false }
         let offset = y - scrollView.adjustedContentInset.top
-        if abs(scrollView.contentOffset.y - offset) > 0.3 {
+        let distance = abs(scrollView.contentOffset.y - offset)
+        if distance > 4, animated {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: offset), animated: true)
+        } else if distance > 0.3 {
             scrollView.contentOffset.y = offset
         }
         return true
@@ -95,6 +153,33 @@ struct SplitRowSpot: Equatable {
     let y: CGFloat
     let top: CGFloat
     let height: CGFloat
+    /// 一行多高。
+    let line: CGFloat
+}
+
+/// 放不下半页的一句停在句尾时，滚动区顶上对着的地方。
+struct SplitTail: Hashable {
+    let id: UUID
+}
+
+/// 停下时对齐到一句的开头；高过半页的句子，中间和句尾也能停。
+struct SplitSnap: ScrollTargetBehavior {
+    let roll: SplitRoll
+    let large: UUID?
+    let inset: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        var aligned = target
+        ViewAlignedScrollTargetBehavior().updateTarget(&aligned, context: context)
+        // `rect` 从哪量起，看对齐后的结果落在哪：正好是某一句的顶，就是从第一句顶上量；否则要加上顶部留白。
+        let top = aligned.rect.minY
+        let shift = roll.rows.contains(where: { abs($0.y - top) < 1 }) ? 0 : inset
+        if let y = roll.settle(at: target.rect.minY + shift, inset: inset, large: large) {
+            target.rect.origin.y = y - shift
+        } else {
+            target = aligned
+        }
+    }
 }
 
 struct SplitRowSpots: PreferenceKey {
@@ -147,6 +232,9 @@ struct SplitRow: View {
     let isCurrent: Bool
     let language: DialLanguage
     let name: String
+    let long: LongSentence
+    /// 正文第一行离滚动区顶多远。
+    let inset: CGFloat
     let sx: CGFloat
     let sy: CGFloat
 
@@ -154,7 +242,7 @@ struct SplitRow: View {
     private static let markSize: CGFloat = 8
     private static let markOffset: CGFloat = -17
     /// 大字和下面一句多隔一点。
-    private static let currentGap: CGFloat = 2
+    static let currentGap: CGFloat = 2
 
     var body: some View {
         let distance = abs(Double(index - base) - roll.fraction)
@@ -178,13 +266,28 @@ struct SplitRow: View {
                                        value: [SplitRowSpot(id: line.id,
                                                             y: proxy.frame(in: .named("lines")).minY,
                                                             top: proxy.frame(in: .named("roll")).minY,
-                                                            height: proxy.size.height)])
+                                                            height: proxy.size.height,
+                                                            line: style.lineHeight)])
+                // 滑到句尾时对准这里。
+                VStack(spacing: 0) {
+                    Color.clear.frame(width: 1, height: CGFloat(long.overflow(proxy.size.height, line: style.lineHeight)))
+                    Color.clear.frame(width: 1, height: 1).id(SplitTail(id: line.id))
+                }
+                .accessibilityHidden(true)
             }
         }
         .overlay(alignment: .topLeading) {
             if line.isMine {
-                mark(weight)
-                    .offset(x: Self.markOffset * sx, y: (style.lineHeight - Self.markSize * sx) / 2)
+                GeometryReader { row in
+                    let overflow = CGFloat(long.overflow(row.size.height, line: style.lineHeight))
+                    let inset = self.inset
+                    mark(weight)
+                        .offset(x: Self.markOffset * sx, y: (style.lineHeight - Self.markSize * sx) / 2)
+                        // 长的句子开头滑出去以后，圆圈留在看得见的第一行，还认得出是谁说的。
+                        .visualEffect { content, proxy in
+                            content.offset(y: min(max(0, inset - proxy.frame(in: .named("roll")).minY), overflow))
+                        }
+                }
             }
         }
         .padding(.bottom, isLarge ? Self.currentGap * sy : 0)
@@ -227,7 +330,7 @@ struct SubtitleStyle: ViewModifier {
 
     init(text: String, isLarge: Bool, language: DialLanguage) {
         let size: CGFloat = isLarge ? (SubtitleSize.isLong(text) ? 18 : 22) : 15
-        lineHeight = size == 22 ? 29 : (size == 18 ? 25 : 21)
+        lineHeight = Self.lineHeight(text: text, isLarge: isLarge)
         let name: String
         if language == .chinese {
             let weight: LTFont.HanWeight = isLarge ? .bold : .medium
@@ -239,6 +342,10 @@ struct SubtitleStyle: ViewModifier {
             name = weight.name
         }
         natural = UIFont(name: name, size: size)?.lineHeight ?? lineHeight
+    }
+
+    static func lineHeight(text: String, isLarge: Bool) -> CGFloat {
+        isLarge ? (SubtitleSize.isLong(text) ? 25 : 29) : 21
     }
 
     func body(content: Content) -> some View {

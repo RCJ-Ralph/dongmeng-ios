@@ -9,6 +9,10 @@ public struct ConversationTimeline: Sendable {
         let side: SubtitleTranscript.Side
         var transcript: SubtitleTranscript
         var audio: [Data] = []
+        /// 译文已经开始念了。
+        var spoken = false
+        /// 念到一半被打断，后面传来的声音不要了。
+        var silenced = false
         var finished = false
         /// 按住够久，不是误碰，先占一句的位置。
         var revealed = false
@@ -74,7 +78,11 @@ public struct ConversationTimeline: Sendable {
 
     public mutating func audio(_ id: UUID, data: Data) -> [Playback] {
         guard !data.isEmpty, let index = activeIndex(id) else { return [] }
-        if index == 0 { return [(turns[index].side, data)] }
+        if turns[index].silenced { return [] }
+        if index == 0 {
+            turns[index].spoken = true
+            return [(turns[index].side, data)]
+        }
         turns[index].audio.append(data)
         return []
     }
@@ -88,8 +96,15 @@ public struct ConversationTimeline: Sendable {
             history.append(contentsOf: turns.removeFirst().lines)
             guard let next = turns.first else { break }
             ready.append(contentsOf: next.audio.map { (next.side, $0) })
+            if !next.audio.isEmpty { turns[0].spoken = true }
             turns[0].audio.removeAll()
         }
         return ready
+    }
+
+    /// 有人按下话筒：正在念的那句不再出声，文字照常。还没开始念的句子不受影响。
+    public mutating func silence() {
+        guard turns.first?.spoken == true else { return }
+        turns[0].silenced = true
     }
 }

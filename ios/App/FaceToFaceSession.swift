@@ -204,6 +204,9 @@ final class FaceToFaceSession {
 
     private func record(_ side: Side, source: String, target: String) {
         rest?.cancel()
+        // 正在念的译文马上停，不然会被话筒一起收进去（2026-12-26 Ralph 定）。
+        timeline.silence()
+        if player.isPlaying { player.stop() }
         languages = Languages(near: source, far: target)
         startInput()
         let id = UUID()

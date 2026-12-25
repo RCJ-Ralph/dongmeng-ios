@@ -892,6 +892,82 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-position-both.png")
     }
 
+    /// 高过半页的一句：最新的停在句尾；在句子里往回看，松手停在哪就是哪，不会被拉回开头。
+    func testLongSentenceRestsAtItsEnd() {
+        let app = XCUIApplication()
+        let arguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-lines-7-long"] + arguments
+        app.launch()
+        let near = app.staticTexts["f2f.near.current"]
+        let far = app.staticTexts["f2f.far.current"]
+        let nearBar = app.descendants(matching: .any)["f2f.near.bar"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1.5)
+        // 393×852 画板上：中线 386，正文从 22 起，清楚的地方到 206 为止。
+        let scale = app.frame.height / 852
+        let start = (386 + 1 + 22) * scale, clearEnd = (386 + 1 + 206) * scale
+        let height = near.frame.height
+        XCTAssertGreaterThan(height, 250 * scale, "这一句要高过半页")
+        func assertAtTail(_ message: String, line: UInt = #line) {
+            XCTAssertLessThan(near.frame.maxY, clearEnd + 4, message, line: line)
+            XCTAssertGreaterThan(near.frame.maxY, clearEnd - 32, message, line: line)
+        }
+        assertAtTail("最新一句停在句尾")
+        XCTAssertEqual(nearBar.value as? String, "从新到旧第 1 句，共 7 句")
+        save(app, "f2f-long-tail.png")
+
+        // 往回翻一点，停在中间。
+        let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.56))
+        let tail = near.frame.minY
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 50)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1.5)
+        let middle = near.frame.minY
+        XCTAssertGreaterThan(middle, tail + 20, "翻得动")
+        XCTAssertLessThan(middle, start - 10, "没有被拉回开头")
+        XCTAssertEqual(near.frame.height, height, accuracy: 1, "字号不变")
+        XCTAssertEqual(nearBar.value as? String, "从新到旧第 1 句，共 7 句", "还是这一句")
+        save(app, "f2f-long-middle.png")
+
+        // 往上翻过头一点，停在句尾；再翻才到下一句。
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1.5)
+        assertAtTail("先停在句尾")
+        page.withOffset(CGVector(dx: 0, dy: 60)).press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -110)),
+                                                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        expectLabel(near, "需要提前准备哪些文件？")
+        XCTAssertTrue(far.label.hasPrefix("This shipment"), "对方那半不动")
+
+        // 拖回最新一句，又停在句尾。
+        drag(nearBar, by: 60)
+        expectation(for: NSPredicate(format: "value == %@", "从新到旧第 1 句，共 7 句"), evaluatedWith: nearBar)
+        waitForExpectations(timeout: 4)
+        Thread.sleep(forTimeInterval: 1)
+        assertAtTail("回到最新一句的句尾")
+        app.terminate()
+
+        // 往回看的长句子，跳过去先停在开头。
+        app.launchArguments = ["-LTScreen", "f2f-lines-7-longpast"] + arguments
+        app.launch()
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        XCTAssertEqual(near.label, "提单和装箱单都要准备好。")
+        drag(nearBar, by: -22)
+        expectation(for: NSPredicate(format: "label BEGINSWITH %@", "这批货本来"), evaluatedWith: near)
+        waitForExpectations(timeout: 4)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(near.frame.minY, start, accuracy: 6, "停在开头")
+        save(app, "f2f-long-past.png")
+        app.terminate()
+
+        // 正在出字的一句，长过半页后一直看得到最新的字。
+        app.launchArguments = ["-LTScreen", "f2f-lines-3-grow"] + arguments
+        app.launch()
+        expectation(for: NSPredicate(format: "label ENDSWITH %@", "第一时间打电话通知您。"), evaluatedWith: near)
+        waitForExpectations(timeout: 25)
+        Thread.sleep(forTimeInterval: 1.5)
+        assertAtTail("跟着停在句尾")
+        save(app, "f2f-long-grown.png")
+    }
+
     /// 按住说话会多出一句：在看最新的那一半跟着走，往回看的那一半不动，只提示有新句子。
     func testFaceToFaceNewSentenceWhileLookingBack() {
         let app = XCUIApplication()

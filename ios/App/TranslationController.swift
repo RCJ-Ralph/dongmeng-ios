@@ -200,11 +200,20 @@ final class TranslationController: ObservableObject {
         (.near, "早上好，有什么可以帮您？", "Good morning, how can I help you?"),
     ]
 
+    /// 高过半页的一句，截图和界面测试用。
+    private static let longSentence = (
+        near: "这批货本来上周五就该到港的，但是因为台风，船在外海多等了三天，昨天晚上才靠泊。现在码头上排队的柜子很多，海关又临时加了一次抽查，所以最快也要到下周二才能提货。您这边需要先把提单正本、装箱单、发票和原产地证明准备好，发给我们核对一遍，没有问题我们就提前去预约拖车。另外仓库下周三要盘点，下午不收货，最好安排在上午十点以前送到。如果时间实在来不及，也可以先放在我们的临时仓库，前三天不收费，超过三天按每个柜子每天两百块计算。费用我们会提前跟您确认，不会直接扣款，您放心，有任何变化我都会第一时间打电话通知您。",
+        far: "This shipment was supposed to arrive last Friday, but because of the typhoon the ship had to wait offshore for three more days and only docked last night. There is a long queue of containers at the terminal, and customs has added an extra inspection, so the earliest you can pick it up is next Tuesday. Please prepare the original bill of lading, the packing list, the invoice and the certificate of origin, and send them to us to check. If everything is fine, we will book the truck in advance. The warehouse is also doing a stock count next Wednesday and will not accept deliveries in the afternoon, so it is best to deliver before ten in the morning.")
+
     /// 截图用：面对面对话中有 `count` 句。`talking` 这一方正按着话筒，nil 是没人在说。
-    static func boardPreview(count: Int, talking: Side? = nil, recording: Bool = false) -> TranslationController {
+    /// `long` 是第几句（0 是最新）换成高过半页的一句；`grows` 是最新一句从头开始一点点出字。
+    static func boardPreview(count: Int, talking: Side? = nil, recording: Bool = false,
+                             long: Int? = nil, grows: Bool = false) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
         let now = Date()
-        controller.transcript = SubtitleTranscript(lines: boardLines.prefix(count).reversed().map { side, near, far in
+        var board = Array(boardLines.prefix(count))
+        if let long, board.indices.contains(long) { board[long] = (board[long].0, longSentence.near, longSentence.far) }
+        controller.transcript = SubtitleTranscript(lines: board.reversed().map { side, near, far in
             side == .near ? Line(side: .near, source: near, translation: far, completedAt: now)
                 : Line(side: .far, source: far, translation: near, completedAt: now)
         })
@@ -215,7 +224,22 @@ final class TranslationController: ObservableObject {
             controller.phase = .listening
         }
         if recording { controller.startRecording() }
+        if grows { controller.previewGrowth() }
         return controller
+    }
+
+    /// 最新一句像真的在翻译那样，每 0.2 秒多几个字。
+    private func previewGrowth() {
+        let earlier = lines, id = UUID()
+        Task {
+            for step in 1...40 {
+                try? await Task.sleep(for: .seconds(0.2))
+                func part(_ text: String) -> String { String(text.prefix(text.count * step / 40)) }
+                transcript = SubtitleTranscript(lines: earlier + [Line(id: id, side: .near, source: part(Self.longSentence.near),
+                                                                       translation: part(Self.longSentence.far),
+                                                                       completedAt: step == 40 ? Date() : nil)])
+            }
+        }
     }
 
     private var previewsTurns = false

@@ -34,13 +34,15 @@ public struct PositionBar: Equatable, Sendable {
 
     /// 正文滚到第几句：`tops` 是排出来的各句的顶（从新到旧），`line` 是正文第一行该在的高度。
     /// 返回停在这条线上的那一句，和它已经滑过去几分之几。差不到 0.6 算对齐。
-    public static func place(tops: [Double], at line: Double) -> (index: Int, fraction: Double) {
+    /// `overflows` 是各句放不下半页的部分（`LongSentence.overflow`）：在这段里上下看不算滑过去。
+    public static func place(tops: [Double], overflows: [Double] = [], at line: Double) -> (index: Int, fraction: Double) {
         guard !tops.isEmpty else { return (0, 0) }
         var index = 0
         while index + 1 < tops.count, tops[index + 1] <= line + 0.6 { index += 1 }
-        let gone = line - tops[index]
+        let start = tops[index] + (overflows.indices.contains(index) ? overflows[index] : 0)
+        let gone = line - start
         guard gone > 0.6, index + 1 < tops.count else { return (index, 0) }
-        return (index, gone / (tops[index + 1] - tops[index]))
+        return (index, min(1, gone / max(1, tops[index + 1] - start)))
     }
 
     /// 离当前格 `distance` 句远的刻度取什么值：`values` 是整数格上的值，中间按比例过渡，再远都取最后一个。

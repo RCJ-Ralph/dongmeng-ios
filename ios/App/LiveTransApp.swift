@@ -184,6 +184,7 @@ private struct ConversationScreenshot: View {
 }
 
 /// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
+/// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
 /// `near`、`far`（这一方正按着话筒）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
@@ -195,7 +196,9 @@ private struct BoardScreenshot: View {
         _translator = StateObject(wrappedValue: TranslationController.boardPreview(
             count: parts.first.flatMap { Int($0) } ?? 7,
             talking: parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
-            recording: parts.contains("rec")))
+            recording: parts.contains("rec"),
+            long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
+            grows: parts.contains("grow")))
         opensDial = parts.contains("dial")
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
     }
