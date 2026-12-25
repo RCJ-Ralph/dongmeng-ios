@@ -103,7 +103,10 @@ final class TranslationController: ObservableObject {
         self.history = history
         player.onDrained = { [weak self] in self?.muted = false }
         // 手机空间满了：马上停下并提示，不让录音键空亮着。
-        recorder.onFailure = { [weak self] in self?.stopRecording() }
+        recorder.onFailure = { [weak self] in
+            guard let self else { return }
+            if recordingSince != nil { stopRecording() } else { setRecording(false) }
+        }
     }
 
     /// 截图和预览用的假数据。
@@ -322,7 +325,7 @@ final class TranslationController: ObservableObject {
         if let session = conversation {
             conversation = nil
             closing.append(session)
-            session.close { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
+            session.close(project: history?.reservePendingProject()) { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
         }
         missedError = nil
         isWaitingForService = false
@@ -357,6 +360,8 @@ final class TranslationController: ObservableObject {
     }
 
     func setConversationInputVisible(_ visible: Bool) {
+        // 系统不保证通话结束一定通知到，回到主屏时再试一次。
+        if visible, pausedByInterruption { resume() }
         conversation?.setInputVisible(visible)
     }
 
@@ -428,6 +433,8 @@ final class TranslationController: ObservableObject {
             // 停过再开，接着写同一个文件。
             recorder.start(RecordingName(sessionId: session.id, kind: session.kind, startedAt: session.startedAt),
                            in: history?.recordings)
+            // 空间已经满过：不亮灯，结束时提示「录音未完整保存」。
+            if recorder.isBroken { setRecording(false) }
         } else {
             recorder.pause()
         }
@@ -482,7 +489,11 @@ final class TranslationController: ObservableObject {
 
     private func interruptionChanged(began: Bool) {
         if began {
-            guard phase == .listening, !status.isPaused else { return }
+            guard phase == .listening else { return }
+            // 没念完的译文不会再有「念完了」的回调，不清掉就一直不收音。
+            player.stop()
+            muted = false
+            guard !status.isPaused else { return }
             pause()
             pausedByInterruption = true
         } else if pausedByInterruption {

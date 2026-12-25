@@ -126,6 +126,9 @@ final class AudioRecorder: @unchecked Sendable {
     private var handle: FileHandle?
     private var samples = 0
     private var failed = false
+    /// 这一段已经写不进去了，再开也没用。
+    var isBroken: Bool { queue.sync { reported } }
+    private var reported = false
     /// 写不进去了（多半是手机空间满了），在主线程报一次。
     var onFailure: (@MainActor @Sendable () -> Void)?
 
@@ -139,11 +142,13 @@ final class AudioRecorder: @unchecked Sendable {
             samples = 0
             handle = nil
             failed = true
-            guard let url = files?.raw(name),
-                  FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [
-                      .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
-                  ]) else { return }
-            handle = try? FileHandle(forWritingTo: url)
+            reported = false
+            guard let url = files?.raw(name) else { return }
+            if FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [
+                .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
+            ]) {
+                handle = try? FileHandle(forWritingTo: url)
+            }
             failed = handle == nil
             if failed { reportFailure() }
         }
@@ -167,6 +172,7 @@ final class AudioRecorder: @unchecked Sendable {
     }
 
     private func reportFailure() {
+        reported = true
         DispatchQueue.main.async { [self] in
             MainActor.assumeIsolated { onFailure?() }
         }
@@ -183,6 +189,7 @@ final class AudioRecorder: @unchecked Sendable {
             handle = nil
             samples = 0
             failed = false
+            reported = false
             return result
         }
     }

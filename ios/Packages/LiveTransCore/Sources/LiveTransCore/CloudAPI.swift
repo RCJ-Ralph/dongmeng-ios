@@ -152,6 +152,7 @@ public actor CloudAPIClient {
     public let baseURL: URL
     private let transport: HTTPTransport
     private let tokens: TokenStore
+    private var refreshing: Task<Void, Error>?
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
     let device: DeviceReport?
     private let encoder: JSONEncoder = {
@@ -296,35 +297,58 @@ public actor CloudAPIClient {
         _ = try await perform(path, method: method, body: body, authorized: true, query: [], headers: headers)
     }
 
-    /// 只清本机令牌，不调后端（注销账户成功后令牌已经在服务端作废）。
-    func clearTokens() { tokens.clear() }
+    /// 只清本机令牌，不调后端（注销账户成功后令牌已经在服务端作废；登录后核对不了是谁时也用）。
+    public func clearTokens() { tokens.clear() }
 
     /// 当前的 refresh token（「退出所有其他设备」要用它告诉后端保留哪一组）。
     func currentRefreshToken() -> String? { tokens.read()?.refreshToken }
 
     private func perform<Body: Encodable>(_ path: String, method: String, body: Body?, authorized: Bool,
                                           query: [URLQueryItem], headers: [String: String]) async throws -> Data {
+        let token = authorized ? tokens.read()?.accessToken : nil
         do {
-            return try await raw(path, method: method, body: body, token: authorized ? tokens.read()?.accessToken : nil,
+            return try await raw(path, method: method, body: body, token: token,
                                  authorized: authorized, query: query, headers: headers)
         } catch let error as CloudAPIError where authorized && error.statusCode == 401 {
-            try await refreshTokens()
+            try await refreshTokens(replacing: token)
             return try await raw(path, method: method, body: body, token: tokens.read()?.accessToken,
                                  authorized: true, query: query, headers: headers)
         }
     }
 
-    private func refreshTokens() async throws {
+    /// 几个请求同时发现令牌过期时只换一次：同一个 refresh token 用两次，服务器会当成被盗，整组作废。
+    /// 换令牌放在独立的任务里，发起它的请求被取消也会换完，不然新令牌就丢了。
+    private func refreshTokens(replacing stale: String?) async throws {
         guard let current = tokens.read() else { throw CloudAPIError(statusCode: 401, code: "not_logged_in") }
+        // 等的时候别的请求已经换好了。
+        if let stale, current.accessToken != stale { return }
+        if let refreshing { return try await refreshing.value }
+        let task = Task { try await exchange(current) }
+        refreshing = task
+        try await task.value
+    }
+
+    private func exchange(_ current: AuthTokens) async throws {
+        defer { refreshing = nil }
         struct Body: Encodable { let refreshToken: String }
         do {
             let data = try await raw("auth/refresh", method: "POST", body: Body(refreshToken: current.refreshToken), token: nil, authorized: false,
                                      headers: device?.headers ?? [:])
-            tokens.write(try decoder.decode(AuthTokens.self, from: data))
-        } catch {
-            tokens.clear()
+            let fresh = try decoder.decode(AuthTokens.self, from: data)
+            // 这期间退出了登录，或者换了人，不能写回去。
+            guard tokens.read()?.refreshToken == current.refreshToken else {
+                throw CloudAPIError(statusCode: 401, code: "not_logged_in")
+            }
+            tokens.write(fresh)
+        } catch let error as CloudAPIError where Self.rejectsRefresh(error.statusCode) {
+            if tokens.read()?.refreshToken == current.refreshToken { tokens.clear() }
             throw CloudAPIError(statusCode: 401, code: "session_expired")
         }
+    }
+
+    /// 服务器明确不认这个令牌才算登录过期。断网、超时、限流、服务器出错都留着令牌，下次再换。
+    private static func rejectsRefresh(_ status: Int) -> Bool {
+        (400..<500).contains(status) && ![408, 425, 429].contains(status)
     }
 
     private func raw<Body: Encodable>(_ path: String, method: String, body: Body?, token: String?, authorized: Bool,

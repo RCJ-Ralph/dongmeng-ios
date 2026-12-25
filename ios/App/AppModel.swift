@@ -87,7 +87,14 @@ final class AppModel: ObservableObject {
     /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去。
     private func finishLogin() async throws {
         if let owner = UserDefaults.standard.string(forKey: Self.ownerKey) {
-            let user = try await api.me()
+            let user: CloudUser
+            do {
+                user = try await api.me()
+            } catch {
+                // 核对不了是谁就不能算登录成功：令牌留着的话，下次打开 App 会带着上一个人的记录进去。
+                await api.clearTokens()
+                throw error
+            }
             if user.id != owner {
                 translator.forget()
                 history.discardLocal()
@@ -97,10 +104,13 @@ final class AppModel: ObservableObject {
         isLoggedIn = true
     }
 
-    /// 登录着的时候记下账户编号，只存在这台手机上。
+    /// 登录着的时候记下账户编号，只存在这台手机上。每次打开都核对，记录不是这个人的就清掉。
     func rememberOwner() async {
-        guard UserDefaults.standard.string(forKey: Self.ownerKey) == nil, let user = try? await api.me() else { return }
-        guard isLoggedIn else { return }
+        guard let user = try? await api.me(), isLoggedIn else { return }
+        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), owner != user.id {
+            translator.forget()
+            history.discardLocal()
+        }
         UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
     }
 

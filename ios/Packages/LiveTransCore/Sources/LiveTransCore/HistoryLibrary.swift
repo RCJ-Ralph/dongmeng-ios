@@ -270,7 +270,17 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     /// `includesProjects`：这一页是带 `projects=1` 拉的（会话的 `project_id` 可信）；不带时不动本机的项目归属。
     public mutating func apply(_ page: HistoryPage, includesProjects: Bool = false) {
         for change in page.changes { apply(change, includesProjects: includesProjects) }
+        dropDeleted()
         cursor = page.nextCursor
+    }
+
+    /// 已经删掉的会话和项目，还没推上去的修改都不要了：服务器会拒绝，整个队列跟着卡住。
+    public mutating func dropDeleted() {
+        outbox.removeAll { operation in
+            if operation.kind != .sessionDelete, let id = operation.sessionId, tombstones.contains(id) { return true }
+            if operation.kind != .projectDelete, let id = operation.projectId, projectTombstones.contains(id) { return true }
+            return false
+        }
     }
 
     private mutating func apply(_ change: HistoryChange, includesProjects: Bool) {

@@ -147,6 +147,8 @@ enum ProjectRoute: Hashable {
 /// 侧边菜单「项目」或分组标题打开的弹层：自带导航栈，项目列表 → 项目页 → 记录详情。
 struct ProjectsScreen: View {
     @ObservedObject var store: HistoryStore
+    /// 正在翻译或录音：录音不能回放，会打断收音。
+    var micBusy = false
     /// 直接打开这个项目（侧边菜单的分组标题）。
     var initialProject: String? = nil
     /// 「在此项目新建翻译」。
@@ -172,6 +174,7 @@ struct ProjectsScreen: View {
                     }
             }
             .environment(\.archiveUnit, u)
+            .environment(\.archiveMicBusy, micBusy)
             // 弹层里没有状态栏：顶部键中心在面板顶下 51（原稿 25 + 52 / 2），记录详情也跟着放这里。
             .environment(\.archiveKeyCenter, 51 * u)
         }

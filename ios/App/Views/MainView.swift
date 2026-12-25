@@ -56,6 +56,8 @@ struct MainView: View {
     @State private var menuDragIsHorizontal: Bool?
     @GestureState private var isDraggingMenu = false
     @State private var confirmNewTranslation = false
+    /// 面对面还有没存的句子时换模式：先问，存好了再换过去。
+    @State private var modeToSwitch: MainMode?
     /// 面对面的翻译连接开着。按过话筒或录音键就开，和有没有在录音无关。
     @State private var inConversation = false
     /// 正按着哪一侧的话筒。只认先按下的手指，两侧共用。
@@ -248,10 +250,15 @@ struct MainView: View {
                 if let project = projectToStart { prepare(in: project) }
                 projectToStart = nil
                 setMenu(false)
+                if let next = modeToSwitch { show(next) }
+                modeToSwitch = nil
             }
-            Button("取消", role: .cancel) { projectToStart = nil }
+            Button("取消", role: .cancel) {
+                projectToStart = nil
+                modeToSwitch = nil
+            }
         } message: {
-            Text("新建翻译前，先结束正在进行的这一段。")
+            Text(modeToSwitch == nil ? "新建翻译前，先结束正在进行的这一段。" : "换模式前，先结束正在进行的这一段。")
         }
     }
 
@@ -570,8 +577,8 @@ struct MainView: View {
                           micBusy: translator.isActive || isRecording, onClose: { showArchive = false })
         }
         .sheet(isPresented: $showProjects, onDismiss: { if projectToStart != nil { confirmNewTranslation = true } }) {
-            ProjectsScreen(store: app.history, initialProject: projectToOpen, onNewTranslation: startInProject,
-                           onClose: { showProjects = false })
+            ProjectsScreen(store: app.history, micBusy: translator.isActive || isRecording, initialProject: projectToOpen,
+                           onNewTranslation: startInProject, onClose: { showProjects = false })
         }
         .sheet(item: $accountCenter) { model in
             SettingsHomeView(model: model)
@@ -921,7 +928,16 @@ struct MainView: View {
     /// 换模式时收起正在改的语言，不带动画。正在翻译、正在录音时不换。
     private func switchMode(to next: MainMode) {
         guard !translator.isActive, !isRecording, heldMic == nil, mode != next else { return }
+        if mode == .faceToFace, translator.hasUnsaved || translator.hasPending {
+            modeToSwitch = next
+            confirmNewTranslation = true
+            return
+        }
         if inConversation { endConversation() }
+        show(next)
+    }
+
+    private func show(_ next: MainMode) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

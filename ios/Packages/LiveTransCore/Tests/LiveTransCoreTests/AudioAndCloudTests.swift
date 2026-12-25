@@ -62,7 +62,80 @@ private final class FakeTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// 旧令牌一律 401；换令牌要等一会儿，`refresh` 决定换的结果。
+private final class RefreshTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private let refresh: Result<(Int, String), URLError>
+    var refreshes: Int { lock.withLock { count } }
+
+    init(refresh: Result<(Int, String), URLError>) { self.refresh = refresh }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        func reply(_ status: Int, _ body: String) -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if request.url!.path.hasSuffix("auth/refresh") {
+            lock.withLock { count += 1 }
+            // 被取消时这里会抛错，等于请求断在半路。
+            try await Task.sleep(for: .milliseconds(80))
+            let (status, body) = try refresh.get()
+            return reply(status, body)
+        }
+        guard request.value(forHTTPHeaderField: "Authorization") == "Bearer a2" else { return reply(401, "{}") }
+        return reply(200, #"{"plan":"free"}"#)
+    }
+}
+
 final class CloudAPIClientTests: XCTestCase {
+    private func expiredClient(_ refresh: Result<(Int, String), URLError>) -> (CloudAPIClient, RefreshTransport, InMemoryTokenStore) {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = RefreshTransport(refresh: refresh)
+        return (CloudAPIClient(baseURL: base, tokens: store, transport: transport), transport, store)
+    }
+
+    /// 同一个 refresh token 用两次，服务器会把整组令牌作废。
+    func testConcurrentRequestsRefreshOnce() async throws {
+        let (client, transport, store) = expiredClient(.success((200, #"{"access_token":"a2","refresh_token":"r2"}"#)))
+        async let first = client.currentSubscription()
+        async let second = client.currentSubscription()
+        async let third = client.currentSubscription()
+        _ = try await (first, second, third)
+        XCTAssertEqual(transport.refreshes, 1)
+        XCTAssertEqual(store.read(), AuthTokens(accessToken: "a2", refreshToken: "r2"))
+    }
+
+    func testCancelledRequestStillKeepsTheNewTokens() async throws {
+        let (client, _, store) = expiredClient(.success((200, #"{"access_token":"a2","refresh_token":"r2"}"#)))
+        let request = Task { try await client.currentSubscription() }
+        try await Task.sleep(for: .milliseconds(30))
+        request.cancel()
+        _ = await request.result
+        XCTAssertEqual(store.read(), AuthTokens(accessToken: "a2", refreshToken: "r2"))
+    }
+
+    func testNetworkFailureWhileRefreshingKeepsTheLogin() async {
+        for refresh: Result<(Int, String), URLError> in [.failure(URLError(.timedOut)), .success((503, "{}")), .success((429, "{}"))] {
+            let (client, _, store) = expiredClient(refresh)
+            do {
+                _ = try await client.currentSubscription()
+                XCTFail("应该报错")
+            } catch {
+                XCTAssertNotEqual((error as? CloudAPIError)?.code, "session_expired")
+            }
+            XCTAssertEqual(store.read(), AuthTokens(accessToken: "a", refreshToken: "r"))
+        }
+    }
+
+    func testLogoutWhileRefreshingDoesNotLogBackIn() async throws {
+        let (client, _, store) = expiredClient(.success((200, #"{"access_token":"a2","refresh_token":"r2"}"#)))
+        let request = Task { try await client.currentSubscription() }
+        try await Task.sleep(for: .milliseconds(30))
+        await client.clearTokens()
+        _ = await request.result
+        XCTAssertNil(store.read())
+    }
+
     let base = URL(string: "https://api.example.com")!
 
     func testLoginStoresTokens() async throws {

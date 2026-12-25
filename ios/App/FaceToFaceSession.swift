@@ -84,6 +84,8 @@ final class FaceToFaceSession {
     private var isClosing = false
     private var isMuted = false
     private var closed: (() -> Void)?
+    /// 收尾时定好放进哪个项目。
+    private var project: HistoryStore.ReservedProject?
 
     init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder) {
         self.api = api
@@ -326,8 +328,9 @@ final class FaceToFaceSession {
     }
 
     /// 「结束并保存」：马上停止收音和播报，正在翻的那句最多再等 5 秒，一起存好再断开。
-    func close(_ done: @escaping () -> Void) {
+    func close(project: HistoryStore.ReservedProject?, _ done: @escaping () -> Void) {
         guard !stopped, !isClosing else { return }
+        self.project = project
         if let held { release(held) }
         onCapture = nil
         onLines = nil
@@ -366,7 +369,7 @@ final class FaceToFaceSession {
     }
 
     private func save(_ record: HistoryTurnRecord, in archive: Archive) {
-        history?.record(record, sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt)
+        history?.record(record, sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt, project: project)
     }
 
     /// 「结束并保存」：没跟着录音存的句子也存下来。正在录就并进这段录音，没录就单独一条。

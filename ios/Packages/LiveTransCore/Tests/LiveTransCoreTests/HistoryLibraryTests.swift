@@ -100,6 +100,24 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.session("r")?.createdAt, t0.addingTimeInterval(-300))
     }
 
+    /// 别的设备删掉的会话和项目：本机还没推的修改一起丢掉，不然服务器一直拒绝，后面的都推不上去。
+    func testRemoteDeleteDropsPendingEdits() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.record(turn("k", "留着"), sessionId: "keep", kind: .solo, startedAt: t0)
+        let project = try XCTUnwrap(library.createProject(name: "项目", color: 1, sourceLanguage: nil, targetLanguage: nil))
+        library.move("keep", to: project.id)
+        library.acknowledge(library.outbox)
+        library.rename("s", to: "新标题", at: t0)
+        library.rename("keep", to: "还在", at: t0)
+        library.move("keep", to: nil)
+        library.move("keep", to: project.id)
+        library.apply(try page(#"{"changes":[{"cursor":6,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}},{"cursor":7,"project":{"id":"\#(project.id)","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-07T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}}],"next_cursor":7,"has_more":false}"#), includesProjects: true)
+        XCTAssertNil(library.session("s"))
+        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch])
+        XCTAssertEqual(library.outbox.first?.sessionId, "keep")
+    }
+
     func testOlderRemoteTitleDoesNotOverrideNewerLocalTitle() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)

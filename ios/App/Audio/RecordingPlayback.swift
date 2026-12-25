@@ -99,7 +99,8 @@ final class RecordingPlayback: NSObject, ObservableObject {
         isPlaying = false
         ticking?.cancel()
         ticking = nil
-        AudioSessionSetup.deactivate()
+        // 收音已经把音频会话拿走了，就不能再关。
+        if AVAudioSession.sharedInstance().category == .playback { AudioSessionSetup.deactivate() }
     }
 }
 

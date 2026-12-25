@@ -17,6 +17,17 @@ final class HistoryStore: ObservableObject {
         case failed(String)
     }
 
+    struct ReservedProject: Equatable {
+        /// nil 是不放进项目。
+        var id: String?
+    }
+
+    /// 取走「在此项目新建翻译」定的项目，交给正在收尾的那段对话。
+    func reservePendingProject() -> ReservedProject {
+        defer { pendingProject = nil }
+        return ReservedProject(id: pendingProject)
+    }
+
     @Published private(set) var library: HistoryLibrary
     @Published private(set) var syncState: SyncState = .idle
     /// 有一轮没存进本机（写盘失败或云端满了）。翻译界面顶部提示「部分文字未能保存到本机」。
@@ -34,6 +45,8 @@ final class HistoryStore: ObservableObject {
     private let api: CloudAPIClient?
     private let fileURL: URL?
     private var syncTask: Task<Void, Never>?
+    /// 换账户清空本机记录时加一；还没回来的那次同步看到变了就作废，不会把上一个人的记录写回来。
+    private var epoch = 0
     /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
@@ -113,14 +126,17 @@ final class HistoryStore: ObservableObject {
     // MARK: - 写
 
     /// 翻译会话里一轮定稿了。
-    func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date) {
+    /// `project`：这段对话结束时就定好的项目，迟到的句子用它，不占下一段对话的 `pendingProject`。
+    func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
+                project: ReservedProject? = nil) {
         let isNew = library.session(sessionId) == nil
+        let target = project == nil ? pendingProject : project?.id
         guard library.record(turn, sessionId: sessionId, kind: kind, startedAt: startedAt,
-                             projectId: isNew ? pendingProject : nil) else {
+                             projectId: isNew ? target : nil) else {
             saveFailed = true
             return
         }
-        if isNew { pendingProject = nil }
+        if isNew, project == nil { pendingProject = nil }
         saveFailed = false
         persist()
         scheduleSync()
@@ -230,6 +246,8 @@ final class HistoryStore: ObservableObject {
     /// 退出登录、注销账户：本机记录全部清掉（安卓端 `discardUser`），不往云端推删除。
     func discardLocal() {
         syncTask?.cancel()
+        epoch += 1
+        pendingProject = nil
         library = HistoryLibrary()
         syncState = .idle
         saveFailed = false
@@ -242,36 +260,58 @@ final class HistoryStore: ObservableObject {
     /// 先推再拉，拉到没有更多为止。打开历史页、写入新记录后各触发一次。
     func sync() async {
         guard let api, syncState != .syncing else { return }
+        let epoch = self.epoch
         syncState = .syncing
+        let state = await exchange(api)
+        if epoch == self.epoch { syncState = state }
+    }
+
+    private func check(_ epoch: Int) throws {
+        guard epoch == self.epoch else { throw CancellationError() }
+    }
+
+    private func exchange(_ api: CloudAPIClient) async -> SyncState {
         do {
-            try await push(api)
+            library.dropDeleted()
+            do {
+                try await push(api)
+            } catch let error as CloudAPIError where error.statusCode == 409 {
+                // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。
+                try await pull(api)
+                try await push(api)
+            }
             try await pull(api)
             // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
             if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
                 try await push(api)
                 try await pull(api)
             }
-            syncState = .synced
+            return .synced
         } catch let error as CloudAPIError where error.statusCode == 404 {
-            syncState = .unavailable
+            return .unavailable
         } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-            syncState = .failed("云端历史已满，请删除一些记录后再继续翻译")
+            return .failed("云端历史已满，请删除一些记录后再继续翻译")
         } catch {
-            syncState = .failed(Self.syncMessage(error))
+            return .failed(Self.syncMessage(error))
         }
     }
 
     /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
     private func push(_ api: CloudAPIClient) async throws {
         let sendsProjects = projectsSupported == true
+        let epoch = self.epoch
         while true {
             let pending = library.outbox.filter { sendsProjects || !$0.kind.isProject }
             guard !pending.isEmpty else { return }
-            let batch = Array(pending.prefix(100))
+            // 删除先推：云端满了的时候，删掉的要先腾出地方，后面的新内容才推得上去。
+            let deletions = pending.filter { $0.kind == .sessionDelete }
+            let batch = Array((deletions.isEmpty ? pending : deletions).prefix(100))
             do {
                 try await api.pushHistory(batch)
+                try check(epoch)
             } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-                // 满了：这批里的新内容推不上去。标记满，不再写新记录；删除操作照常留着下次推。
+                // 满了：这批里的新内容推不上去。标记满，不再写新记录。
+                try check(epoch)
                 library.quotaExceeded = true
                 persist()
                 throw error
@@ -283,11 +323,13 @@ final class HistoryStore: ObservableObject {
 
     /// 拉到没有更多为止。先带 projects=1；老服务器回 400 就记下不支持，这次和以后都不带。
     private func pull(_ api: CloudAPIClient) async throws {
+        let epoch = self.epoch
         while true {
             let withProjects = projectsSupported != false
             let page: HistoryPage
             do {
                 page = try await api.pullHistory(after: library.cursor, includeProjects: withProjects)
+                try check(epoch)
                 if withProjects { projectsSupported = true }
             } catch let error as CloudAPIError where error.statusCode == 400 && withProjects && projectsSupported == nil {
                 projectsSupported = false
