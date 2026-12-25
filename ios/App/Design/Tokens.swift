@@ -52,6 +52,11 @@ enum LT {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.4)
         }
 
+        /// 对话中底栏鼓成转盘、再压回一条。弹簧：半路改主意，也从当下的位置和速度接着走。
+        static func panel(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.5, dampingFraction: 0.86)
+        }
+
         static func swap(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.45)
         }

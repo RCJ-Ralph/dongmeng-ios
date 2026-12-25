@@ -52,21 +52,32 @@ DURATIONS='
 testEveryLanguageCodeIsFullyVisible 131
 testEnglishArcFollowsEnglishAlphabet 64
 testOpenDialGreekAndUkrainian 61
+testFaceToFacePanelExpandsAndCollapses 60
 testTappingEveryLetterSelectsTheRightLanguage 36
 testAccountCenterPages 25
 testHistorySearchDetailAndUndoDelete 21
 testFaceToFaceRoundTrip 19
 testStatusCapsuleScreens 15
 '
-ASSIGN=$(for t in "${TESTS[@]}"; do
+assign() {
+  for t in "${TESTS[@]}"; do
   d=$(printf '%s\n' "$DURATIONS" | awk -v n="$t" '$1 == n { print $2 }')
   echo "$t ${d:-10}"
-done | sort -k2 -n -r | awk -v n="$SHARDS" '{
+done | sort -k2 -n -r | awk -v n="$1" '{
   best = 0
   for (i = 1; i < n; i++) if (load[i] < load[best]) best = i
   load[best] += $2
   print best, $1
-} END { for (i = 0; i < n; i++) printf "第 %d 组预计 %d 秒\n", i, load[i] > "/dev/stderr" }')
+} END { for (i = 0; i < n; i++) printf "第 %d 组预计 %d 秒\n", i, load[i] > "/dev/stderr" }'
+}
+
+# LT_UITEST_PART=2/3：几台机器分着跑，这台只跑第 2 份。
+if [ -n "${LT_UITEST_PART:-}" ]; then
+  PART=${LT_UITEST_PART%/*}
+  TESTS=($(assign "${LT_UITEST_PART#*/}" | awk -v p="$((PART - 1))" '$1 == p { print $2 }'))
+  echo "这台机器跑第 $LT_UITEST_PART 份，${#TESTS[@]} 个"
+fi
+ASSIGN=$(assign "$SHARDS")
 
 mkdir -p screenshots results
 rm -rf results/*.xcresult

@@ -22,6 +22,9 @@ struct LanguageDial: View {
     var onArchive: () -> Void
     /// 点面对面键：主界面换成面对面底栏（466:32400）。
     var onFaceToFace: () -> Void
+    /// 面对面对话中的面板：0 是一条底栏，1 是完整转盘，画面交给 `PanelFace`，按键由 `FaceToFaceBar` 画。
+    /// 单向播报为 nil。
+    var panel: CGFloat?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: CGFloat
@@ -43,7 +46,8 @@ struct LanguageDial: View {
          breathFrozenAt: Double? = nil,
          onRecord: @escaping () -> Void,
          onArchive: @escaping () -> Void,
-         onFaceToFace: @escaping () -> Void = {}) {
+         onFaceToFace: @escaping () -> Void = {},
+         panel: CGFloat? = nil) {
         _source = source
         _target = target
         _editing = editing
@@ -56,6 +60,7 @@ struct LanguageDial: View {
         self.onRecord = onRecord
         self.onArchive = onArchive
         self.onFaceToFace = onFaceToFace
+        self.panel = panel
         let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
         _position = State(initialValue: CGFloat(DialLanguage.index(of: initial)))
     }
@@ -71,10 +76,16 @@ struct LanguageDial: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = DialLayout(width: proxy.size.width, open: editing != nil)
-            dial(layout)
+            Group {
+                if let panel {
+                    panelFace(panel, layout)
+                } else {
+                    dial(layout)
+                }
+            }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 .clipped()
-                .contentShape(DialBandShape())
+                .contentShape(DialBandShape(isRound: panel != nil))
                 .simultaneousGesture(dragGesture(layout))
         }
         .sensoryFeedback(.selection, trigger: selectionTicks)
@@ -100,6 +111,32 @@ struct LanguageDial: View {
     private var anchoredIndex: Int { DialLanguage.index(of: activeLanguage) }
 
     // MARK: - 画面
+
+    /// 展开、收起面板用弹簧；单向播报的转盘仍是原来的曲线。
+    private var openMotion: Animation {
+        panel == nil ? LT.Motion.expand(reduceMotion) : LT.Motion.panel(reduceMotion)
+    }
+
+    private func panelFace(_ progress: CGFloat, _ layout: DialLayout) -> some View {
+        PanelFace(progress: progress,
+                  position: displayIndex,
+                  letter: letterDrag ?? DialLanguage.letterPosition(at: displayIndex),
+                  iconAngle: iconAngle,
+                  unit: layout.unit,
+                  source: source,
+                  target: target,
+                  editing: editing,
+                  languagesEnabled: languagesEnabled,
+                  enabledLanguages: enabledLanguages,
+                  onSelect: { select($0) },
+                  onLetter: { jump(toLetterIndex: $0) },
+                  onSide: { tap($0) },
+                  onSwap: { swap() },
+                  onClose: {
+                      guard languagesEnabled else { return }
+                      withAnimation(openMotion) { editing = nil }
+                  })
+    }
 
     private func dial(_ layout: DialLayout) -> some View {
         let board = layout.s(DialLayout.pageHeight)
@@ -184,10 +221,10 @@ struct LanguageDial: View {
     private var nameRotation: CGFloat { NameTrack.degrees(at: displayIndex) }
 
     /// 外圈语言名的字号（393 画板）。
-    fileprivate static let nameSize: CGFloat = 12.55
+    static let nameSize: CGFloat = 12.55
 
     /// 按 393 画板量的语言名排布（单位是画板 pt）。字距、字号不改。
-    fileprivate static func nameArc(_ language: DialLanguage, size: CGFloat = nameSize) -> ArcLabel {
+    static func nameArc(_ language: DialLanguage, size: CGFloat = nameSize) -> ArcLabel {
         ArcLabel.make(language.displayName, fontName: LTFont.HanWeight.bold.name, size: size,
                       widthScale: labelScale(language).width)
     }
@@ -195,11 +232,14 @@ struct LanguageDial: View {
     /// 外圈语言名排成一条带子：每个名字用自然宽度（字距、字号都不改），相邻两个名字字与字之间的空隙都一样大。
     /// 选中的语言转到 0°，其余名字和刻度按弧长差摆。选哪种语言、哪种界面语言都是这一条规则，
     /// 名字长了只是占更长的弧，不会压到旁边。整圈首尾相接（语言环是环，字母环才不接）。
-    fileprivate enum NameTrack {
+    enum NameTrack {
         /// 相邻名字字与字之间的空隙（393 画板 pt）。设计稿中文界面、英语选中时五处量出来 22.9–24.4，取平均；
         /// 用这一个数排，和设计稿各处差不到 0.8pt。选中名在胶囊里，胶囊左右各 8.19 的留白算在这个空隙里。
         static let gap: CGFloat = 23.6
-        static let widths: [CGFloat] = DialLanguage.dialOrder.map { LanguageDial.nameArc($0).length }
+        /// 按 393 画板量好的名字，只量一次；面板变形时每帧都要用。
+        static let labels: [ArcLabel] = DialLanguage.dialOrder.map { LanguageDial.nameArc($0) }
+        static func label(_ language: DialLanguage) -> ArcLabel { labels[DialLanguage.index(of: language)] }
+        static let widths: [CGFloat] = labels.map(\.length)
         /// 每个名字中点在带子上的弧长位置（第 0 个是 0）。
         static let stops: [CGFloat] = {
             var result: [CGFloat] = [0]
@@ -236,7 +276,7 @@ struct LanguageDial: View {
     }
 
     /// 设计稿只露出选中名左边三个、右边两个。超出这段角度就淡出，拖动时名字从两头慢慢出现、消失。
-    private static func nameVisibility(_ angle: CGFloat) -> Double {
+    static func nameVisibility(_ angle: CGFloat) -> Double {
         let left: CGFloat = -44
         let right: CGFloat = 28
         let fade: CGFloat = 6
@@ -734,7 +774,7 @@ struct LanguageDial: View {
 
     /// −25°、−12° 的字框高出 0.67pt，+12° 的越南语宽出 0.67pt。只收这三处。
     /// 这三处是对着中文设计稿量的，只认中文名；其他界面语言统一收 0.975。
-    fileprivate static func labelScale(_ language: DialLanguage) -> CGSize {
+    static func labelScale(_ language: DialLanguage) -> CGSize {
         switch language.displayName {
         case "印地语": return CGSize(width: 0.975, height: 0.948)
         case "印尼语": return CGSize(width: 0.975, height: 0.937)
@@ -760,12 +800,12 @@ struct LanguageDial: View {
     private func tap(_ side: DialSide) {
         guard languagesEnabled else { return }
         if editing == nil {
-            withAnimation(LT.Motion.expand(reduceMotion)) { editing = side }
+            withAnimation(openMotion) { editing = side }
             selectionTicks += 1
         } else if editing == side {
-            withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
+            withAnimation(openMotion) { editing = nil }
         } else {
-            withAnimation(LT.Motion.expand(reduceMotion)) { editing = side }
+            withAnimation(openMotion) { editing = side }
             selectionTicks += 1
         }
     }
@@ -797,8 +837,18 @@ struct LanguageDial: View {
 
 /// 只让转盘下半部接到拖动手势，问候语和菜单仍能点。
 private struct DialBandShape: Shape {
+    /// 只认语言名外沿以内的圆，圆外（两边的角落）算点在转盘外面。
+    var isRound = false
+
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: 0, y: rect.height * 0.58, width: rect.width, height: rect.height * 0.42))
+        if isRound {
+            let unit = rect.width / DialLayout.pageWidth
+            let radius: CGFloat = 296 * unit
+            return Path(ellipseIn: CGRect(x: DialLayout.nameCenter.x * unit - radius,
+                                          y: DialLayout.nameCenter.y * unit - radius,
+                                          width: radius * 2, height: radius * 2))
+        }
+        return Path(CGRect(x: 0, y: rect.height * 0.58, width: rect.width, height: rect.height * 0.42))
     }
 }
 

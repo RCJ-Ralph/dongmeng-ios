@@ -102,6 +102,17 @@ enum FaceToFaceLayout {
     static let broadcastArt: CGFloat = 59.0977
     static let faceArt: CGFloat = 63.4323
 
+    // MARK: 对话中的面板（2026-12-25 Ralph 定）
+
+    /// 对话中底栏收成一条，给字幕让地方；点录音键和话筒以外的任何地方，弹成完整转盘。
+    /// 一条和转盘是同一个画面连续变形，见 `PanelFace`、`PanelBend`。
+    /// 展开后语言名胶囊顶在 551.6，字幕到这里为止。
+    static let panelTop: CGFloat = 540
+    /// 收起时，点左边这么宽改我方语言，其余改对方语言。
+    static let panelSourceWidth: CGFloat = 110
+    /// 展开后这么多秒没人碰就缩回去。
+    static let panelIdle: Double = 4
+
     // MARK: 说话键（2026-12-25 Ralph 定，画板「右上角 = 对方，文件夹 = 我方」）
 
     /// 右上角的切换视图键在对话中伸长成这么宽，整枚是对方话筒；高仍是 44。和顶栏一样不随屏幕缩放。

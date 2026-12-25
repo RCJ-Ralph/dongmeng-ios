@@ -40,6 +40,10 @@ struct FaceToFaceBar: View {
     var onTalk: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 手指正按在展开的转盘上，这时不计时。
+    @GestureState private var isTouchingDial = false
+    /// 面板刚开始往回压，还没压平。
+    @State private var panelLingers = false
     /// 刻度尺和字母条停在哪种语言上（`DialLanguage.dialOrder` 的下标，动画时是小数）。
     @State private var position: CGFloat
     @State private var selectionTicks = 0
@@ -95,6 +99,50 @@ struct FaceToFaceBar: View {
         editing == .source ? source : target
     }
 
+    /// 对话中点开的是完整转盘；没在对话时仍是平直刻度尺（`21:15492`）。
+    private var isExpanded: Bool { inConversation && editing != nil }
+    private var showsRuler: Bool { !inConversation && editing != nil }
+
+    /// 展开着结束对话：先压回一条，再换成平时的底栏。
+    private var showsPanel: Bool { (inConversation || panelLingers) && !showsRuler }
+
+    private var panelProgress: CGFloat {
+        #if DEBUG || PREVIEW_BYPASS
+        // 截图用：`-LTPanelProgress 0.4` 停在变形的半路。
+        if let still = Self.stillProgress, inConversation { return still }
+        #endif
+        return isExpanded ? 1 : 0
+    }
+
+    #if DEBUG || PREVIEW_BYPASS
+    private static let stillProgress: CGFloat? = {
+        let value = UserDefaults.standard.double(forKey: "LTPanelProgress")
+        return value > 0 ? CGFloat(value) : nil
+    }()
+    #endif
+
+    private struct IdleKey: Equatable {
+        var isExpanded: Bool
+        var isTouching: Bool
+        var editing: DialSide?
+        var source: DialLanguage
+        var target: DialLanguage
+    }
+
+    /// 碰一下、换一边、换了语言都重新计时。
+    private var idleKey: IdleKey {
+        IdleKey(isExpanded: isExpanded, isTouching: isTouchingDial, editing: editing, source: source, target: target)
+    }
+
+    private static var idleSeconds: Double {
+        #if DEBUG || PREVIEW_BYPASS
+        // 界面测试截图慢，用 `-LTPanelIdle 60` 放长。
+        let override = UserDefaults.standard.double(forKey: "LTPanelIdle")
+        if override > 0 { return override }
+        #endif
+        return L.panelIdle
+    }
+
     private var anchoredIndex: Int { DialLanguage.index(of: activeLanguage) }
     private var lastIndex: Int { DialLanguage.dialOrder.count - 1 }
     private var clampedPosition: CGFloat { min(max(displayPosition, 0), CGFloat(lastIndex)) }
@@ -105,7 +153,7 @@ struct FaceToFaceBar: View {
         GeometryReader { proxy in
             let u = proxy.size.width / L.pageWidth
             // 旁白的分组只框住底栏（打开选语言时到刻度尺顶），不盖住上面的字幕和按键。
-            let top = editing == nil ? L.barTop : L.rulerTop
+            let top = isExpanded ? L.panelTop : (showsRuler ? L.rulerTop : L.barTop)
             content(u)
                 .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
                 .accessibilityElement(children: .contain)
@@ -118,27 +166,102 @@ struct FaceToFaceBar: View {
         .onChange(of: anchoredIndex) { _, newIndex in
             withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(newIndex) }
         }
+        .task(id: idleKey) {
+            // 用旁白时不自动缩回，免得正在听的控件消失。
+            guard isExpanded, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
+            try? await Task.sleep(for: .seconds(Self.idleSeconds))
+            guard !Task.isCancelled else { return }
+            withAnimation(LT.Motion.panel(reduceMotion)) { editing = nil }
+        }
+        .task(id: isExpanded) {
+            if isExpanded {
+                panelLingers = true
+            } else if panelLingers {
+                try? await Task.sleep(for: .seconds(0.9))
+                if !Task.isCancelled { panelLingers = false }
+            }
+        }
     }
 
     private func content(_ u: CGFloat) -> some View {
         let board = CGSize(width: L.pageWidth * u, height: L.pageHeight * u)
+        // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
+            // 对话开始和结束时两种画法换手，收起的样子一模一样，不加过渡。
+            if showsPanel {
+                dial(board: board)
+                    .allowsHitTesting(isExpanded)
+                    .transition(.identity)
+            } else {
+                flatRow(u, board: board)
+                    .transition(.identity)
+            }
+            broadcastKey(u, board: board)
+                .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
+            faceKey(u, board: board)
+                .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
+            if inConversation, !isExpanded {
+                expandArea(u, board: board)
+            }
+            recordKey(u, board: board)
+                .offset(slide(from: L.record, to: DialLayout.record, u))
+            archiveKey(u, board: board)
+                .offset(slide(from: L.archive, to: DialLayout.archive, u))
+        }
+        .frame(width: board.width, height: board.height, alignment: .topLeading)
+    }
+
+    private func slide(from: CGPoint, to: CGPoint, _ u: CGFloat) -> CGSize {
+        CGSize(width: (to.x - from.x) * u * panelProgress, height: (to.y - from.y) * u * panelProgress)
+    }
+
+    /// 没在对话时的底栏：底板、按键槽、字母条、语言代码，选语言时还有刻度尺。
+    private func flatRow(_ u: CGFloat, board: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
             Canvas { context, _ in
                 paintBar(context, u)
+                paintSlot(context, u)
             }
             .frame(width: board.width, height: board.height)
             .allowsHitTesting(false)
-            if editing != nil {
+            if showsRuler {
                 ruler(u, board: board)
             }
             letterStrip(u, board: board)
             codeRow(u, board: board)
-            broadcastKey(u, board: board)
-            faceKey(u, board: board)
-            recordKey(u, board: board)
-            archiveKey(u, board: board)
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
+    }
+
+    // MARK: - 对话中的面板
+
+    /// 对话中点底栏的任何地方（录音键、话筒在它上面，不算）都展开转盘。
+    private func expandArea(_ u: CGFloat, board: CGSize) -> some View {
+        Color.clear
+            .frame(width: board.width, height: L.barHeight * u)
+            .contentShape(Rectangle())
+            .onTapGesture { location in
+                tap(location.x < L.panelSourceWidth * u ? .source : .target)
+            }
+            .offset(y: L.barTop * u)
+            // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
+            .accessibilityHidden(true)
+    }
+
+    /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形；选语言的规则和单向播报同一套。
+    private func dial(board: CGSize) -> some View {
+        LanguageDial(source: $source,
+                     target: $target,
+                     editing: $editing,
+                     languagesEnabled: languagesEnabled,
+                     enabledLanguages: enabledLanguages,
+                     isRecording: isRecording,
+                     onRecord: {},
+                     onArchive: {},
+                     panel: panelProgress)
+            .frame(width: board.width, height: board.height)
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .updating($isTouchingDial) { _, touching, _ in touching = true })
     }
 
     // MARK: - 底栏和按键槽
@@ -146,6 +269,9 @@ struct FaceToFaceBar: View {
     private func paintBar(_ context: GraphicsContext, _ u: CGFloat) {
         let bar = CGRect(x: 0, y: L.barTop * u, width: L.pageWidth * u, height: L.barHeight * u)
         context.fill(Path(bar), with: .color(LT.Color.sheet))
+    }
+
+    private func paintSlot(_ context: GraphicsContext, _ u: CGFloat) {
         let slot = CGRect(x: (L.slot.x - L.slotWidth / 2) * u,
                           y: (L.slot.y - L.slotHeight / 2) * u,
                           width: L.slotWidth * u,
@@ -261,7 +387,7 @@ struct FaceToFaceBar: View {
     // MARK: - 字母条
 
     private func letterStrip(_ u: CGFloat, board: CGSize) -> some View {
-        let open = editing != nil
+        let open = showsRuler
         let letterPos = letterDrag ?? DialLanguage.letterPosition(at: clampedPosition)
         let selectedLetter = min(25, max(0, Int(letterPos.rounded())))
         let baseX = open ? L.openLetterX : L.letterX
@@ -328,7 +454,7 @@ struct FaceToFaceBar: View {
     // MARK: - 两侧语言代码
 
     private func codeRow(_ u: CGFloat, board: CGSize) -> some View {
-        let open = editing != nil
+        let open = showsRuler
         let hit = L.codeHitHeight * u
         let centerY = (open ? L.codeOpenCenterY : L.codeCenterY) * u
         let trailing = (L.pageWidth - (open ? L.codeOpenTrailing : L.codeTrailing)) * u
@@ -344,7 +470,7 @@ struct FaceToFaceBar: View {
     }
 
     private func codePill(_ language: DialLanguage, side: DialSide, open: Bool, u: CGFloat, hit: CGFloat) -> some View {
-        let selected = editing == side
+        let selected = open && editing == side
         // 选语言时两只胶囊都带 2（532）的描边位，没选中的那只描边透明。
         let border = open ? L.codeBorder * u : 0
         return Text(language.code)
@@ -613,7 +739,7 @@ struct FaceToFaceBar: View {
     private func tap(_ side: DialSide) {
         guard languagesEnabled else { return }
         let next: DialSide? = editing == side ? nil : side
-        withAnimation(LT.Motion.expand(reduceMotion)) { editing = next }
+        withAnimation(inConversation ? LT.Motion.panel(reduceMotion) : LT.Motion.expand(reduceMotion)) { editing = next }
         if next != nil { selectionTicks += 1 }
     }
 

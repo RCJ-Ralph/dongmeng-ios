@@ -737,6 +737,95 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-new-sentence.png")
     }
 
+    /// 对话中底栏收成一条；点录音键和话筒以外的地方弹成完整转盘，点外面、按话筒、放着不动都会缩回。
+    func testFaceToFacePanelExpandsAndCollapses() {
+        let app = XCUIApplication()
+        let arguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = arguments + ["-LTPanelIdle", "120"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"]
+        let far = app.buttons["f2f.mic.far"]
+        let record = app.buttons["f2f.record"]
+        let name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        XCTAssertFalse(name.exists)
+        func tapPage(_ x: CGFloat, _ y: CGFloat) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x / 393, dy: y / 852)).tap()
+        }
+
+        // 点两个模式键中间：改对方语言。
+        tapPage(197, 799)
+        XCTAssertTrue(name.waitForExistence(timeout: 4), "点面板空白处弹出转盘")
+        // 等弹簧停稳再量位置。
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(name.label, "英语")
+        XCTAssertTrue(near.isHittable)
+        XCTAssertTrue(record.isHittable)
+        XCTAssertFalse(app.buttons["dial.record"].exists, "录音键只有一枚")
+        XCTAssertFalse(app.buttons["dial.archive"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.targetCode"].exists)
+        XCTAssertEqual(record.frame.midX, app.frame.width * 44.32 / 393, accuracy: 1)
+        XCTAssertEqual(near.frame.midX, app.frame.width * 348.68 / 393, accuracy: 1)
+        XCTAssertEqual(app.descendants(matching: .any)["f2f.mode.facetoface"].frame.midY,
+                       app.frame.height * 720.78 / 852, accuracy: 1)
+        save(app, "f2f-panel-open.png")
+
+        // 对话中能换语言，换完转盘还在。
+        app.descendants(matching: .any)["dial.letter.Z"].tap()
+        let target = app.descendants(matching: .any)["dial.targetCode"]
+        XCTAssertTrue(waitForLabel(target, "CHN"), "选到另一侧正在用的语言，两侧对调")
+        XCTAssertEqual(app.descendants(matching: .any)["dial.sourceCode"].label, "USA")
+        XCTAssertTrue(name.exists)
+
+        // 点外面缩回。
+        tapPage(120, 430)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4), "点面板外面缩回")
+        XCTAssertEqual(app.descendants(matching: .any)["f2f.targetCode"].label, "CHN")
+
+        // 点左边改我方语言；按住话筒立刻缩回，这一下照样算说话。
+        tapPage(48, 735)
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        XCTAssertEqual(name.label, "英语")
+        near.press(forDuration: 1)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4), "开始说话就缩回")
+        XCTAssertTrue(waitForValue(near, "按住说话"))
+        assertMicrophones(app)
+
+        // 展开时结束对话：回到平时的底栏，不留刻度尺。
+        tapPage(197, 799)
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        record.tap()
+        XCTAssertTrue(app.buttons["f2f.archive"].waitForExistence(timeout: 4))
+        XCTAssertFalse(name.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["f2f.selectedLanguage"].exists)
+
+        // 变形的半路停两帧给人看：弧、刻度、字母、按键要一起弯。
+        for still in ["0.35", "0.65"] {
+            app.terminate()
+            app.launchArguments = arguments + ["-LTPanelProgress", still]
+            app.launch()
+            XCTAssertTrue(near.waitForExistence(timeout: 8))
+            save(app, "f2f-panel-\(still).png")
+        }
+
+        // 放着不动，4 秒后自己缩回。
+        app.terminate()
+        app.launchArguments = arguments
+        app.launch()
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        tapPage(197, 799)
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        XCTAssertTrue(name.waitForNonExistence(timeout: 12), "没人操作时自动缩回")
+        XCTAssertTrue(far.isHittable)
+        assertMicrophones(app)
+    }
+
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 4) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", label)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+                                timeout: timeout) == .completed
+    }
+
     /// 蓝边在最后 5 秒收短，只截图给人看。
     func testFaceToFaceTalkLightShrinks() {
         let app = XCUIApplication()

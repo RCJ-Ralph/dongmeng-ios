@@ -114,6 +114,25 @@ struct MainView: View {
         }
     }
 
+    /// 对话中底栏正展开成转盘。
+    private var panelIsOpen: Bool { mode == .faceToFace && inConversation && editing != nil }
+
+    /// 点面板外面、开始说话，都把转盘缩回去。
+    private func collapsePanel() {
+        guard panelIsOpen else { return }
+        withAnimation(LT.Motion.panel(reduceMotion)) { editing = nil }
+    }
+
+    /// 对话开始和结束时都先收起选语言：对话内外点开的样子不一样。
+    private func setConversation(_ active: Bool) {
+        if panelIsOpen {
+            collapsePanel()
+        } else if editing != nil {
+            withAnimation(LT.Motion.expand(reduceMotion)) { editing = nil }
+        }
+        inConversation = active
+    }
+
     /// 没有字幕就一直显示问候语。拒绝麦克风只是失败，不能把问候语收掉。
     private var showsGreeting: Bool {
         translator.lines.isEmpty && !inConversation
@@ -327,13 +346,22 @@ struct MainView: View {
                     case .conversation:
                         FaceToFaceConversationView(lines: translator.lines, near: source, far: target)
                             .padding(.top, 116 * sy)
-                            .padding(.bottom, (FaceToFaceLayout.pageHeight - (editing == nil ? barTop : openTop)) * sx)
+                            .padding(.bottom, (FaceToFaceLayout.pageHeight
+                                               - (panelIsOpen ? FaceToFaceLayout.panelTop : (editing == nil ? barTop : openTop))) * sx)
                     }
                 } else {
                     // TODO: 翻译中的字幕视口、顶部渐隐和右侧刻度条按 466:31655 重做。
                     subtitles
                         .padding(.top, 148 * sy)
                         .padding(.bottom, h - barTop * sy)
+                }
+                if panelIsOpen {
+                    // 手指一碰到面板外面就缩回；这一下不带动字幕滚动。
+                    Color.clear
+                        .frame(width: w, height: h)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { _ in collapsePanel() })
+                        .accessibilityHidden(true)
                 }
                 menuButton
                     .position(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy)
@@ -380,7 +408,8 @@ struct MainView: View {
                     FaceToFaceBar(source: $source,
                                   target: $target,
                                   editing: $editing,
-                                  languagesEnabled: !translator.isActive && !inConversation,
+                                  // 对话中也能换语言，从下一句开始用；有人按着话筒时不行。
+                                  languagesEnabled: !translator.isActive && heldMic == nil,
                                   enabledLanguages: languages.enabledCodes,
                                   isRecording: translator.isActive || inConversation || keyPreview != nil,
                                   // 录音键管整段对话，边缘的光从开始呼吸到结束，不看有没有人按着话筒（2026-12-25 Ralph 定）。
@@ -426,7 +455,7 @@ struct MainView: View {
             if !active { heldMic = nil }
         }
         .onReceive(translator.$phase) { phase in
-            if case .failed = phase, !translator.hasConversation { inConversation = false }
+            if case .failed = phase, inConversation, !translator.hasConversation { setConversation(false) }
         }
         // 第一次没取到（例如国区联网授权弹窗还没点）时，回到前台再试；已经取到过就不再联网。
         .onChange(of: scenePhase) { _, phase in
@@ -826,6 +855,7 @@ struct MainView: View {
     private func pressMic(_ side: TranslationController.Side, down: Bool) {
         if down {
             guard inConversation, scenePhase == .active, heldMic == nil else { return }
+            collapsePanel()
             heldMic = side
         } else {
             guard heldMic == side else { return }
@@ -842,7 +872,7 @@ struct MainView: View {
 
     private func endConversation() {
         translator.stop()
-        inConversation = false
+        setConversation(false)
     }
 
     private func toggleRecording() {
@@ -855,7 +885,7 @@ struct MainView: View {
                 endConversation()
             } else {
                 conversationStart = .now
-                inConversation = true
+                setConversation(true)
                 translator.beginConversation(source: source.bcp47, target: target.bcp47)
             }
             return
