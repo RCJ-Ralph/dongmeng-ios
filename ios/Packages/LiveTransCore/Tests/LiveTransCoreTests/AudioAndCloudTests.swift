@@ -174,6 +174,25 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["install_id": "i"])
     }
 
+    func testClosingASessionRetriesUntilTheServerAnswers() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        // 第一次服务器出错；第二次说用量已经收过，照样结束会话。
+        let transport = FakeTransport([(503, "{}"), (409, #"{"error":"conflict"}"#), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        await client.closeSession("s", audioSeconds: 60, characters: 5, retryAfter: [0.01])
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.lastPathComponent }, ["usage-records", "usage-records", "end"])
+        XCTAssertTrue(transport.responses.isEmpty)
+    }
+
+    func testClosingAnUnusedSessionReportsNoUsage() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([(204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        await client.closeSession("s")
+        XCTAssertEqual(transport.requests.first?.url?.path, "/api/v1/translation-sessions/s/end")
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
     func testSessionSendsTheLanguagePairOnlyWhenBothAreKnown() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let grant = #"{"session_id":"s","user_id":"u","install_id":"i","token":"t"}"#

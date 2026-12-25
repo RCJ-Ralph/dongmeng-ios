@@ -691,7 +691,7 @@ struct MainView: View {
     @ViewBuilder private var statusCapsule: some View {
         if let capsulePreview {
             StatusCapsule(state: capsulePreview.state, timer: capsulePreview.timer)
-        } else if mode == .broadcast, !translator.isWaitingForService, let state = translator.capsuleState {
+        } else if mode == .broadcast, !translator.showsConnecting, let state = translator.capsuleState {
             // 面对面翻译中（完整原型 80:7513）里胶囊是隐藏的（不透明度 0），所以只在单向播报显示。
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 StatusCapsule(state: state,
@@ -714,7 +714,7 @@ struct MainView: View {
         if isFree, translator.recordingOutcome == .cut { return .recordingCut }
         if isFree, saveFailed { return .textCut }
         // 单向播报中途断线、正在接回来时，也换成「连接中」。
-        if translator.phase == .connecting || translator.isWaitingForService { return .connecting }
+        if translator.showsConnecting { return .connecting }
         if isFree, translator.recordingOutcome == .saved { return .saved }
         return nil
     }

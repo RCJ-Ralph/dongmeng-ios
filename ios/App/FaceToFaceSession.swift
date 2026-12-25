@@ -468,8 +468,7 @@ final class FaceToFaceSession {
         let seconds = owner.samples / AudioFormat.sampleRate
         let characters = owner.characters
         Task { [api] in
-            try? await api.recordUsage(sessionId: id, audioSeconds: seconds, characters: characters)
-            try? await api.endTranslationSession(id)
+            await api.closeSession(id, audioSeconds: seconds, characters: characters)
         }
     }
 

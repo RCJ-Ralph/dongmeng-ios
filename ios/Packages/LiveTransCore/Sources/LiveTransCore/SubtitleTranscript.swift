@@ -39,6 +39,7 @@ public struct SubtitleTranscript: Sendable {
     private var numberedLines: [Int64: Int] = [:]
     private var sourceIndex: Int
     private var translationIndex: Int
+    private var sessionStart: Int
     /// 第一句用这个编号，和等待时先占位的那一句是同一句，文字来了不会换一行。
     private var firstLineID: UUID?
 
@@ -46,6 +47,7 @@ public struct SubtitleTranscript: Sendable {
         self.lines = lines
         sourceIndex = lines.count
         translationIndex = lines.count
+        sessionStart = lines.count
     }
 
     init(firstLineID: UUID) {
@@ -58,6 +60,13 @@ public struct SubtitleTranscript: Sendable {
         numberedLines.removeAll()
         sourceIndex = lines.count
         translationIndex = lines.count
+        sessionStart = lines.count
+    }
+
+    /// 断线后换了一条新连接，没译完的句子会重新来一遍：先撤掉这次会话里还没定稿的。
+    public mutating func restartSession() {
+        lines = lines.enumerated().filter { $0.offset < sessionStart || $0.element.completedAt != nil }.map(\.element)
+        beginSession()
     }
 
     @discardableResult

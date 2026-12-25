@@ -299,6 +299,33 @@ public actor CloudAPIClient {
         try await sendNoContent("usage-records", method: "POST", body: Body(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters))
     }
 
+    /// 报用量（给了的话），再结束会话，释放名额。断网、超时、服务器出错时抛错，可以整个再来一次：
+    /// 每个会话的用量服务器只收一次，重复的会被拒绝，不会多算。
+    public func settleSession(_ sessionId: String, audioSeconds: Int? = nil, characters: Int = 0) async throws {
+        if let audioSeconds {
+            do {
+                try await recordUsage(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters)
+            } catch let error as CloudAPIError where Self.isFinal(error) {}
+        }
+        do {
+            try await endTranslationSession(sessionId)
+        } catch let error as CloudAPIError where Self.isFinal(error) {}
+    }
+
+    /// 后台结算会话：没网时隔一会儿再试，免得漏算用量、占着名额。换了账户就不再试。
+    public func closeSession(_ sessionId: String, audioSeconds: Int? = nil, characters: Int = 0,
+                             retryAfter delays: [Double] = [3, 10, 30, 60]) async {
+        let owner = signedInUserID
+        for delay in [0] + delays {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard signedInUserID == owner else { return }
+            if (try? await settleSession(sessionId, audioSeconds: audioSeconds, characters: characters)) != nil { return }
+        }
+    }
+
+    /// 服务器明确拒绝，再试也一样。
+    private static func isFinal(_ error: CloudAPIError) -> Bool { rejectsRefresh(error.statusCode) }
+
     // MARK: 底层
 
     /// 同一模块里的分文件扩展（账户、历史）也走这里，所以不是 private。
