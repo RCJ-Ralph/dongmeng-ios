@@ -77,7 +77,7 @@ final class TranslationController: ObservableObject {
     var hasConversation: Bool { conversation != nil || previewsConversation }
     /// 单向播报要发的声音；译文定稿前都留着，断线后重发。
     private var audio = LiveAudioBuffer()
-    /// 单向播报断线以后自己接回来，见 `reconnect(after:)`。
+    /// 单向播报断线以后自己接回来，见 `reconnect()`。
     /// 这次连上翻译服务的时间；断着时是 nil。
     private var linkedAt: Date?
     /// 正在接的那条新连接。
@@ -86,6 +86,8 @@ final class TranslationController: ObservableObject {
     private var catchingUp: URLSessionWebSocketTask?
     /// 断掉的那次会话，还没结算。先结束它再申请新的，不然服务器会把同一账户的另一台设备挤下线。
     private var cutSession: (grant: TranslationSessionGrant, usage: Usage)?
+    /// 最近一次收到字幕或译音的时间。到期前趁停顿换会话时用。
+    private var lastHeard = Date()
     /// 第几次断线、第几次重试；过期的倒计时和重试看到变了就作废。
     private var outage = 0
     private var linkTry = 0
@@ -382,6 +384,11 @@ final class TranslationController: ObservableObject {
         conversation?.setInputVisible(visible)
     }
 
+    /// 面对面里换了语言：提前换好授权，按下话筒时不用等。
+    func setConversationLanguages(source: String, target: String) {
+        conversation?.setLanguages(source: source, target: target)
+    }
+
     func setMicrophone(_ side: Side, pressed: Bool, source: String, target: String) {
         if let conversation {
             if pressed { conversation.press(side, source: source, target: target) }
@@ -414,7 +421,8 @@ final class TranslationController: ObservableObject {
         guard attempt == self.attempt else { return }
         markStage("prepare")
         do {
-            let grant = try await api.createTranslationSession(installId: installId)
+            // 语言只用来按语言统计用量。
+            let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: source, targetLanguage: target)
             guard attempt == self.attempt else {
                 endSession(grant)
                 return
@@ -579,7 +587,7 @@ final class TranslationController: ObservableObject {
                 guard let self, self.attempt == attempt, self.socket === socket else { return }
                 switch result {
                 case .failure(let error):
-                    if self.isActive, !self.reconnect(after: error) { self.fail(error) }
+                    if self.isActive, !self.reconnect() { self.fail(error) }
                 case .success(.string(let text)):
                     self.handle(text)
                     self.receive()
@@ -597,7 +605,8 @@ final class TranslationController: ObservableObject {
 
     /// 听讲座、开会时换了网络、信号断了一下，不用重新开始：收音、录音、计时都不停，断着的这段先存着。
     /// 接上后从还没译完的那句重发。20 秒还接不上才算失败。刚接上不到 10 秒又断的不再试，免得一直来回。
-    private func reconnect(after error: Error) -> Bool {
+    /// `noticeAfter`：过多久还没接上才提示「正在连接」。
+    private func reconnect(noticeAfter: Double = 0.8) -> Bool {
         guard phase == .listening, let linkedAt, Date().timeIntervalSince(linkedAt) > 10 else { return false }
         // 断掉的那次会话算到这里，后面的算在新会话上。取用量要在 `linkedAt` 清掉之前。
         if let grant, let usage = currentUsage() {
@@ -614,16 +623,36 @@ final class TranslationController: ObservableObject {
         // 译文念到一半断了，「念完了」只看还排着的。
         muted = player.isPlaying
         // 暂停着就先不接，点继续再接。
-        if !status.isPaused { relink() }
+        if !status.isPaused { relink(noticeAfter: noticeAfter) }
         return true
     }
 
-    private func relink() {
+    /// 服务端每次翻译只给 5 分钟。最后 45 秒里趁没人说话、译文也念完了，换一次新的，听的人察觉不到。
+    /// 一直没有停顿就等到期，由 `handle` 接着换。
+    private func renewBeforeExpiry() {
+        guard let expiresAt = grant?.expiresAt, let socket else { return }
+        // 手机时间不准时也不会一直换：每次至少用 2 分钟。
+        let wait = max(120, expiresAt.timeIntervalSinceNow - 45)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            while let self, self.socket === socket, linkedAt != nil {
+                if isQuiet { _ = reconnect(noticeAfter: 3); return }
+                try? await Task.sleep(for: .seconds(0.25))
+            }
+        }
+    }
+
+    private var isQuiet: Bool {
+        !muted && !player.isPlaying && catchingUp == nil && Date().timeIntervalSince(lastHeard) > 1.2
+            && transcript.lines.last.map { $0.completedAt != nil } != false
+    }
+
+    private func relink(noticeAfter: Double = 0.8) {
         outage += 1
         let outage = self.outage
         Task {
-            // 和面对面一样，过了 0.8 秒才提示「正在连接」。
-            try? await Task.sleep(for: .seconds(0.8))
+            // 断线和面对面一样，过了 0.8 秒才提示「正在连接」；到期换会话多等一会儿。
+            try? await Task.sleep(for: .seconds(noticeAfter))
             guard outage == self.outage, linkedAt == nil else { return }
             isWaitingForService = true
         }
@@ -679,7 +708,8 @@ final class TranslationController: ObservableObject {
             guard isLinking(ticket) else { return }
             cutSession = nil
         }
-        let fresh = try await api.createTranslationSession(installId: installId)
+        let fresh = try await api.createTranslationSession(installId: installId, sourceLanguage: session.source,
+                                                           targetLanguage: session.target)
         guard isLinking(ticket) else { return endSession(fresh) }
         grant = fresh
         let socket = URLSession.shared.webSocketTask(with: api.translationSocketRequest(token: fresh.token))
@@ -709,6 +739,7 @@ final class TranslationController: ObservableObject {
         transcript.restartSession()
         catchingUp = socket
         receive()
+        renewBeforeExpiry()
         Task {
             // 按约四倍速度补发，避免一次灌满网关的队列；补发时新收到的排在后面。
             while catchingUp === socket {
@@ -743,8 +774,10 @@ final class TranslationController: ObservableObject {
         case .finished:
             finish()
         case .ttsSegment(_, _, let startsPlayback):
+            lastHeard = Date()
             if startsPlayback { muted = true }
         case .subtitle(let kind, let text, let segmentId, _):
+            lastHeard = Date()
             if let update = transcript.apply(kind: kind, text: text, segmentId: segmentId, side: side) {
                 characters += update.characterDelta
                 if update.line.completedAt != nil {
@@ -755,6 +788,8 @@ final class TranslationController: ObservableObject {
                 recordIfNeeded(update.line)
             }
         case .sessionTerminated(let reason):
+            // 服务端每次只给 5 分钟：到期就换一次新的接着翻，和断线一样，用户不用管。
+            if reason == .ended, let grant, grant.hasExpired(at: Date()), reconnect(noticeAfter: 3) { return }
             // 服务端结束了会话（暂停中也可能收到）：照样上报已收音的时长，并 /end 一次。
             // 用量要在 teardown() 清掉计时和字数之前取。
             let usage = currentUsage()
@@ -795,6 +830,7 @@ final class TranslationController: ObservableObject {
             try capture.start()
             status.begin(at: Date())
             linkedAt = Date()
+            renewBeforeExpiry()
             counted = Usage(seconds: 0, characters: 0)
             watchAudio()
             markStage("audio")

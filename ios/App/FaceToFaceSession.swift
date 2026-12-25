@@ -5,11 +5,21 @@ import LiveTransCore
 @MainActor
 final class FaceToFaceSession {
     typealias Side = SubtitleTranscript.Side
+    private struct Languages: Equatable {
+        var near: String
+        var far: String
+    }
+
     private final class Authorization {
         let grant: TranslationSessionGrant
+        /// 按语言统计用量用的，我方在前。
+        let languages: Languages
         var samples = 0
         var characters = 0
-        init(_ grant: TranslationSessionGrant) { self.grant = grant }
+        init(_ grant: TranslationSessionGrant, languages: Languages) {
+            self.grant = grant
+            self.languages = languages
+        }
     }
 
     private final class Turn {
@@ -73,6 +83,8 @@ final class FaceToFaceSession {
     private(set) var stopped = false
     private var inputVisible = true
     private var authorization: Authorization?
+    private var languages: Languages?
+    private var changing: Task<Void, Never>?
     private var opening: Task<Void, Never>?
     private var limit: Task<Void, Never>?
     private var rest: Task<Void, Never>?
@@ -102,6 +114,7 @@ final class FaceToFaceSession {
     }
 
     func prepare(source: String, target: String) {
+        languages = Languages(near: source, far: target)
         Task { [weak self] in
             let granted = await AudioSessionSetup.requestMicrophone()
             guard let self, !stopped else { return }
@@ -118,6 +131,26 @@ final class FaceToFaceSession {
             requestAuthorization()
             if let held { record(held, source: source, target: target) }
         }
+    }
+
+    /// 转盘拨动时会连着变，停下半秒再换授权。
+    /// 还有话没翻完就先不换，等下次按话筒：账号最多同时两个会话，多开会挤掉正在用的那个。
+    func setLanguages(source: String, target: String) {
+        guard !stopped, !isClosing else { return }
+        languages = Languages(near: source, far: target)
+        changing?.cancel()
+        changing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled, let self, !stopped, !isClosing, enabled, turns.isEmpty,
+                  usableAuthorization == nil else { return }
+            requestAuthorization()
+        }
+    }
+
+    /// 时间够说完一句、语言也对得上的授权；没有就要先申请。
+    private var usableAuthorization: Authorization? {
+        guard let authorization, authorization.languages == languages, authorization.grant.canStartNextTurn(at: Date()) else { return nil }
+        return authorization
     }
 
     private func startInput() {
@@ -171,6 +204,7 @@ final class FaceToFaceSession {
 
     private func record(_ side: Side, source: String, target: String) {
         rest?.cancel()
+        languages = Languages(near: source, far: target)
         startInput()
         let id = UUID()
         let socket = makeSocket(id)
@@ -194,7 +228,7 @@ final class FaceToFaceSession {
             guard let self, recording?.id == id else { return }
             release(side)
         }
-        if let authorization, authorization.grant.canStartNextTurn(at: Date()) {
+        if let authorization = usableAuthorization {
             connect(turn, using: authorization)
         } else {
             requestAuthorization()
@@ -258,17 +292,18 @@ final class FaceToFaceSession {
     }
 
     private func requestAuthorization() {
-        guard opening == nil else { return }
+        guard opening == nil, let languages else { return }
         opening = Task { [weak self, api, installId] in
             do {
-                let grant = try await api.createTranslationSession(installId: installId)
+                let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: languages.near,
+                                                                   targetLanguage: languages.far)
                 guard let self, !stopped else {
                     try? await api.endTranslationSession(grant.sessionId)
                     return
                 }
                 opening = nil
                 let previous = authorization
-                let current = Authorization(grant)
+                let current = Authorization(grant, languages: languages)
                 authorization = current
                 if let previous { retireIfUnused(previous) }
                 for turn in turns.values where turn.authorization == nil {
@@ -430,7 +465,7 @@ final class FaceToFaceSession {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.4))
             guard let self, turns[turn.id] === turn, turn.authorization == nil else { return }
-            if let authorization, authorization.grant.canStartNextTurn(at: Date()) {
+            if let authorization = usableAuthorization {
                 connect(turn, using: authorization)
                 reportWaiting()
             } else {

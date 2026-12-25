@@ -516,8 +516,8 @@ struct MainView: View {
         .onChange(of: translator.lines.isEmpty) { _, isEmpty in
             if !isEmpty { refreshGreeting(always: true) }
         }
-        .onChange(of: source, initial: true) { _, _ in refreshGreeting() }
-        .onChange(of: target, initial: true) { _, _ in refreshGreeting() }
+        .onChange(of: source, initial: true) { _, _ in languagesChanged() }
+        .onChange(of: target, initial: true) { _, _ in languagesChanged() }
         #if DEBUG || PREVIEW_BYPASS
         // CI 录屏用：`-LTOpenSettings` 启动 2.5 秒后弹出设置，逐帧看弹出动画（正式包里没有）。
         .task {
@@ -846,6 +846,11 @@ struct MainView: View {
             return GreetingLibrary.phrases(for: language.id, at: .morning).first ?? ""
         }
         return side == .near ? nearGreeting.text : farGreeting.text
+    }
+
+    private func languagesChanged() {
+        refreshGreeting()
+        translator.setConversationLanguages(source: source.bcp47, target: target.bcp47)
     }
 
     /// 同一时段里不变，免得看着看着跳字；过了时段、换了语言，或者一次翻译把它收掉之后，才换一句。

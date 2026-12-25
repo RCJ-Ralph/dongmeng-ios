@@ -47,10 +47,17 @@ public struct TranslationSessionGrant: Codable, Equatable, Sendable {
     public var token: String
     public var expiresAt: Date? = nil
 
-    /// 留出 WebSocket 握手时间。没有过期时间的旧授权只使用一次。
+    /// 服务端每次翻译只给 5 分钟，到点就断开，不管话说没说完。
+    /// 只剩几秒或已经过点：是到期，不是在别处被结束的，可以换一次新的接着翻。
+    public func hasExpired(at now: Date) -> Bool {
+        guard let expiresAt else { return false }
+        return expiresAt.timeIntervalSince(now) < 5
+    }
+
+    /// 一句最长 25 秒，再留出握手和等译文的时间，免得说到一半到期。没有过期时间的旧授权只使用一次。
     public func canStartNextTurn(at now: Date) -> Bool {
         guard let expiresAt else { return false }
-        return expiresAt.timeIntervalSince(now) > 15
+        return expiresAt.timeIntervalSince(now) > 45
     }
 }
 
@@ -168,6 +175,8 @@ public actor CloudAPIClient {
     public nonisolated var signedInUserID: String? { tokens.read()?.userID }
 
     private var refreshing: Task<Void, Error>?
+    /// 后端是旧版，开始翻译时不认语言这两个字段。
+    private var rejectsLanguages = false
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
     let device: DeviceReport?
     private let encoder: JSONEncoder = {
@@ -278,12 +287,17 @@ public actor CloudAPIClient {
     public func createTranslationSession(installId: String, sourceLanguage: String? = nil,
                                          targetLanguage: String? = nil) async throws -> TranslationSessionGrant {
         struct Body: Encodable { let installId: String; let sourceLanguage: String?; let targetLanguage: String? }
-        if let sourceLanguage, let targetLanguage {
+        if let sourceLanguage, let targetLanguage, !rejectsLanguages {
             let body = Body(installId: installId, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
             do {
                 return try await send("translation-sessions", method: "POST", body: body)
             } catch let error as CloudAPIError where error.statusCode == 400 && error.code == "invalid_request" {
                 // 旧版在创建会话前拒绝额外字段。只在明确拒绝时重试，避免重复创建会话。
+                let grant: TranslationSessionGrant = try await send("translation-sessions", method: "POST",
+                                                                    body: Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
+                // 去掉语言就成了，确实是旧版：这次打开 App 期间不再带，省一次来回。
+                rejectsLanguages = true
+                return grant
             }
         }
         return try await send("translation-sessions", method: "POST",

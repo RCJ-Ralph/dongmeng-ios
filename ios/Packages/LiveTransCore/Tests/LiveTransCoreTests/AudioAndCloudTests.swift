@@ -214,10 +214,14 @@ final class CloudAPIClientTests: XCTestCase {
         let grant = try await client.createTranslationSession(installId: "i")
         let expiry = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-22T01:00:00Z"))
         XCTAssertTrue(grant.canStartNextTurn(at: expiry.addingTimeInterval(-60)))
-        XCTAssertFalse(grant.canStartNextTurn(at: expiry.addingTimeInterval(-15)))
+        XCTAssertFalse(grant.canStartNextTurn(at: expiry.addingTimeInterval(-45)))
         XCTAssertFalse(grant.canStartNextTurn(at: expiry))
         let legacy = try await client.createTranslationSession(installId: "i")
         XCTAssertFalse(legacy.canStartNextTurn(at: expiry.addingTimeInterval(-60)))
+        // 到期可以续上；没到期就被结束，是在别处退出的。
+        XCTAssertTrue(grant.hasExpired(at: expiry.addingTimeInterval(1)))
+        XCTAssertFalse(grant.hasExpired(at: expiry.addingTimeInterval(-60)))
+        XCTAssertFalse(legacy.hasExpired(at: expiry.addingTimeInterval(1)))
     }
 
     func testSessionRetriesWithoutLanguagesWhenLegacyServerRejectsThePair() async throws {
@@ -225,13 +229,17 @@ final class CloudAPIClientTests: XCTestCase {
         let transport = FakeTransport([
             (400, #"{"error":"invalid_request"}"#),
             (201, #"{"session_id":"s","user_id":"u","install_id":"i","token":"t"}"#),
+            (201, #"{"session_id":"s2","user_id":"u","install_id":"i","token":"t2"}"#),
         ])
         let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
         let grant = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: "en")
+        // 知道是旧版以后，第二次直接不带语言，不再多跑一趟。
+        let second = try await client.createTranslationSession(installId: "i", sourceLanguage: "zh", targetLanguage: "en")
 
         XCTAssertEqual(grant.sessionId, "s")
+        XCTAssertEqual(second.sessionId, "s2")
         let bodies = try transport.requests.map { try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: String] }
-        XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "en"], ["install_id": "i"]])
+        XCTAssertEqual(bodies, [["install_id": "i", "source_language": "zh", "target_language": "en"], ["install_id": "i"], ["install_id": "i"]])
         XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/translation-sessions")
         XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a")
     }
