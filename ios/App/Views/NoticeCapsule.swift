@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import LiveTransCore
 
 /// 胶囊停留多久。截图和界面测试用 `-LTNoticeIdle 60` 放长。
