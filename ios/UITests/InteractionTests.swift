@@ -983,7 +983,7 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
-    /// 面对面的按键位置一直一样：右上角是对方话筒，右下角是我方话筒，录音键和模式键不动。
+    /// 面对面的按键位置一直一样：左上角是对方话筒，右下角是我方话筒，录音键和模式键不动。
     /// `locked`：正在录音或正在说话，不能换模式。
     private func assertMicrophones(_ app: XCUIApplication, locked: Bool = true) {
         let record = app.buttons["f2f.record"]
@@ -1006,7 +1006,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(far.frame.midY, 82, accuracy: 1)
         XCTAssertEqual(far.frame.height, menu.height, accuracy: 1)
         XCTAssertEqual(far.frame.width, 96, accuracy: 1)
-        XCTAssertEqual(far.frame.maxX, menu.maxX, accuracy: 1)
+        XCTAssertEqual(far.frame.minX, 16, accuracy: 1, "对方话筒在左上角")
         XCTAssertEqual(menu.maxX, app.frame.width - 16, accuracy: 1)
         XCTAssertGreaterThan(menu.minY, app.frame.midY, "菜单键在我方这半边，对方碰不到")
         XCTAssertLessThan(menu.maxY, app.frame.height - 151.438, "菜单键在底栏上面")
@@ -1631,8 +1631,39 @@ final class InteractionTests: XCTestCase {
             save(app, "\(screen)-circle.png")
             circle.tap()
             XCTAssertTrue(action.waitForExistence(timeout: 4), screen)
+            // 点别处立刻收，不用等。
+            app.staticTexts["f2f.near.greeting"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).tap()
+            XCTAssertTrue(circle.waitForExistence(timeout: 2), "\(screen) 点别处就收成圆")
             app.terminate()
         }
+    }
+
+    /// 转盘展开时胶囊跟着弧弯、菜单键顺着弧往下；弯着也点得到，点胶囊不会把转盘收回去。
+    func testNoticeBendsWithDial() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-notice-dial", "-LTPanelIdle", "60",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
+        let text = app.buttons["capsule.notice.text"]
+        XCTAssertTrue(capsule.waitForExistence(timeout: 8))
+        let menu = app.buttons["菜单"].frame
+        XCTAssertEqual(menu.midX, 355, accuracy: 1)
+        XCTAssertEqual(menu.midY, 563.8, accuracy: 1)
+        // 弧顶的外沿：圆盘顶 593，语言名 39.8，空 12，胶囊 44。
+        XCTAssertEqual(capsule.frame.minY, 593 - 39.8 - 12 - 44, accuracy: 1.5)
+        XCTAssertLessThan(capsule.frame.maxX, menu.maxX)
+        save(app, "main-notice-dial-bent.png")
+        text.tap()
+        let alert = app.alerts["翻译响应超时"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.buttons["capsule.notice.action"].isHittable)
+        XCTAssertEqual(app.buttons["菜单"].frame.midY, 563.8, accuracy: 1, "点胶囊，转盘还开着")
+        // 收成一条以后，两个回到底栏上面。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+        expectation(for: NSPredicate { _, _ in abs(app.buttons["菜单"].frame.midY - 667) < 1 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 6)
     }
 
     /// 测试进程是沙箱，自己调不了 simctl。写一个请求，让 CI 脚本在沙箱外截整屏。

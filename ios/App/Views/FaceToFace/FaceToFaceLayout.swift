@@ -72,9 +72,9 @@ enum FaceToFaceLayout {
     /// 展开后这么多秒没人碰就缩回去。
     static let panelIdle: Double = 4
 
-    // MARK: 说话键（2026-12-25 Ralph 定，画板「右上角 = 对方，文件夹 = 我方」）
+    // MARK: 说话键（2026-12-25 Ralph 定，画板「我方状态胶囊 · 整屏效果」）
 
-    /// 右上角整枚是对方话筒，这么宽；高仍是 44。和顶栏一样不随屏幕缩放。
+    /// 左上角整枚是对方话筒，这么宽；高仍是 44。和顶栏一样不随屏幕缩放。
     static let farMicWidth: CGFloat = 96
     /// 顶栏正中的录音时长，字号 15。
     static let clockSize: CGFloat = 15

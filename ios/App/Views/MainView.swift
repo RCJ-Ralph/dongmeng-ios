@@ -408,7 +408,6 @@ struct MainView: View {
                                        farGreeting: greetingText(.far), editing: editing, isShown: showsGreeting,
                                        sx: sx, sy: sy, onSide: editLanguage)
                 }
-                noticeLayer(w: w, h: h, sx: sx, sy: sy)
                 // 两种模式互相切换都不加动画（466:32400 的转场注释：点同传键返回上一屏，无动画）。
                 switch mode {
                 case .broadcast:
@@ -448,13 +447,17 @@ struct MainView: View {
                 }
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
-                menuButton
-                    .position(x: mode == .faceToFace
-                                ? w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2
-                                : (ArchiveTopBarMetrics.inset + 22) * sx,
-                              y: mode == .faceToFace
-                                ? h - nearRowBottom(sx) - ArchiveTopBarMetrics.key / 2
-                                : Self.topRowY * sy)
+                // 胶囊在菜单键底下：面对面时它从菜单键后面滑出来。两个都沿着同一条线，跟着转盘一起弯。
+                Bending(progress: panelIsOpen ? 1 : 0, ring: editing != nil || !arc ? 1 : 0) { progress, ring in
+                    let row = noticeRow(progress, ring, w: w, h: h, sx: sx, sy: sy)
+                    let key = row.spot(row.key)
+                    let isFace = mode == .faceToFace
+                    ZStack {
+                        noticeLayer(row: row, size: CGSize(width: w, height: h), sx: sx)
+                        menuButton(tilt: isFace ? key.degrees : 0)
+                            .position(isFace ? key.point : CGPoint(x: (ArchiveTopBarMetrics.inset + 22) * sx, y: Self.topRowY * sy))
+                    }
+                }
                 if mode == .faceToFace {
                     ZStack {
                         if let start = translator.recordingSince {
@@ -465,8 +468,8 @@ struct MainView: View {
                     .animation(LT.Motion.letter(reduceMotion), value: isRecording)
                     .position(x: w / 2, y: Self.topRowY * sy)
                     farMic
-                        .padding(.trailing, ArchiveTopBarMetrics.inset * sx)
-                        .frame(width: w, alignment: .trailing)
+                        .padding(.leading, ArchiveTopBarMetrics.inset * sx)
+                        .frame(width: w, alignment: .leading)
                         .position(x: w / 2, y: Self.topRowY * sy)
                 }
                 // 状态胶囊：右边距 16（和菜单键左边距对称），高度和菜单键一样是 44，中心同一行，393 原生尺寸。
@@ -578,8 +581,8 @@ struct MainView: View {
     /// 和存档页顶栏同一行，左右边距都 16。
     static let topRowY: CGFloat = 82
 
-    /// 右上角：整枚胶囊是对方话筒。切到面对面就在，不用等开始翻译；没开始时按住它就开始，并直接说这一句
-    /// （2026-12-25 Ralph 定，取代切换视图键）。
+    /// 左上角：整枚胶囊是对方话筒，从对方那头看是自己的右手边，和我方话筒对称（2026-12-26 Ralph 从右上角挪过来）。
+    /// 切到面对面就在，不用等开始翻译；没开始时按住它就开始，并直接说这一句（2026-12-25 Ralph 定，取代切换视图键）。
     private var farMic: some View {
         let isTalking = talkingSide == .far
         let shape = Capsule(style: .circular)
@@ -626,7 +629,8 @@ struct MainView: View {
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
     /// 中心 (38, 82)（同日 Ralph 定：边距 16，往上挪到和 Claude App 一样的高度），
     /// 填充 rgba(249,249,247,0.2)，阴影 0 4 14。
-    private var menuButton: some View {
+    /// `tilt`：面对面转盘展开时，图标跟着弧转多少度（2026-12-26 Ralph 定）。
+    private func menuButton(tilt: CGFloat) -> some View {
         // 订阅方案页 2026-12-06 撤下（Ralph：先别做），代码留在 App/Subscriptions，入口去掉。
         // 打开侧边菜单（80:6848）；设置、退出登录、删除账户从菜单底部的账户行进。
         Button {
@@ -635,6 +639,7 @@ struct MainView: View {
             FigmaIcon.menu()
                 .frame(width: 20, height: 20)
                 .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
+                .rotationEffect(.degrees(Double(tilt)))
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(LT.Color.glassTint))
                 .overlay {
@@ -681,33 +686,28 @@ struct MainView: View {
         return nil
     }
 
-    /// 面对面我方这一行（状态胶囊、菜单键）离屏幕底多远：底栏上面 12。底栏、弧形、展开的转盘高度不一样，跟着让开。
-    private func nearRowBottom(_ sx: CGFloat) -> CGFloat {
-        let top = editing != nil ? FaceToFaceLayout.panelTop : (arc ? PanelBend.roundTop : FaceToFaceLayout.barTop)
-        return (FaceToFaceLayout.pageHeight - top) * sx + 12
+    /// 状态胶囊沿着哪条线走。面对面在我方这边、底栏上面 12，和菜单键同一条，转盘展开时一起弯；
+    /// 单向播报在顶栏，和菜单键同一行。
+    private func noticeRow(_ progress: CGFloat, _ ring: CGFloat, w: CGFloat, h: CGFloat, sx: CGFloat, sy: CGFloat) -> NoticeRow {
+        let inset = ArchiveTopBarMetrics.inset * sx
+        guard mode == .faceToFace else { return NoticeRow(straightAt: Self.topRowY * sy, width: w, inset: inset) }
+        return NoticeRow(bend: PanelBend(progress), ring: ring, size: CGSize(width: w, height: h), unit: sx, inset: inset)
     }
 
-    /// 提示胶囊和它的位置：面对面在我方这边、菜单键左边 8、同一行；单向播报在右上角，和菜单键同一行。
-    private func noticeLayer(w: CGFloat, h: CGFloat, sx: CGFloat, sy: CGFloat) -> some View {
-        let key = ArchiveTopBarMetrics.key
+    private func noticeLayer(row: NoticeRow, size: CGSize, sx: CGFloat) -> some View {
+        let key = NoticeRow.height
         let inset = ArchiveTopBarMetrics.inset * sx
         let isFace = mode == .faceToFace
-        // 离左边菜单键至少 8。
-        let leading = isFace ? inset : inset + 22 * sx + key / 2 + 8
-        let trailing = isFace ? inset + key + 8 : inset
-        return ZStack(alignment: .trailing) {
-            if let notice {
-                CollapsingNotice(notice: notice, reminder: micReminder, onAction: { act(on: notice) },
-                                 onDetails: notice.explanation == nil ? nil : { showDetails(notice) })
-                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
-            }
-        }
-        .frame(maxWidth: max(0, w - leading - trailing), alignment: .trailing)
-        .animation(LT.Motion.settle(reduceMotion, 0.42), value: notice)
-        .padding(.top, isFace ? 0 : Self.topRowY * sy - key / 2)
-        .padding(.bottom, isFace ? nearRowBottom(sx) : 0)
-        .padding(.trailing, trailing)
-        .frame(width: w, height: h, alignment: isFace ? .bottomTrailing : .topTrailing)
+        // 单向播报离左边菜单键至少 8；面对面左边距也是 16。
+        let leading = isFace ? inset : inset + 22 * sx + key / 2 + NoticeRow.gap
+        let trailing = isFace ? inset + key + NoticeRow.gap : inset
+        let notice = self.notice
+        return NoticeCapsule(notice: notice, row: row, size: size, maxLength: max(key, size.width - leading - trailing),
+                             slides: isFace, reminder: micReminder,
+                             onAction: { if let notice { act(on: notice) } },
+                             onDetails: notice?.explanation == nil ? nil : { if let notice { showDetails(notice) } })
+            // 两种模式里是两枚，切换时不从一处飞到另一处。
+            .id(isFace)
     }
 
     private func showDetails(_ notice: CapsuleNotice) {

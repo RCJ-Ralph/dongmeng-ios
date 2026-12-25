@@ -299,7 +299,7 @@ struct FaceToFaceBar: View {
     }
 }
 
-/// 按住说话键的手势和旁白，右下角（我方）和右上角（对方）共用。
+/// 按住说话键的手势和旁白，右下角（我方）和左上角（对方）共用。
 struct TalkKey: ViewModifier {
     let side: SubtitleTranscript.Side
     let isTalking: Bool

@@ -22,7 +22,7 @@ xcrun simctl install "$UDID" "$APP"
 # main-f2f-arc：刚切进面对面，底部是弧形。main-notice 的其余几种：面对面我方这边的状态胶囊（2026-12-25 定稿）。
 # main-key-recording / main-key-dim / main-f2f-key-recording：底栏录音键固定在录音中（20:3959），呼吸光环冻结在 t=0（100%）/ t=1.6（15%）。
 # main-dial / main-f2f-dial 要和 Figma 原稿逐像素对照，原稿里 27 种都是可选的，所以这两屏开 27 种（只在 DEBUG 包里有这个开关）。
-for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-capsule-recording main-capsule-paused main-capsule-translating main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100; do
+for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-capsule-recording main-capsule-paused main-capsule-translating main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100 main-notice-dial main-notice-arc; do
   extra=()
   case "$screen" in main-dial|main-f2f-dial) extra=(-LTSpeechLanguages all) ;; esac
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true

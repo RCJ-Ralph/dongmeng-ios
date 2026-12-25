@@ -126,7 +126,7 @@ struct UsageMeter: View {
                 .foregroundStyle(LT.Color.text)
                 .fixedSize()
                 // 展开时整圈缩到 36，数字跟着缩。
-                .scaleEffect(size >= 44 ? 1 : 0.84)
+                .scaleEffect(min(1, max(0.84, 0.84 + (size - 36) / 8 * 0.16)))
         }
         .frame(width: size, height: size)
     }

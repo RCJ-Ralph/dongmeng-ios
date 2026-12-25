@@ -62,6 +62,26 @@ enum LT {
             reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.5, dampingFraction: 0.86)
         }
 
+        /// 状态胶囊从菜单键后面出来、退回去（画板「我方状态胶囊 · 整屏效果」）。减弱动态效果时只淡入淡出。
+        static func noticeReveal(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.85)
+        }
+
+        /// 胶囊从圆拉开、收成圆。
+        static func noticeStretch(_ reduceMotion: Bool, opens: Bool) -> Animation {
+            if reduceMotion { return .linear(duration: 0.01) }
+            return opens ? .spring(response: 0.46, dampingFraction: 0.8) : .spring(response: 0.4, dampingFraction: 0.95)
+        }
+
+        /// 换了一种提示，长短接着变。
+        static func noticeResize(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.42, dampingFraction: 0.9)
+        }
+
+        static func noticePress(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.22, dampingFraction: 0.75)
+        }
+
         static func swap(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.45)
         }

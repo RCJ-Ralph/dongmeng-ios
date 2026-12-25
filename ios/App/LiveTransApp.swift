@@ -75,6 +75,13 @@ struct RootView: View {
             case "main-f2f-arc": MainView(translator: screenshotTranslator, faceToFace: true, arc: true)
             case let screen where Self.notice(screen) != nil:
                 MainView(translator: screenshotTranslator, faceToFace: true, noticePreview: Self.notice(screen))
+            // 转盘展开着，胶囊跟着弧弯（画板「转盘展开 · 胶囊跟着弧弯」）。
+            case "main-notice-dial":
+                MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true,
+                         noticePreview: Self.notice("main-notice-timeout"))
+            case "main-notice-arc":
+                MainView(translator: screenshotTranslator, faceToFace: true, arc: true,
+                         noticePreview: Self.notice("main-notice-device"))
             case "main-f2f-dial": MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true)
             case "main-dial-disabled":
                 MainView(translator: screenshotTranslator, opensDial: true, initialTarget: Self.french)
