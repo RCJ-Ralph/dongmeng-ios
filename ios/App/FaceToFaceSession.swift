@@ -78,6 +78,12 @@ final class FaceToFaceSession {
     var onWaiting: ((Bool) -> Void)?
     private var waiting: Task<Void, Never>?
     var hasUnsaved: Bool { !unsaved.isEmpty }
+    /// 还有话没翻完。
+    var hasPending: Bool { !turns.isEmpty }
+    /// 点了「结束并保存」，在等最后一句翻完；不再出声，也不再更新屏幕。
+    private var isClosing = false
+    private var isMuted = false
+    private var closed: (() -> Void)?
 
     init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder) {
         self.api = api
@@ -117,6 +123,13 @@ final class FaceToFaceSession {
             if isLast { seal(turn) }
         }, onFailure: { [weak self] error in
             guard let self, !stopped else { return }
+            // 电话、闹钟占着麦克风：对话和录音都留着，等它结束再接着收。
+            if microphone.isInterrupted {
+                guard let recording else { return }
+                complete(recording.id)
+                onError?("麦克风正被占用，通话或闹钟结束后再说一次")
+                return
+            }
             stop()
             onError?(AppModel.describe(error))
         })
@@ -294,12 +307,62 @@ final class FaceToFaceSession {
             complete(id)
             onError?(AgentProtocol.errorText(code: code, message: message))
         case .sessionTerminated(let reason):
-            stop()
+            // 录音和翻译各管各的：正在录就只断开翻译，下次按话筒重新连。
+            if archive == nil { stop() } else { disconnect() }
             onError?(reason == .replaced ? "已在另一台设备开始翻译" : "翻译已结束")
         case .ready, .ttsSegment, .detectedLanguage:
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break
         }
+    }
+
+    private func disconnect() {
+        opening?.cancel()
+        opening = nil
+        for id in Array(turns.keys) { complete(id) }
+        guard let current = authorization else { return }
+        authorization = nil
+        retireIfUnused(current)
+    }
+
+    /// 「结束并保存」：马上停止收音和播报，正在翻的那句最多再等 5 秒，一起存好再断开。
+    func close(_ done: @escaping () -> Void) {
+        guard !stopped, !isClosing else { return }
+        if let held { release(held) }
+        onCapture = nil
+        onLines = nil
+        onError = nil
+        onWaiting = nil
+        rest?.cancel()
+        microphone.stop()
+        player.stop()
+        isMuted = true
+        isClosing = true
+        closed = done
+        guard hasPending else { return finishClosing() }
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            finishClosing()
+        }
+    }
+
+    private func finishClosing() {
+        guard isClosing else { return }
+        isClosing = false
+        stop()
+        saveUnsaved()
+        closed?()
+        closed = nil
+    }
+
+    /// 换了账户：没存的都不要了。
+    func discard() {
+        isClosing = false
+        closed = nil
+        unsaved = []
+        for turn in turns.values { turn.archive = nil }
+        stop()
+        unsaved = []
     }
 
     private func save(_ record: HistoryTurnRecord, in archive: Archive) {
@@ -313,6 +376,7 @@ final class FaceToFaceSession {
     }
 
     private func audio(_ data: Data, id: UUID) {
+        guard !isMuted else { return }
         for item in timeline.audio(id, data: data) {
             player.enqueue(item.data, speaker: item.side)
         }
@@ -341,11 +405,12 @@ final class FaceToFaceSession {
             owner.samples += turn.samples
             retireIfUnused(owner)
         }
-        for item in timeline.finish(id) where !stopped {
+        for item in timeline.finish(id) where !stopped && !isMuted {
             player.enqueue(item.data, speaker: item.side)
         }
         // 没等到文字的占位句在这里消失。
         onLines?(timeline.shown)
+        if isClosing, !stopped, turns.isEmpty { finishClosing() }
     }
 
     /// 一份授权只能上报一次。等使用它的最后一轮结束后再结算。
@@ -372,7 +437,9 @@ final class FaceToFaceSession {
             authorization = nil
             retireIfUnused(current)
         }
-        player.stop()
+        // 收尾时已经停过，这时播放的可能是下一段对话。
+        if !isMuted { player.stop() }
         microphone.stop()
+        if isClosing { finishClosing() }
     }
 }

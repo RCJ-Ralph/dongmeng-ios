@@ -63,6 +63,15 @@ for screen in main-f2f main-f2f-dial; do
   echo "截图：$screen-en"
 done
 
+# 阿拉伯语从右往左写：提示和字幕靠右，圆圈仍在左边一列。
+for screen in f2f-lines-0-rec f2f-lines-7; do
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+  xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen "$screen" -LTLanguage ar -LTSpeechLanguages all -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
+  sleep 4
+  xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$screen-ar.png"
+  echo "截图：$screen-ar"
+done
+
 # 英文界面的状态胶囊：Recording / Paused / Translating / End & save（英文文案待设计确认）。
 for screen in main-capsule-recording main-capsule-paused main-capsule-translating; do
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true

@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
         if let owner = UserDefaults.standard.string(forKey: Self.ownerKey) {
             let user = try await api.me()
             if user.id != owner {
+                translator.forget()
                 history.discardLocal()
                 UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
             }
@@ -104,7 +105,7 @@ final class AppModel: ObservableObject {
     }
 
     func logout() async {
-        translator.stop()
+        translator.forget()
         #if DEBUG || PREVIEW_BYPASS
         if previewGuest != nil {
             previewGuest = nil
@@ -121,7 +122,7 @@ final class AppModel: ObservableObject {
 
     /// 注销账户成功之后：令牌已经由 `CloudAPIClient.deleteAccount` 清掉，这里收尾本机状态。
     func didDeleteAccount() async {
-        translator.stop()
+        translator.forget()
         history.discardLocal()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false

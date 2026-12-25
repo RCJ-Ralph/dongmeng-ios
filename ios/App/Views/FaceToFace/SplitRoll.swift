@@ -166,6 +166,7 @@ struct SplitRow: View {
             } else {
                 Text(line.text)
                     .modifier(style)
+                    .modifier(RightAligned(isOn: language.isRightToLeft))
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。
                     .contentTransition(line.isOpen ? .identity : .interpolate)
@@ -201,6 +202,19 @@ struct SplitRow: View {
             .frame(width: Self.markSize * sx, height: Self.markSize * sx)
             .scaleEffect(0.8 + 0.2 * weight)
             .accessibilityHidden(true)
+    }
+}
+
+/// 阿拉伯语从右往左写，每行从右边起；圆圈仍在左边那一列。
+private struct RightAligned: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            content
+        }
     }
 }
 

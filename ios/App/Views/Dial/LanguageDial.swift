@@ -425,6 +425,8 @@ struct LanguageDial: View {
 
     private struct RingDrag {
         var ring: Ring
+        /// 改的是哪一方。拖到一半面板被另一个人收起来，就不能再算数。
+        var side: DialSide
         /// 上一帧手指的角度（0° 在正上方，顺时针为正）。
         var last: CGFloat
         /// 顺时针为正的累计转角。
@@ -479,7 +481,7 @@ struct LanguageDial: View {
         dragRejected = false
         guard let state = ringDrag else { return }
         ringDrag = nil
-        guard languagesEnabled else {
+        guard languagesEnabled, editing == state.side else {
             drag = 0
             letterDrag = nil
             return
@@ -517,7 +519,7 @@ struct LanguageDial: View {
         let start = CGFloat(activeLanguage.letterIndex)
         let index = DialLanguage.index(of: activeLanguage)
         let order = DialLanguage.dialOrder
-        ringDrag = RingDrag(ring: ring,
+        ringDrag = RingDrag(ring: ring, side: editing ?? .target,
                             last: dialPolar(point, layout).angle,
                             startRotation: nameRotation,
                             startLetter: start,

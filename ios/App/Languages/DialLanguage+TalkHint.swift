@@ -1,6 +1,9 @@
 import Foundation
 
 extension DialLanguage {
+    /// 从右往左写，面对面的字靠右排。
+    var isRightToLeft: Bool { id == "ar" }
+
     /// 面对面刚开始、还没有句子时，每一半用自己的语言提示怎么开口。
     /// 高棉语、老挝语、缅甸语、菲律宾语还没有译文，先用英文。除中、英外都待母语者确认。
     var talkHint: String { Self.talkHints[id] ?? "Hold the mic to speak" }

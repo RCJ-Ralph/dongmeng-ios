@@ -64,6 +64,8 @@ final class TranslationController: ObservableObject {
     private var missedError: String?
     /// 已经结束、但还有句子没存的对话；选了「结束并保存」才写进存档。
     private var ended: [FaceToFaceSession] = []
+    /// 点了「结束并保存」，还在等最后一句的。
+    private var closing: [FaceToFaceSession] = []
     /// 截图用：没有真的对话，但主屏要停在对话中。
     private var previewsConversation = false
     var hasConversation: Bool { conversation != nil || previewsConversation }
@@ -96,6 +98,8 @@ final class TranslationController: ObservableObject {
         self.installId = installId
         self.history = history
         player.onDrained = { [weak self] in self?.muted = false }
+        // 手机空间满了：马上停下并提示，不让录音键空亮着。
+        recorder.onFailure = { [weak self] in self?.stopRecording() }
     }
 
     /// 截图和预览用的假数据。
@@ -292,8 +296,8 @@ final class TranslationController: ObservableObject {
         }
         guard result.seconds >= 1 else {
             history.recordings?.discard(result.name)
-            // 点一下就停的不算；录了一会儿却没有声音，要说一声。
-            if let started, Date().timeIntervalSince(started) > 2 { recordingOutcome = .cut }
+            // 点一下就停的不算；写不进去，或者录了一会儿却没有声音，要说一声。
+            if result.isCut || started.map({ Date().timeIntervalSince($0) > 2 }) == true { recordingOutcome = .cut }
             return
         }
         history.saveRecording(result.name, seconds: result.seconds)
@@ -307,6 +311,31 @@ final class TranslationController: ObservableObject {
         conversation?.saveUnsaved()
     }
 
+    /// 面对面「结束并保存」：屏幕马上清空，正在翻的最后一句翻完再存。
+    func closeConversation() {
+        stopRecording()
+        for session in ended { session.saveUnsaved() }
+        if let session = conversation {
+            conversation = nil
+            closing.append(session)
+            session.close { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
+        }
+        missedError = nil
+        isWaitingForService = false
+        phase = .idle
+        clearLines()
+    }
+
+    /// 换了账户：上一个人的句子不能留在屏幕上，也不能存进下一个人的存档。
+    func forget() {
+        stop()
+        for session in closing { session.discard() }
+        closing = []
+        clearLines()
+        recordingOutcome = nil
+        clearFailure()
+    }
+
     /// 收掉屏幕上的句子，没存的也不再留着。
     func clearLines() {
         ended = []
@@ -315,6 +344,8 @@ final class TranslationController: ObservableObject {
 
     /// 有翻好了、却没跟着录音存进存档的句子。
     var hasUnsaved: Bool { !ended.isEmpty || conversation?.hasUnsaved == true }
+    /// 刚说完、还没翻好的句子。
+    var hasPending: Bool { conversation?.hasPending == true }
 
     private func retire(_ session: FaceToFaceSession) {
         if session.hasUnsaved { ended.append(session) }

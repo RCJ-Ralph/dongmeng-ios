@@ -205,8 +205,9 @@ private struct SplitHalf: View {
     private var hint: some View {
         Text(language.talkHint)
             .modifier(SubtitleStyle(text: "", isLarge: true, language: language))
+            .multilineTextAlignment(language.isRightToLeft ? .trailing : .leading)
             .foregroundStyle(LT.Color.archiveSecondary)
-            .frame(width: L.textWidth * sx, alignment: .leading)
+            .frame(width: L.textWidth * sx, alignment: language.isRightToLeft ? .trailing : .leading)
             .padding(.leading, L.textLeading * sx)
             .padding(.top, L.textTop * sy)
             .allowsHitTesting(false)

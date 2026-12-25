@@ -112,8 +112,26 @@ final class ConversationMicrophone {
     private var startup: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
     private let recorder: AudioRecorder
+    /// 电话、闹钟正占着麦克风。
+    private(set) var isInterrupted = false
+    private var interruption: NSObjectProtocol?
+    private var restart: (() -> Void)?
+    private var isStopped = false
 
-    init(recorder: AudioRecorder) { self.recorder = recorder }
+    init(recorder: AudioRecorder) {
+        self.recorder = recorder
+        // 收音关着时也要听，回来才知道是不是还在通话。
+        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                              object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isInterrupted = raw == AVAudioSession.InterruptionType.began.rawValue
+                // 来电话、闹钟响会打断收音，结束后接着收。
+                if !self.isInterrupted { self.restart?() }
+            }
+        }
+    }
 
     /// 已经开着时什么都不做；开着却停了（来电话之后）就重开。
     func start(onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
@@ -150,14 +168,8 @@ final class ConversationMicrophone {
                                                    object: capture.engine, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
             },
-            // 来电话、闹钟响会打断收音，结束后接着收。
-            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
-                                                   object: nil, queue: .main) { [weak self] note in
-                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                guard raw == AVAudioSession.InterruptionType.ended.rawValue else { return }
-                MainActor.assumeIsolated { self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
-            },
         ]
+        restart = { [weak self] in self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
     }
 
     /// 和启动排在同一条队列上，不会把正在启动的当成停了。
@@ -180,13 +192,19 @@ final class ConversationMicrophone {
     func suspend() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        restart = nil
         startup?.cancel()
         startup = nil
         if let capture { AudioSessionSetup.queue.async { capture.stop() } }
         capture = nil
     }
 
+    /// 只停一次：下一段对话可能已经在用同一个音频会话。
     func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        interruption = nil
         suspend()
         AudioSessionSetup.queue.async { AudioSessionSetup.deactivateOnQueue() }
     }

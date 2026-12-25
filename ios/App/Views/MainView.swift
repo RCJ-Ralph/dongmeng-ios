@@ -60,6 +60,8 @@ struct MainView: View {
     @State private var inConversation = false
     /// 正按着哪一侧的话筒。只认先按下的手指，两侧共用。
     @State private var heldMic: TranslationController.Side?
+    /// 一方正在说时另一方已经按住了话筒：等那边松手，从那时起收这一方。
+    @State private var waitingMic: TranslationController.Side?
     @State private var pressedAt = Date.distantPast
     /// 还没有句子时只轻点了一下话筒：「按住话筒说话」多留一会儿，不然一闪就没了。每点一次加一，留完归零。
     @State private var tapHint = 0
@@ -236,11 +238,12 @@ struct MainView: View {
         .confirmationDialog("结束当前翻译？", isPresented: $confirmNewTranslation, titleVisibility: .visible) {
             Button("结束并保存") {
                 if mode == .faceToFace {
-                    endConversation()
-                    translator.saveConversation()
-                    translator.clearLines()
+                    translator.closeConversation()
+                    setConversation(false)
                 } else {
                     translator.endAndSave()
+                    // 切过来之前面对面说的、还没存的，一起存。
+                    translator.saveConversation()
                 }
                 if let project = projectToStart { prepare(in: project) }
                 projectToStart = nil
@@ -329,9 +332,9 @@ struct MainView: View {
         }
     }
 
-    /// 正在翻译、正在录音，或者还有没存的句子：先问一声再收掉。
+    /// 正在翻译、正在录音，或者还有没翻完、没存的句子：先问一声再收掉。
     private var needsEnding: Bool {
-        translator.isActive || isRecording || (mode == .faceToFace && translator.hasUnsaved)
+        translator.isActive || isRecording || translator.hasUnsaved || translator.hasPending
     }
 
     /// 面对面没什么要存的，直接回到没开始的样子。
@@ -532,8 +535,13 @@ struct MainView: View {
             if previous != nil { releaseTicks += 1 }
         }
         .onChange(of: inConversation) { _, active in
-            if !active { heldMic = nil }
+            if !active {
+                heldMic = nil
+                waitingMic = nil
+            }
         }
+        .modifier(NoticeSpeaker(notice: notice, reminder: micReminder))
+        .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
         .task(id: tapHint) {
             guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
             tapHint = 0
@@ -957,6 +965,8 @@ struct MainView: View {
     /// 只接受先按下的手指，避免另一侧的松手事件结束本轮。
     private func pressMic(_ side: TranslationController.Side, down: Bool) {
         if down {
+            // 旁白是点一下开始、再点一下停，没有手指按着，不排队。
+            if let heldMic, heldMic != side, !UIAccessibility.isVoiceOverRunning { waitingMic = side }
             guard mode == .faceToFace, scenePhase == .active, heldMic == nil else { return }
             if isMicOff {
                 collapsePanel()
@@ -973,6 +983,7 @@ struct MainView: View {
             heldMic = side
             pressedAt = Date()
         } else {
+            if waitingMic == side { waitingMic = nil }
             guard heldMic == side else { return }
             heldMic = nil
             if translator.lines.isEmpty, Date().timeIntervalSince(pressedAt) < TalkTurn.minimum { tapHint += 1 }

@@ -55,7 +55,7 @@ struct FaceToFaceIdleView: View {
         let isEditing = editing == dial
         let font = language.greetingFont(L.size * sx)
         let lines = GreetingBreak.lines(greeting, font: font, width: L.width * sx)
-        let isRightToLeft = language.id == "ar"
+        let isRightToLeft = language.isRightToLeft
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: isRightToLeft ? .trailing : .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in

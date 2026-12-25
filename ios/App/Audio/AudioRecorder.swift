@@ -126,6 +126,8 @@ final class AudioRecorder: @unchecked Sendable {
     private var handle: FileHandle?
     private var samples = 0
     private var failed = false
+    /// 写不进去了（多半是手机空间满了），在主线程报一次。
+    var onFailure: (@MainActor @Sendable () -> Void)?
 
     var isOn: Bool { lock.withLock { accepting } }
 
@@ -143,6 +145,7 @@ final class AudioRecorder: @unchecked Sendable {
                   ]) else { return }
             handle = try? FileHandle(forWritingTo: url)
             failed = handle == nil
+            if failed { reportFailure() }
         }
         lock.withLock { accepting = true }
     }
@@ -158,7 +161,14 @@ final class AudioRecorder: @unchecked Sendable {
                 samples += block.count
             } catch {
                 failed = true
+                reportFailure()
             }
+        }
+    }
+
+    private func reportFailure() {
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated { onFailure?() }
         }
     }
 
