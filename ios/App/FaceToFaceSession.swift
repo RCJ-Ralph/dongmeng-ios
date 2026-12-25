@@ -17,7 +17,12 @@ final class FaceToFaceSession {
         let side: Side
         let source: String
         let target: String
-        let socket: ConversationSocket
+        var socket: ConversationSocket
+        /// 断过线，已经用录下的声音重连过一次。
+        var retried = false
+        /// 有一句翻完了，或者开始念了：再从头来会重复，断线就不重连。
+        var hasResult = false
+        var characters = 0
         var authorization: Authorization?
         /// 说这句时录音开着，就跟着存进那一段录音。
         var archive: Archive?
@@ -168,10 +173,7 @@ final class FaceToFaceSession {
         rest?.cancel()
         startInput()
         let id = UUID()
-        let socket = ConversationSocket(
-            onEvent: { [weak self] event in self?.handle(event, id: id) },
-            onAudio: { [weak self] data in self?.audio(data, id: id) },
-            onFailure: { [weak self] error in self?.failTurn(id, error: error) })
+        let socket = makeSocket(id)
         let turn = Turn(id: id, side: side, source: side == .near ? source : target,
                         target: side == .near ? target : source, socket: socket)
         turn.archive = archive
@@ -198,6 +200,14 @@ final class FaceToFaceSession {
             requestAuthorization()
         }
         reportWaiting()
+    }
+
+    private func makeSocket(_ id: UUID, buffer: TurnAudioBuffer = TurnAudioBuffer()) -> ConversationSocket {
+        ConversationSocket(
+            buffer: buffer,
+            onEvent: { [weak self] event in self?.handle(event, id: id) },
+            onAudio: { [weak self] data in self?.audio(data, id: id) },
+            onFailure: { [weak self] error in self?.failTurn(id, error: error) })
     }
 
     private func reportWaiting() {
@@ -289,8 +299,10 @@ final class FaceToFaceSession {
         case .subtitle(let kind, let text, let segmentId, _):
             guard let update = timeline.apply(id, kind: kind, text: text, segmentId: segmentId) else { return }
             turn.authorization?.characters += update.characterDelta
+            turn.characters += update.characterDelta
             onLines?(timeline.shown)
             let line = update.line
+            if line.completedAt != nil { turn.hasResult = true }
             if line.isSourceFinal, let date = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty {
                 let record = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: turn.source,
                                                targetLanguage: turn.target, sourceText: line.source,
@@ -379,6 +391,7 @@ final class FaceToFaceSession {
     }
 
     private func audio(_ data: Data, id: UUID) {
+        turns[id]?.hasResult = true
         guard !isMuted else { return }
         for item in timeline.audio(id, data: data) {
             player.enqueue(item.data, speaker: item.side)
@@ -386,13 +399,45 @@ final class FaceToFaceSession {
     }
 
     private func failTurn(_ id: UUID, error: Error) {
-        guard turns[id] != nil else { return }
+        guard let turn = turns[id] else { return }
+        if reconnect(turn, after: error) { return }
         complete(id)
         if error is TurnAudioBuffer.BufferError || (error as? URLError)?.code == .timedOut {
             onError?("翻译连接超时，请重新说一次")
         } else {
             onError?(AppModel.describe(error))
         }
+    }
+
+    /// 一句话中途断线（换了网络、信号闪断）：声音都还在，换一条连接从头再翻一次，不用请人重说。
+    /// 只试一次；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
+    private func reconnect(_ turn: Turn, after error: Error) -> Bool {
+        guard !stopped, !turn.retried, !turn.hasResult, let old = turn.authorization,
+              !(error is TurnAudioBuffer.BufferError) else { return false }
+        let code = (error as? URLError)?.code
+        guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
+        turn.retried = true
+        turn.socket = makeSocket(turn.id, buffer: turn.socket.recording())
+        turn.authorization = nil
+        old.characters -= turn.characters
+        turn.characters = 0
+        timeline.restart(turn.id)
+        onLines?(timeline.shown)
+        // 握手就被拒绝：多半是这份授权用不了了，换一份。
+        if code == .badServerResponse, authorization === old { authorization = nil }
+        retireIfUnused(old)
+        reportWaiting()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.4))
+            guard let self, turns[turn.id] === turn, turn.authorization == nil else { return }
+            if let authorization, authorization.grant.canStartNextTurn(at: Date()) {
+                connect(turn, using: authorization)
+                reportWaiting()
+            } else {
+                requestAuthorization()
+            }
+        }
+        return true
     }
 
     private func complete(_ id: UUID) {

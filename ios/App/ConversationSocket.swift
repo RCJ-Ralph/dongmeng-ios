@@ -7,7 +7,7 @@ final class ConversationSocket {
     private let onEvent: (AgentEvent) -> Void
     private let onAudio: (Data) -> Void
     private let onFailure: (Error) -> Void
-    private var buffer = TurnAudioBuffer()
+    private var buffer: TurnAudioBuffer
     private var socket: URLSessionWebSocketTask?
     private var receiver: Task<Void, Never>?
     private var sender: Task<Void, Never>?
@@ -15,8 +15,11 @@ final class ConversationSocket {
     private var ready = false
     private var closed = false
 
-    init(onEvent: @escaping (AgentEvent) -> Void, onAudio: @escaping (Data) -> Void,
+    /// `buffer`：重连时接着用上一条连接录下的声音。
+    init(buffer: TurnAudioBuffer = TurnAudioBuffer(),
+         onEvent: @escaping (AgentEvent) -> Void, onAudio: @escaping (Data) -> Void,
          onFailure: @escaping (Error) -> Void) {
+        self.buffer = buffer
         self.onEvent = onEvent
         self.onAudio = onAudio
         self.onFailure = onFailure
@@ -117,11 +120,23 @@ final class ConversationSocket {
 
     private func fail(_ error: Error) {
         guard !closed else { return }
-        cancel()
+        close()
         onFailure(error)
     }
 
+    /// 断线以后，这一句录下的声音，排好从头再发。
+    func recording() -> TurnAudioBuffer {
+        var copy = buffer
+        copy.rewind()
+        return copy
+    }
+
     func cancel() {
+        close()
+        buffer = TurnAudioBuffer()
+    }
+
+    private func close() {
         guard !closed else { return }
         closed = true
         timeout?.cancel()
@@ -129,7 +144,6 @@ final class ConversationSocket {
         receiver?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
-        buffer = TurnAudioBuffer()
     }
 
     deinit {

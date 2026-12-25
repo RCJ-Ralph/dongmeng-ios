@@ -54,6 +54,13 @@ public struct ConversationTimeline: Sendable {
         turns.append(Turn(id: id, side: side))
     }
 
+    /// 这一轮换了连接，从头再翻：之前只出到一半的文字不要了，占的位置和先后不变。
+    public mutating func restart(_ id: UUID) {
+        guard let index = activeIndex(id) else { return }
+        turns[index].transcript = SubtitleTranscript(firstLineID: id)
+        turns[index].audio = []
+    }
+
     private func activeIndex(_ id: UUID) -> Int? {
         turns.firstIndex { $0.id == id && !$0.finished }
     }

@@ -74,6 +74,19 @@ final class TranslationController: ObservableObject {
     private var previewsConversation = false
     var hasConversation: Bool { conversation != nil || previewsConversation }
     private var packetizer = PCMPacketizer()
+    /// 单向播报断线以后自己接回来，见 `reconnect(after:)`。
+    /// 这次连上翻译服务的时间；断着时是 nil。
+    private var linkedAt: Date?
+    /// 断线期间收到的声音，接上后补发；nil 是没断。
+    private var backlog: TurnAudioBuffer?
+    /// 正在接的那条新连接。
+    private var linking: URLSessionWebSocketTask?
+    /// 暂停的时候断了：先不接，点继续再接。
+    private var needsLink = false
+    /// 第几次断线，过期的重试和倒计时看到变了就作废。
+    private var outage = 0
+    /// 已经随断掉的那次会话报过的用量。
+    private var counted = Usage(seconds: 0, characters: 0)
     /// 播报期间不往上推音频，避免把自己的播报再翻一遍。
     private var muted = false
     private var characters = 0
@@ -457,6 +470,7 @@ final class TranslationController: ObservableObject {
             try capture.start()
             status.resume(at: Date())
             pausedByInterruption = false
+            if needsLink { relink() }
         } catch {
             capture.stop()
             // 电话还没挂断：留在「已暂停」，不结束这一段。
@@ -554,10 +568,10 @@ final class TranslationController: ObservableObject {
         let attempt = self.attempt
         socket.receive { [weak self] result in
             Task { @MainActor in
-                guard let self, self.attempt == attempt else { return }
+                guard let self, self.attempt == attempt, self.socket === socket else { return }
                 switch result {
                 case .failure(let error):
-                    if self.isActive { self.fail(error) }
+                    if self.isActive, !self.reconnect(after: error) { self.fail(error) }
                 case .success(.string(let text)):
                     self.handle(text)
                     self.receive()
@@ -569,6 +583,126 @@ final class TranslationController: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - 断线重连（单向播报）
+
+    /// 听讲座、开会时换了网络、信号断了一下，不用重新开始：收音、录音、计时都不停，断着的这段先存着，接上后补发。
+    /// 20 秒还接不上才算失败。刚接上不到 10 秒又断的不再试，免得一直来回。
+    private func reconnect(after error: Error) -> Bool {
+        guard phase == .listening, let linkedAt, Date().timeIntervalSince(linkedAt) > 10 else { return false }
+        self.linkedAt = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        packetizer = PCMPacketizer()
+        // 译文念到一半断了，「念完了」只看还排着的。
+        muted = player.isPlaying
+        // 断掉的那次会话先结掉，后面的算在新会话上。
+        let usage = currentUsage()
+        releaseSession(reporting: usage)
+        counted.seconds += usage.seconds
+        counted.characters += usage.characters
+        if status.isPaused { needsLink = true } else { relink() }
+        return true
+    }
+
+    private func isCut(_ attempt: Int, _ outage: Int) -> Bool {
+        attempt == self.attempt && outage == self.outage && backlog != nil && linkedAt == nil
+    }
+
+    private func relink() {
+        guard let api, let session = historySession else { return }
+        needsLink = false
+        backlog = TurnAudioBuffer()
+        outage += 1
+        let outage = self.outage, attempt = self.attempt
+        Task {
+            // 和面对面一样，过了 0.8 秒才提示「正在连接」。
+            try? await Task.sleep(for: .seconds(0.8))
+            guard isCut(attempt, outage) else { return }
+            isWaitingForService = true
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(20))
+            guard isCut(attempt, outage) else { return }
+            guard status.isPaused else { return fail(URLError(.timedOut)) }
+            // 等的时候来了电话或者点了暂停：继续时再接。
+            dropLink()
+            releaseSession()
+            needsLink = true
+        }
+        Task {
+            for delay in [0.3, 1, 2, 4, 4, 4] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard isCut(attempt, outage) else { return }
+                do {
+                    let fresh = try await api.createTranslationSession(installId: installId)
+                    guard isCut(attempt, outage) else { return endSession(fresh) }
+                    grant = fresh
+                    let socket = URLSession.shared.webSocketTask(with: api.translationSocketRequest(token: fresh.token))
+                    linking = socket
+                    socket.resume()
+                    let start = StartMessage(sessionId: fresh.sessionId, sourceLanguage: session.source, targetLanguage: session.target,
+                                             userId: fresh.userId, installId: fresh.installId)
+                    try await socket.send(.string(start.jsonString()))
+                    var isReady = false
+                    while !isReady {
+                        let message = try await socket.receive()
+                        guard isCut(attempt, outage) else { return }
+                        guard case .string(let text) = message, let event = try? AgentProtocol.parse(text) else { continue }
+                        switch event {
+                        case .ready: isReady = true
+                        // 服务端明确拒绝：和平时一样提示，不再试。
+                        case .error, .sessionTerminated: return handle(text)
+                        default: break
+                        }
+                    }
+                    return linked(socket)
+                } catch {
+                    guard isCut(attempt, outage) else { return }
+                    linking?.cancel(with: .normalClosure, reason: nil)
+                    linking = nil
+                    releaseSession()
+                    // 登录失效、没有时长：再试也一样。
+                    if let status = (error as? CloudAPIError)?.statusCode, (400..<500).contains(status), status != 408, status != 429 {
+                        return fail(error)
+                    }
+                }
+            }
+        }
+    }
+
+    private func linked(_ socket: URLSessionWebSocketTask) {
+        linking = nil
+        self.socket = socket
+        linkedAt = Date()
+        isWaitingForService = false
+        transcript.beginSession()
+        receive()
+        let outage = self.outage, attempt = self.attempt
+        Task {
+            // 按约四倍速度补发，避免一次灌满网关的队列；补发时新收到的排在后面。
+            while attempt == self.attempt, outage == self.outage, self.socket === socket {
+                guard let packet = backlog?.nextPacket() else {
+                    backlog?.seal()
+                    if let tail = backlog?.nextPacket() { socket.send(.data(tail)) { _ in } }
+                    backlog = nil
+                    return
+                }
+                socket.send(.data(packet)) { _ in }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    private func dropLink() {
+        outage += 1
+        linkedAt = nil
+        backlog = nil
+        needsLink = false
+        linking?.cancel(with: .normalClosure, reason: nil)
+        linking = nil
+        isWaitingForService = false
     }
 
     private func handle(_ text: String) {
@@ -627,6 +761,8 @@ final class TranslationController: ObservableObject {
             }
             try capture.start()
             status.begin(at: Date())
+            linkedAt = Date()
+            counted = Usage(seconds: 0, characters: 0)
             watchAudio()
             markStage("audio")
             phase = .listening
@@ -636,7 +772,13 @@ final class TranslationController: ObservableObject {
     }
 
     private func push(_ samples: [Int16]) {
-        guard phase == .listening, !muted, !status.isPaused, let socket else { return }
+        guard phase == .listening, !muted, !status.isPaused else { return }
+        if backlog != nil {
+            // 存满 20 秒时正好也到了放弃的时间。
+            try? backlog?.append(samples)
+            return
+        }
+        guard let socket else { return }
         for packet in packetizer.append(samples) {
             socket.send(.data(packet)) { _ in }
         }
@@ -651,7 +793,8 @@ final class TranslationController: ObservableObject {
     }
 
     private func currentUsage() -> Usage {
-        Usage(seconds: status.activeSeconds(at: Date()), characters: characters)
+        Usage(seconds: max(0, status.activeSeconds(at: Date()) - counted.seconds),
+              characters: max(0, characters - counted.characters))
     }
 
     /// 取走 grant 再结束 Cloud 会话：同一个会话只 /end 一次（正常结束、失败、出错、被服务端结束哪条先到算哪条）。
@@ -676,6 +819,7 @@ final class TranslationController: ObservableObject {
     private func teardown() {
         // 正在连接的那次 start() 回来后看到号变了，就不会再接着连。
         attempt += 1
+        dropLink()
         stopWatchingAudio()
         capture.stop()
         finishRecording()
@@ -687,6 +831,7 @@ final class TranslationController: ObservableObject {
         AudioSessionSetup.deactivate()
         status.end()
         characters = 0
+        counted = Usage(seconds: 0, characters: 0)
     }
 
     private func fail(_ error: Error) {

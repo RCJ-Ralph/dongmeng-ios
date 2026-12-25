@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import LiveTransCore
 
 /// 本机翻译记录 + 云端同步。数据和合并规则在 `HistoryLibrary`（LiveTransCore），这里管存盘和联网。
@@ -43,7 +44,9 @@ final class HistoryStore: ObservableObject {
     private let encoder = DispatchQueue(label: "com.livetrans.ios.recording-encoder", qos: .utility)
 
     private let api: CloudAPIClient?
-    private let fileURL: URL?
+    private let file: HistoryFile?
+    /// 手机重启后还没解锁过，存档文件暂时读不了：先不写、不同步，能读了再读进来。
+    private var isLocked = false
     private var syncTask: Task<Void, Never>?
     /// 换账户清空本机记录时加一；还没回来的那次同步看到变了就作废，不会把上一个人的记录写回来。
     private var epoch = 0
@@ -58,9 +61,41 @@ final class HistoryStore: ObservableObject {
     init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL,
          recordingsFolder: URL? = RecordingFiles.defaultFolder) {
         self.api = api
-        self.fileURL = fileURL
+        let file = fileURL.map(HistoryFile.init)
+        self.file = file
         recordings = RecordingFiles(folder: recordingsFolder)
-        library = fileURL.flatMap(Self.load) ?? HistoryLibrary()
+        switch file?.load() ?? .empty {
+        case .library(let saved): library = saved
+        case .empty: library = HistoryLibrary()
+        case .locked:
+            library = HistoryLibrary()
+            isLocked = true
+        }
+        guard file != nil else {
+            recoverRecordings()
+            return
+        }
+        let center = NotificationCenter.default
+        for name in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.unlock() }
+            }
+        }
+        // 退到后台后系统随时会关掉 App，排着的先写完。
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.file?.flush() }
+        }
+        if !isLocked { recoverRecordings() }
+    }
+
+    private func unlock() {
+        guard isLocked, let file else { return }
+        switch file.load() {
+        case .locked: return
+        case .library(let saved): library = saved
+        case .empty: break
+        }
+        isLocked = false
         recoverRecordings()
     }
 
@@ -257,14 +292,15 @@ final class HistoryStore: ObservableObject {
         syncState = .idle
         saveFailed = false
         recordings?.deleteAll()
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+        file?.remove()
+        isLocked = false
     }
 
     // MARK: - 同步
 
     /// 先推再拉，拉到没有更多为止。打开历史页、写入新记录后各触发一次。
     func sync() async {
-        guard let api else { return }
+        guard let api, !isLocked else { return }
         guard syncState != .syncing else {
             needsSync = true
             return
@@ -380,18 +416,14 @@ final class HistoryStore: ObservableObject {
 
     // MARK: - 存盘
 
-    private static func load(from url: URL) -> HistoryLibrary? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(HistoryLibrary.self, from: data)
-    }
-
     private func persist() {
-        guard let fileURL else { return }
-        do {
-            let data = try JSONEncoder().encode(library)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch {
+        guard let file else { return }
+        guard !isLocked else {
             saveFailed = true
+            return
+        }
+        file.save(library) {
+            Task { @MainActor [weak self] in self?.saveFailed = true }
         }
     }
 }

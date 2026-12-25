@@ -69,6 +69,29 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertFalse(timeline.shown.contains { $0.isOpen })
     }
 
+    func testRestartKeepsThePlaceAndDropsHalfAnswers() throws {
+        var timeline = ConversationTimeline()
+        let a = UUID(), b = UUID()
+        timeline.begin(a, side: .near)
+        timeline.reveal(a)
+        timeline.begin(b, side: .far)
+        timeline.apply(a, kind: .sourcePartial, text: "提单和", segmentId: 7)
+        timeline.apply(b, kind: .sourceFinal, text: "Hello", segmentId: 1)
+        XCTAssertTrue(timeline.audio(b, data: Data([1])).isEmpty)
+
+        timeline.restart(a)
+        XCTAssertEqual(timeline.shown.map(\.source), ["", "Hello"])
+        XCTAssertEqual(timeline.shown.first?.id, a, "还是原来那一句，不跳")
+
+        timeline.apply(a, kind: .sourceFinal, text: "提单和装箱单", segmentId: 1)
+        timeline.apply(a, kind: .translationFinal, text: "The bill", segmentId: 1)
+        XCTAssertEqual(timeline.shown.map(\.source), ["提单和装箱单", "Hello"])
+        XCTAssertEqual(timeline.shown.first?.id, a)
+        XCTAssertEqual(timeline.finish(a).map(\.data), [Data([1])], "后面那句的声音不能丢")
+        timeline.restart(a)
+        XCTAssertEqual(timeline.lines.map(\.source), ["提单和装箱单", "Hello"])
+    }
+
     func testWaitingLineDisappearsWhenNothingWasSaid() {
         var timeline = ConversationTimeline()
         let a = UUID()
