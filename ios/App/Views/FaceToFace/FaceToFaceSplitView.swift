@@ -16,7 +16,7 @@ struct FaceToFaceSplitView: View {
     let sx: CGFloat
     let sy: CGFloat
 
-    private static let dividerY: CGFloat = 386.2
+    static let dividerY: CGFloat = 386
 
     /// 半页里的一句。`isMine` 是看这半页的人自己说的。
     struct Sentence: Identifiable {
@@ -43,7 +43,7 @@ struct FaceToFaceSplitView: View {
                 .rotationEffect(.degrees(180))
                 .frame(height: Self.dividerY * sy, alignment: .bottom)
             LT.Color.hairline
-                .frame(width: 328 * sx, height: max(1, 0.74 * sy))
+                .frame(width: 328 * sx, height: 1 * sy)
             half(.near, language: near)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -204,7 +204,7 @@ private struct SplitHalf: View {
     /// 还没有句子时，用这一方的语言提示怎么开口。
     private var hint: some View {
         Text(language.talkHint)
-            .modifier(SubtitleStyle(text: "", isLarge: true, isMine: false, language: language))
+            .modifier(SubtitleStyle(text: "", isLarge: true, language: language))
             .foregroundStyle(LT.Color.archiveSecondary)
             .frame(width: L.textWidth * sx, alignment: .leading)
             .padding(.leading, L.textLeading * sx)

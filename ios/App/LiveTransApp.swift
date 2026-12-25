@@ -43,6 +43,8 @@ struct RootView: View {
     static func notice(_ screen: String?) -> CapsuleNotice? {
         guard let screen, screen.hasPrefix("main-notice-") else { return nil }
         switch screen.dropFirst("main-notice-".count) {
+        case "linking": return .connecting
+        case "failed": return .failure("翻译服务启动失败\nQWEN_SESSION_REJECTED")
         case "saved": return .saved
         case "cut": return .recordingCut
         case "text": return .textCut
@@ -182,7 +184,7 @@ private struct ConversationScreenshot: View {
 }
 
 /// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
-/// `circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+/// `near`、`far`（这一方正按着话筒）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
@@ -190,7 +192,10 @@ private struct BoardScreenshot: View {
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
-        _translator = StateObject(wrappedValue: TranslationController.boardPreview(count: parts.first.flatMap { Int($0) } ?? 7))
+        _translator = StateObject(wrappedValue: TranslationController.boardPreview(
+            count: parts.first.flatMap { Int($0) } ?? 7,
+            talking: parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
+            recording: parts.contains("rec")))
         opensDial = parts.contains("dial")
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
     }

@@ -219,7 +219,7 @@ struct MainView: View {
                         }
                     }
                     .offset(x: x)
-                    .simultaneousGesture(openDrag(panel: panel, limitY: min(openTop, barTop) * h / 852))
+                    .simultaneousGesture(openDrag(panel: panel, startY: menuDragArea(h)))
             }
             .frame(width: w, height: h)
         }
@@ -260,8 +260,15 @@ struct MainView: View {
         }
     }
 
+    /// 从哪一段往右滑能拉开菜单：转盘以上。面对面时上半屏是对方的，只认中线以下，
+    /// 和菜单键挪到我方这边同一个道理，免得对方误开（2026-12-26）。
+    private func menuDragArea(_ h: CGFloat) -> Range<CGFloat> {
+        let top = mode == .faceToFace ? FaceToFaceSplitView.dividerY : 0
+        return top * h / 852 ..< max(top, min(openTop, barTop)) * h / 852
+    }
+
     /// 向右滑拉开：只认转盘以上起手、横向为主的拖动，免得和转盘、字幕的拖动打架。
-    private func openDrag(panel: CGFloat, limitY: CGFloat) -> some Gesture {
+    private func openDrag(panel: CGFloat, startY: Range<CGFloat>) -> some Gesture {
         DragGesture(minimumDistance: 16, coordinateSpace: .global)
             .updating($isDraggingMenu) { _, dragging, _ in dragging = true }
             .onChanged { value in
@@ -269,7 +276,7 @@ struct MainView: View {
                     menuDragIsHorizontal = value.translation.width > abs(value.translation.height)
                 }
                 guard menuDragIsHorizontal == true, !menuOpen, editing == nil, heldMic == nil,
-                      value.startLocation.y < limitY else { return }
+                      startY.contains(value.startLocation.y) else { return }
                 if menuAccount == nil { menuAccount = app.makeAccountCenter() }
                 menuDrag = max(0, value.translation.width)
             }
@@ -505,6 +512,8 @@ struct MainView: View {
             accountCenter = app.makeAccountCenter()
         }
         #endif
+        .modifier(StaysAwake(isBusy: translator.isActive && !translator.isPaused, isOpen: inConversation || isRecording,
+                             latest: translator.lines.last?.id))
         .onChange(of: conversationInputVisible, initial: true) { _, visible in
             if visible { refreshMicrophoneAccess() }
             translator.setConversationInputVisible(visible)
@@ -647,8 +656,8 @@ struct MainView: View {
                     // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
                     Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75)
                 }
-                .shadow(color: .black.opacity(0.28), radius: 7, y: 4)
-                .background(Circle().fill(LT.Color.page))
+                // 阴影画在底色那层：画在玻璃上会透上来把键压暗，外面那圈又被底色盖住。
+                .background(Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("菜单")
@@ -703,7 +712,7 @@ struct MainView: View {
         let trailing = isFace ? inset + key + NoticeRow.gap : inset
         let notice = self.notice
         return NoticeCapsule(notice: notice, row: row, size: size, maxLength: max(key, size.width - leading - trailing),
-                             slides: isFace, reminder: micReminder,
+                             slides: isFace, reminder: micReminder, isExplaining: showsNotice,
                              onAction: { if let notice { act(on: notice) } },
                              onDetails: notice?.explanation == nil ? nil : { if let notice { showDetails(notice) } })
             // 两种模式里是两枚，切换时不从一处飞到另一处。

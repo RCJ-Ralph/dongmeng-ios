@@ -316,6 +316,8 @@ struct ArchiveBottomFade: View {
         ], startPoint: .top, endPoint: .bottom)
         .frame(height: 120 * u)
         // 盖到屏幕最底下：只到安全区的话，主屏指示条那 34pt 里的记录不被淡出，上面却是一条实色带（2026-12-16 CI 截图）。
+        // 高度写死的一层自己不会往下伸，要先撑满再贴底（2026-12-26 CI 截图）。
+        .frame(maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
     }

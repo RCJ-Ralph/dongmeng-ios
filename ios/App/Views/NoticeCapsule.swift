@@ -53,6 +53,8 @@ struct NoticeCapsule: View {
     let slides: Bool
     /// 数字一变就重新展开、重新计时：按了用不了的话筒，要让人看到原因。
     var reminder = 0
+    /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
+    var isExplaining = false
     var onAction: () -> Void
     /// 点文字看原因和错误代码；没有更多可说时是 nil。
     var onDetails: (() -> Void)?
@@ -72,7 +74,7 @@ struct NoticeCapsule: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
 
-    init(notice: CapsuleNotice?, row: NoticeRow, size: CGSize, maxLength: CGFloat, slides: Bool, reminder: Int = 0,
+    init(notice: CapsuleNotice?, row: NoticeRow, size: CGSize, maxLength: CGFloat, slides: Bool, reminder: Int = 0, isExplaining: Bool = false,
          onAction: @escaping () -> Void, onDetails: (() -> Void)? = nil) {
         self.notice = notice
         self.row = row
@@ -80,6 +82,7 @@ struct NoticeCapsule: View {
         self.maxLength = maxLength
         self.slides = slides
         self.reminder = reminder
+        self.isExplaining = isExplaining
         self.onAction = onAction
         self.onDetails = onDetails
         // 一进来就有的直接在，不演出来的过程。
@@ -92,6 +95,7 @@ struct NoticeCapsule: View {
         var text: String?
         var isCollapsed: Bool
         var isPressed: Bool
+        var isExplaining: Bool
         var reminder: Int
     }
 
@@ -114,10 +118,11 @@ struct NoticeCapsule: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: notice) { old, new in change(from: old, to: new) }
         .onChange(of: reminder) { _, _ in setCollapsed(false) }
-        .task(id: IdleKey(text: notice?.text, isCollapsed: isCollapsed, isPressed: isPressed, reminder: reminder)) {
+        .task(id: IdleKey(text: notice?.text, isCollapsed: isCollapsed, isPressed: isPressed,
+                          isExplaining: isExplaining, reminder: reminder)) {
             guard let notice else { return }
             if notice.isUsage { shownUsage = notice.text }
-            guard notice.collapses, !isCollapsed, !isPressed, !UIAccessibility.isVoiceOverRunning else { return }
+            guard notice.collapses, !isCollapsed, !isPressed, !isExplaining, !UIAccessibility.isVoiceOverRunning else { return }
             try? await Task.sleep(for: .seconds(NoticeTiming.idle))
             guard !Task.isCancelled else { return }
             setCollapsed(true)
@@ -191,7 +196,7 @@ struct NoticeCapsule: View {
 
     /// 手指落在屏幕上任何地方都会来一下；不影响别的按键和滚动。
     private func touchDown(_ point: CGPoint) {
-        guard let shown, notice != nil else { return }
+        guard let shown, notice != nil, !isExplaining else { return }
         let length = isCollapsed ? NoticeRow.height : NoticeFace(shown, scale: fontScale, maxLength: maxLength).length
         if row.band(from: row.end - length, to: row.end, thickness: NoticeRow.height).contains(point) {
             setPressed(true)

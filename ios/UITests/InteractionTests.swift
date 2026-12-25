@@ -277,6 +277,23 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
+    /// 面对面时上半屏是对方的：在那边往右滑不开菜单，在我方这边才开。
+    func testMenuSwipeOnlyWorksOnNearHalf() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["f2f.near.current"].waitForExistence(timeout: 8))
+        func swipeRight(atHeight y: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: y)))
+        }
+        let panel = app.descendants(matching: .any)["menu.panel"]
+        swipeRight(atHeight: 0.3)
+        XCTAssertFalse(panel.waitForExistence(timeout: 2), "对方那半页往右滑，不该打开我的菜单")
+        swipeRight(atHeight: 0.62)
+        XCTAssertTrue(panel.waitForExistence(timeout: 4))
+    }
+
     // MARK: - 设置首页和卡片式二级页（DECISIONS 2026-12-16）
 
     /// 菜单底部账户行进设置首页，各页能进能退。截图模式用示例数据，不联网。

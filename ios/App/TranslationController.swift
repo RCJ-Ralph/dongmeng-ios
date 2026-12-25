@@ -60,6 +60,8 @@ final class TranslationController: ObservableObject {
     private let capture = AudioCapture()
     private let player = TTSPlayer()
     private var conversation: FaceToFaceSession?
+    /// 有人正按着话筒说话时，前一句翻译失败了：先记着，松手再提示，不然那一句就无声无息地没了。
+    private var missedError: String?
     /// 已经结束、但还有句子没存的对话；选了「结束并保存」才写进存档。
     private var ended: [FaceToFaceSession] = []
     /// 截图用：没有真的对话，但主屏要停在对话中。
@@ -168,8 +170,8 @@ final class TranslationController: ObservableObject {
         (.near, "早上好，有什么可以帮您？", "Good morning, how can I help you?"),
     ]
 
-    /// 截图用：面对面对话中有 `count` 句，没人在说，也没在录音。
-    static func boardPreview(count: Int) -> TranslationController {
+    /// 截图用：面对面对话中有 `count` 句。`talking` 这一方正按着话筒，nil 是没人在说。
+    static func boardPreview(count: Int, talking: Side? = nil, recording: Bool = false) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
         let now = Date()
         controller.transcript = SubtitleTranscript(lines: boardLines.prefix(count).reversed().map { side, near, far in
@@ -178,6 +180,11 @@ final class TranslationController: ObservableObject {
         })
         controller.previewsConversation = true
         controller.previewsTurns = true
+        if let talking {
+            controller.side = talking
+            controller.phase = .listening
+        }
+        if recording { controller.startRecording() }
         return controller
     }
 
@@ -211,6 +218,7 @@ final class TranslationController: ObservableObject {
     func beginConversation(source: String, target: String) {
         guard !isActive, conversation == nil, let api else { return }
         phase = .idle
+        missedError = nil
         let previous = lines
         let session = FaceToFaceSession(api: api, installId: installId, history: history, player: player, recorder: recorder)
         session.onLines = { [weak self] newLines in
@@ -220,9 +228,17 @@ final class TranslationController: ObservableObject {
             guard let self else { return }
             if let speaker { side = speaker }
             phase = speaker == nil ? .idle : .listening
+            if speaker == nil, let message = missedError {
+                missedError = nil
+                phase = .failed(message)
+            }
         }
         session.onError = { [weak self, weak session] message in
-            guard let self, let session, conversation === session, !isActive else { return }
+            guard let self, let session, conversation === session else { return }
+            guard !isActive else {
+                missedError = message
+                return
+            }
             if session.stopped {
                 stopRecording()
                 // 没给麦克风权限就没有声音可存，只提示权限。
@@ -427,6 +443,7 @@ final class TranslationController: ObservableObject {
             conversation.stop()
             retire(conversation)
             self.conversation = nil
+            missedError = nil
             phase = .idle
             return
         }

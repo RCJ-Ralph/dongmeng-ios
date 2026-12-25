@@ -19,7 +19,8 @@ struct FaceToFaceIdleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum L {
-        static let dividerY: CGFloat = 386.2
+        static let dividerY: CGFloat = 386
+        static let dividerHeight: CGFloat = 1
         static let leading: CGFloat = 32.5
         static let width: CGFloat = 328
         static let top: CGFloat = 30
@@ -32,7 +33,7 @@ struct FaceToFaceIdleView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             LT.Color.hairline
-                .frame(width: L.width * sx, height: max(1, 0.74 * sy))
+                .frame(width: L.width * sx, height: L.dividerHeight * sy)
                 .offset(x: L.leading * sx, y: L.dividerY * sy)
                 .opacity(isShown ? 1 : 0)
                 .animation(.easeOut(duration: 0.28), value: isShown)
@@ -41,7 +42,7 @@ struct FaceToFaceIdleView: View {
                 .frame(width: FaceToFaceLayout.pageWidth * sx, height: L.dividerY * sy, alignment: .topLeading)
                 .rotationEffect(.degrees(180))
             half(.near, language: near, greeting: nearGreeting)
-                .offset(y: (L.dividerY + 0.74) * sy)
+                .offset(y: (L.dividerY + L.dividerHeight) * sy)
         }
         .frame(width: FaceToFaceLayout.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
         .allowsHitTesting(isShown)
@@ -63,6 +64,8 @@ struct FaceToFaceIdleView: View {
                         .foregroundStyle(LT.Color.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
+                        // 字体自带的行高比 42 大，不放开高度会被压小一圈。
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(height: L.lineHeight * sy)
                 }
             }
@@ -70,6 +73,7 @@ struct FaceToFaceIdleView: View {
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(greeting)
+            .accessibilityAddTraits(.isStaticText)
             .accessibilityIdentifier("f2f.\(name).greeting")
             Button { onSide(dial) } label: {
                 HStack(spacing: 6 * sx) {

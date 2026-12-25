@@ -159,7 +159,7 @@ struct SplitRow: View {
     var body: some View {
         let distance = abs(Double(index - base) - roll.fraction)
         let weight = max(0, 1 - distance)
-        let style = SubtitleStyle(text: line.text, isLarge: isLarge, isMine: line.isMine, language: language)
+        let style = SubtitleStyle(text: line.text, isLarge: isLarge, language: language)
         Group {
             if line.text.isEmpty {
                 WaitingDots(unit: sx).frame(height: style.lineHeight)
@@ -211,12 +211,12 @@ struct SubtitleStyle: ViewModifier {
     private let font: Font
     private let natural: CGFloat
 
-    init(text: String, isLarge: Bool, isMine: Bool, language: DialLanguage) {
+    init(text: String, isLarge: Bool, language: DialLanguage) {
         let size: CGFloat = isLarge ? (SubtitleSize.isLong(text) ? 18 : 22) : 15
         lineHeight = size == 22 ? 29 : (size == 18 ? 25 : 21)
         let name: String
         if language == .chinese {
-            let weight: LTFont.HanWeight = isLarge ? .bold : (isMine ? .regular : .medium)
+            let weight: LTFont.HanWeight = isLarge ? .bold : .medium
             font = LTFont.hanFixed(size, weight)
             name = weight.name
         } else {
