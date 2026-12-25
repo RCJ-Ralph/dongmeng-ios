@@ -47,6 +47,10 @@ final class HistoryStore: ObservableObject {
     private var syncTask: Task<Void, Never>?
     /// 换账户清空本机记录时加一；还没回来的那次同步看到变了就作废，不会把上一个人的记录写回来。
     private var epoch = 0
+    /// 同步到一半又有新内容要推：这次完了再跑一次。
+    private var needsSync = false
+    /// 本机的记录是谁的，`AppModel` 写。
+    static let ownerKey = "lt.historyOwner"
     /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
@@ -247,6 +251,7 @@ final class HistoryStore: ObservableObject {
     func discardLocal() {
         syncTask?.cancel()
         epoch += 1
+        needsSync = false
         pendingProject = nil
         library = HistoryLibrary()
         syncState = .idle
@@ -259,32 +264,44 @@ final class HistoryStore: ObservableObject {
 
     /// 先推再拉，拉到没有更多为止。打开历史页、写入新记录后各触发一次。
     func sync() async {
-        guard let api, syncState != .syncing else { return }
+        guard let api else { return }
+        guard syncState != .syncing else {
+            needsSync = true
+            return
+        }
+        // 刚换人登录、上一个人的记录还没清完：不能用新令牌推旧记录。
+        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), let user = api.signedInUserID,
+           owner.lowercased() != user { return }
         let epoch = self.epoch
         syncState = .syncing
-        let state = await exchange(api)
-        if epoch == self.epoch { syncState = state }
+        let state = await exchange(api, epoch: epoch)
+        guard epoch == self.epoch else { return }
+        syncState = state
+        if needsSync {
+            needsSync = false
+            scheduleSync()
+        }
     }
 
     private func check(_ epoch: Int) throws {
         guard epoch == self.epoch else { throw CancellationError() }
     }
 
-    private func exchange(_ api: CloudAPIClient) async -> SyncState {
+    private func exchange(_ api: CloudAPIClient, epoch: Int) async -> SyncState {
         do {
             library.dropDeleted()
             do {
-                try await push(api)
+                try await push(api, epoch: epoch)
             } catch let error as CloudAPIError where error.statusCode == 409 {
                 // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。
-                try await pull(api)
-                try await push(api)
+                try await pull(api, epoch: epoch)
+                try await push(api, epoch: epoch)
             }
-            try await pull(api)
+            try await pull(api, epoch: epoch)
             // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
             if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
-                try await push(api)
-                try await pull(api)
+                try await push(api, epoch: epoch)
+                try await pull(api, epoch: epoch)
             }
             return .synced
         } catch let error as CloudAPIError where error.statusCode == 404 {
@@ -297,9 +314,9 @@ final class HistoryStore: ObservableObject {
     }
 
     /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
-    private func push(_ api: CloudAPIClient) async throws {
+    private func push(_ api: CloudAPIClient, epoch: Int) async throws {
+        try check(epoch)
         let sendsProjects = projectsSupported == true
-        let epoch = self.epoch
         while true {
             let pending = library.outbox.filter { sendsProjects || !$0.kind.isProject }
             guard !pending.isEmpty else { return }
@@ -322,8 +339,8 @@ final class HistoryStore: ObservableObject {
     }
 
     /// 拉到没有更多为止。先带 projects=1；老服务器回 400 就记下不支持，这次和以后都不带。
-    private func pull(_ api: CloudAPIClient) async throws {
-        let epoch = self.epoch
+    private func pull(_ api: CloudAPIClient, epoch: Int) async throws {
+        try check(epoch)
         while true {
             let withProjects = projectsSupported != false
             let page: HistoryPage

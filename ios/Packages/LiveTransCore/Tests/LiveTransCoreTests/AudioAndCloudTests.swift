@@ -94,6 +94,20 @@ final class CloudAPIClientTests: XCTestCase {
         return (CloudAPIClient(baseURL: base, tokens: store, transport: transport), transport, store)
     }
 
+    func testReadsTheAccountFromTheToken() {
+        func tokens(_ payload: String) -> AuthTokens {
+            let body = Data(payload.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return AuthTokens(accessToken: "h.\(body).s", refreshToken: "r")
+        }
+        for role in ["user", "users", "admin?>"] {
+            XCTAssertEqual(tokens(#"{"role":"\#(role)","sub":"0E8F-aa"}"#).userID, "0e8f-aa")
+        }
+        XCTAssertNil(tokens(#"{"role":"user"}"#).userID)
+        XCTAssertNil(tokens(#"{"sub":""}"#).userID)
+        XCTAssertNil(AuthTokens(accessToken: "a", refreshToken: "r").userID)
+    }
+
     /// 同一个 refresh token 用两次，服务器会把整组令牌作废。
     func testConcurrentRequestsRefreshOnce() async throws {
         let (client, transport, store) = expiredClient(.success((200, #"{"access_token":"a2","refresh_token":"r2"}"#)))

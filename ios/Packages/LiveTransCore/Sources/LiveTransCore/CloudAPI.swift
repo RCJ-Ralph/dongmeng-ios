@@ -9,6 +9,18 @@ public struct AuthTokens: Codable, Equatable, Sendable {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
     }
+
+    /// 令牌里写着的账户编号（JWT 的 `sub`），不用联网就知道登录的是谁。只用来比对，不当作验证；读不出来是 nil。
+    public var userID: String? {
+        let parts = accessToken.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        var body = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        body += String(repeating: "=", count: (4 - body.count % 4) % 4)
+        struct Claims: Decodable { let sub: String }
+        guard let data = Data(base64Encoded: body), let claims = try? JSONDecoder().decode(Claims.self, from: data),
+              !claims.sub.isEmpty else { return nil }
+        return claims.sub.lowercased()
+    }
 }
 
 public struct CloudUser: Codable, Equatable, Sendable {
@@ -152,6 +164,9 @@ public actor CloudAPIClient {
     public let baseURL: URL
     private let transport: HTTPTransport
     private let tokens: TokenStore
+    /// 现在登录的账户编号，从本机的令牌里读。
+    public nonisolated var signedInUserID: String? { tokens.read()?.userID }
+
     private var refreshing: Task<Void, Error>?
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
     let device: DeviceReport?

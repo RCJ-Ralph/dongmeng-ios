@@ -1743,8 +1743,8 @@ final class InteractionTests: XCTestCase {
         try? FileManager.default.removeItem(at: done)
         FileManager.default.createFile(atPath: request.path, contents: Data())
         // 8 秒在慢的 CI 机器上偶尔不够（49768158618 dial-disabled-drag.png），
-        // 15 秒也偶尔不够（49811663262 account-plans.png）。
-        let deadline = Date().addingTimeInterval(30)
+        // 15 秒也偶尔不够（49811663262 account-plans.png），30 秒也有一次（51825455075 dial-disabled-open.png）。
+        let deadline = Date().addingTimeInterval(60)
         while !FileManager.default.fileExists(atPath: done.path), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }

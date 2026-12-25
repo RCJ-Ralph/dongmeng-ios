@@ -50,15 +50,31 @@ final class AppModel: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-skipLogin") {
             previewGuest = PreviewGuest()
             isLoggedIn = true
+            return
         }
         #endif
+        // 上次换人登录到一半 App 就关了：进主屏之前先把上一个人的记录清掉。
+        if LaunchScreen.name == nil, let user = store.read()?.userID { claimRecords(for: user) }
     }
 
     #if DEBUG || PREVIEW_BYPASS
     /// 预览用：本地访客，不请求后端，不写入令牌。
     func enterPreviewGuest() {
         previewGuest = PreviewGuest()
+        resetStores()
         isLoggedIn = true
+    }
+
+    /// 访客用示例记录，登录的人用真的：进出访客时换一套，两边不混。
+    private func resetStores() {
+        history = usesPreviewData ? .preview() : HistoryStore(api: api)
+        translator = TranslationController(api: api, installId: installId, history: history)
+    }
+
+    private func leavePreviewGuest() {
+        guard previewGuest != nil else { return }
+        previewGuest = nil
+        resetStores()
     }
     #endif
 
@@ -72,61 +88,69 @@ final class AppModel: ObservableObject {
         try await finishLogin()
     }
 
-    private static let ownerKey = "lt.historyOwner"
+    /// 本机的记录是谁的。
+    private static let ownerKey = HistoryStore.ownerKey
 
     /// 登录过期后点「重新登录」：回到登录页，本机的记录和录音都留着。
     func relogin() {
         translator.stop()
         translator.clearFailure()
         #if DEBUG || PREVIEW_BYPASS
-        previewGuest = nil
+        leavePreviewGuest()
         #endif
         isLoggedIn = false
     }
 
     /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去。
     private func finishLogin() async throws {
-        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey) {
-            let user: CloudUser
+        if let user = api.signedInUserID {
+            claimRecords(for: user)
+        } else if UserDefaults.standard.string(forKey: Self.ownerKey) != nil {
+            // 令牌里读不出是谁（后端换了格式），问服务器。
             do {
-                user = try await api.me()
+                claimRecords(for: try await api.me().id)
             } catch {
                 // 核对不了是谁就不能算登录成功：令牌留着的话，下次打开 App 会带着上一个人的记录进去。
                 await api.clearTokens()
                 throw error
             }
-            if user.id != owner {
-                translator.forget()
-                history.discardLocal()
-                UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
-            }
         }
         isLoggedIn = true
     }
 
-    /// 登录着的时候记下账户编号，只存在这台手机上。每次打开都核对，记录不是这个人的就清掉。
+    /// 令牌里读不出是谁时才用：登录着的时候问服务器，记下账户编号。
     func rememberOwner() async {
-        guard let user = try? await api.me(), isLoggedIn else { return }
-        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), owner != user.id {
+        guard api.signedInUserID == nil, let user = try? await api.me(), isLoggedIn else { return }
+        claimRecords(for: user.id)
+    }
+
+    /// 本机的记录归这个人；原来是别人的就先清掉。编号只存在这台手机上。
+    private func claimRecords(for user: String) {
+        let user = user.lowercased()
+        let owner = UserDefaults.standard.string(forKey: Self.ownerKey)
+        if let owner, owner.lowercased() != user {
             translator.forget()
             history.discardLocal()
         }
-        UserDefaults.standard.set(user.id, forKey: Self.ownerKey)
+        if owner != user { UserDefaults.standard.set(user, forKey: Self.ownerKey) }
     }
 
     func logout() async {
         translator.forget()
         #if DEBUG || PREVIEW_BYPASS
         if previewGuest != nil {
-            previewGuest = nil
+            leavePreviewGuest()
             isLoggedIn = false
             return
         }
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
-        UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         await api.logout()
+        // 等服务器的时候主屏还能用，这段时间拉回来的、新说的也要清。
+        translator.forget()
+        history.discardLocal()
+        UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
     }
 
