@@ -1972,6 +1972,26 @@ final class InteractionTests: XCTestCase {
 
     /// 提示胶囊（Figma 20:5920）：图标 + 文字 + 白色按键，和菜单键一样高、同一行；单向播报右边距 16。
     /// 连接中没有按键；点文字看错误代码；面对面的在我方这边、底栏上面 12、菜单键左边 8。
+    /// 用量从 App 状态一路接到胶囊；后端有了用量接口，换掉的只是数字从哪来。
+    func testUsageReachesTheCapsule() {
+        for (percent, text) in [("85", "剩余用量不多"), ("90", "用量即将用完"), ("50", nil as String?)] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", "main-f2f", "-LTUsagePercent", percent, "-LTNoticeIdle", "60",
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let label = app.descendants(matching: .any)["capsule.notice.text"].firstMatch
+            if let text {
+                XCTAssertTrue(label.waitForExistence(timeout: 8), percent)
+                XCTAssertEqual(label.label, text)
+                XCTAssertEqual(app.buttons["capsule.notice.action"].label, "查看")
+            } else {
+                XCTAssertTrue(app.buttons["菜单"].waitForExistence(timeout: 8))
+                XCTAssertFalse(label.exists, "没到 80% 不提醒")
+            }
+            app.terminate()
+        }
+    }
+
     func testNoticeCapsule() {
         func open(_ screen: String) -> (app: XCUIApplication, capsule: XCUIElement) {
             let app = XCUIApplication()

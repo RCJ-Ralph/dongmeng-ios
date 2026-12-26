@@ -61,6 +61,11 @@ struct RootView: View {
         case "usage80": return .usage(percent: 80)
         case "usage90": return .usage(percent: 90)
         case "usage100": return .usage(percent: 100)
+        case "expired": return .failure("套餐已到期，续订后可以继续翻译")
+        case "ending":
+            return CapsuleNotice(text: "试用即将到期", icon: .planEnding, tone: .warning, action: .showUsage,
+                                 actionTitle: "查看", explanation: "今天 21:30 到期。")
+        case "cloudfull": return .cloudFull
         default: return nil
         }
     }

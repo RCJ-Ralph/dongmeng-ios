@@ -396,6 +396,9 @@ public actor CloudAPIClient {
                 throw CloudAPIError(statusCode: 401, code: "not_logged_in")
             }
             tokens.write(fresh)
+        } catch let error as CloudAPIError where error.code == "account_disabled" {
+            // 账户停用了，重新登录也没用：照实说，不当成登录过期。预留：后端现在回 401 unauthorized。
+            throw error
         } catch let error as CloudAPIError where Self.rejectsRefresh(error.statusCode) {
             if tokens.read()?.refreshToken == current.refreshToken { tokens.clear() }
             throw CloudAPIError(statusCode: 401, code: "session_expired")

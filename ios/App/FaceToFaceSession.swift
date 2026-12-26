@@ -433,7 +433,7 @@ final class FaceToFaceSession {
         case .sessionTerminated(let reason):
             // 录音和翻译各管各的：正在录就只断开翻译，下次按话筒重新连。
             if archive == nil { stop() } else { disconnect() }
-            onError?(reason == .replaced ? "已在另一台设备开始翻译" : "翻译已结束")
+            onError?(reason.userMessage)
         case .ready, .ttsSegment, .detectedLanguage:
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break

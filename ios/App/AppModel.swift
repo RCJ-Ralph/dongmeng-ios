@@ -13,7 +13,19 @@ struct PreviewGuest: Equatable {
 /// App 级状态：后端地址、登录状态、本机安装 ID。
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var isLoggedIn: Bool
+    @Published private(set) var isLoggedIn: Bool {
+        didSet {
+            guard !isLoggedIn else { return }
+            usedPercent = nil
+            planEnding = nil
+        }
+    }
+    /// 这一期套餐用了百分之多少，给状态胶囊的用量提醒用。后端还没有用量接口，现在一直是 nil，不提醒。
+    @Published private(set) var usedPercent: Int? = AppModel.testPercent
+    /// 套餐或试用剩不到一天。
+    @Published private(set) var planEnding: PlanEnding?
+    /// 服务器没有用量接口：这次打开 App 不再问。
+    private var lacksQuota = false
     #if DEBUG || PREVIEW_BYPASS
     @Published private(set) var previewGuest: PreviewGuest?
     #endif
@@ -162,29 +174,45 @@ final class AppModel: ObservableObject {
         isLoggedIn = false
     }
 
+    // MARK: - 用量
+
+    /// 重新问一次套餐到期时间和用量。取不到就留着上一次的。
+    func refreshPlan() async {
+        guard isLoggedIn, !usesPreviewData else { return }
+        let owner = api.signedInUserID
+        if let entitlement = try? await api.accountOverview().entitlement {
+            var ending = PlanEnding(entitlement, at: Date())
+            // App Store 订阅会自动续费，不提醒。
+            if ending != nil, let plan = try? await api.currentSubscription().plan, plan != .free { ending = nil }
+            guard isLoggedIn, api.signedInUserID == owner else { return }
+            planEnding = ending
+        }
+        guard !lacksQuota else { return }
+        do {
+            let quota = try await api.accountQuota()
+            guard isLoggedIn, api.signedInUserID == owner else { return }
+            lacksQuota = quota == nil
+            usedPercent = quota?.usedPercent
+        } catch {}
+    }
+
+    /// 界面测试用 `-LTUsagePercent 90`。
+    private static var testPercent: Int? {
+        #if DEBUG || PREVIEW_BYPASS
+        let percent = UserDefaults.standard.integer(forKey: "LTUsagePercent")
+        return percent > 0 ? percent : nil
+        #else
+        return nil
+        #endif
+    }
+
     func message(for error: Error) -> String { Self.describe(error) }
 
     /// 主屏提示胶囊按这句换成断网图标。
     nonisolated static let networkUnavailable = "网络不可用"
 
     nonisolated static func describe(_ error: Error) -> String {
-        if let error = error as? CloudAPIError {
-            switch error.code {
-            case "invalid_credentials", "unauthorized": return "账户或密码不对"
-            case "invalid_apple_token": return "Apple 登录验证没通过，请重试"
-            case "purchase_belongs_to_another_account": return "这个订阅已绑定在另一个账户上"
-            case "app_account_token_mismatch": return "这笔购买属于另一个账户"
-            case "invalid_transaction": return "这笔购买没有通过校验"
-            case "app_store_not_enabled": return "服务器还没开启 App 内购买"
-            case "email_in_use": return "这个邮箱已经注册过，请用邮箱登录"
-            case "account_disabled": return "这个账户已停用"
-            case "apple_sign_in_not_enabled": return "服务器还没开启 Apple 登录"
-            case "rate_limited": return "尝试太频繁，请稍后再试"
-            case "session_expired", "not_logged_in": return "登录已过期，请重新登录"
-            case "no_entitlement", "no_active_entitlement", "entitlement_required": return "当前账户没有可用时长"
-            default: return "服务暂时不可用（\(error.code)）"
-            }
-        }
+        if let error = error as? CloudAPIError { return error.userMessage }
         if (error as? URLError) != nil { return networkUnavailable }
         return "出错了，请重试"
     }

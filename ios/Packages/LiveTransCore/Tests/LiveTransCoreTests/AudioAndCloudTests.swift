@@ -276,6 +276,34 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer new")
     }
 
+    func testDisabledAccountIsNotReportedAsAnExpiredLogin() async {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "old", refreshToken: "r"))
+        let transport = FakeTransport([(401, "{}"), (403, #"{"error":"account_disabled"}"#)])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        do {
+            _ = try await client.createTranslationSession(installId: "i")
+            XCTFail("expected error")
+        } catch {
+            XCTAssertEqual(error as? CloudAPIError, CloudAPIError(statusCode: 403, code: "account_disabled"))
+        }
+        XCTAssertNotNil(store.read())
+    }
+
+    func testQuotaIsNilUntilTheServerHasIt() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([
+            (404, "404 page not found"),
+            (200, #"{"plan":"pro","period_end":"2027-01-01T00:00:00Z","credits_total":300,"credits_used":270}"#),
+        ])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let missing = try await client.accountQuota()
+        XCTAssertNil(missing)
+        let quota = try await client.accountQuota()
+        XCTAssertEqual(quota?.usedPercent, 90)
+        XCTAssertNotNil(quota?.periodEnd)
+        XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/account/quota")
+    }
+
     func testClearsTokensWhenRefreshFails() async {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "old", refreshToken: "r"))
         let transport = FakeTransport([(401, "{}"), (401, #"{"error":"invalid_refresh"}"#)])

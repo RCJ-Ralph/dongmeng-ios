@@ -845,7 +845,7 @@ final class TranslationController: ObservableObject {
             // 服务端结束了会话（暂停中也可能收到）：照样上报已收音的时长，并 /end 一次。
             // 用量要在 teardown() 清掉计时和字数之前取。
             let usage = currentUsage()
-            phase = .failed(reason == .replaced ? "已在另一台设备开始翻译" : "翻译已结束")
+            phase = .failed(reason.userMessage)
             teardown()
             releaseSession(reporting: usage)
         case .error(let code, let message):

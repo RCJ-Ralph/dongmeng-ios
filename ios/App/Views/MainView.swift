@@ -570,6 +570,7 @@ struct MainView: View {
                 lock.end()
             }
         }
+        .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
         .modifier(NoticeSpeaker(notice: notice, reminder: micReminder))
         .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
         .task(id: tapHint) {
@@ -584,6 +585,7 @@ struct MainView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await loadLanguages() }
+                Task { await app.refreshPlan() }
             } else if let heldMic {
                 pressMic(heldMic, down: false)
             }
@@ -751,7 +753,7 @@ struct MainView: View {
         }
     }
 
-    /// 这一刻要提示什么，只显示最要紧的一种：出错、没存好、连接中、存好了。
+    /// 这一刻要提示什么，只显示最要紧的一种：出错、没存好、连接中、存好了、套餐快到头。
     /// 单向播报收音时这个位置是状态胶囊，存没存好等这一段结束再提示（组件说明：同一屏不要同时出现两条）。
     private var notice: CapsuleNotice? {
         if let noticePreview { return noticePreview }
@@ -759,11 +761,15 @@ struct MainView: View {
         if mode == .faceToFace, isMicOff { return .failure(TranslationController.microphoneDenied) }
         let isFree = mode == .faceToFace || translator.phase == .idle
         if isFree, translator.recordingOutcome == .cut { return .recordingCut }
-        if isFree, saveFailed { return .textCut }
+        if isFree, saveFailed { return app.history.isCloudFull ? .cloudFull : .textCut }
         // 单向播报中途断线、正在接回来时，也换成「连接中」。
         if translator.showsConnecting { return .connecting }
         if isFree, translator.recordingOutcome == .saved { return .saved }
-        return nil
+        // 套餐快到期、用量快用完会一直在，排最后，不挡别的；红的先。
+        guard isFree else { return nil }
+        let usage = app.usedPercent.flatMap { CapsuleNotice.usage(percent: $0) }
+        if let usage, usage.tone == .danger { return usage }
+        return app.planEnding?.notice(at: Date()) ?? usage
     }
 
     /// 状态胶囊沿着哪条线走。面对面在我方这边、底栏上面 12，和菜单键同一条，转盘展开时一起弯；
@@ -816,6 +822,9 @@ struct MainView: View {
             if mode == .faceToFace { beginConversation() } else { toggleRecording() }
         case .login:
             app.relogin()
+        case .openArchive:
+            app.history.saveFailed = false
+            showArchive = true
         case .showUsage:
             usageAccount = app.makeAccountCenter()
         }
@@ -1140,6 +1149,22 @@ struct MainView: View {
             translator.stop()
         } else {
             Task { await translator.start(source: source.bcp47, target: target.bcp47) }
+        }
+    }
+}
+
+/// 打开主屏、翻完一段时问一次套餐和用量；一直在翻就每 5 分钟问一次。
+private struct PlanWatch: ViewModifier {
+    let isBusy: Bool
+    let refresh: () async -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: isBusy) {
+            repeat {
+                // 刚结束的那一段要先报上去，晚几秒再问。
+                guard (try? await Task.sleep(for: .seconds(isBusy ? 300 : 3))) != nil else { return }
+                await refresh()
+            } while isBusy
         }
     }
 }

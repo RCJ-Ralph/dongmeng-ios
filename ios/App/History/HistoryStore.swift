@@ -186,6 +186,9 @@ final class HistoryStore: ObservableObject {
         scheduleSync()
     }
 
+    /// 云端满了：新的不再写，删掉一些旧记录后恢复。
+    var isCloudFull: Bool { library.quotaExceeded }
+
     // MARK: - 录音
 
     /// 录音停了：记进存档，再在后台压小。
