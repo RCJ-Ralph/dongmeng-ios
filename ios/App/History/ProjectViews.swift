@@ -12,12 +12,33 @@ import LiveTransCore
 // - 没有「术语表」（翻译服务还不支持按项目固定译法，放了点不动），项目设置卡只有「默认语言」一行。
 
 extension HistoryProject {
-    var tint: Color { Color(hex: UInt32(truncatingIfNeeded: color)) }
+    var tint: Color { ProjectColor(stored: color)?.color ?? Color(hex: UInt32(truncatingIfNeeded: color)) }
 
     /// 「中文 ↔ 英语」；没设时「未设置」。
     var languageSummary: String {
         guard let sourceLanguage, let targetLanguage else { return "未设置" }
         return "\(HistoryFormat.language(sourceLanguage)) ↔ \(HistoryFormat.language(targetLanguage))"
+    }
+}
+
+extension ProjectColor {
+    /// 系统自带的颜色，深色下的那一版。
+    var color: Color {
+        let system: UIColor = switch self {
+        case .red: .systemRed
+        case .orange: .systemOrange
+        case .yellow: .systemYellow
+        case .green: .systemGreen
+        case .mint: .systemMint
+        case .teal: .systemTeal
+        case .cyan: .systemCyan
+        case .blue: .systemBlue
+        case .indigo: .systemIndigo
+        case .purple: .systemPurple
+        case .pink: .systemPink
+        case .brown: .systemBrown
+        }
+        return Color(uiColor: system)
     }
 }
 
@@ -655,9 +676,8 @@ struct ProjectEditorSheet: View {
         self.onSaved = onSaved
         _name = State(initialValue: project?.name ?? "")
         // 新建时默认取下一个没用过的颜色。
-        let used = Set(store.library.projects.map(\.color))
-        let unused = HistoryProject.palette.first(where: { !used.contains($0) }) ?? HistoryProject.palette[0]
-        _color = State(initialValue: project?.color ?? unused)
+        let unused = ProjectColor.suggested(used: store.library.projects.map(\.color))
+        _color = State(initialValue: project?.color ?? unused.rawValue)
         _source = State(initialValue: project?.sourceLanguage ?? DialLanguage.chinese.id)
         _target = State(initialValue: project?.targetLanguage ?? DialLanguage.english.id)
         _expanded = State(initialValue: project == nil || startsWithName)
@@ -765,11 +785,11 @@ struct ProjectEditorSheet: View {
         VStack(alignment: .leading, spacing: 6 * u) {
             ForEach(0..<2, id: \.self) { row in
                 HStack(spacing: 18 * u) {
-                    ForEach(HistoryProject.palette[(row * 6)..<(row * 6 + 6)], id: \.self) { value in
-                        let selected = value == color
-                        Button { color = value } label: {
+                    ForEach(ProjectColor.allCases[(row * 6)..<(row * 6 + 6)], id: \.self) { value in
+                        let selected = value == ProjectColor(stored: color)
+                        Button { color = value.rawValue } label: {
                             ZStack {
-                                Circle().fill(Color(hex: UInt32(value))).frame(width: 44 * u, height: 44 * u)
+                                Circle().fill(value.color).frame(width: 44 * u, height: 44 * u)
                                 if selected {
                                     Circle().strokeBorder(LT.Color.text, lineWidth: 2.5 * u).frame(width: 54 * u, height: 54 * u)
                                 }
@@ -778,7 +798,7 @@ struct ProjectEditorSheet: View {
                             .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("颜色 \((HistoryProject.palette.firstIndex(of: value) ?? 0) + 1)")
+                        .accessibilityLabel(value.name)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityIdentifier("project.editor.color")
                     }

@@ -363,6 +363,11 @@ final class TranslationController: ObservableObject {
         session.prepare(source: source, target: target)
     }
 
+    /// 屏幕上这一段在存档里是哪几条；还没存的也算，只是现在还找不到。
+    var ongoingRecords: Set<String> {
+        Set([soloArchive?.id, soloWhole.id, conversation?.archive?.id, conversation?.whole.id].compactMap { $0 })
+    }
+
     // MARK: - 录音
 
     /// 开始录音：整段麦克风的声音写进手机，这期间说的句子跟着存进存档。随时可以开始、随时可以停。
@@ -467,6 +472,8 @@ final class TranslationController: ObservableObject {
     var hasUnsaved: Bool {
         !ended.isEmpty || conversation?.hasUnsaved == true || lines.contains { soloTurns[$0.id]?.isUnsaved($0) == true }
     }
+    /// 面对面还有话没翻完。
+    var isTranslating: Bool { conversation?.hasPending == true }
     /// 刚说完、还没翻好的句子。
     var hasPending: Bool { conversation?.hasPending == true || lastSentences.contains(where: \.isUnsaved) }
 

@@ -234,6 +234,25 @@ final class ModeSwitchTests: XCTestCase {
         }
     }
 
+    /// 字都到位以后，商标键还要再走一会儿：这段时间另一边那句不能又冒出来。
+    func testOldGreetingStaysAwayUntilTheKeyRests() {
+        for toFace in [true, false] {
+            var value = makeSwitch(isFace: !toFace)
+            value.turn(toFace: toFace, in: scene)
+            let old: [Place] = toFace ? [.solo] : [.near, .far]
+            var seen = old.map { value.letters($0, in: scene) }, frames = 0
+            while value.isTurning, frames < 600 {
+                _ = value.step(1.0 / 60, in: scene)
+                let now = old.map { value.letters($0, in: scene) }
+                for (before, after) in zip(seen, now) { XCTAssertLessThanOrEqual(after, before, "第 \(frames) 帧") }
+                seen = now
+                frames += 1
+            }
+            XCTAssertLessThan(frames, 600)
+            XCTAssertEqual(seen, old.map { _ in 0 })
+        }
+    }
+
     func testCaretBlinksOnceThenRests() {
         var value = makeSwitch()
         value.type(.solo)
@@ -249,6 +268,32 @@ final class ModeSwitchTests: XCTestCase {
         XCTAssertEqual(value.caret(.solo, in: scene), 0)
         XCTAssertEqual(Double(frames) / 60, Self.chinese.duration + 1.5, accuracy: 0.06)
         XCTAssertFalse(value.isTurning)
+    }
+
+    /// 商标键：出来约 0.6 秒，收回去约 0.4 秒。
+    func testBrandKeyComesAndGoes() {
+        func check(_ value: inout ModeSwitch, _ rows: [(frame: Int, key: Double, opacity: Double, scale: Double)]) {
+            var frame = 0
+            for row in rows {
+                while frame < row.frame {
+                    _ = value.step(1.0 / 60, in: scene)
+                    frame += 1
+                }
+                XCTAssertEqual(value.key, row.key, accuracy: 0.0002, "第 \(frame) 帧")
+                XCTAssertEqual(value.keyOpacity(isCalm: false), row.opacity, accuracy: 0.0005, "第 \(frame) 帧")
+                XCTAssertEqual(value.keyScale(isCalm: false), row.scale, accuracy: 0.0005, "第 \(frame) 帧")
+            }
+        }
+        var value = makeSwitch()
+        XCTAssertEqual(value.keyOpacity(isCalm: false), 0)
+        value.turn(toFace: true, in: scene)
+        check(&value, [(6, 0.16247, 0.4066, 0.66997), (12, 0.41508, 1, 0.96413), (18, 0.62461, 1, 1), (36, 0.92075, 1, 1)])
+        value.settle()
+        value.turn(toFace: false, in: scene)
+        check(&value, [(6, 0.66957, 1, 1), (12, 0.32651, 1, 0.87222), (18, 0.14259, 0.30435, 0.65081), (24, 0.05915, 0.01339, 0.60202)])
+        value.settle()
+        XCTAssertEqual(value.keyBloom(isCalm: false), 0)
+        XCTAssertEqual(value.zoomOpacity, 1)
     }
 
     func testReduceMotionOnlyFades() {

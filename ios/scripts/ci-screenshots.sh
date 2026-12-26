@@ -36,7 +36,7 @@ done
 
 # 设计稿还没出、先照师兄安卓端结构用原生控件顶上的几屏（示例数据，不联网）。
 # usage-*：用量统计（画布 C 版），示例数据和画布同一个种子、同一天（2026-12-16），和画布逐屏对照。
-for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new solo-lines-0-say solo-lines-1 solo-lines-3 solo-lines-7 solo-lines-7-wait solo-lines-7-rec solo-lines-7-rec-offline solo-lines-7-rec-ending solo-lines-7-dial solo-lines-24 solo-lines-24-at5 solo-lines-24-at23 solo-lines-7-long solo-lines-7-longpast-at2 f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-long f2f-lines-7-longpast-at2 f2f-lines-1-long f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-rec f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-near-offer f2f-lines-7-near-lock f2f-lines-7-far-lock f2f-lines-7-far-lock-rec f2f-lines-7-near-slide f2f-lines-7-near-snap f2f-lines-7-near-touch f2f-lines-7-near-melt f2f-lines-7-far-offer f2f-lines-7-far-snap f2f-lines-7-far-melt f2f-lines-7-rec; do
+for screen in side-menu side-menu-solo side-menu-solo-rec side-menu-face side-menu-face-rec side-menu-face-timeout side-menu-face-focus side-menu-face-focus-rec side-menu-search side-menu-search-none account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new solo-lines-0-say solo-lines-1 solo-lines-3 solo-lines-7 solo-lines-7-wait solo-lines-7-rec solo-lines-7-rec-offline solo-lines-7-rec-ending solo-lines-7-dial solo-lines-24 solo-lines-24-at5 solo-lines-24-at23 solo-lines-7-long solo-lines-7-longpast-at2 solo-lines-0-focus solo-lines-7-focus solo-lines-7-focus-say solo-lines-7-focus-rec solo-lines-24-focus-at5 solo-lines-7-long-focus solo-lines-7-focus-rec-offline solo-lines-7-focus-device solo-lines-7-focus-usage90 solo-lines-7-device solo-lines-7-rec-hour solo-lines-7-focus-rec-hour f2f-lines-7-rec-dial f2f-lines-7-rec-hour f2f-lines-7-focus-rec-fan f2f-lines-7-focus-rec-hour f2f-lines-7-focus-rec-timeout f2f-lines-7-focus-rec-usage90-circle f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-long f2f-lines-7-longpast-at2 f2f-lines-1-long f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-rec f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-near-offer f2f-lines-7-near-lock f2f-lines-7-far-lock f2f-lines-7-far-lock-rec f2f-lines-7-near-slide f2f-lines-7-near-snap f2f-lines-7-near-touch f2f-lines-7-near-melt f2f-lines-7-far-offer f2f-lines-7-far-snap f2f-lines-7-far-melt f2f-lines-7-rec f2f-lines-7-fan f2f-lines-7-fan-timeout f2f-lines-7-hold f2f-lines-7-push f2f-lines-0-focus f2f-lines-7-focus f2f-lines-24-focus-at5 f2f-lines-7-long-focus f2f-lines-7-focus-fan f2f-lines-7-focus-fan-timeout f2f-lines-7-focus-hold f2f-lines-7-focus-push f2f-lines-7-focus-timeout f2f-lines-7-focus-device f2f-lines-7-focus-saved f2f-lines-7-focus-usage90-circle f2f-lines-7-focus-near f2f-lines-7-focus-far f2f-lines-7-focus-near-offer f2f-lines-7-focus-near-snap f2f-lines-7-focus-near-lock f2f-lines-7-focus-denied f2f-lines-7-focus-rec; do
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   extra=()
   case "$screen" in f2f-lines-*-dial|solo-lines-*-dial) extra=(-LTSpeechLanguages all) ;; esac
@@ -82,3 +82,35 @@ xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/previe
 echo "截图：preview-skip"
 cp screenshots/main.png screenshots/main-idle.png
 cp screenshots/main-dial.png screenshots/dial-open.png
+
+# 375 宽的窄屏（iPhone 13 mini、SE）：最长的几种胶囊、两种专注界面、菜单都要放得下。没有这种模拟器就跳过，不影响别的。
+NARROW=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+names = ["iPhone 13 mini", "iPhone 12 mini", "iPhone SE (3rd generation)"]
+found = [d for items in json.load(sys.stdin)["devices"].values() for d in items if d["name"] in names]
+print(min(found, key=lambda d: names.index(d["name"]))["udid"] if found else "")
+')
+if [ -z "$NARROW" ]; then
+  RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+import json, sys
+print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if "iOS" in r["identifier"]][-1])')
+  NARROW=$(xcrun simctl create narrow "iPhone 13 mini" "$RUNTIME" 2>/dev/null || xcrun simctl create narrow "iPhone SE (3rd generation)" "$RUNTIME" 2>/dev/null || true)
+fi
+if [ -n "$NARROW" ]; then
+  xcrun simctl shutdown "$UDID" || true
+  xcrun simctl boot "$NARROW" || true
+  xcrun simctl bootstatus "$NARROW" -b
+  xcrun simctl ui "$NARROW" appearance dark
+  xcrun simctl install "$NARROW" "$APP"
+  narrow=(main main-f2f main-dial f2f-lines-7-focus f2f-lines-7-focus-fan f2f-lines-7-focus-rec-hour f2f-lines-7-focus-rec-hour-device solo-lines-7-focus solo-lines-7-focus-rec-hour side-menu-solo side-menu-face side-menu-search)
+  for notice in device denied cut unavailable login disabled usage100 cloudfull ended timeout; do
+    narrow+=("f2f-lines-7-focus-$notice" "f2f-lines-7-$notice" "solo-lines-7-$notice")
+  done
+  for screen in "${narrow[@]}"; do
+    xcrun simctl terminate "$NARROW" "$BUNDLE" 2>/dev/null || true
+    xcrun simctl launch "$NARROW" "$BUNDLE" -LTScreen "$screen" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
+    sleep 4
+    xcrun simctl io "$NARROW" screenshot --type=png --mask=ignored "screenshots/narrow-$screen.png"
+    echo "截图：narrow-$screen"
+  done
+fi

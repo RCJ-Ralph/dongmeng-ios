@@ -32,7 +32,7 @@ final class ServiceMessageTests: XCTestCase {
 
     func testAgentCodes() throws {
         let cases: [(String, String, String)] = [
-            ("TRANSLATION_SESSION_REPLACED", "x", "翻译已转至其他设备"),
+            ("TRANSLATION_SESSION_REPLACED", "x", "已转至其他设备"),
             ("TRANSLATION_SESSION_ENDED", "x", "翻译会话已结束"),
             ("QUOTA_EXHAUSTED", "x", "用量已用完"),
             ("ACCOUNT_DISABLED", "x", "账户已停用"),

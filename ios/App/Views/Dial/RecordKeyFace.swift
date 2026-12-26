@@ -36,6 +36,12 @@ struct RecordKeyFace: View {
     var frozenAt: Double?
     /// 1pt 画板长度在屏幕上的长度。
     var unit: CGFloat
+    /// 单向进专注走到哪了：缩成和菜单键一样大的玻璃键（2026-12-27 做进 App）。
+    var focus: CGFloat = 0
+    /// 装着录音时间时往右拉长多少、时间看得清多少（2026-12-27 做进 App）。
+    var stretch: CGFloat = 0
+    var time: CGFloat = 0
+    var clocks: ClockStage?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 这一轮呼吸的起点。每次亮起都从 100% 开始。
@@ -48,15 +54,30 @@ struct RecordKeyFace: View {
     static let dotStroke: CGFloat = DialLayout.dotStroke
 
     var body: some View {
+        let glass = Double(min(1, max(0, focus)))
+        let size = Self.diameter * unit + (ArchiveTopBarMetrics.key - Self.diameter * unit) * focus
+        let shape = Capsule(style: .circular)
         ZStack {
-            Circle().fill(LT.Color.pressed)
+            if glass > 0 {
+                shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28 * glass), radius: 7, y: 4)
+            }
+            shape.fill(LT.Color.pressed)
+            if glass > 0 {
+                shape.fill(LT.Color.glassOnPage.opacity(glass))
+                shape.strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(glass)
+            }
             if isLit { light.transition(.opacity) }
             Circle()
                 .strokeBorder(LT.Color.accent, lineWidth: Self.dotStroke * unit)
                 .background(Circle().fill(LT.Color.accentLight))
                 .frame(width: Self.dot * unit, height: Self.dot * unit)
+                .scaleEffect(1 - 0.3 * focus)
+                .offset(x: -stretch / 2)
+            if let clocks { KeyTime(clocks: clocks, reveal: stretch, leading: 40, opacity: time) }
         }
-        .frame(width: Self.diameter * unit, height: Self.diameter * unit)
+        .frame(width: size + stretch, height: size)
+        // 往右长，左边不动。
+        .offset(x: stretch / 2)
         .animation(.easeOut(duration: 0.3), value: isLit)
         .onChange(of: isLit) { _, on in
             if on { litSince = .now }
@@ -64,7 +85,7 @@ struct RecordKeyFace: View {
     }
 
     @ViewBuilder private var light: some View {
-        let edge = EdgeLight(shape: Circle(), unit: unit)
+        let edge = EdgeLight(shape: Capsule(style: .circular), unit: unit)
         if let frozenAt {
             edge.opacity(Breathing.opacity(at: frozenAt))
         } else if reduceMotion {

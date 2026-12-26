@@ -3,7 +3,7 @@ import Foundation
 /// 项目（Figma「项目」21:14478 等）：把翻译记录分组，带颜色和默认语言。
 ///
 /// 云端（迁移 000020）只存加密后的整段 JSON（`document()`），不看里面的字段。
-/// 颜色存 "#RRGGBB"，取自设计稿的 project/01..12；默认语言是 `DialLanguage.id`（zh、en …）。
+/// 颜色存 "#RRGGBB"，可选的见 `ProjectColor`；默认语言是 `DialLanguage.id`（zh、en …）。
 public struct HistoryProject: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -22,10 +22,6 @@ public struct HistoryProject: Codable, Equatable, Identifiable, Sendable {
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
     }
-
-    /// 设计稿 project/01..12（91:26831 颜色选择）。
-    public static let palette: [Int] = [0xC77A6B, 0xD08A5E, 0xC99A5B, 0xBFB063, 0x9AA86E, 0x86A57C,
-                                        0x6FA89A, 0x7FA8B5, 0x7F95BA, 0x8C86C0, 0xA88DB5, 0xC27E9C]
 
     public static let maxNameLength = 40
     /// 和服务器 `HistoryMaxLiveProjects` 一样。
@@ -64,7 +60,7 @@ public struct HistoryProject: Codable, Equatable, Identifiable, Sendable {
         guard let body = try? decoder.decode(Document.self, from: document),
               !body.name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let hex = body.color.hasPrefix("#") ? String(body.color.dropFirst()) : body.color
-        self.init(id: id, name: body.name, color: Int(hex, radix: 16) ?? Self.palette[0],
+        self.init(id: id, name: body.name, color: Int(hex, radix: 16) ?? ProjectColor.red.rawValue,
                   sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage)
     }
 }

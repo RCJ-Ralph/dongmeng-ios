@@ -20,8 +20,16 @@ struct LanguageDial: View {
     var isRound: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var position: CGFloat
-    @State private var drag: CGFloat = 0
+    /// 停在哪、手指多拖了多少，见 `DialSpin`。
+    let spin: DialSpin
+    private var position: CGFloat {
+        get { spin.position }
+        nonmutating set { spin.position = newValue }
+    }
+    private var drag: CGFloat {
+        get { spin.drag }
+        nonmutating set { spin.drag = newValue }
+    }
     @State private var iconAngle: Double = 0
     @State private var selectionTicks = 0
     @State private var swapTicks = 0
@@ -29,6 +37,7 @@ struct LanguageDial: View {
     init(source: Binding<DialLanguage>,
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
+         spin: DialSpin,
          languagesEnabled: Bool,
          enabledLanguages: Set<String>,
          panel: CGFloat,
@@ -42,11 +51,10 @@ struct LanguageDial: View {
         self.panel = panel
         self.ring = ring
         self.isRound = isRound
-        let initial = editing.wrappedValue == .source ? source.wrappedValue : target.wrappedValue
-        _position = State(initialValue: CGFloat(DialLanguage.index(of: initial)))
+        self.spin = spin
     }
 
-    private var displayIndex: CGFloat { position + drag }
+    private var displayIndex: CGFloat { spin.index }
     private var activeLanguage: DialLanguage {
         switch editing {
         case .source: source

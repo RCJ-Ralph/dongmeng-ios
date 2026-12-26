@@ -1,52 +1,66 @@
 import SwiftUI
 import LiveTransCore
 
-/// 侧边菜单 80:6848「按项目分组的最近对话」。主屏整块右移露出左边的菜单（参照 Claude iOS）。
+/// 侧边菜单（画板「侧边菜单 · 新布局」，2026-12-26 Ralph 选定，2026-12-27 做进 App；入口仍是 80:6848）。
+/// 主屏整块右移露出左边的菜单（参照 Claude iOS）。
 ///
-/// 设计稿是 532 画板，这里的数都已经 ×393/532 换成 393 的 pt，调用方只再乘「屏幕宽 / 393」。
-/// 「项目」进项目列表；有记录的项目各成一组（彩色圆点 + 项目名，点标题进项目页），不在项目里的列在「最近使用」。
-/// 和设计稿不同的地方：分组标题右边的「更多」和每行右侧的「更多」热区先不做（项目页里有同样的操作）。
+/// 顶上商标在左、搜索键在右；往下是翻译存档、项目，项目文件夹直接列出来、可以折叠；再往下是「最近使用」。
+/// 底下浮着头像和「新建翻译」，中间整块可以滑。每一行怎么跟出来、搜索框怎么拉开见 `MenuFlow`、`MenuStage`。
+/// 这里的数都是 393 画板的 pt，只再乘「屏幕宽 / 393」。
 enum SideMenuLayout {
-    /// 菜单宽 420 → 主屏右移这么多。
-    static let panelWidth: CGFloat = 310.26
-    /// 右移后的主屏圆角 64、描边 1（#363635），上面压 55% 黑。
+    /// 主屏右移这么多。
+    static let panelWidth: CGFloat = MenuFlow.width
+    /// 右移后的主屏圆角、描边（#363635）；上面压 55% 黑，见 `MenuFlow.veil`。
     static let cardRadius: CGFloat = 47.28
     static let cardStroke: CGFloat = 0.74
-    static let dimOpacity: Double = 0.55
 
     static let left: CGFloat = 25.86
-    static let titleTop: CGFloat = 70.92
-    static let titleSize: CGFloat = 25.12
-    /// 导航行：图标 26→19.21，文字左缘 82→60.57，行距 60→44.32，第一行图标中心 y 180→132.97。
-    static let navIcon: CGFloat = 19.21
-    static let navTextX: CGFloat = 60.57
-    static let rowPitch: CGFloat = 44.32
-    static let firstNavCenter: CGFloat = 132.97
-    static let rowText: CGFloat = 15.51
-    static let tracking: CGFloat = -0.148
-    /// 最后一个导航行中心到分组标题中心 72→53.19；分组标题中心到第一条 56→41.37。
-    static let headerGap: CGFloat = 53.19
-    static let firstItemGap: CGFloat = 41.37
-    static let headerSize: CGFloat = 11.82
-    /// 账户区按底部量：分隔线离底 113→83.48，账户行中心离底 75→55.4。
-    static let dividerFromBottom: CGFloat = 83.48
-    static let accountFromBottom: CGFloat = 55.4
-    static let dividerWidth: CGFloat = 258.55
-    static let avatar: CGFloat = 29.55
-    static let avatarX: CGFloat = 19.95
-    static let avatarText: CGFloat = 14.04
-    static let nameX: CGFloat = 59.1
-    static let planGap: CGFloat = 4.43
-    static let chevron: CGFloat = 17.73
-    static let chevronX: CGFloat = 266.68
+    static let right: CGFloat = 16
+    /// 行：高 48，图标 20，离字 14.7；项目里的几条高 44，字缩进到 60.57。
+    static let row: CGFloat = 48
+    static let icon: CGFloat = 20
+    static let iconGap: CGFloat = 14.7
+    static let kidRow: CGFloat = 44
+    static let kidLeft: CGFloat = 60.57
+    static let modeIcon: CGFloat = 19.21
+    static let kidGap: CGFloat = 11
+    /// 项目行右边让给折叠键。
+    static let foldRight: CGFloat = 60
+    /// 按下去的底：左右比字多出 11.86，上下各收 2。
+    static let glowOut: CGFloat = 11.86
+    static let glowRadius: CGFloat = 14
+    static let nameFade: CGFloat = 22
+
+    static let listTop: CGFloat = 112
+    static let listBottom: CGFloat = 104
+    static let key: CGFloat = 44
+    /// 搜索框拉开后多出来这么长；「新建翻译」全长 115。
+    static let searchGrow: CGFloat = 234.26
+    static let newGrow: CGFloat = 71
+    /// 底下两枚键的中心离屏幕底边。
+    static let keysFromBottom: CGFloat = 53
+}
+
+/// 正在进行的这一段，排在「最近使用」第一行。
+struct MenuOngoing: Equatable {
+    let isFaceToFace: Bool
+    let language: String
+    let sentence: String
+    /// 正录着的那一条已经在存档里了，别列两遍。
+    let recordIDs: Set<String>
 }
 
 struct SideMenuPanel: View {
     @ObservedObject var history: HistoryStore
     @ObservedObject var account: AccountCenterModel
-    var unit: CGFloat
+    let menu: MenuStage
+    let ongoing: MenuOngoing?
+    let unit: CGFloat
+    /// 顶上商标和搜索键的中心，和主屏顶栏同一行。
+    let titleY: CGFloat
     var onNewTranslation: () -> Void
-    var onSearch: () -> Void
+    /// 回到正在进行的这一段。
+    var onOngoing: () -> Void
     var onArchive: () -> Void
     var onProjects: () -> Void
     var onOpenProject: (String) -> Void
@@ -55,54 +69,66 @@ struct SideMenuPanel: View {
 
     private typealias L = SideMenuLayout
 
-    private struct NavItem {
-        let title: String
-        let icon: AnyView
-        let id: String
-        let action: () -> Void
+    /// 有记录的项目最多列 5 条；「最近使用」（不在项目里的）最多 30 条。
+    private struct Listing {
+        var projects: [(project: HistoryProject, sessions: [HistorySessionRecord])] = []
+        var recents: [HistorySessionRecord] = []
+        /// 最近用过的项目，默认展开。
+        var latest: String?
     }
 
-    private struct MenuGroup: Identifiable {
-        let id: String
-        let title: String
-        let dot: Color?
-        let sessions: [HistorySessionRecord]
-    }
-
-    /// 有记录的项目各一组（每组最多 5 条），再加「最近使用」（不在项目里的，最多 30 条）。
-    private var groups: [MenuGroup] {
+    private var listing: Listing {
         let library = history.library
-        let visible = library.visibleSessions()
-        var result: [MenuGroup] = library.projects.compactMap { project in
-            let sessions = visible.filter { $0.projectId == project.id }
-            return sessions.isEmpty ? nil : MenuGroup(id: project.id, title: project.name, dot: project.tint, sessions: Array(sessions.prefix(5)))
-        }
+        let visible = library.visibleSessions().filter { ongoing?.recordIDs.contains($0.id) != true }
         let known = Set(library.projects.map(\.id))
-        let recents = visible.filter { $0.projectId.map { !known.contains($0) } ?? true }
-        if !recents.isEmpty {
-            result.append(MenuGroup(id: "recent", title: "最近使用", dot: nil, sessions: Array(recents.prefix(30))))
+        var result = Listing()
+        result.projects = library.projects.map { project in
+            (project, Array(visible.filter { $0.projectId == project.id }.prefix(5)))
         }
+        result.recents = Array(visible.filter { session in session.projectId.map { !known.contains($0) } ?? true }.prefix(30))
+        result.latest = visible.first { session in session.projectId.map(known.contains) ?? false }?.projectId
         return result
+    }
+
+    private func record(_ session: HistorySessionRecord) -> MenuList.Record {
+        MenuList.Record(id: session.id, name: session.title ?? "", language: HistoryFormat.listTitle(untitled(session)),
+                        sentence: session.turns.first?.sourceText ?? "")
+    }
+
+    private func untitled(_ session: HistorySessionRecord) -> HistorySessionRecord {
+        var session = session
+        session.title = nil
+        return session
+    }
+
+    static let ongoingID = "ongoing"
+
+    private func sift(_ listing: Listing) -> MenuList.Sifted {
+        var recents = listing.recents.map(record)
+        if let ongoing { recents.insert(.init(id: Self.ongoingID, language: ongoing.language, sentence: ongoing.sentence), at: 0) }
+        return MenuList(folders: listing.projects.map { .init(id: $0.project.id, name: $0.project.name, records: $0.sessions.map(record)) },
+                        recents: recents).sift(menu.query)
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let u = unit
-            let h = proxy.size.height
+            let u = unit, h = proxy.size.height
             ZStack(alignment: .topLeading) {
                 LT.Color.page
-                ScrollView(.vertical, showsIndicators: false) {
-                    content(u)
-                        .padding(.bottom, (L.dividerFromBottom + 12) * u)
-                }
-                .frame(height: h - L.dividerFromBottom * u)
-                .clipped()
-                LT.Color.divider
-                    .frame(width: L.dividerWidth * u, height: max(1, 0.74 * u))
-                    .offset(x: L.left * u, y: h - L.dividerFromBottom * u)
-                accountRow(u)
-                    .frame(width: L.panelWidth * u, height: 44.32 * u)
-                    .offset(y: h - L.accountFromBottom * u - 22.16 * u)
+                list
+                    .frame(width: L.panelWidth * u, height: h - L.listTop * u)
+                    .mask { ListFade(unit: u) }
+                    .offset(y: L.listTop * u)
+                MenuTitle(menu: menu, y: titleY, unit: u)
+                    .position(x: (L.left + 90) * u, y: titleY)
+                MenuSearch(menu: menu, unit: u)
+                    .frame(width: L.panelWidth * u, height: L.key * u, alignment: .trailing)
+                    .position(x: L.panelWidth * u / 2, y: titleY)
+                avatar
+                    .position(x: (L.right + L.key / 2) * u, y: h - L.keysFromBottom * u)
+                MenuNewKey(menu: menu, unit: u) { act { onNewTranslation() } }
+                    .frame(width: L.panelWidth * u, height: L.key * u, alignment: .trailing)
+                    .position(x: L.panelWidth * u / 2, y: h - L.keysFromBottom * u)
             }
             .frame(width: L.panelWidth * u, height: h, alignment: .topLeading)
         }
@@ -111,158 +137,222 @@ struct SideMenuPanel: View {
         .accessibilityIdentifier("menu.panel")
     }
 
-    @ViewBuilder private func content(_ u: CGFloat) -> some View {
-        let navItems = [
-            NavItem(title: "新建翻译", icon: AnyView(FigmaIcon.plus()), id: "menu.new", action: onNewTranslation),
-            NavItem(title: "搜索", icon: AnyView(FigmaIcon.search()), id: "menu.search", action: onSearch),
-            NavItem(title: "翻译存档", icon: AnyView(FigmaIcon.archive()), id: "menu.archive", action: onArchive),
-            NavItem(title: "项目", icon: AnyView(FigmaIcon.folder()), id: "menu.projects", action: onProjects),
-        ]
-        VStack(alignment: .leading, spacing: 0) {
-            Text("实时翻译")
-                .font(LTFont.hanFixed(L.titleSize * u, .bold))
-                .foregroundStyle(LT.Color.title)
-                .frame(height: L.titleSize * 1.2 * u, alignment: .leading)
-                .padding(.top, L.titleTop * u)
-                .padding(.leading, L.left * u)
-                .accessibilityAddTraits(.isHeader)
-            // 标题框底 70.92+30.14=101.06 到第一行中心 132.97：行框高 44.32，所以行框顶 110.81。
-            Color.clear.frame(height: (L.firstNavCenter - L.rowPitch / 2 - L.titleTop - L.titleSize * 1.2) * u)
-            ForEach(navItems, id: \.id) { item in
-                Button(action: item.action) {
-                    HStack(spacing: 0) {
-                        item.icon.frame(width: L.navIcon * u, height: L.navIcon * u)
-                            .padding(.leading, L.left * u)
-                        Text(item.title)
-                            .font(LTFont.hanFixed(L.rowText * u, .medium))
-                            .tracking(L.tracking * u)
-                            .foregroundStyle(LT.Color.text)
-                            .padding(.leading, (L.navTextX - L.left - L.navIcon) * u)
-                        Spacer(minLength: 0)
+    /// 拖过页面、半路按住过页面的那一下，松手时不算点。
+    private func act(_ action: () -> Void) {
+        if !menu.ateTouch { action() }
+    }
+
+    // MARK: - 列表
+
+    private var list: some View {
+        let listing = self.listing, sifted = sift(listing)
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: 4 * unit).id("top")
+                    if sifted.isAll {
+                        fixedRows.transition(.opacity)
                     }
-                    .frame(height: L.rowPitch * u)
-                    .contentShape(Rectangle())
+                    ForEach(listing.projects, id: \.project.id) { item in
+                        if sifted.has(folder: item.project.id) {
+                            folder(item.project, item.sessions, isLatest: listing.latest == item.project.id, sifted)
+                                .transition(.opacity)
+                        }
+                    }
+                    recents(listing, sifted)
+                    if sifted.isEmpty {
+                        Text("没有找到「\(menu.query.trimmingCharacters(in: .whitespacesAndNewlines))」")
+                            .font(LTFont.hanFixed(15 * unit, .medium))
+                            .foregroundStyle(LT.Color.secondary)
+                            .lineLimit(1)
+                            .frame(height: L.row * unit)
+                            .padding(.horizontal, L.left * unit)
+                            .padding(.vertical, 12 * unit)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("menu.nothing")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(item.id)
+                .frame(width: L.panelWidth * unit, alignment: .leading)
+                .padding(.bottom, (L.listBottom + (menu.isSearching ? 250 : 0)) * unit)
+                .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36), value: sifted)
+                .background { ScrollSense(menu: menu, unit: unit) }
             }
-            ForEach(groups) { group in
-                // 最后一行中心 → 分组标题中心 53.19；行框半高 22.16，标题框高 11.82×1.5=17.73。
-                Color.clear.frame(height: (L.headerGap - L.rowPitch / 2 - L.headerSize * 0.75) * u)
-                groupHeader(group, u)
-                Color.clear.frame(height: (L.firstItemGap - L.headerSize * 0.75 - L.rowPitch / 2) * u)
-                ForEach(group.sessions) { session in
-                    let title = HistoryFormat.listTitle(session)
-                    let when = ArchiveData.recentTime(session.createdAt, now: history.now)
-                    Button { onOpenSession(session.id) } label: { recentRow(session.kind, title: title, when: when, u) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(title)
-                        .accessibilityValue([HistoryFormat.mode(session.kind), when].compactMap { $0 }.joined(separator: "，"))
-                        .accessibilityIdentifier("menu.recent")
-                }
-            }
+            .coordinateSpace(.named(ScrollSense.space))
+            .scrollDisabled(menu.isDragged)
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: menu.query) { _, _ in proxy.scrollTo("top", anchor: .top) }
         }
-        .frame(width: L.panelWidth * u, alignment: .leading)
     }
 
-    /// 一条记录（画板 MenuKindPair）：模式图标占导航图标那一列，字和「新建翻译」对齐，时间靠右。
+    private var fixedRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MenuRow(menu: menu, id: "archive", unit: unit, action: { act(onArchive) }) {
+                FigmaIcon.archive()
+            } name: {
+                text("翻译存档")
+            } trailing: { EmptyView() }
+                .accessibilityIdentifier("menu.archive")
+            MenuRow(menu: menu, id: "projects", unit: unit, action: { act(onProjects) }) {
+                FigmaIcon.folder()
+            } name: {
+                text("项目")
+            } trailing: { EmptyView() }
+                .accessibilityIdentifier("menu.projects")
+            Color.clear.frame(height: 14 * unit)
+        }
+    }
+
+    /// 一个项目：彩色文件夹 + 名字，点它进项目页；右边的小箭头展开、收起里面最近的几条。
+    @ViewBuilder private func folder(_ project: HistoryProject, _ sessions: [HistorySessionRecord], isLatest: Bool,
+                                     _ sifted: MenuList.Sifted) -> some View {
+        let isOpen = sifted.isAll ? menu.folds[project.id] ?? isLatest : true
+        let kids = isOpen ? sessions.filter { sifted.has(record: $0.id) } : []
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                MenuRow(menu: menu, id: project.id, unit: unit, right: L.foldRight, action: { act { onOpenProject(project.id) } }) {
+                    MenuFolderIcon(isOpen: !kids.isEmpty, color: project.tint)
+                } name: {
+                    text(project.name)
+                } trailing: { EmptyView() }
+                    .accessibilityLabel("项目：\(project.name)")
+                    .accessibilityHint("打开项目页")
+                    .accessibilityIdentifier("menu.projectHeader")
+                if sifted.isAll, !sessions.isEmpty {
+                    Button { act { menu.folds[project.id] = !isOpen } } label: {
+                        FigmaIcon.chevronRight(color: LT.Color.chevron)
+                            .frame(width: 18 * unit, height: 18 * unit)
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: isOpen)
+                            .frame(width: 44 * unit, height: L.row * unit)
+                    }
+                    .buttonStyle(FoldPress(unit: unit))
+                    .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
+                    .padding(.trailing, 5 * unit)
+                    .accessibilityLabel((isOpen ? "收起" : "展开") + project.name)
+                    .accessibilityIdentifier("menu.fold")
+                }
+            }
+            ForEach(Array(kids.enumerated()), id: \.element.id) { index, session in
+                kid(session)
+                    .transition(.modifier(active: KidDrop(share: 0, unit: unit), identity: KidDrop(share: 1, unit: unit))
+                        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38).delay(sifted.isAll ? 0.035 * Double(index) : 0)))
+            }
+        }
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36), value: isOpen)
+    }
+
+    private func kid(_ session: HistorySessionRecord) -> some View {
+        let title = HistoryFormat.listTitle(session)
+        return MenuRow(menu: menu, id: session.id, unit: unit, left: L.kidLeft, height: L.kidRow, iconSize: L.modeIcon, gap: L.kidGap,
+                       action: { act { onOpenSession(session.id) } }) {
+            modeIcon(session.kind)
+        } name: {
+            text(title, size: 15)
+        } trailing: {
+            when(session)
+        }
+        .modifier(RecordVoice(session: session, title: title, when: time(session)))
+    }
+
+    @ViewBuilder private func recents(_ listing: Listing, _ sifted: MenuList.Sifted) -> some View {
+        if sifted.hasRecents {
+            Text("最近使用")
+                .font(LTFont.hanFixed(13 * unit, .medium))
+                .foregroundStyle(LT.Color.chevron)
+                .frame(height: 18 * unit)
+                .modifier(MenuRise(menu: menu, part: .row, unit: unit))
+                .padding(.leading, L.left * unit)
+                .padding(.top, 22 * unit)
+                .padding(.bottom, 6 * unit)
+                .transition(.opacity)
+                .accessibilityAddTraits(.isHeader)
+        }
+        if let ongoing, sifted.has(record: Self.ongoingID) {
+            MenuRow(menu: menu, id: Self.ongoingID, unit: unit, isLit: true, action: { act(onOngoing) }) {
+                ModeIcon(isFaceToFace: ongoing.isFaceToFace).frame(width: L.modeIcon * unit, height: L.modeIcon * unit)
+            } name: {
+                line(ongoing.language, ongoing.sentence)
+            } trailing: {
+                OngoingDot(unit: unit)
+            }
+            .transition(.opacity)
+            .accessibilityLabel(ongoing.language)
+            .accessibilityValue("正在进行")
+            .accessibilityIdentifier("menu.ongoing")
+        }
+        ForEach(listing.recents) { session in
+            if sifted.has(record: session.id) {
+                let title = HistoryFormat.listTitle(session)
+                MenuRow(menu: menu, id: session.id, unit: unit, action: { act { onOpenSession(session.id) } }) {
+                    modeIcon(session.kind).frame(width: L.modeIcon * unit, height: L.modeIcon * unit)
+                } name: {
+                    line(title, session.turns.first?.sourceText ?? "")
+                } trailing: {
+                    when(session)
+                }
+                .transition(.opacity)
+                .modifier(RecordVoice(session: session, title: title, when: time(session)))
+            }
+        }
+    }
+
+    // MARK: - 一行里的字
+
+    private func text(_ string: String, size: CGFloat = 16) -> some View {
+        Text(string)
+            .font(LTFont.hanFixed(size * unit, .medium))
+            .foregroundStyle(LT.Color.text)
+            .fixedSize()
+    }
+
+    /// 语言（或者起过的名字）和第一句话。
+    private func line(_ title: String, _ sentence: String) -> some View {
+        HStack(spacing: 8 * unit) {
+            text(title)
+            Text(sentence.prefix(60))
+                .font(LTFont.hanFixed(14.5 * unit))
+                .foregroundStyle(LT.Color.secondary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+
     /// 不知道模式的旧记录不放图标，字还是对齐这一列。
-    private func recentRow(_ kind: HistorySessionRecord.Kind, title: String, when: String, _ u: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            Group {
-                if kind == .synced { Color.clear } else { ModeIcon(isFaceToFace: kind == .faceToFace) }
-            }
-            .frame(width: L.navIcon * u, height: L.navIcon * u)
-            .padding(.trailing, (L.navTextX - L.left - L.navIcon) * u)
-            Text(title)
-                .font(LTFont.hanFixed(L.rowText * u))
-                .tracking(-0.074 * u)
+    @ViewBuilder private func modeIcon(_ kind: HistorySessionRecord.Kind) -> some View {
+        if kind == .synced { Color.clear } else { ModeIcon(isFaceToFace: kind == .faceToFace) }
+    }
+
+    private func time(_ session: HistorySessionRecord) -> String { ArchiveData.recentTime(session.createdAt, now: history.now) }
+
+    private func when(_ session: HistorySessionRecord) -> some View {
+        ProjectText.mixed(time(session), size: 12 * unit, han: .medium)
+            .foregroundStyle(LT.Color.chevron)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    // MARK: - 头像
+
+    private var avatar: some View {
+        Button { act(onAccount) } label: {
+            Text(initials)
+                .font(LTFont.soraFixed(14 * unit, .semibold))
                 .foregroundStyle(LT.Color.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 12 * u)
-            ProjectText.mixed(when, size: L.headerSize * u)
-                .foregroundStyle(LT.Color.chevron)
-                .lineLimit(1)
-                .layoutPriority(1)
-        }
-        .frame(width: L.dividerWidth * u, height: L.rowPitch * u, alignment: .leading)
-        .padding(.leading, L.left * u)
-        .contentShape(Rectangle())
-    }
-
-    /// 分组标题：项目的是彩色圆点 + 项目名（点开项目页），「最近使用」只有字。
-    @ViewBuilder private func groupHeader(_ group: MenuGroup, _ u: CGFloat) -> some View {
-        let label = HStack(spacing: 6.65 * u) {
-            if let dot = group.dot {
-                Circle().fill(dot).frame(width: 6.65 * u, height: 6.65 * u)
-            }
-            Text(group.title)
-                .font(LTFont.hanFixed(L.headerSize * u))
-                .foregroundStyle(LT.Color.chevron)
-                .lineLimit(1)
-        }
-        .frame(height: L.headerSize * 1.5 * u, alignment: .leading)
-        .padding(.leading, L.left * u)
-        if group.dot != nil {
-            Button { onOpenProject(group.id) } label: {
-                label.frame(width: L.dividerWidth * u + L.left * u, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("项目：\(group.title)")
-            .accessibilityHint("打开项目页")
-            .accessibilityIdentifier("menu.projectHeader")
-        } else {
-            label.accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    private func accountRow(_ u: CGFloat) -> some View {
-        Button(action: onAccount) {
-            HStack(spacing: 0) {
-                ZStack {
-                    Circle().fill(LT.Color.card)
-                    Circle().strokeBorder(LT.Color.hairline, lineWidth: max(0.5, 0.74 * u))
-                    Text(initials)
-                        .font(LTFont.soraFixed(L.avatarText * u, .semibold))
-                        .foregroundStyle(LT.Color.text)
+                .frame(width: L.key * unit, height: L.key * unit)
+                .background {
+                    MenuGlass()
+                    PuffGlow()
                 }
-                .frame(width: L.avatar * u, height: L.avatar * u)
-                .padding(.leading, L.avatarX * u)
-                Text(name)
-                    .font(LTFont.hanFixed(L.rowText * u, .medium))
-                    .tracking(L.tracking * u)
-                    .foregroundStyle(LT.Color.text)
-                    .lineLimit(1)
-                    .padding(.leading, (L.nameX - L.avatarX - L.avatar) * u)
-                if let plan {
-                    Text("· \(plan)")
-                        .font(LTFont.hanFixed(L.headerSize * u))
-                        .foregroundStyle(LT.Color.chevron)
-                        .lineLimit(1)
-                        .padding(.leading, L.planGap * u)
-                }
-                Spacer(minLength: 8 * u)
-                FigmaIcon.chevronRight(color: LT.Color.icon)
-                    .frame(width: L.chevron * u, height: L.chevron * u)
-                    .padding(.trailing, (L.panelWidth - L.chevronX - L.chevron) * u)
-            }
-            .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("menu.account")
+        .buttonStyle(PuffStyle(length: L.key * unit))
+        .modifier(MenuRise(menu: menu, part: .avatar, unit: unit))
         .accessibilityLabel("设置，\(name)")
+        .accessibilityIdentifier("menu.account")
     }
 
     private var name: String {
         account.overview.value?.username ?? account.user.value?.username ?? "我的"
-    }
-
-    /// 权益类型：试用 / 订阅 / 权益。没加载到不显示。
-    private var plan: String? {
-        guard let entitlement = account.overview.value?.entitlement,
-              entitlement.active || entitlement.expiresAt != nil else { return nil }
-        return AccountFormat.kind(entitlement)
     }
 
     /// 头像里的字：拉丁名取前两个字母大写（Jason → JA 不好看，取首字母 + 第二个词首字母，没有第二个词取前两个），中文取第一个字。
@@ -272,5 +362,455 @@ struct SideMenuPanel: View {
         if !first.isASCII { return String(first) }
         if words.count > 1, let second = words[1].first { return String([first, second]).uppercased() }
         return String(words[0].prefix(2)).uppercased()
+    }
+}
+
+// MARK: - 跟着页面走
+
+/// 每一行追着页面出来：离手指按下的地方近的先到（`MenuFlow.row`）。位置现量，列表滑到哪都对。
+private struct MenuRise: ViewModifier {
+    enum Part {
+        case row, text, trailing, avatar
+    }
+
+    let menu: MenuStage
+    let part: Part
+    var id: String?
+    let unit: CGFloat
+
+    func body(content: Content) -> some View {
+        let flow = menu.flow, origin = menu.origin / unit, isHit = id != nil && menu.hit == id, part = part, unit = unit
+        content.visualEffect { view, proxy in
+            let y = proxy.frame(in: .global).midY / unit
+            let row = flow.row(MenuFlow.distance(y, from: origin), isHit: isHit)
+            let shift: CGFloat = part == .text ? row.textShift : part == .trailing ? 0 : row.shift
+            let opacity: CGFloat = part == .text ? 1 : part == .trailing ? flow.trailing : row.opacity
+            return view
+                .scaleEffect(part == .avatar && !flow.isCalm ? max(0, row.scale) : 1)
+                .offset(x: shift * unit)
+                .opacity(Double(opacity))
+        }
+    }
+}
+
+private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
+    let menu: MenuStage
+    let id: String
+    let unit: CGFloat
+    var left: CGFloat = SideMenuLayout.left
+    var right: CGFloat = SideMenuLayout.right
+    var height: CGFloat = SideMenuLayout.row
+    var iconSize: CGFloat = SideMenuLayout.icon
+    var gap: CGFloat = SideMenuLayout.iconGap
+    /// 正在进行的这一段，底一直亮着。
+    var isLit = false
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let name: () -> Name
+    @ViewBuilder let trailing: () -> Trailing
+
+    private typealias L = SideMenuLayout
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                icon()
+                    .frame(width: iconSize * unit, height: iconSize * unit)
+                    .padding(.trailing, gap * unit)
+                name()
+                    .modifier(MenuRise(menu: menu, part: .text, id: id, unit: unit))
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .mask {
+                        // 太长的往右化开，不用省略号。
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: L.nameFade * unit)
+                        }
+                    }
+                trailing()
+                    .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
+                    .padding(.leading, 8 * unit)
+            }
+            .modifier(MenuRise(menu: menu, part: .row, id: id, unit: unit))
+            .padding(.horizontal, L.glowOut * unit)
+            .frame(width: (L.panelWidth - left - right + L.glowOut * 2) * unit, height: height * unit)
+        }
+        .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
+        .padding(.leading, (left - L.glowOut) * unit)
+        .padding(.trailing, max(0, right - L.glowOut) * unit)
+    }
+}
+
+/// 按下去亮一块底；点中了的一直亮到菜单收走。
+private struct RowPress: ButtonStyle {
+    let menu: MenuStage
+    let id: String
+    let unit: CGFloat
+    let isLit: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                ZStack {
+                    if isLit { MenuGlow(menu: menu, unit: unit) }
+                    PressGlow(isPressed: configuration.isPressed || menu.hit == id, unit: unit)
+                }
+                .padding(.vertical, 2 * unit)
+            }
+            .contentShape(Rectangle())
+    }
+}
+
+/// 亮得快、暗得慢；轻轻一点也看得到亮一下。
+private struct PressGlow: View {
+    let isPressed: Bool
+    let unit: CGFloat
+    @State private var isOn = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: SideMenuLayout.glowRadius * unit, style: .continuous)
+            .fill(LT.Color.text.opacity(0.1))
+            .opacity(isOn ? 1 : 0)
+            .task(id: isPressed) {
+                if isPressed {
+                    withAnimation(.easeOut(duration: 0.05)) { isOn = true }
+                } else if isOn {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(.easeOut(duration: 0.28)) { isOn = false }
+                }
+            }
+    }
+}
+
+/// 正在进行的那一行：底从左往右亮出来。
+private struct MenuGlow: View {
+    let menu: MenuStage
+    let unit: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let y = proxy.frame(in: .global).midY / unit
+            let row = menu.flow.row(MenuFlow.distance(y, from: menu.origin / unit)), isCalm = menu.flow.isCalm
+            RoundedRectangle(cornerRadius: SideMenuLayout.glowRadius * unit, style: .continuous)
+                .fill(LT.Color.text.opacity(0.08))
+                .opacity(isCalm ? Double(row.opacity) : 1)
+                .mask(alignment: .leading) {
+                    Rectangle().frame(width: proxy.size.width * (isCalm ? 1 : row.opacity))
+                }
+        }
+    }
+}
+
+private struct FoldPress: ButtonStyle {
+    let unit: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                Capsule(style: .circular)
+                    .fill(LT.Color.text.opacity(configuration.isPressed ? 0.1 : 0))
+                    .padding(.vertical, 4 * unit)
+                    .animation(.easeOut(duration: configuration.isPressed ? 0.05 : 0.28), value: configuration.isPressed)
+            }
+            .contentShape(Rectangle())
+    }
+}
+
+/// 项目里的一条从文件夹底下落下来，收起时倒着回去。
+private struct KidDrop: ViewModifier, Animatable {
+    var share: CGFloat
+    let unit: CGFloat
+
+    var animatableData: CGFloat {
+        get { share }
+        set { share = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: -16 * unit * (1 - share))
+            .opacity(Double(share))
+            .frame(height: max(0, SideMenuLayout.kidRow * unit * share), alignment: .top)
+            .clipped()
+    }
+}
+
+/// 一条记录怎么读出来：名字，然后是模式和时间。
+private struct RecordVoice: ViewModifier {
+    let session: HistorySessionRecord
+    let title: String
+    let when: String
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityLabel(title)
+            .accessibilityValue([HistoryFormat.mode(session.kind), when].compactMap { $0 }.joined(separator: "，"))
+            .accessibilityIdentifier("menu.recent")
+    }
+}
+
+/// 文件夹：展开时打开，收起时合上。
+private struct MenuFolderIcon: View {
+    let isOpen: Bool
+    let color: Color
+
+    private static let open = [
+        "M6 14L7.45 11.1C7.791 10.424 8.483 9.999 9.24 10H20C21.309 9.998 22.267 11.233 21.94 12.5L20.39 18.5C20.162 19.384 19.363 20.002 18.45 20H4C2.895 20 2 19.105 2 18V5C2 3.895 2.895 3 4 3H7.93C8.599 3.003 9.222 3.341 9.59 3.9L10.41 5.1C10.778 5.659 11.401 5.997 12.07 6H18C19.105 6 20 6.895 20 8V10",
+    ]
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                ProjectFolderIcon(color: color, size: proxy.size.width, designSize: 26)
+                    .scaleEffect(y: isOpen ? 0.8 : 1, anchor: .bottomLeading)
+                    .opacity(isOpen ? 0 : 1)
+                FigmaIcon.Stroke(draws: Self.open, viewBox: CGSize(width: 24, height: 24), stroke: 1.846, color: color)
+                    .scaleEffect(y: isOpen ? 1 : 0.8, anchor: .bottomLeading)
+                    .opacity(isOpen ? 1 : 0)
+            }
+        }
+        .animation(.easeOut(duration: 0.24), value: isOpen)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 正在进行：橙点轻轻呼吸。
+private struct OngoingDot: View {
+    let unit: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+            let beat = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            let swing = reduceMotion ? 0 : (1 - cos(2 * Double.pi * beat)) / 2
+            ZStack {
+                Circle().fill(LT.Color.accent.opacity(0.25 * (1 - swing)))
+                    .frame(width: (8 + 10 * swing) * unit, height: (8 + 10 * swing) * unit)
+                Circle().fill(LT.Color.accent)
+                    .opacity(1 - 0.55 * swing)
+                    .frame(width: 8 * unit, height: 8 * unit)
+            }
+        }
+        .frame(width: 8 * unit, height: 8 * unit)
+        .padding(.trailing, 4 * unit)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 滑动
+
+/// 列表上下两头渐隐。
+private struct ListFade: View {
+    let unit: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14 * unit)
+            Color.black
+            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.3), location: 0.5),
+                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 124 * unit)
+            Color.clear.frame(height: 10 * unit)
+        }
+    }
+}
+
+/// 往下看列表时「新建翻译」缩成一个圆，往回滑或者到顶再拉长。
+private struct ScrollSense: View {
+    static let space = "menu.list"
+    let menu: MenuStage
+    let unit: CGFloat
+    @State private var turn: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let y = -proxy.frame(in: .named(Self.space)).minY / unit
+            Color.clear.onChange(of: y) { _, y in
+                if y <= 12 {
+                    turn = y
+                    menu.slim(false)
+                } else if menu.isSlim ? y <= turn - 5 : y >= turn + 5 {
+                    menu.slim(!menu.isSlim)
+                    turn = y
+                } else {
+                    turn = menu.isSlim ? max(turn, y) : min(turn, y)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 商标、搜索、新建
+
+/// 橙色圆点标 + LiveTrans，和官网页头同一枚。圆点从正中往外亮开，字从左往右显出来。
+private struct MenuTitle: View {
+    let menu: MenuStage
+    let y: CGFloat
+    let unit: CGFloat
+
+    private static let dots: [CGPoint] = [4, 5, 6, 7, 6, 5, 4].enumerated().flatMap { row, count in
+        (0..<count).map { CGPoint(x: CGFloat($0) * 10 - CGFloat(count - 1) * 5, y: CGFloat(row - 3) * 8.66) }
+    }
+
+    var body: some View {
+        MenuMoving(menu: menu) { flow in
+            let row = flow.row(MenuFlow.distance(y / unit, from: menu.origin / unit)), gone = flow.titleGone
+            let edge = row.opacity * 1.3
+            HStack(spacing: 7 * unit) {
+                Canvas { context, size in
+                    let scale = size.width / 70, middle = size.width / 2
+                    for dot in Self.dots {
+                        let r = 2.9 * scale * (flow.isCalm ? 1 : MenuFlow.dot(hypot(dot.x, dot.y) / 30, out: row.out))
+                        guard r > 0.01 else { continue }
+                        context.fill(Path(ellipseIn: CGRect(x: middle + dot.x * scale - r, y: middle + dot.y * scale - r, width: r * 2, height: r * 2)),
+                                     with: .color(LT.Color.accent))
+                    }
+                }
+                .frame(width: 27 * unit, height: 27 * unit)
+                Text(verbatim: "LiveTrans")
+                    .font(LTFont.soraFixed(22 * unit, .semibold))
+                    .tracking(-0.44 * unit)
+                    .foregroundStyle(LT.Color.text)
+                    .fixedSize()
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: max(0, edge - 0.3)), .init(color: .clear, location: max(0.001, edge))],
+                                       startPoint: .leading, endPoint: .trailing)
+                            .opacity(flow.isCalm ? 0 : 1)
+                            .overlay { if flow.isCalm { Color.black } }
+                    }
+            }
+            .padding(.leading, -0.8 * unit)
+            .frame(width: 180 * unit, alignment: .leading)
+            .offset(x: (row.shift - 14 * gone) * unit)
+            .opacity(Double((flow.isCalm ? row.opacity : 1) * (1 - gone)))
+            .transaction { $0.animation = nil }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("LiveTrans")
+        .accessibilityAddTraits(.isHeader)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 菜单里浮着的玻璃键的底。
+private struct MenuGlass: View {
+    var body: some View {
+        ZStack {
+            Capsule(style: .circular).fill(LT.Color.page).shadow(color: .black.opacity(0.4), radius: 7, y: 4)
+            Capsule(style: .circular).fill(LT.Color.glassTint)
+            Capsule(style: .circular).strokeBorder(LT.glassEdge, lineWidth: 0.75)
+        }
+    }
+}
+
+/// 搜索键：原地往左拉长成搜索框，边打字边筛；点框里的「×」缩回去。
+private struct MenuSearch: View {
+    let menu: MenuStage
+    let unit: CGFloat
+    @FocusState private var isFocused: Bool
+    @State private var isPressed = false
+
+    private typealias L = SideMenuLayout
+
+    var body: some View {
+        MenuMoving(menu: menu) { flow in
+            let length = L.key + L.searchGrow * flow.searchLength, share = flow.searchKey
+            ZStack(alignment: .leading) {
+                MenuGlass()
+                PuffGlow()
+                PuffInk { FigmaIcon.search(color: $0) }
+                    .frame(width: 20 * unit, height: 20 * unit)
+                    .frame(width: L.key * unit, height: L.key * unit)
+                if menu.isSearching {
+                    field.opacity(Double(flow.searchText))
+                } else {
+                    Button { if !menu.ateTouch { menu.search(true) } } label: { Color.clear.contentShape(Capsule()) }
+                        .buttonStyle(PressReport { isPressed = $0 })
+                        .accessibilityLabel("搜索")
+                        .accessibilityIdentifier("menu.search")
+                }
+            }
+            .frame(width: length * unit, height: L.key * unit)
+            .modifier(Puff(isPressed: isPressed && !menu.isSearching, length: L.key * unit))
+            .scaleEffect(flow.isCalm ? 1 : MenuFlow.keyScale(share), anchor: .trailing)
+            .opacity(Double(share))
+            .padding(.trailing, L.right * unit)
+            .offset(x: flow.isCalm ? 0 : flow.edgeShift * unit)
+            .transaction { $0.animation = nil }
+        }
+        .onChange(of: menu.isSearching) { _, isSearching in isFocused = isSearching }
+        .onChange(of: menu.isOpen) { _, isOpen in if !isOpen { isFocused = false } }
+    }
+
+    private var field: some View {
+        HStack(spacing: 0) {
+            TextField("", text: Bindable(menu).query,
+                      prompt: Text("搜索记录和项目").foregroundStyle(LT.Color.secondary))
+                .font(LTFont.hanFixed(16 * unit, .medium))
+                .foregroundStyle(LT.Color.text)
+                .tint(LT.Color.accent)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($isFocused)
+                .accessibilityIdentifier("menu.search.field")
+                .padding(.leading, 42 * unit)
+            Button { menu.search(false) } label: {
+                FigmaIcon.Stroke(draws: ["M6 6L18 18", "M18 6L6 18"], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: LT.Color.icon)
+                    .frame(width: 16 * unit, height: 16 * unit)
+                    .frame(width: L.key * unit, height: L.key * unit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消搜索")
+            .accessibilityIdentifier("menu.search.cancel")
+        }
+        .clipped()
+    }
+}
+
+/// 「＋ 新建翻译」：先是一个圆，页面到位后拉长；往下看列表时缩回一个圆。
+private struct MenuNewKey: View {
+    let menu: MenuStage
+    let unit: CGFloat
+    let action: () -> Void
+
+    private typealias L = SideMenuLayout
+
+    var body: some View {
+        MenuMoving(menu: menu) { flow in
+            let share = flow.newKey
+            // 收走以后就不在了，不然旁白还读得到一枚看不见的键。
+            if share > 0.01 {
+                Button(action: action) {
+                    HStack(spacing: 6 * unit) {
+                        ProjectSheetIcon.plus24(color: LT.Color.onLight)
+                            .frame(width: 20 * unit, height: 20 * unit)
+                        Text("新建翻译")
+                            .font(LTFont.hanFixed(15 * unit, .bold))
+                            .foregroundStyle(LT.Color.onLight)
+                            .fixedSize()
+                            .offset(x: flow.newTextShift * unit)
+                            .opacity(Double(flow.newText))
+                    }
+                    .padding(.leading, 12 * unit)
+                    .frame(width: (L.key + L.newGrow * flow.newLength) * unit, height: L.key * unit, alignment: .leading)
+                    .background { Capsule(style: .circular).fill(LT.Color.primaryButton) }
+                    .clipShape(Capsule(style: .circular))
+                    .contentShape(Capsule(style: .circular))
+                }
+                .buttonStyle(PuffStyle(length: (L.key + L.newGrow * flow.newLength) * unit))
+                .shadow(color: .black.opacity(0.4), radius: 7, y: 4)
+                .accessibilityLabel("新建翻译")
+                .accessibilityIdentifier("menu.new")
+                .allowsHitTesting(share > 0.5)
+                .scaleEffect(flow.isCalm ? 1 : MenuFlow.keyScale(share))
+                .opacity(Double(share))
+                .padding(.trailing, L.right * unit)
+                .offset(x: flow.isCalm ? 0 : flow.edgeShift * unit)
+                .transaction { $0.animation = nil }
+            }
+        }
     }
 }
