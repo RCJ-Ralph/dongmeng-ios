@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# 诊断：反复跑一条界面测试，App 占满 CPU 停不下来时抓主线程在做什么。只在诊断分支上。
+# 诊断：系统最大一档字体逐屏截图；再开「减弱动态效果」跑几条界面测试。只在诊断分支上。
 set -uo pipefail
 if [ -n "${LT_DIAG_CORE:-}" ]; then (cd Packages/LiveTransCore && swift test 2>&1 | grep -E "error:|failed|Executed|recorded an issue|Test run with" | head -40); fi
-BASE=$(cat .sim-udid); mkdir -p results screenshots
+BASE=$(cat .sim-udid); B=com.livetrans.ios; mkdir -p results screenshots
 xcrun simctl boot "$BASE" 2>/dev/null || true
 xcrun simctl bootstatus "$BASE" -b >/dev/null
+xcrun simctl ui "$BASE" appearance dark
+xcrun simctl status_bar "$BASE" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+xcrun simctl install "$BASE" build/Build/Products/Debug-iphonesimulator/LiveTrans.app
+xcrun simctl ui "$BASE" content_size accessibility-extra-extra-extra-large
+for screen in welcome email main main-dial main-f2f main-notice-mic main-notice-unavailable main-notice-f2f side-menu side-menu-face-rec side-menu-search-none account account-usage usage-stats usage-stats-day usage-lang account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new solo-lines-7 solo-lines-7-rec-hour solo-lines-7-focus-rec f2f-lines-7 f2f-lines-7-fan f2f-lines-7-focus-rec-hour f2f-lines-7-near-lock; do
+  xcrun simctl terminate "$BASE" $B 2>/dev/null || true
+  xcrun simctl launch "$BASE" $B -LTScreen "$screen" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN >/dev/null
+  sleep 7
+  xcrun simctl io "$BASE" screenshot --type=png --mask=ignored "screenshots/big-$screen.png" >/dev/null 2>&1
+done
+ls screenshots | wc -l
+xcrun simctl ui "$BASE" content_size large
+xcrun simctl spawn "$BASE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+xcrun simctl terminate "$BASE" $B 2>/dev/null || true
 xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$BASE" \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -2
 only=(); for t in $LT_DIAG_TESTS; do only+=("-only-testing:LiveTransUITests/InteractionTests/$t"); done
-( hot=0; n=0
-  while [ ! -f results/stop ]; do
-    pid=$(pgrep -f 'LiveTrans.app/LiveTrans' | head -1)
-    cpu=$(ps -o %cpu= -p "${pid:-0}" 2>/dev/null | cut -d. -f1 | tr -d ' ')
-    if [ "${cpu:-0}" -gt 60 ]; then hot=$((hot + 1)); else hot=0; fi
-    if [ "$hot" -ge 4 ] && [ "$n" -lt 4 ]; then
-      n=$((n + 1)); echo "=== 占满 $cpu%"; sample "$pid" 2 -file "results/hang-$n.txt" >/dev/null 2>&1; hot=0
-    fi
-    sleep 1.5
-  done ) &
-w=$!
 ( while [ ! -f results/stop ]; do
     for req in screenshots/.requests-0/*.req; do
       [ -e "$req" ] || continue
@@ -27,24 +30,10 @@ w=$!
     done
     sleep 0.2
   done ) &
-w2=$!
+w=$!
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$BASE" \
-  -derivedDataPath build $( [ "${LT_DIAG_TIMES:-8}" -gt 1 ] && echo "-test-iterations $LT_DIAG_TIMES" ) "${only[@]}" CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
+  -derivedDataPath build "${only[@]}" CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
 code=$?
-touch results/stop; wait $w $w2
+touch results/stop; wait $w
 grep -E "Test Case.*(passed|failed)|error:|\*\* TEST" results/diag.log | cut -c1-220
-for f in $(ls -t ~/Library/Logs/DiagnosticReports/LiveTrans-*.ips 2>/dev/null | head -2); do echo "##### $f"; python3 - "$f" <<'PY'
-import json,sys
-t=open(sys.argv[1]).read(); d=json.loads(t[t.index('\n'):])
-print('exception',d.get('exception'),d.get('termination')); print('asi',d.get('asi'))
-im=d['usedImages']
-for th in d['threads']:
-    if not th.get('triggered'): continue
-    fr=th['frames']; print('frames',len(fr))
-    for x in fr[:60]+fr[-25:]:
-        print('  ',im[x['imageIndex']].get('name'),x.get('symbol','?')[:170],x.get('sourceFile',''),x.get('sourceLine',''))
-PY
-done
-grep -E "idle notification" results/diag.log | head
-for f in results/hang-*.txt; do [ -f "$f" ] || continue; echo "##### $f"; sed -n '1,260p' "$f" | cut -c1-260; done
 exit $code

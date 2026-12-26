@@ -4,6 +4,20 @@ on:
     branches: ['claude/ios-diag-*']
 permissions:
   contents: read
+env:
+  # 截图用这把公钥加密后再上传，私钥不在仓库里。
+  SHOTS_PUBLIC_KEY: |
+    -----BEGIN PUBLIC KEY-----
+    MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApbhIAw4/BC7jS1QVirGe
+    ciRle9AY8ESkDauoO30IRuCHGMVobRD33sy20pWtKMCvU1HNU421tCm/GFpxhpaq
+    vPipcP8B4md5ghQU+tG/n5kB/DfO03TPEVWyyyj1n1Fwu2Ver9oASdHSmKsJ86yr
+    zZ3cQUOb2O5PmWpNZqOzV/UuxOmvqRvdL4KQNfnr6xK4xk3L1bjwlsfvgwyq686P
+    /N5ET6KLC+7R5a3ag2mQWGv8X3Va0seL4z8tvRSTijjwHKXUN4BFsd3Fu9iGDyA+
+    u50I1Y/34FbpxehBptkInrI1Jniq0rQbp+nJdiZHpoN5RrcZTtSKYze18ob6HTza
+    wazTyZGB3a+xof77I7gO6gM6LpJSEoYET4jNKsdf7zejA87QRaa9nRFFrGfONfd+
+    eekUgax0PHCgAgabHE/A+NkIiGHaAS/zklYLhxnx2aheTtHcXcNwgtL6Q4QtBuJY
+    AxLxWpslG5UPBluqal/S0S4ae4u6GrVmptLoAZYcUwJLAgMBAAE=
+    -----END PUBLIC KEY-----
 defaults:
   run:
     working-directory: ios
@@ -41,7 +55,35 @@ jobs:
 
       - name: 反复跑
         env:
-          LT_DIAG_TESTS: testMenuKeyClosesMenu testFaceToFaceRoundTrip
+          LT_DIAG_TESTS: testSwipeOpensAndClosesSideMenu testMenuSearchFiltersList testAccountCenterPages testArchiveMonthDayAndRecord testArchiveSearch testArchiveRecordingPlayback testRecordingIsIndependentAndSaved testDragOnDialChangesSelection testRecordingTimeMovesIntoKeys testFaceToFaceRoundTrip testFaceToFaceLockedTalkEndsWhenQuiet testNoticeCapsule testSwitchingWithKeysOpen testPanelDragEntersFocus
           LT_DIAG_TIMES: 1
-          LT_DIAG_CORE: ''
+          LT_DIAG_SCREENS: 'main'
+          LT_DIAG_CORE: '1'
         run: scripts/ci-diag.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

@@ -216,7 +216,7 @@ struct MainView: View {
                 }
                 screen
                     .frame(width: w, height: h)
-                    .modifier(MenuPage(menu: menu, unit: u))
+                    .modifier(MenuPage(menu: menu, unit: u, isRoundScreen: h > 2 * w))
                 MenuDrag(menu: menu, travel: SideMenuLayout.panelWidth * u,
                          canOpen: { menuDragArea(h).contains($0.y) },
                          isFree: { editing == nil && heldMic == nil && !keys.isOpen },
