@@ -1263,6 +1263,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(nearLock.frame.midY, near.frame.midY, accuracy: 1)
         XCTAssertEqual(nearLock.frame.height, near.frame.height, accuracy: 1)
         XCTAssertEqual(face.frame.midX, 143.08 * unit, accuracy: 1, "两枚模式键合成白圈那一枚")
+        XCTAssertEqual(far.value as? String, "按住说话", "锁住以后另一方恢复正常，一按就换人")
         XCTAssertFalse(broadcast.exists)
         save(app, "f2f-lock-near.png")
         nearLock.tap()
@@ -1285,6 +1286,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(farLock.frame.midX, far.frame.midX + 78, accuracy: 1)
         XCTAssertEqual(farLock.frame.midY, far.frame.midY, accuracy: 1)
         XCTAssertEqual(farLock.frame.height, far.frame.height, accuracy: 1)
+        XCTAssertEqual(near.value as? String, "按住说话", "锁住以后另一方恢复正常，一按就换人")
         // 对方说话时，我方的两枚模式键不动。
         assertMicrophones(app)
         XCTAssertEqual(face.frame.midX, 251.02 * unit, accuracy: 1)
@@ -1371,7 +1373,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertTrue(far.exists)
         XCTAssertEqual(near.value as? String, "正在说")
-        XCTAssertEqual(far.value as? String, "按住说话")
+        XCTAssertEqual(far.value as? String, "另一方正在说", "我方按着、没锁，对方按了没用")
         // 下半是中文（我方原文 + 对方的译文），上半是英文。
         XCTAssertTrue(app.staticTexts["提单和装箱单都要准备好。"].exists)
         XCTAssertTrue(app.staticTexts["需要提前准备哪些文件？"].exists)
@@ -1408,7 +1410,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(far.waitForExistence(timeout: 8))
         assertMicrophones(app)
         XCTAssertEqual(far.value as? String, "正在说")
-        XCTAssertEqual(near.value as? String, "按住说话")
+        XCTAssertEqual(near.value as? String, "另一方正在说", "对方按着、没锁，我方按了没用")
         // 手指往屏幕外面滑、在别处松开，也算松手。
         let start = far.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 160, dy: -20)))

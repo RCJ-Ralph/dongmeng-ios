@@ -26,8 +26,8 @@ struct FaceToFaceBar: View {
     var modeLocked: Bool
     /// 我方正在收音。
     var isTalking: Bool
-    /// 对方正在说：一次只收一个人的音，我方话筒先变暗。
-    var isOtherTalking: Bool
+    /// 对方正按着说，我方话筒现在按了没用：变暗。对方锁住了就不算，一按就换我方说。
+    var isBlocked: Bool
     /// 麦克风权限关着：话筒变暗，按下去只提示原因（2026-12-26 Ralph 定）。
     var isMicOff: Bool
     /// 我方话筒正按着（含旁白的「轻点两下」）。
@@ -59,7 +59,7 @@ struct FaceToFaceBar: View {
          onBroadcast: @escaping () -> Void,
          modeLocked: Bool = false,
          isTalking: Bool = false,
-         isOtherTalking: Bool = false,
+         isBlocked: Bool = false,
          isMicOff: Bool = false,
          isHeld: Bool = false,
          isEnding: Bool = false,
@@ -79,7 +79,7 @@ struct FaceToFaceBar: View {
         self.onBroadcast = onBroadcast
         self.modeLocked = modeLocked
         self.isTalking = isTalking
-        self.isOtherTalking = isOtherTalking
+        self.isBlocked = isBlocked
         self.isMicOff = isMicOff
         self.isHeld = isHeld
         self.isEnding = isEnding
@@ -319,8 +319,8 @@ struct FaceToFaceBar: View {
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
             .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
-                              isOff: isMicOff, touch: onTalk))
-            .modifier(DimmedMic(isActive: isOtherTalking || isMicOff))
+                              isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
+            .modifier(DimmedMic(isActive: isBlocked || isMicOff))
             .modifier(HeldScale(isHeld: isHeld && !lock.isLocked))
         }
     }
@@ -367,6 +367,8 @@ struct TalkKey: ViewModifier {
     let isTalking: Bool
     let isHeld: Bool
     var isLocked = false
+    /// 另一方正按着说，现在按了没用。
+    var isBlocked = false
     var isOff = false
     let touch: (MicTouch) -> Void
 
@@ -377,7 +379,7 @@ struct TalkKey: ViewModifier {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
             .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-            .accessibilityValue(isOff ? TranslationController.microphoneDenied : isLocked ? "已锁定，正在说" : isTalking ? "正在说" : "按住说话")
+            .accessibilityValue(isOff ? TranslationController.microphoneDenied : isLocked ? "已锁定，正在说" : isTalking ? "正在说" : isBlocked ? "另一方正在说" : "按住说话")
             .accessibilityHint(isOff ? "到设置里打开麦克风权限后才能用" : isHeld ? "轻点两下停止收音" : "轻点两下开始收音")
             .accessibilityAction { touch(.toggle) }
             .accessibilityAddTraits(isTalking ? AccessibilityTraits.isSelected : AccessibilityTraits())
@@ -396,7 +398,7 @@ struct HeldScale: ViewModifier {
     }
 }
 
-/// 这只话筒现在用不了就变暗：另一方正在说（2026-12-25 Ralph 定），或者麦克风权限关着（两只一起暗，2026-12-26 Ralph 定）。
+/// 这只话筒现在按了没用就变暗：另一方正按着说（2026-12-25 Ralph 定；锁住了就不暗，一按就换人说，2026-12-26），或者麦克风权限关着（两只一起暗，2026-12-26 Ralph 定）。
 struct DimmedMic: ViewModifier {
     let isActive: Bool
 

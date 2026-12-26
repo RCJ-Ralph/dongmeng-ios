@@ -181,6 +181,14 @@ struct MainView: View {
         inConversation && translator.isActive ? translator.side : nil
     }
 
+    /// 这一方的话筒现在按了没用：另一方正按着说，先按的优先。
+    /// 另一方锁住了就不算：一按就结束那一句、换这一方说（2026-12-26 Ralph 定）。
+    private func isBlocked(_ side: TranslationController.Side) -> Bool {
+        let other: TranslationController.Side = side == .near ? .far : .near
+        // 刚按下、还在连服务时 talkingSide 还是空的，所以也看手指按着哪一只。
+        return !lock.isLocked && heldMic != side && (heldMic == other || talkingSide == other)
+    }
+
     // MARK: - 侧边菜单（80:6848）
 
     /// 主屏整块右移露出侧边菜单。菜单键点开；主屏上半部（转盘以上）向右滑也能拉开，跟手。
@@ -463,7 +471,7 @@ struct MainView: View {
                                   onBroadcast: { switchMode(to: .broadcast) },
                                   modeLocked: isRecording || talkingSide != nil || heldMic != nil,
                                   isTalking: talkingSide == .near,
-                                  isOtherTalking: talkingSide == .far,
+                                  isBlocked: isBlocked(.near),
                                   isMicOff: isMicOff,
                                   isHeld: heldMic == .near,
                                   isEnding: translator.isTalkEnding,
@@ -647,8 +655,8 @@ struct MainView: View {
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
                           isLocked: lock.isLocked(.far),
-                          isOff: isMicOff, touch: { touchMic(.far, $0) }))
-        .modifier(DimmedMic(isActive: talkingSide == .near || isMicOff))
+                          isBlocked: isBlocked(.far), isOff: isMicOff, touch: { touchMic(.far, $0) }))
+        .modifier(DimmedMic(isActive: isBlocked(.far) || isMicOff))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
         .background(shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
         .modifier(HeldScale(isHeld: heldMic == .far && !lock.isLocked))
