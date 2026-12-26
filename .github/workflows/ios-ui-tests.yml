@@ -89,8 +89,12 @@ jobs:
           LT_UITEST_PART: ${{ matrix.part }}/4
           LT_UITEST_SHARDS: 1
         run: |
+          xcrun simctl boot $(cat .sim-udid) || true
+          xcrun simctl bootstatus $(cat .sim-udid) -b > /dev/null
+          xcrun simctl launch $(cat .sim-udid) com.apple.Preferences || true
+          sleep 60
           sed -i '' 's/xcodebuild test-without-building/xcodebuild test-without-building -retry-tests-on-failure -test-iterations 2/' scripts/ci-uitest.sh
-          scripts/ci-uitest.sh
+          scripts/ci-uitest.sh || { ! grep -q 'Test Case' results/*.log && scripts/ci-uitest.sh; }
 
       - name: 加密截图和日志
         if: always()
@@ -152,7 +156,7 @@ jobs:
 
       - name: 模拟器截图
         run: |
-          sed -i '' 's/sleep 4$/sleep 8/' scripts/ci-screenshots.sh
+          sed -i '' -e 's/sleep 4$/sleep 6/' -e 's/^set -euo pipefail$/set -euo pipefail; . scripts\/ci-shot.sh/' scripts/ci-screenshots.sh
           scripts/ci-screenshots.sh
 
       - name: 对照 Figma 画板

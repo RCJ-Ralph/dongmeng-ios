@@ -162,6 +162,8 @@ struct SoloSubtitles: View {
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
                             isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
                         .padding(.bottom, gap)
+                        // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.42)))
                         .visualEffect { content, proxy in
                             let frame = proxy.frame(in: .named("roll"))
