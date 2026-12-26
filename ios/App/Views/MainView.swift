@@ -89,6 +89,8 @@ struct MainView: View {
     @State private var usageAccount: AccountCenterModel?
     /// 只给截图入口用：固定显示这一种提示胶囊。
     private let noticePreview: CapsuleNotice?
+    /// 截图入口摆出来的提示，点了「知道了」。
+    @State private var hidesPreview = false
     /// 只给截图入口用：一进来就打开侧边菜单。
     private let opensMenu: Bool
 
@@ -670,6 +672,7 @@ struct MainView: View {
         }
         // 专注时点按范围大一圈，离开字幕、一直到屏幕边。
         .contentShape(ReachShape(top: 8, right: 14, bottom: 10, left: 16, share: keys.isFocused ? 1 : 0))
+        .contentShape(.accessibility, Capsule(style: .circular))
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
                           isLocked: lock.isLocked(.far),
                           isBlocked: isBlocked(.far), isOff: isMicOff, touch: { touchMic(.far, $0) }))
@@ -800,7 +803,7 @@ struct MainView: View {
 
     /// 现在还没好的有哪几种，先显示哪个由 `NoticeQueue` 排；两种模式同一套（2026-12-26 Ralph 定）。
     private var activeNotices: [CapsuleNotice] {
-        if let noticePreview { return [noticePreview] }
+        if let noticePreview { return hidesPreview ? [] : [noticePreview] }
         var active: [CapsuleNotice] = []
         if case .failed(let message) = translator.phase { active.append(.failure(message)) }
         if isMicOff { active.append(.failure(TranslationController.microphoneDenied)) }
@@ -848,6 +851,7 @@ struct MainView: View {
         case nil:
             break
         case .dismiss:
+            hidesPreview = noticePreview != nil
             if notice == .recordingCut {
                 translator.recordingOutcome = nil
             } else if notice == .textCut {

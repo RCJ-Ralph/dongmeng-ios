@@ -401,6 +401,7 @@ struct FaceToFaceBar: View {
                                       time: key.opacity,
                                       clocks: clocks)
                             .contentShape(RecordReach(share: z, stretch: key.stretch))
+                            .contentShape(.accessibility, RecordReach(share: z, stretch: key.stretch, margin: 0))
                     }
                 }
                 .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
@@ -466,6 +467,7 @@ struct FaceToFaceBar: View {
             .frame(width: mic.width * u, height: mic.radius * 2 * u)
             // 专注时在屏幕角上，点按范围一直到屏幕边。
             .contentShape(MicReach(share: focus))
+            .contentShape(.accessibility, Capsule(style: .circular))
         }
     }
 
@@ -511,12 +513,14 @@ private struct RecordReach: Shape {
     let share: CGFloat
     /// 装着时间，往右拉长了多少。`rect` 的正中一直是最左边那个圆的圆心。
     let stretch: CGFloat
+    /// 比看到的多出来的一圈要不要：手指要，旁白的框不要。
+    var margin: CGFloat = 1
 
     func path(in rect: CGRect) -> Path {
         guard share > 0.5 else { return Path(ellipseIn: rect) }
         let key = ArchiveTopBarMetrics.key
         let spot = CGRect(x: rect.midX - key / 2, y: rect.midY - key / 2, width: key + stretch, height: key)
-        return ReachShape(top: 14, right: 14, bottom: 28, left: 16).path(in: spot)
+        return ReachShape(top: 14, right: 14, bottom: 28, left: 16, share: margin).path(in: spot)
     }
 }
 
