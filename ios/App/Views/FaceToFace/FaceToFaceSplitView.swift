@@ -279,6 +279,8 @@ private struct SplitHalf: View {
                 ForEach(Array(texts.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     SplitRow(line: line, index: index, base: base, roll: roll, isLarge: line.id == large,
                              isCurrent: index == top, language: language, name: name, long: long, inset: inset, sx: sx, sy: sy)
+                        // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity)
                         .modifier(SplitRowFade(keys: side == .far ? keys : nil, long: long,
                                                lineHeight: SubtitleStyle.lineHeight(text: line.text, isLarge: line.id == large),
