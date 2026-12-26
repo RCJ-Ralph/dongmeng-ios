@@ -162,6 +162,8 @@ struct RootView: View {
             #endif
             if app.isLoggedIn && forcedScreen == nil {
                 await app.rememberOwner()
+                // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
+                Task { await app.history.sync() }
                 await app.subscriptions.start()
             }
         }

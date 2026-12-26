@@ -277,6 +277,8 @@ struct MainView: View {
             collapsePanel()
             if menuAccount == nil { menuAccount = app.makeAccountCenter() }
             if let model = menuAccount { Task { await model.refresh() } }
+            // 别的设备上新说的、删掉的，菜单里也跟着变。
+            Task { await app.history.sync() }
         }
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88)) {
             menuOpen = open

@@ -732,6 +732,14 @@ final class InteractionTests: XCTestCase {
         search.typeText("洗手间")
         XCTAssertTrue(app.staticTexts["面对面翻译"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.staticTexts["港口提货"].exists)
+
+        // 语言名、代号也搜得到。
+        for word in ["韩语", "KOR"] {
+            search.buttons.firstMatch.tap()
+            search.typeText(word)
+            XCTAssertTrue(app.staticTexts["样品质检反馈"].waitForExistence(timeout: 2), word)
+            XCTAssertFalse(app.staticTexts["面对面翻译"].exists, word)
+        }
     }
 
     /// 切到面对面就是两只话筒，不用等开始；按话筒只管说话，录音键只管录音，互不带动（2026-12-25 Ralph 定）。
@@ -1314,7 +1322,8 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 4)
         save(app, "f2f-talk-ending.png")
         XCTAssertTrue(waitForValue(near, "按住说话", timeout: 12))
-        XCTAssertFalse(app.buttons["f2f.lock.near"].exists)
+        // 收完那一刻锁还在往话筒后面退。
+        XCTAssertTrue(app.buttons["f2f.lock.near"].waitForNonExistence(timeout: 2))
         XCTAssertTrue(near.isHittable)
     }
 
@@ -1411,9 +1420,9 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app)
         XCTAssertEqual(far.value as? String, "正在说")
         XCTAssertEqual(near.value as? String, "另一方正在说", "对方按着、没锁，我方按了没用")
-        // 手指往屏幕外面滑、在别处松开，也算松手。
+        // 手指滑开、在别处松开，也算松手（往右滑是锁定，所以往下）。
         let start = far.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 160, dy: -20)))
+        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: -20, dy: 160)))
         XCTAssertTrue(waitForValue(far, "按住说话"))
         XCTAssertEqual(near.value as? String, "按住说话")
         XCTAssertEqual(app.buttons["f2f.record"].label, "停止录音")
