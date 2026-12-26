@@ -2476,7 +2476,10 @@ final class InteractionTests: XCTestCase {
     private func waitFor(_ message: String, timeout: TimeInterval = 6, _ isTrue: @escaping () -> Bool) {
         expectation(for: NSPredicate { _, _ in isTrue() }, evaluatedWith: nil)
         waitForExpectations(timeout: timeout) { error in
-            if error != nil { XCTFail(message) }
+            guard error != nil else { return }
+            // 差多少写进日志：每个键这时候在哪、多大。
+            let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(16).map { "\($0.identifier) \($0.frame)" }
+            XCTFail(message + "\n" + keys.joined(separator: "\n"))
         }
     }
 
@@ -2666,6 +2669,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(capsule.frame.midY, 798.88, accuracy: 1)
         XCTAssertLessThanOrEqual(capsule.frame.maxX, app.buttons["f2f.mic.near"].frame.minX - 11, "不碰到话筒")
         save(app, "f2f-focus-notice.png")
+        waitUntilTappable()
         action.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.buttons["f2f.more"].isHittable, "胶囊收回去又是商标键")

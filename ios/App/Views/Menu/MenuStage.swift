@@ -112,14 +112,15 @@ import LiveTransCore
     }
 
     /// 认出是横着拖了，从 `y` 那里荡开。
-    func beginDrag(from y: CGFloat, seen: String?) {
+    /// `speed`：认出来之前那一小段走得多快，每秒几个整程。
+    func beginDrag(from y: CGFloat, seen: String?, speed: CGFloat = 0, at now: TimeInterval) {
         ateTouch = true
         hasDragged = true
         if !isShown { begin(from: y, seen: seen) }
         if !flow.isDragging { grab() }
         from = flow.share
-        speed = 0
-        last = (from, CACurrentMediaTime())
+        self.speed = speed
+        last = (from, now)
         if !isDragged { isDragged = true }
     }
 
@@ -131,9 +132,9 @@ import LiveTransCore
     }
 
     /// `share`：从认出拖动那一刻起，手指又走了几分之几个整程。
-    func drag(by share: CGFloat) {
+    func drag(by share: CGFloat, at now: TimeInterval) {
         guard isDragged else { return }
-        let now = CACurrentMediaTime(), before = flow.share
+        let before = flow.share
         var next = flow
         next.drag(to: from + share)
         if now - last.at > 0.004 {
@@ -147,12 +148,12 @@ import LiveTransCore
 
     /// 松手。返回这一下是不是把菜单拉开了。
     @discardableResult
-    func endDrag(isCancelled: Bool) -> Bool {
+    func endDrag(isCancelled: Bool, at now: TimeInterval) -> Bool {
         guard flow.isDragging else { return false }
         let wasOpen = isOpen
         var next = flow
         if isDragged {
-            let rests = CACurrentMediaTime() - last.at > 0.09
+            let rests = now - last.at > 0.09
             let opens = next.drop(velocity: rests ? 0 : speed)
             if !isCancelled { isOpen = opens }
         } else {
@@ -314,6 +315,7 @@ struct MenuDrag: View {
     private final class Track {
         enum Phase { case undecided, following, ignored }
         var start = CGPoint.zero
+        var startedAt: TimeInterval = 0
         var phase = Phase.ignored
         var isGrabbed = false
     }
@@ -327,31 +329,32 @@ struct MenuDrag: View {
         MenuTouch(onDown: down, onMove: move, onUp: up)
     }
 
-    private func down(_ point: CGPoint) -> Bool {
+    private func down(_ point: CGPoint, _ time: TimeInterval) -> Bool {
         menu.touchDown()
         guard menu.isShown || canOpen(point) else { return false }
         track.start = point
+        track.startedAt = time
         track.phase = .undecided
         track.isGrabbed = menu.flow.isDragging
         return true
     }
 
-    private func move(_ point: CGPoint) {
+    private func move(_ point: CGPoint, _ time: TimeInterval) {
         let dx = point.x - track.start.x, dy = point.y - track.start.y, isLevel = abs(dx) >= 1.2 * abs(dy)
         switch track.phase {
         case .ignored:
             break
         case .following:
-            menu.drag(by: dx / travel)
+            menu.drag(by: dx / travel, at: time)
         case .undecided:
             if track.isGrabbed {
-                if abs(dx) >= Self.grabSlop { follow(from: point) }
+                if abs(dx) >= Self.grabSlop { follow(from: point, time) }
             } else if menu.isOpen {
-                if -dx >= Self.closeSlop, isLevel { follow(from: point) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
+                if -dx >= Self.closeSlop, isLevel { follow(from: point, time) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
             } else if dx >= Self.openSlop, isLevel {
                 if isFree() {
                     onBegin()
-                    follow(from: point)
+                    follow(from: point, time)
                 } else {
                     track.phase = .ignored
                 }
@@ -362,24 +365,25 @@ struct MenuDrag: View {
     }
 
     /// 从认出来的地方开始量，起步不跳。
-    private func follow(from point: CGPoint) {
-        menu.beginDrag(from: point.y, seen: seen())
+    private func follow(from point: CGPoint, _ time: TimeInterval) {
+        let passed = CGFloat(max(0.008, time - track.startedAt))
+        menu.beginDrag(from: point.y, seen: seen(), speed: (point.x - track.start.x) / travel / passed, at: time)
         track.start = point
         track.phase = .following
     }
 
-    private func up(_ isCancelled: Bool) {
+    private func up(_ isCancelled: Bool, _ time: TimeInterval) {
         track.phase = .ignored
-        if menu.endDrag(isCancelled: isCancelled) { onOpen() }
+        if menu.endDrag(isCancelled: isCancelled, at: time) { onOpen() }
     }
 }
 
 /// 只盯住一根手指，不影响别的按键和滚动：开关菜单的拖动用。弹出来的页面上的触摸不算。
 struct MenuTouch: UIViewRepresentable {
-    /// 手指落下。返回要不要跟着它。
-    let onDown: (CGPoint) -> Bool
-    let onMove: (CGPoint) -> Void
-    let onUp: (_ isCancelled: Bool) -> Void
+    /// 手指落下。返回要不要跟着它。时间都是手指碰到屏幕的那一刻，不是轮到我们处理的时候。
+    let onDown: (CGPoint, TimeInterval) -> Bool
+    let onMove: (CGPoint, TimeInterval) -> Void
+    let onUp: (_ isCancelled: Bool, TimeInterval) -> Void
 
     func makeUIView(context: Context) -> HostView { HostView() }
 
@@ -421,9 +425,9 @@ struct MenuTouch: UIViewRepresentable {
 
     final class Finger: UIGestureRecognizer {
         weak var host: UIView?
-        var onDown: ((CGPoint) -> Bool)?
-        var onMove: ((CGPoint) -> Void)?
-        var onUp: ((Bool) -> Void)?
+        var onDown: ((CGPoint, TimeInterval) -> Bool)?
+        var onMove: ((CGPoint, TimeInterval) -> Void)?
+        var onUp: ((Bool, TimeInterval) -> Void)?
         private weak var tracked: UITouch?
 
         /// 主屏所在的那一层；设置、存档这些盖在上面的页面不在里面。
@@ -441,7 +445,7 @@ struct MenuTouch: UIViewRepresentable {
             let page = self.page
             for touch in touches {
                 if let page, let view = touch.view, !view.isDescendant(of: page) { continue }
-                if onDown?(touch.location(in: host)) == true {
+                if onDown?(touch.location(in: host), touch.timestamp) == true {
                     tracked = touch
                     return
                 }
@@ -449,7 +453,7 @@ struct MenuTouch: UIViewRepresentable {
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            if let tracked, touches.contains(tracked) { onMove?(tracked.location(in: host)) }
+            if let tracked, touches.contains(tracked) { onMove?(tracked.location(in: host), tracked.timestamp) }
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, event, isCancelled: false) }
@@ -458,7 +462,7 @@ struct MenuTouch: UIViewRepresentable {
         private func finish(_ touches: Set<UITouch>, _ event: UIEvent, isCancelled: Bool) {
             if let tracked, touches.contains(tracked) {
                 self.tracked = nil
-                onUp?(isCancelled)
+                onUp?(isCancelled, tracked.timestamp)
             }
             let isDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
             if !isDown { state = .failed }
@@ -468,7 +472,7 @@ struct MenuTouch: UIViewRepresentable {
             super.reset()
             if tracked != nil {
                 tracked = nil
-                onUp?(true)
+                onUp?(true, ProcessInfo.processInfo.systemUptime)
             }
         }
     }
