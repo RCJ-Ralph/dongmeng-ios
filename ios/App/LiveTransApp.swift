@@ -14,12 +14,12 @@ struct LiveTransApp: App {
     }
 }
 
-/// CI 截图用的启动参数。`-LTScreen welcome|email|main|main-dial|main-f2f|main-f2f-dial|main-key-recording|main-key-dim|main-f2f-key-recording|plans`，
+/// CI 截图用的启动参数。`-LTScreen welcome|email|main|main-arc|main-dial|main-f2f|main-f2f-dial|main-key-recording|main-key-dim|main-f2f-key-recording|plans`，
 /// 以及置灰态 `main-dial-disabled|main-f2f-dial-disabled`（目标语言停在法语，两边邻居多是没开通的灰色），
-/// 和状态胶囊 `main-capsule-recording|main-capsule-paused|main-capsule-translating`（空闲主屏右上角固定一枚胶囊，
-/// 计时取 Figma 的 03:12 / 12:48 / 05:21，不开会话）。
+/// `main-arc`、`main-f2f-arc` 是刚打开 App 的弧形底。单向翻译的字幕是 `solo-lines-<几句>`，见 `SoloScreenshot`。
+/// `main-switch-<第几帧>` 停在单向翻译切到面对面的那一帧，`main-switch-back-<第几帧>` 是切回来。
 /// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
-/// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`；`main-f2f-arc` 是刚切进面对面的弧形底。
+/// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`。
 /// 截图模式的可用语言固定为内置四种（中、英、法、越），不联网。
 /// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（设置首页 466:35768）、`side-menu`（侧边菜单 80:6848）、`account-security`、`account-settings`、`account-usage`、
 /// `history`（历史列表）、`f2f-conversation`（面对面对话视图）、`f2f-split`（面对面视图）。都用示例数据，不联网。
@@ -79,7 +79,11 @@ struct RootView: View {
             case "welcome": WelcomeView()
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
+            case "main-arc": MainView(translator: screenshotTranslator, arc: true)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
+            case let screen? where screen.hasPrefix("main-switch-"):
+                MainView(translator: screenshotTranslator, faceToFace: !screen.hasPrefix("main-switch-back-"),
+                         switchFrames: screen.split(separator: "-").last.flatMap { Int($0) } ?? 0)
             case "main-f2f": MainView(translator: screenshotTranslator, faceToFace: true)
             case "main-f2f-arc": MainView(translator: screenshotTranslator, faceToFace: true, arc: true)
             case let screen where Self.notice(screen) != nil:
@@ -96,9 +100,6 @@ struct RootView: View {
                 MainView(translator: screenshotTranslator, opensDial: true, initialTarget: Self.french)
             case "main-f2f-dial-disabled":
                 MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true, initialTarget: Self.french)
-            case "main-capsule-recording": MainView(translator: screenshotTranslator, capsulePreview: .recording)
-            case "main-capsule-paused": MainView(translator: screenshotTranslator, capsulePreview: .paused)
-            case "main-capsule-translating": MainView(translator: screenshotTranslator, capsulePreview: .translating)
             case "main-notice-connecting": NoticeScreenshot(phase: .connecting)
             case "main-notice-mic": NoticeScreenshot(phase: .failed(TranslationController.microphoneDenied))
             case "main-notice-error": NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"))
@@ -157,6 +158,7 @@ struct RootView: View {
             // f2f-split-live 没人在说、没在录音，按住话筒会多出一句；录音停下会存进示例存档。
             case "f2f-split-live": ConversationScreenshot(talking: .near, live: true, history: app.history)
             case let screen? where screen.hasPrefix("f2f-lines-"): BoardScreenshot(screen: screen)
+            case let screen? where screen.hasPrefix("solo-lines-"): SoloScreenshot(screen: screen)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -226,6 +228,32 @@ private struct BoardScreenshot: View {
     var body: some View {
         MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
                  lockPreview: lock)
+    }
+}
+
+/// 单向翻译和画板逐屏对照：`solo-lines-<几句>`，后面可以接 `at<第几句>`（往回看到这一句）、`dial`（转盘展开）、
+/// `long`（最新一句很长）、`longpast`（第 3 句很长）、`grow`（最新一句慢慢变长）、`say`（麦克风开着）、
+/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
+private struct SoloScreenshot: View {
+    @StateObject private var translator: TranslationController
+    private let opensDial: Bool
+    private let notice: CapsuleNotice?
+
+    init(screen: String) {
+        let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        _translator = StateObject(wrappedValue: TranslationController.soloPreview(
+            count: parts.first.flatMap { Int($0) } ?? 7,
+            talking: !Set(parts).isDisjoint(with: ["say", "wait", "rec"]),
+            recording: parts.contains("rec"),
+            long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
+            grows: parts.contains("grow"),
+            waits: parts.contains("wait")))
+        opensDial = parts.contains("dial")
+        notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
+    }
+
+    var body: some View {
+        MainView(translator: translator, opensDial: opensDial, noticePreview: notice, freezesClock: true)
     }
 }
 

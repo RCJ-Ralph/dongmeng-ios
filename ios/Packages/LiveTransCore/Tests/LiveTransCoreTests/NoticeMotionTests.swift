@@ -160,6 +160,29 @@ final class NoticeMotionTests: XCTestCase {
         }
     }
 
+    /// 单向翻译：圆先成形再拉长；收回时先缩成圆，再变小、消失。
+    func testInPlaceGrowsAsACircleFirst() {
+        let goal = NoticeMotion.Goal(notice: .saved, isOpen: true, length: 200)
+        var motion = NoticeMotion(settled: .init(), style: .inPlace)
+        var sawCircle = false
+        for _ in 0..<120 {
+            _ = motion.step(1.0 / 60, to: goal, style: .inPlace)
+            if motion.zoom < 0.95 {
+                XCTAssertEqual(motion.open, 0, accuracy: 0.001, "还没成形就拉长了")
+                sawCircle = true
+            }
+        }
+        XCTAssertTrue(sawCircle)
+        XCTAssertEqual(motion.open, 1, accuracy: 0.01)
+        XCTAssertEqual(motion.zoom, 1, accuracy: 0.01)
+        for _ in 0..<120 {
+            _ = motion.step(1.0 / 60, to: .init(), style: .inPlace)
+            if motion.open > 0.1 { XCTAssertEqual(motion.opacity, 1, accuracy: 0.001, "还没缩成圆就开始消失") }
+        }
+        XCTAssertNil(motion.notice)
+        XCTAssertEqual(motion.opacity, 0, accuracy: 0.01)
+    }
+
     private static let flat = """
     come 4 | 0.1749 0 0 200 0 0 | 324.37 645.01 377 688.99 1880.69 | 
     come 8 | 0.4541 0 0.003 200 0 0 | 312.46 645.03 377 688.97 2230.36 | 

@@ -9,7 +9,7 @@ public struct NoticeMotion: Equatable, Sendable {
     public enum Style: Equatable, Sendable {
         /// 从菜单键里分裂出来（面对面）。
         case split
-        /// 旁边没有键，原地出现（单向播报）。
+        /// 单向翻译：圆在原地由小变大，成形了再往左拉长；收回时先缩成圆，再在原地变小、消失。右端始终不动（2026-12-26 Ralph 定）。
         case inPlace
         /// 减弱动态效果：只淡入淡出。
         case calm
@@ -86,7 +86,15 @@ public struct NoticeMotion: Equatable, Sendable {
     /// 菜单键鼓起来多少。
     public var swell: CGFloat { swellSpring.value }
     /// 不分裂的时候，淡入了多少。
-    public var opacity: CGFloat { style == .split ? 1 : clamp(fadeSpring.value) }
+    public var opacity: CGFloat {
+        switch style {
+        case .split: 1
+        case .inPlace: clamp(fadeSpring.value * 1.15)
+        case .calm: clamp(fadeSpring.value)
+        }
+    }
+    /// 原地出现时，从 0.55 倍长到原样。
+    public var zoom: CGFloat { style == .inPlace ? 0.55 + 0.45 * fadeSpring.value : 1 }
 
     public init() {}
 
@@ -172,7 +180,9 @@ public struct NoticeMotion: Equatable, Sendable {
         outSpring = Spring(value: 1)
         cutSpring = Spring(value: 2)
         swellSpring = Spring()
-        fadeSpring.pull(dt, to: isShown ? 1 : 0, response: isCalm ? 0.2 : 0.34, damping: 1)
+        // 原地出现的先成形再拉长，收回时先缩成圆再消失。
+        let stays = isShown || (!isCalm && open > 0.03)
+        fadeSpring.pull(dt, to: stays ? 1 : 0, response: isCalm ? 0.2 : 0.34, damping: 1)
         if isCalm {
             // 淡出的途中不变形。
             if isShown {
@@ -180,7 +190,7 @@ public struct NoticeMotion: Equatable, Sendable {
                 lengthSpring = Spring(value: lastLength)
             }
         } else {
-            let openTo: CGFloat = isShown && goal.isOpen ? 1 : 0
+            let openTo: CGFloat = isShown && goal.isOpen && fadeSpring.value > 0.94 ? 1 : 0
             openSpring.pull(dt, to: openTo, response: openTo > 0 ? 0.46 : 0.4, damping: openTo > 0 ? 0.8 : 0.95)
             lengthSpring.pull(dt, to: lastLength, response: 0.42, damping: 0.9)
         }

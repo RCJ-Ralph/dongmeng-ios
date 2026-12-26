@@ -42,7 +42,8 @@ struct FaceToFaceSplitView: View {
             half(.far, language: far)
                 .rotationEffect(.degrees(180))
                 .frame(height: Self.dividerY * sy, alignment: .bottom)
-            LT.Color.hairline
+            // 中间那条线由 `GreetingScene` 画：切换时它是跑出来的。
+            Color.clear
                 .frame(width: 328 * sx, height: 1 * sy)
             half(.near, language: near)
         }

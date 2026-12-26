@@ -20,9 +20,15 @@ enum LT {
         static let archiveSecondary = SwiftUI.Color(hex: 0xB6B5AB)
         /// 面对面分屏的字：正在看的一句是白色（`current` 1），历史句（0）对方说的亮一点，自己说的暗一点。
         static func subtitle(isMine: Bool, current: Double) -> SwiftUI.Color {
-            let past: (Double, Double, Double) = isMine ? (168, 167, 157) : (204, 203, 193)
-            func mix(_ value: Double) -> Double { (value + (255 - value) * current) / 255 }
-            return SwiftUI.Color(.sRGB, red: mix(past.0), green: mix(past.1), blue: mix(past.2))
+            blend(isMine ? (168, 167, 157) : (204, 203, 193), (255, 255, 255), current)
+        }
+        /// 单向翻译：原文小一号、暗一点，译文亮一点；正在看的那句都更亮。
+        static func solo(isSource: Bool, current: Double) -> SwiftUI.Color {
+            isSource ? blend((151, 149, 141), (195, 194, 183), current) : blend((204, 203, 193), (255, 255, 255), current)
+        }
+        private static func blend(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ share: Double) -> SwiftUI.Color {
+            func mix(_ a: Double, _ b: Double) -> Double { (a + (b - a) * share) / 255 }
+            return SwiftUI.Color(.sRGB, red: mix(a.0, b.0), green: mix(a.1, b.1), blue: mix(a.2, b.2))
         }
         static let value = SwiftUI.Color(hex: 0x99999F)
         static let secondary = SwiftUI.Color(hex: 0x97958D)

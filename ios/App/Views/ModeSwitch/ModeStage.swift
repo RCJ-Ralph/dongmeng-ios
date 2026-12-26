@@ -1,0 +1,254 @@
+import SwiftUI
+import Observation
+import LiveTransCore
+
+/// 单向翻译和面对面互相切换时，这一刻走到哪了；动作由 `ModeSwitch` 一帧一帧走过去（画板「单向 ⇄ 面对面」，2026-12-26 Ralph 定）。
+@Observable final class ModeStage {
+    /// 每帧都变，只让真正要重画的小块去读（`ModeMoving`）。
+    private(set) var turn: ModeSwitch
+    private(set) var scene = ModeSwitch.Scene()
+    /// 停在哪一边，或者正往哪一边切。和 `turn` 不同，切换时只变一次。
+    private(set) var isFace: Bool
+    /// 正在切换，还没停稳。
+    private(set) var isTurning = false
+    /// 菜单键、对方话筒还没变到位。
+    private(set) var isMoving = false
+    /// 状态胶囊该在面对面那一行了：旧的先淡完，新的才浮出来。
+    private(set) var showsFaceCapsule: Bool
+    @ObservationIgnored private var texts: [ModeSwitch.Place: String] = [:]
+    @ObservationIgnored private var layouts: [ModeSwitch.Place: (key: GreetingLayout.Key, layout: GreetingLayout)] = [:]
+    @ObservationIgnored private var ticker: FrameTicker?
+    /// 截图用：停在切换的第几帧。
+    @ObservationIgnored private let stillFrames: Int?
+
+    /// `stillFrames`：正切到 `isFace` 这一边，停在第几帧。
+    init(isFace: Bool = false, stillFrames: Int? = nil) {
+        turn = ModeSwitch(isFace: isFace)
+        self.isFace = isFace
+        showsFaceCapsule = isFace
+        self.stillFrames = stillFrames
+    }
+
+    /// 两边现在是问候语还是字幕。收起来的问候语又回来时，从头打一遍。
+    func look(_ next: ModeSwitch.Scene) {
+        guard next != scene else { return }
+        let before = scene
+        scene = next
+        guard stillFrames == nil else { return freeze() }
+        if !before.greetsSolo, next.greetsSolo { turn.type(.solo) }
+        if !before.greetsFace, next.greetsFace {
+            turn.type(.near)
+            turn.type(.far)
+        }
+        run()
+    }
+
+    /// 这一处的问候语。换了一句就从头打一遍；截图时一进来就是整句。
+    func say(_ text: String, at place: ModeSwitch.Place) {
+        guard texts[place] != text else { return }
+        let types = texts[place] != nil || LaunchScreen.name == nil
+        texts[place] = text
+        turn.say(TypingRhythm(text), at: place, types: types)
+        if stillFrames == nil { run() } else { freeze() }
+    }
+
+    func turn(toFace isFace: Bool) {
+        turn.turn(toFace: isFace, in: scene)
+        self.isFace = isFace
+        isTurning = turn.isTurning
+        isMoving = true
+        run()
+    }
+
+    /// 直接停在这一边。
+    func settle(isFace: Bool) {
+        var next = turn
+        next.settle(isFace: isFace)
+        apply(next)
+    }
+
+    /// 排好的一句。同一句、同一个宽度只排一次。
+    func layout(_ key: GreetingLayout.Key, at place: ModeSwitch.Place) -> GreetingLayout {
+        if let kept = layouts[place], kept.key == key { return kept.layout }
+        let layout = GreetingLayout(key)
+        layouts[place] = (key, layout)
+        return layout
+    }
+
+    private func apply(_ next: ModeSwitch) {
+        if turn != next { turn = next }
+        if isFace != next.isFace { isFace = next.isFace }
+        if isTurning != next.isTurning { isTurning = next.isTurning }
+        let moves = next.isTurning && abs(next.progress - (next.isFace ? 1 : 0)) > 0.004
+        if isMoving != moves { isMoving = moves }
+        let isFar = next.progress > 0.42
+        if showsFaceCapsule != isFar { showsFaceCapsule = isFar }
+    }
+
+    /// 只在有东西要动的时候跟着屏幕刷新，停稳就歇。
+    private func run() {
+        guard ticker == nil else { return }
+        ticker = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            var next = turn
+            let moves = next.step(dt, in: scene)
+            apply(next)
+            if !moves { ticker = nil }
+            return moves
+        }
+    }
+
+    private func freeze() {
+        var next = ModeSwitch(isFace: !turn.isFace)
+        for (place, text) in texts { next.say(TypingRhythm(text), at: place, types: false) }
+        next.turn(toFace: turn.isFace, in: scene)
+        for _ in 0..<(stillFrames ?? 0) { _ = next.step(1.0 / 60, in: scene) }
+        apply(next)
+    }
+}
+
+/// 切换每动一帧，只重画里面这一小块。
+struct ModeMoving<Content: View>: View {
+    let stage: ModeStage
+    @ViewBuilder let content: (ModeSwitch, ModeSwitch.Scene) -> Content
+
+    var body: some View { content(stage.turn, stage.scene) }
+}
+
+/// 跟着切换淡入淡出。
+struct ModeFade: ViewModifier {
+    let stage: ModeStage
+    let opacity: (ModeSwitch) -> Double
+
+    func body(content: Content) -> some View { content.opacity(opacity(stage.turn)) }
+}
+
+extension EnvironmentValues {
+    /// 底部面板里的互换箭头靠它给白圈让路。
+    var modeStage: ModeStage? {
+        get { self[ModeStageKey.self] }
+        set { self[ModeStageKey.self] = newValue }
+    }
+}
+
+private struct ModeStageKey: EnvironmentKey {
+    static let defaultValue: ModeStage? = nil
+}
+
+// MARK: - 白圈
+
+extension ModeRing {
+    /// `panel`：底栏鼓成转盘多少。两枚键的位置和 `FaceToFaceBar` 里的一样，单位是 393 画板。
+    init(_ turn: ModeSwitch, panel: CGFloat) {
+        func place(_ bar: CGPoint, _ dial: CGPoint) -> CGPoint {
+            CGPoint(x: bar.x + (dial.x - bar.x) * panel, y: bar.y + (dial.y - bar.y) * panel)
+        }
+        self.init(progress: turn.ring, speed: turn.ringSpeed, isFace: turn.isFace,
+                  solo: place(FaceToFaceLayout.broadcast, DialLayout.broadcast),
+                  face: place(FaceToFaceLayout.faceToFace, DialLayout.faceToFace),
+                  sag: 30.55 * panel, arrowX: DialLayout.swap.x)
+    }
+}
+
+/// 选中的模式键外面那个白圈，切换时沿着按键槽滑过去。
+struct ModeRingArt: View, Animatable {
+    let stage: ModeStage
+    var panel: CGFloat
+    let unit: CGFloat
+
+    var animatableData: CGFloat {
+        get { panel }
+        set { panel = newValue }
+    }
+
+    var body: some View {
+        let ring = ModeRing(stage.turn, panel: panel)
+        Circle()
+            .stroke(LT.Color.text, lineWidth: DialLayout.modeRingWidth * unit)
+            .frame(width: DialLayout.modeRingRadius * 2 * unit, height: DialLayout.modeRingRadius * 2 * unit)
+            .scaleEffect(ring.stretch)
+            .rotationEffect(.degrees(ring.degrees))
+            .position(x: ring.center.x * unit, y: ring.center.y * unit)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 白圈从互换箭头上经过时，箭头淡掉让一让。
+struct ArrowGivesWay: ViewModifier {
+    let stage: ModeStage?
+    let panel: CGFloat
+
+    func body(content: Content) -> some View {
+        content.opacity(stage.map { ModeRing($0.turn, panel: panel).arrow } ?? 1)
+    }
+}
+
+// MARK: - 菜单键
+
+/// 菜单键的三条线，和它弯成的话筒。`drawn`：从上往下第几条线画开了多少。
+struct MenuMicArt: View {
+    var progress: CGFloat = 0
+    var drawn: [Double] = [1, 1, 1]
+
+    var body: some View {
+        Canvas { context, size in
+            let art = MenuMic(progress)
+            let style = StrokeStyle(lineWidth: art.lineWidth, lineCap: .round, lineJoin: .round)
+            var board = context
+            board.translateBy(x: size.width / 2, y: size.height / 2)
+            for (points, share) in zip(art.lines, drawn) where share > 0.02 {
+                var path = Path()
+                path.addLines(points)
+                board.stroke(share < 1 ? path.trimmedPath(from: 0, to: share) : path, with: .color(LT.Color.icon), style: style)
+            }
+            if let stem = art.stem {
+                var path = Path()
+                path.move(to: stem.from)
+                path.addLine(to: stem.to)
+                board.stroke(path, with: .color(LT.Color.icon), style: style)
+            }
+        }
+        .frame(width: 24, height: 24)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 切换途中的左上角：菜单键原地拉长成对方的话筒，三条线弯过去；切回来倒着走。停稳以后换成真的那一枚。
+struct MenuMicKey: View {
+    let stage: ModeStage
+    /// 两头的左边缘：单向的菜单键、面对面的对方话筒。
+    let menuX: CGFloat
+    let micX: CGFloat
+
+    var body: some View {
+        ModeMoving(stage: stage) { turn, scene in
+            let progress = CGFloat(turn.progress)
+            let grown: CGFloat = scene.isCalm ? (turn.isFace ? 1 : 0) : progress
+            let shape = Capsule(style: .circular)
+            ZStack {
+                shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+                shape.fill(LT.Color.glassTint)
+                shape.strokeBorder(LT.glassEdge, lineWidth: 0.75)
+                if scene.isCalm {
+                    MenuMicArt().opacity(fade(1 - progress, 0.55, 0.95))
+                    MenuMicArt(progress: 1).opacity(fade(progress, 0.4, 0.85))
+                } else {
+                    MenuMicArt(progress: progress)
+                }
+            }
+            .frame(width: ArchiveTopBarMetrics.key + (FaceToFaceLayout.farMicWidth - ArchiveTopBarMetrics.key) * grown,
+                   height: ArchiveTopBarMetrics.key)
+            .padding(.leading, menuX + (micX - menuX) * grown)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func fade(_ value: CGFloat, _ from: CGFloat, _ to: CGFloat) -> Double {
+        let x = max(0, min(1, (value - from) / (to - from)))
+        return Double(x * x * (3 - 2 * x))
+    }
+}

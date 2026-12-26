@@ -1,0 +1,154 @@
+import UIKit
+import LiveTransCore
+
+/// 单向翻译的一句：说的时候是哪两种语言，跟着哪一段录音存。
+struct SoloTurn {
+    let source: String
+    let target: String
+    private(set) var archive: FaceToFaceSession.Archive?
+    private var isDone = false
+
+    init(source: String, target: String) {
+        self.source = source
+        self.target = target
+    }
+
+    /// 说这句时录音开着，就跟着存进那一段；已经翻完的不再归到后来的录音里。
+    mutating func follow(_ line: SubtitleTranscript.Line, recording: FaceToFaceSession.Archive?) {
+        if archive == nil, !isDone { archive = recording }
+        isDone = line.completedAt != nil
+    }
+
+    /// 翻完、却没跟着录音存进存档。
+    func isUnsaved(_ line: SubtitleTranscript.Line) -> Bool { archive == nil && record(line) != nil }
+
+    /// 原文和译文都定稿了才存。
+    func record(_ line: SubtitleTranscript.Line) -> HistoryTurnRecord? {
+        guard line.isSourceFinal, let completedAt = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty else { return nil }
+        return HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: source, targetLanguage: target,
+                                 sourceText: line.source, translatedText: line.translation, completedAt: completedAt)
+    }
+
+    @MainActor
+    func save(_ line: SubtitleTranscript.Line, in archive: FaceToFaceSession.Archive, history: HistoryStore?,
+              project: HistoryStore.ReservedProject? = nil) {
+        guard let history, let record = self.record(line) else { return }
+        history.record(record, sessionId: archive.id, kind: .solo, startedAt: archive.startedAt, project: project)
+    }
+}
+
+/// 单向翻译关掉麦克风：收音和播报马上停，正在翻的最后一句最多再等 5 秒，翻完再断开。
+/// 接手原来那条连接和那次会话，主屏可以照常做别的。
+@MainActor
+final class LastSentence {
+    let socket: URLSessionWebSocketTask
+    let source: String
+    let target: String
+    private(set) var transcript: SubtitleTranscript
+    private(set) var turns: [UUID: SoloTurn]
+    /// 关麦时正在录的那一段；最后一句跟着它存。
+    private let archive: FaceToFaceSession.Archive?
+    /// 点了「结束并保存」：没录音的也存进这一条。
+    private var rest: (archive: FaceToFaceSession.Archive, project: HistoryStore.ReservedProject?)?
+    private weak var history: HistoryStore?
+    private var characters = 0
+    private var isOver = false
+    /// 关完麦克风就锁屏，也要把这几秒走完。
+    private var background = UIBackgroundTaskIdentifier.invalid
+    /// 又翻出来一些，屏幕上还留着这几句的话跟着更新。
+    var onUpdate: ((LastSentence) -> Void)?
+    /// 收完了，结算完要调 `release()`。参数是等的这段时间多翻出来的字数。
+    var onEnd: ((Int) -> Void)?
+
+    init(socket: URLSessionWebSocketTask, source: String, target: String, transcript: SubtitleTranscript, turns: [UUID: SoloTurn],
+         archive: FaceToFaceSession.Archive?, history: HistoryStore?) {
+        self.socket = socket
+        self.source = source
+        self.target = target
+        self.transcript = transcript
+        self.turns = turns
+        self.archive = archive
+        self.history = history
+        background = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated {
+                self?.end()
+                self?.release()
+            }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            self?.end()
+        }
+    }
+
+    /// 最后一句还没翻完，也没有地方会存它。
+    var isUnsaved: Bool {
+        guard !isOver, archive == nil, rest == nil, let last = transcript.lines.last else { return false }
+        return last.completedAt == nil
+    }
+
+    /// 「结束并保存」：晚到的这一句也存进去。
+    func keep(in archive: FaceToFaceSession.Archive, project: HistoryStore.ReservedProject?) { rest = (archive, project) }
+
+    /// 原来那次收消息的回调也交到这里，不然等的第一条会漏掉。
+    func take(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
+        guard !isOver else { return }
+        switch result {
+        case .failure:
+            return end()
+        case .success(.string(let text)):
+            handle(text)
+        case .success:
+            break
+        }
+        guard !isOver else { return }
+        socket.receive { [weak self] result in
+            Task { @MainActor in self?.take(result) }
+        }
+    }
+
+    /// 换了账户：这一句不要了。
+    func discard() {
+        history = nil
+        onUpdate = nil
+        end()
+    }
+
+    func end() {
+        guard !isOver else { return }
+        isOver = true
+        socket.cancel(with: .normalClosure, reason: nil)
+        onUpdate = nil
+        if let onEnd { onEnd(characters) } else { release() }
+        onEnd = nil
+    }
+
+    func release() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+
+    private func handle(_ text: String) {
+        guard let event = try? AgentProtocol.parse(text) else { return }
+        switch event {
+        case .subtitle(let kind, let text, let segmentId, _):
+            guard let update = transcript.apply(kind: kind, text: text, segmentId: segmentId, side: .near) else { return }
+            characters += update.characterDelta
+            let line = update.line
+            var turn = turns[line.id] ?? SoloTurn(source: source, target: target)
+            turn.follow(line, recording: archive)
+            turns[line.id] = turn
+            if let place = turn.archive {
+                turn.save(line, in: place, history: history)
+            } else if let rest {
+                turn.save(line, in: rest.archive, history: history, project: rest.project)
+            }
+            onUpdate?(self)
+        case .finished, .sessionTerminated, .error:
+            end()
+        case .ready, .ttsSegment, .detectedLanguage:
+            break
+        }
+    }
+}

@@ -10,7 +10,7 @@ enum NoticeTiming {
         #if DEBUG || PREVIEW_BYPASS
         let value = UserDefaults.standard.double(forKey: "LTNoticeIdle")
         if value > 0 { return value }
-        if let screen = LaunchScreen.name, screen.hasPrefix("main-notice") || screen.hasPrefix("f2f-lines") {
+        if let screen = LaunchScreen.name, screen.hasPrefix("main-notice") || screen.hasPrefix("f2f-lines") || screen.hasPrefix("solo-") {
             return screen.hasSuffix("-circle") ? 0.5 : 600
         }
         #endif
@@ -112,7 +112,7 @@ struct Bending<Content: View>: View, Animatable {
 }
 
 /// 胶囊每动一帧，只重画里面这一小块。
-private struct NoticeMoving<Content: View>: View {
+struct NoticeMoving<Content: View>: View {
     let stage: NoticeStage
     @ViewBuilder let content: (NoticeMotion) -> Content
 
@@ -185,7 +185,7 @@ struct NoticeCapsule: View {
     let size: CGSize
     /// 最多多长。
     let maxLength: CGFloat
-    /// 从菜单键里分裂出来（面对面）；单向播报旁边没有键，原地淡入。
+    /// 从菜单键里分裂出来（面对面）；单向翻译旁边没有键，在原地出现。
     let slides: Bool
     /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
     var isExplaining = false
@@ -459,7 +459,7 @@ private struct NoticeArt: View {
             key(end)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .scaleEffect(1 - 0.03 * motion.press, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
+        .scaleEffect((1 - 0.03 * motion.press) * motion.zoom, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
         .compositingGroup()
         .opacity(motion.opacity)
         // 每一帧的位置都已经算好，不再叠别处的动画。
@@ -554,7 +554,8 @@ private struct NoticeArt: View {
 
     private func line(_ start: CGFloat, _ end: CGFloat) -> some View {
         let from = start + face.icon.inset + face.icon.open + face.icon.gap
-        let room = end - mix(NoticeFace.keyInset, face.keyLength > 0 ? 16 + face.keyLength : NoticeFace.trailing)
+        // 白键一直在右端，字到它左边 12 为止，拉长途中也不钻到键底下。
+        let room = end - (face.keyLength > 0 ? NoticeFace.keyInset + face.keyLength + NoticeFace.keyGap : NoticeFace.trailing)
         let shade = clamp(motion.open * 1.6 - 0.5) * clamp(motion.ink)
         let out = face.text.rise - NoticeFace.textDrop * face.text.fontSize
         return ForEach(face.text.glyphs) { glyph in
