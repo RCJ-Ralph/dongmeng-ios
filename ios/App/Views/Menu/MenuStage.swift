@@ -279,6 +279,7 @@ struct MenuKeyShift: ViewModifier {
 /// 单向的菜单键：三条横线弯成「×」。
 struct MenuBarsArt: View {
     let menu: MenuStage
+    var color: Color = LT.Color.icon
 
     var body: some View {
         Canvas { context, size in
@@ -289,7 +290,7 @@ struct MenuBarsArt: View {
                 path.move(to: line.from)
                 path.addQuadCurve(to: line.to, control: line.bend)
                 context.stroke(path.applying(CGAffineTransform(scaleX: unit, y: unit)),
-                               with: .color(LT.Color.icon.opacity(Double(line.opacity))), style: style)
+                               with: .color(color.opacity(Double(line.opacity))), style: style)
             }
         }
         .frame(width: 20, height: 20)

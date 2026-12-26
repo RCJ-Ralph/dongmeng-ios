@@ -82,3 +82,35 @@ xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/previe
 echo "截图：preview-skip"
 cp screenshots/main.png screenshots/main-idle.png
 cp screenshots/main-dial.png screenshots/dial-open.png
+
+# 375 宽的窄屏（iPhone 13 mini、SE）：最长的几种胶囊、两种专注界面、菜单都要放得下。没有这种模拟器就跳过，不影响别的。
+NARROW=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+names = ["iPhone 13 mini", "iPhone 12 mini", "iPhone SE (3rd generation)"]
+found = [d for items in json.load(sys.stdin)["devices"].values() for d in items if d["name"] in names]
+print(min(found, key=lambda d: names.index(d["name"]))["udid"] if found else "")
+')
+if [ -z "$NARROW" ]; then
+  RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+import json, sys
+print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if "iOS" in r["identifier"]][-1])')
+  NARROW=$(xcrun simctl create narrow "iPhone 13 mini" "$RUNTIME" 2>/dev/null || xcrun simctl create narrow "iPhone SE (3rd generation)" "$RUNTIME" 2>/dev/null || true)
+fi
+if [ -n "$NARROW" ]; then
+  xcrun simctl shutdown "$UDID" || true
+  xcrun simctl boot "$NARROW" || true
+  xcrun simctl bootstatus "$NARROW" -b
+  xcrun simctl ui "$NARROW" appearance dark
+  xcrun simctl install "$NARROW" "$APP"
+  narrow=(main main-f2f main-dial f2f-lines-7-focus f2f-lines-7-focus-fan f2f-lines-7-focus-rec-hour f2f-lines-7-focus-rec-hour-device solo-lines-7-focus solo-lines-7-focus-rec-hour side-menu-solo side-menu-face side-menu-search)
+  for notice in device denied cut unavailable login disabled usage100 cloudfull ended timeout; do
+    narrow+=("f2f-lines-7-focus-$notice" "f2f-lines-7-$notice" "solo-lines-7-$notice")
+  done
+  for screen in "${narrow[@]}"; do
+    xcrun simctl terminate "$NARROW" "$BUNDLE" 2>/dev/null || true
+    xcrun simctl launch "$NARROW" "$BUNDLE" -LTScreen "$screen" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
+    sleep 4
+    xcrun simctl io "$NARROW" screenshot --type=png --mask=ignored "screenshots/narrow-$screen.png"
+    echo "截图：narrow-$screen"
+  done
+fi
