@@ -896,7 +896,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(record.waitForExistence(timeout: 8))
         record.tap()
         XCTAssertTrue(waitForLabel(record, "停止录音"))
-        app.buttons["菜单"].tap()
+        openFaceMenu(app)
         let projects = app.descendants(matching: .any)["menu.projects"]
         XCTAssertTrue(projects.waitForExistence(timeout: 4))
         projects.tap()
@@ -1420,7 +1420,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(near.frame.midX, app.frame.width * 343.51 / 393, accuracy: 1)
         XCTAssertEqual(near.frame.midY, record.frame.midY, accuracy: 1)
         XCTAssertLessThan(face.frame.maxX, near.frame.minX)
-        let menu = app.buttons["菜单"].frame
+        let menu = app.buttons["f2f.more"].frame
         XCTAssertEqual(far.frame.midY, 82, accuracy: 1)
         XCTAssertEqual(far.frame.height, menu.height, accuracy: 1)
         XCTAssertEqual(far.frame.width, 96, accuracy: 1)
@@ -2090,7 +2090,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["f2f.mic.far"].waitForExistence(timeout: 4))
         Thread.sleep(forTimeInterval: 2.5)
         XCTAssertFalse(greeting.exists)
-        XCTAssertEqual(app.buttons["菜单"].frame.midX, 355, accuracy: 1)
+        XCTAssertEqual(app.buttons["f2f.more"].frame.midX, 355, accuracy: 1)
+        XCTAssertFalse(app.buttons["菜单"].exists, "面对面的菜单收在商标键里")
         save(app, "switch-to-face.png")
     }
 
@@ -2118,7 +2119,7 @@ final class InteractionTests: XCTestCase {
     }
 
     /// 提示胶囊（Figma 20:5920）：图标 + 文字 + 白色按键，和菜单键一样高、同一行；单向播报右边距 16。
-    /// 连接中没有按键；点文字看错误代码；面对面的在我方这边、底栏上面 12、菜单键左边 8。
+    /// 连接中没有按键；点文字看错误代码；面对面的在我方这边、底栏上面 12、商标键左边 12。
     /// 用量从 App 状态一路接到胶囊；后端有了用量接口，换掉的只是数字从哪来。
     func testUsageReachesTheCapsule() {
         for (percent, text) in [("85", "剩余用量不多"), ("90", "用量即将用完"), ("50", nil as String?)] {
@@ -2132,7 +2133,7 @@ final class InteractionTests: XCTestCase {
                 XCTAssertEqual(label.label, text)
                 XCTAssertEqual(app.buttons["capsule.notice.action"].label, "查看")
             } else {
-                XCTAssertTrue(app.buttons["菜单"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["f2f.more"].waitForExistence(timeout: 8))
                 XCTAssertFalse(label.exists, "没到 80% 不提醒")
             }
             app.terminate()
@@ -2156,9 +2157,9 @@ final class InteractionTests: XCTestCase {
         // 对话中：胶囊在底栏上面，对话还在，按「知道了」只收掉胶囊。
         let f2f = open("main-notice-f2f")
         let action = f2f.app.buttons["capsule.notice.action"]
-        let key = f2f.app.buttons["菜单"].frame
+        let key = f2f.app.buttons["f2f.more"].frame
         XCTAssertEqual(key.maxX, 377, accuracy: 1)
-        XCTAssertEqual(f2f.capsule.frame.maxX, key.minX - 8, accuracy: 1)
+        XCTAssertEqual(f2f.capsule.frame.maxX, key.minX - 12, accuracy: 1)
         XCTAssertEqual(f2f.capsule.frame.midY, key.midY, accuracy: 1)
         XCTAssertEqual(f2f.capsule.frame.height, 44, accuracy: 0.5)
         XCTAssertEqual(f2f.capsule.frame.maxY, 852 - 151.438 - 12, accuracy: 1)
@@ -2209,7 +2210,7 @@ final class InteractionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.8)
             XCTAssertEqual(circle.frame.width, 44, accuracy: 0.5, screen)
             XCTAssertEqual(circle.frame.height, 44, accuracy: 0.5, screen)
-            XCTAssertEqual(circle.frame.maxX, 325, accuracy: 1, screen)
+            XCTAssertEqual(circle.frame.maxX, 321, accuracy: 1, screen)
             save(app, "\(screen)-circle.png")
             circle.tap()
             XCTAssertTrue(action.waitForExistence(timeout: 4), screen)
@@ -2240,10 +2241,12 @@ final class InteractionTests: XCTestCase {
         for (current, next) in [("录音未完整保存", "部分记录未保存"), ("部分记录未保存", "翻译响应超时")] {
             XCTAssertTrue(waitForLabel(text, current))
             XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "capsule.notice").count, 1, "一次只有一个")
+            waitUntilTappable()
             action.tap()
             XCTAssertTrue(waitForLabel(text, next), "点掉\(current)以后")
         }
-        XCTAssertEqual(capsule.frame.maxX, app.buttons["菜单"].frame.minX - 8, accuracy: 1)
+        XCTAssertEqual(capsule.frame.maxX, app.buttons["f2f.more"].frame.minX - 12, accuracy: 1)
+        waitUntilTappable()
         action.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
     }
@@ -2267,8 +2270,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(waitForLabel(text, "麦克风权限已关闭"))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
         XCTAssertTrue(waitForLabel(text, "录音未完整保存"), "没点掉的还在")
+        waitUntilTappable()
         action.tap()
         XCTAssertTrue(waitForLabel(text, "部分记录未保存"))
+        waitUntilTappable()
         action.tap()
         XCTAssertTrue(circle.waitForExistence(timeout: 4))
         XCTAssertEqual(circle.label, "麦克风权限已关闭")
@@ -2285,7 +2290,7 @@ final class InteractionTests: XCTestCase {
         let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
         let text = app.buttons["capsule.notice.text"]
         XCTAssertTrue(capsule.waitForExistence(timeout: 8))
-        let menu = app.buttons["菜单"].frame
+        let menu = app.buttons["f2f.more"].frame
         XCTAssertEqual(menu.midX, 355, accuracy: 1)
         XCTAssertEqual(menu.midY, 563.8, accuracy: 1)
         // 弧顶的外沿：圆盘顶 593，语言名 39.8，空 12，胶囊 44。
@@ -2297,11 +2302,162 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 4))
         alert.buttons["好"].tap()
         XCTAssertTrue(app.buttons["capsule.notice.action"].isHittable)
-        XCTAssertEqual(app.buttons["菜单"].frame.midY, 563.8, accuracy: 1, "点胶囊，转盘还开着")
+        XCTAssertEqual(app.buttons["f2f.more"].frame.midY, 563.8, accuracy: 1, "点胶囊，转盘还开着")
         // 收成一条以后，两个回到底栏上面。
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
-        expectation(for: NSPredicate { _, _ in abs(app.buttons["菜单"].frame.midY - 667) < 1 }, evaluatedWith: nil)
+        expectation(for: NSPredicate { _, _ in abs(app.buttons["f2f.more"].frame.midY - 667) < 1 }, evaluatedWith: nil)
         waitForExpectations(timeout: 6)
+    }
+
+    // MARK: - 商标键和专注界面（2026-12-27）
+
+    /// 胶囊刚冒出来的第 1 秒点不动，免得误触。
+    private func waitUntilTappable() { Thread.sleep(forTimeInterval: 1.2) }
+
+    /// 面对面的菜单收在商标键里：先展开，再点菜单。
+    private func openFaceMenu(_ app: XCUIApplication) {
+        app.buttons["f2f.more"].tap()
+        XCTAssertTrue(app.buttons["f2f.key.menu"].waitForExistence(timeout: 4))
+        app.buttons["f2f.key.menu"].tap()
+    }
+
+    private func openFace(_ screen: String, _ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", screen, "-LTKeyIdle", "60", "-LTNoticeIdle", "60"] + extra
+            + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8), screen)
+        return app
+    }
+
+    /// 等一个数走到位：动画停了没有。
+    private func waitFor(_ message: String, timeout: TimeInterval = 6, _ isTrue: @escaping () -> Bool) {
+        expectation(for: NSPredicate { _, _ in isTrue() }, evaluatedWith: nil)
+        waitForExpectations(timeout: timeout) { error in
+            if error != nil { XCTFail(message) }
+        }
+    }
+
+    /// 点商标键展开缩放、菜单两个小键，隔 12；再点、点别处、久了没人碰都会收起。
+    func testBrandKeyFansOut() {
+        let app = openFace("main-f2f")
+        let more = app.buttons["f2f.more"], zoom = app.buttons["f2f.key.zoom"], menu = app.buttons["f2f.key.menu"]
+        XCTAssertEqual(more.label, "更多")
+        more.tap()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+        XCTAssertEqual(more.label, "收起")
+        XCTAssertFalse(app.buttons["f2f.key.record"].exists, "平时录音键在底栏上")
+        waitFor("小键到位") { abs(zoom.frame.midY - (more.frame.midY - 56)) < 1 && abs(menu.frame.midX - (more.frame.midX - 56)) < 1 }
+        XCTAssertEqual(zoom.frame.midX, more.frame.midX, accuracy: 1)
+        XCTAssertEqual(menu.frame.midY, more.frame.midY, accuracy: 1)
+        XCTAssertEqual(zoom.label, "专注")
+        save(app, "f2f-key-fan.png")
+        more.tap()
+        XCTAssertTrue(zoom.waitForNonExistence(timeout: 4), "再点一下收起")
+
+        more.tap()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.62)).tap()
+        XCTAssertTrue(zoom.waitForNonExistence(timeout: 4), "点别处就收起")
+
+        openFaceMenu(app)
+        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
+        app.terminate()
+
+        let quick = XCUIApplication()
+        quick.launchArguments = ["-LTScreen", "main-f2f", "-LTKeyIdle", "2", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        quick.launch()
+        XCTAssertTrue(quick.buttons["f2f.more"].waitForExistence(timeout: 8))
+        quick.buttons["f2f.more"].tap()
+        XCTAssertTrue(quick.buttons["f2f.key.zoom"].waitForExistence(timeout: 4))
+        XCTAssertTrue(quick.buttons["f2f.key.zoom"].waitForNonExistence(timeout: 8), "没人碰就自己收")
+    }
+
+    /// 点缩放键进专注：面板、录音键、模式键都不在，商标键到左下角，我方话筒和对方那枚一样大；再点一次回来。
+    func testFocusFromZoomKey() {
+        let app = openFace("main-f2f")
+        let more = app.buttons["f2f.more"], near = app.buttons["f2f.mic.near"], far = app.buttons["f2f.mic.far"]
+        let home = more.frame, mic = near.frame
+        more.tap()
+        XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForExistence(timeout: 4))
+        app.buttons["f2f.key.zoom"].tap()
+        waitFor("商标键到左下角") { abs(more.frame.midX - 38) < 1 }
+        XCTAssertEqual(more.frame.midY, 798.88, accuracy: 1)
+        XCTAssertEqual(near.frame.midY, more.frame.midY, accuracy: 1)
+        XCTAssertEqual(near.frame.maxX, 377, accuracy: 1)
+        XCTAssertEqual(near.frame.width, 96, accuracy: 1)
+        XCTAssertEqual(near.frame.height, far.frame.height, accuracy: 1)
+        XCTAssertFalse(app.buttons["f2f.record"].isHittable, "底栏沉下去了")
+        XCTAssertFalse(app.buttons["f2f.mode.broadcast"].isHittable)
+        save(app, "f2f-focus.png")
+
+        more.tap()
+        let zoom = app.buttons["f2f.key.zoom"], menu = app.buttons["f2f.key.menu"], record = app.buttons["f2f.key.record"]
+        XCTAssertTrue(record.waitForExistence(timeout: 4), "专注时小键里多一个录音键")
+        waitFor("小键到位") { abs(record.frame.midX - 150) < 1 }
+        XCTAssertEqual(menu.frame.midX, 94, accuracy: 1)
+        XCTAssertEqual(zoom.label, "退出专注")
+        XCTAssertEqual(record.label, "开始录音")
+        save(app, "f2f-focus-fan.png")
+        zoom.tap()
+        waitFor("商标键回到右边") { abs(more.frame.midX - home.midX) < 1 }
+        XCTAssertEqual(more.frame.midY, home.midY, accuracy: 1)
+        XCTAssertEqual(near.frame.midX, mic.midX, accuracy: 1)
+        XCTAssertEqual(near.frame.width, mic.width, accuracy: 1)
+        XCTAssertTrue(app.buttons["f2f.record"].isHittable)
+    }
+
+    /// 按住商标键往上推，松手就进专注；没推到位松手什么都不做。
+    func testHoldAndPushEntersFocus() {
+        let app = openFace("main-f2f")
+        let more = app.buttons["f2f.more"], home = more.frame
+        let start = more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForNonExistence(timeout: 4), "松手就收回")
+        XCTAssertEqual(more.frame.midX, home.midX, accuracy: 1)
+
+        start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -56)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        waitFor("推上去就进专注") { abs(more.frame.midX - 38) < 1 }
+        let low = more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        low.press(forDuration: 0.8, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -56)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        waitFor("同样的手势退出来") { abs(more.frame.midX - home.midX) < 1 }
+    }
+
+    /// 收成一条的面板往下划也进专注；只划一点点会弹回。
+    func testPanelDragEntersFocus() {
+        let app = openFace("f2f-lines-7")
+        let more = app.buttons["f2f.more"], home = more.frame
+        let strip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 196, dy: 735))
+        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 30)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitFor("没划够，弹回") { abs(more.frame.midX - home.midX) < 1 }
+        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 105)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitFor("划过一半进专注") { abs(more.frame.midX - 38) < 1 }
+    }
+
+    /// 专注时提示由商标键自己变成胶囊；展开着小键时来提示要等，收起以后才出来。
+    func testNoticeInFocus() {
+        let app = openFace("f2f-lines-7-focus-timeout")
+        let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
+        let action = app.buttons["capsule.notice.action"]
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        XCTAssertEqual(capsule.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(capsule.frame.midY, 798.88, accuracy: 1)
+        XCTAssertLessThanOrEqual(capsule.frame.maxX, app.buttons["f2f.mic.near"].frame.minX - 11, "不碰到话筒")
+        save(app, "f2f-focus-notice.png")
+        action.tap()
+        XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["f2f.more"].isHittable, "胶囊收回去又是商标键")
+        app.terminate()
+
+        // 平时：胶囊开着，点商标键先让它收回，再长小键；收起小键胶囊回来。
+        let face = openFace("f2f-lines-7-timeout")
+        let notice = face.descendants(matching: .any)["capsule.notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 8))
+        face.buttons["f2f.more"].tap()
+        XCTAssertTrue(face.buttons["f2f.key.zoom"].waitForExistence(timeout: 4))
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 4), "小键展开时胶囊等着")
+        face.buttons["f2f.more"].tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 6), "收起以后胶囊再出来")
     }
 
     /// 测试进程是沙箱，自己调不了 simctl。写一个请求，让 CI 脚本在沙箱外截整屏。

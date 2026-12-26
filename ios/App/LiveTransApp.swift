@@ -202,15 +202,20 @@ private struct ConversationScreenshot: View {
 /// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
 /// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
-/// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+/// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`；
+/// `focus`（专注界面）、`fan`（小键展开着）、`hold`（按住商标键）、`push`（推到缩放键上了），例如 `f2f-lines-7-focus-fan`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
     private let notice: CapsuleNotice?
     private let lock: TalkLock?
+    private let keys: KeyStage.Still
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        let isHolding = parts.contains("hold") || parts.contains("push")
+        keys = .init(isFocused: parts.contains("focus"), isOpen: isHolding || parts.contains("fan"),
+                     isHolding: isHolding, isPushed: parts.contains("push"))
         let moment = parts.compactMap(TalkLock.Moment.init(rawValue:)).first
         let isOver = moment == .touch || moment == .melt
         _translator = StateObject(wrappedValue: TranslationController.boardPreview(
@@ -227,7 +232,7 @@ private struct BoardScreenshot: View {
 
     var body: some View {
         MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
-                 lockPreview: lock)
+                 lockPreview: lock, keysPreview: keys)
     }
 }
 

@@ -48,6 +48,18 @@ public struct CapsuleNotice: Equatable, Sendable {
         self.staysAfterDismiss = staysAfterDismiss
     }
 
+    // MARK: - 停多久
+
+    /// 「录音已保存到本机」说完就消失，「正在连接」收成圆：不用点的只停这么久（2026-12-27 Ralph 定）。
+    public static let glance: Double = 1.4
+
+    /// 展开以后几秒没人碰就收成圆；nil 是一直开着，或者像「已保存」那样自己消失。
+    /// 专注时商标键被胶囊占着，「用量已用完」也要收，不然键点不到。
+    public func dwell(isFocused: Bool) -> Double? {
+        guard tone != .success, collapses || isFocused else { return nil }
+        return action == nil ? Self.glance : 4
+    }
+
     // MARK: - 固定的几种
 
     public static let saved = CapsuleNotice(text: "录音已保存到本机", icon: .check, tone: .success, collapses: false)

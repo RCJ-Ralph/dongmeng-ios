@@ -25,12 +25,16 @@ public struct NoticeMotion: Equatable, Sendable {
         public var isHeld: Bool
         /// 拉开以后全长多少。
         public var length: CGFloat
+        /// 专注界面：商标键自己拉长变成胶囊，收成圆时再分成两个。
+        public var isFocused: Bool
 
-        public init(notice: CapsuleNotice? = nil, isOpen: Bool = false, isHeld: Bool = false, length: CGFloat = NoticeRow.height) {
+        public init(notice: CapsuleNotice? = nil, isOpen: Bool = false, isHeld: Bool = false, length: CGFloat = NoticeRow.height,
+                    isFocused: Bool = false) {
             self.notice = notice
             self.isOpen = isOpen
             self.isHeld = isHeld
             self.length = length
+            self.isFocused = isFocused
         }
     }
 
@@ -70,8 +74,12 @@ public struct NoticeMotion: Equatable, Sendable {
     private var pressSpring = Spring()
     private var swellSpring = Spring()
     private var fadeSpring = Spring()
+    private var mergeSpring = Spring()
+    private var isFocused = false
     /// 换字时旧字淡掉、新字淡入多少。
     public private(set) var ink: CGFloat = 1
+    /// 拉长、收短得快时，字在边缘化开得宽一点，不是一个字一个字地冒。
+    public private(set) var softness: CGFloat = 0
     private var lastLength = NoticeRow.height
     private var hasSnapped = false
 
@@ -85,6 +93,16 @@ public struct NoticeMotion: Equatable, Sendable {
     public var press: CGFloat { pressSpring.value }
     /// 菜单键鼓起来多少。
     public var swell: CGFloat { swellSpring.value }
+    /// 专注时，商标键变成胶囊多少：1 是整个变成了胶囊，0 是分成商标键和圆两个。
+    public var merge: CGFloat { isFocused ? mergeSpring.value : 0 }
+    /// 专注时商标键的图标让出来多少：胶囊长出来它就缩小淡掉，圆走开了再浮出来。
+    public var gone: CGFloat {
+        guard notice != nil, isFocused else { return 0 }
+        if style == .calm { return opacity * merge }
+        return merge * clamp((out - 0.15) / 0.45)
+    }
+    /// 这一刻一共多长。
+    private var reach: CGFloat { NoticeRow.height + (length - NoticeRow.height) * open }
     /// 不分裂的时候，淡入了多少。
     public var opacity: CGFloat {
         switch style {
@@ -111,18 +129,20 @@ public struct NoticeMotion: Equatable, Sendable {
             settle(goal)
             return false
         }
+        isFocused = goal.isFocused
         if notice == nil {
             guard let first = goal.notice else {
                 settle(goal)
                 return false
             }
-            restart(first, length: goal.length)
+            restart(first, goal)
         }
+        let before = reach
         // 只是数字变了，直接换；换了一种，旧的先收回去。
         if let next = goal.notice, next.text == notice?.text { notice = next }
         var isNext = goal.notice != nil && goal.notice?.text != notice?.text
         if isNext, style == .split, out < 0.05, let next = goal.notice {
-            restart(next, length: goal.length)
+            restart(next, goal)
             isNext = false
         }
         if goal.notice != nil, !isNext { lastLength = goal.length }
@@ -140,15 +160,18 @@ public struct NoticeMotion: Equatable, Sendable {
             notice = next
             lastLength = goal.length
             if style == .split { lengthSpring = Spring(value: goal.length) }
+            mergeSpring = Spring(value: goal.isOpen ? 1 : 0)
             isNext = false
         }
         outSpring.floor()
         openSpring.floor()
+        soften(from: before, dt)
 
         let isShown = goal.notice != nil
         let stands: CGFloat = isShown ? 1 : 0, opens: CGFloat = isShown && goal.isOpen ? 1 : 0
         let isStill = !isNext && ink == 1 && (style == .calm || openSpring.isStill(at: opens)) && swellSpring.isStill(at: 0)
             && lengthSpring.isStill(at: lastLength) && pressSpring.isStill(at: goal.isHeld ? 1 : 0)
+            && (style != .split || !isShown || mergeSpring.isStill(at: goal.isOpen ? 1 : 0))
             && (style == .split ? outSpring.isStill(at: stands) && cutSpring.isStill(at: 2 * stands) : fadeSpring.isStill(at: stands))
         if isStill { settle(goal) }
         return !isStill
@@ -158,20 +181,31 @@ public struct NoticeMotion: Equatable, Sendable {
     /// 收回倒过来：边缩边碰上，接着就吸回去，全进去时菜单键轻轻鼓一下。
     private mutating func stepSplit(_ dt: Double, opens: Bool) {
         let before = out
-        let openTo = isComing && opens ? ramp(out, 0.25, 0.95) : 0
+        let isMerged = isFocused && mergeSpring.value > 0.3
+        let openTo: CGFloat = isComing && opens ? (isMerged ? ramp(out, 0.02, 0.3) : ramp(out, 0.25, 0.95)) : 0
         let outTo = isComing ? 1 : ramp(open, 0.02, 0.42)
         let cutTo = isComing ? 2 * ramp(out, 0.7, 0.95) : 2 * ramp(open, 0.3, 0.6)
         if isComing, parting > 1, !hasSnapped {
             hasSnapped = true
-            swellSpring.velocity = 0.28
+            if !isFocused { swellSpring.velocity = 0.28 }
         }
         if !isComing { hasSnapped = false }
-        openSpring.pull(dt, to: openTo, response: openTo > 0 ? 0.56 : 0.42, damping: openTo > 0 ? 0.88 : 1)
-        outSpring.pull(dt, to: outTo, response: isComing ? 0.6 : 0.5, damping: isComing ? 0.86 : 1)
-        cutSpring.pull(dt, to: cutTo, response: isComing ? 0.52 : 0.3, damping: 1)
+        // 收回比出来快（2026-12-27 再快三分之一）。
+        var rest = dt
+        while rest > 0 {
+            let h = min(rest, 0.004)
+            openSpring.pull(h, to: openTo, response: openTo > 0 ? 0.56 : 0.31, damping: openTo > 0 ? 0.88 : 1)
+            // 收成圆时先缩短，再分成商标键和圆。
+            if isComing {
+                mergeSpring.pull(h, to: opens ? 1 : ramp(open, 0.12, 0.5), response: opens ? 0.42 : 0.44, damping: opens ? 1 : 0.86)
+            }
+            rest -= 0.004
+        }
+        outSpring.pull(dt, to: outTo, response: isComing ? 0.6 : 0.34, damping: isComing ? 0.86 : 1)
+        cutSpring.pull(dt, to: cutTo, response: isComing ? 0.52 : 0.22, damping: 1)
         swellSpring.pull(dt, to: 0, response: 0.36, damping: 0.5)
         lengthSpring.pull(dt, to: lastLength, response: 0.46, damping: 1)
-        if !isComing, before > 0.14, out <= 0.14 { swellSpring.velocity = 0.6 }
+        if !isComing, !isFocused, before > 0.14, out <= 0.14 { swellSpring.velocity = 0.6 }
     }
 
     /// 不分裂的两种：一直是断开的样子，只管淡入淡出、长短和换字。
@@ -180,6 +214,7 @@ public struct NoticeMotion: Equatable, Sendable {
         outSpring = Spring(value: 1)
         cutSpring = Spring(value: 2)
         swellSpring = Spring()
+        mergeSpring = Spring(value: goal.isOpen ? 1 : 0)
         // 原地出现的先成形再拉长，收回时先缩成圆再消失。
         let stays = isShown || (!isCalm && open > 0.03)
         fadeSpring.pull(dt, to: stays ? 1 : 0, response: isCalm ? 0.2 : 0.34, damping: 1)
@@ -201,10 +236,17 @@ public struct NoticeMotion: Equatable, Sendable {
         }
     }
 
-    private mutating func restart(_ next: CapsuleNotice, length: CGFloat) {
+    /// 画板每秒 60 帧，这里按走得多快折算，120 帧时一样。
+    private mutating func soften(from before: CGFloat, _ dt: Double) {
+        let frames = CGFloat(dt * 60)
+        softness = max(min(46, abs(reach - before) / frames * 2.6), softness * pow(0.8, frames))
+    }
+
+    private mutating func restart(_ next: CapsuleNotice, _ goal: Goal) {
         notice = next
-        lastLength = length
-        lengthSpring = Spring(value: length)
+        lastLength = goal.length
+        lengthSpring = Spring(value: goal.length)
+        mergeSpring = Spring(value: goal.isOpen ? 1 : 0)
         openSpring = Spring()
         ink = 1
     }
@@ -223,6 +265,9 @@ public struct NoticeMotion: Equatable, Sendable {
         pressSpring = Spring(value: goal.isHeld ? 1 : 0)
         swellSpring = Spring()
         fadeSpring = Spring(value: isShown ? 1 : 0)
+        mergeSpring = Spring(value: goal.isOpen ? 1 : 0)
+        isFocused = goal.isFocused
+        softness = 0
         ink = 1
         hasSnapped = isShown
     }
@@ -235,7 +280,10 @@ public struct NoticeMotion: Equatable, Sendable {
     }
 
     /// 和菜单键还是一团，菜单键的底由这一团来画。
-    public var isJoined: Bool { notice != nil && parting < 1.98 }
+    public var isJoined: Bool {
+        guard notice != nil else { return false }
+        return isFocused ? !(merge < 0.002 && out > 0.998) : parting < 1.98
+    }
 }
 
 /// 这一帧怎么画。位置都是屏幕上的点。
@@ -268,12 +316,23 @@ public struct NoticePose: Equatable, Sendable {
     public let menu: Blob?
     /// 断开后、尖角还没收完的胶囊。
     public let drop: Blob?
+    /// 专注时商标键和胶囊的整团：外轮廓、描边走的那一圈。空的就是已经分开，各画各的。
+    public let merged: [[CGPoint]]
+    public let mergedRim: [[CGPoint]]
     /// 菜单键的底从自己的样子变成整团的样子多少。
     public let blend: CGFloat
     /// 尖角收了多少。
     public let healed: CGFloat
 
-    public init(_ motion: NoticeMotion, row: NoticeRow) {
+    /// `pill`：专注时商标键装着录音时间、拉长了多少。
+    public init(_ motion: NoticeMotion, row: NoticeRow, pill: CGFloat = 0) {
+        self = row.isFocused ? NoticePose(focused: motion, row: row, pill: pill) : NoticePose(split: motion, row: row)
+    }
+
+    /// 平时：从菜单键左边分裂出来。
+    private init(split motion: NoticeMotion, row: NoticeRow) {
+        merged = []
+        mergedRim = []
         let height = NoticeRow.height, radius = height / 2, travel = height + NoticeRow.gap
         let out = motion.out, open = motion.open
         end = row.end + travel * (1 - out)
@@ -323,6 +382,35 @@ public struct NoticePose: Equatable, Sendable {
         drop = outlines.count < 2 ? nil
             : Blob(outline: outlines[1], rim: rims.count < 2 ? [] : rims[1],
                    fill: .mix(wholeFill, line(0, top, 0, bottom), m), shine: .mix(whole, line(left.x, top, right.x, bottom), m))
+    }
+
+    /// 专注：商标键自己往右拉长变成胶囊；收成圆时先缩短，再分成商标键和圆。
+    private init(focused motion: NoticeMotion, row: NoticeRow, pill: CGFloat) {
+        let height = NoticeRow.height, radius = height / 2, travel = height + NoticeRow.gap
+        let m = motion.merge, out = motion.out
+        let long = max(height + pill * m, height + (motion.length - height) * motion.open)
+        start = row.key - radius + (1 - m) * (travel * out + pill)
+        end = start + long
+        menu = nil
+        drop = nil
+        blend = 0
+        healed = 1
+        guard motion.isJoined else {
+            icon = 1
+            merged = []
+            mergedRim = []
+            return
+        }
+        icon = clamp(motion.isComing ? (out - 0.3) / 0.45 : (out - 0.55) / 0.4)
+        let u = clamp((1 - m) * out), neck = KeyFanPose.neck(u)
+        let slim = radius - neck / 4 * max(0, 1 - travel * u / 40)
+        let y = row.apex.y, middle = row.apex.x
+        let field = GooField([
+            .init(center: CGPoint(x: middle + row.key + pill, y: y), radius: slim, tail: pill),
+            .init(center: CGPoint(x: middle + end - radius, y: y), radius: slim, tail: long - height, blend: neck),
+        ])
+        merged = field.outlines()
+        mergedRim = field.outlines(inset: 0.375)
     }
 }
 

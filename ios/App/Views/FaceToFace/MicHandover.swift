@@ -20,15 +20,26 @@ struct MicHandover: ViewModifier {
 struct NoticeSpeaker: ViewModifier {
     let notice: CapsuleNotice?
     let reminder: Int
+    /// 小键开着、正在进出专注，胶囊还等着。
+    var isHeld = false
+    /// 小键开着：键会亮边，不能只靠颜色，先说一声（2026-12-27 做进 App，建议，待 Ralph 确认）。
+    var isOpen = false
+    @State private var isWaiting = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: notice) { _, _ in speak() }
             .onChange(of: reminder) { _, _ in speak() }
+            .onChange(of: isHeld) { _, isHeld in
+                if !isHeld, isWaiting { speak() }
+            }
     }
 
     private func speak() {
+        isWaiting = false
         guard let notice, notice.tone == .warning || notice.tone == .danger else { return }
-        AccessibilityNotification.Announcement(notice.text).post()
+        isWaiting = isHeld
+        if isHeld, !isOpen { return }
+        AccessibilityNotification.Announcement(isHeld ? "有一条提示" : notice.text).post()
     }
 }

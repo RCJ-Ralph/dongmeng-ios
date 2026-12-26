@@ -15,6 +15,8 @@ struct FaceToFaceBar: View {
     @Binding var editing: DialSide?
     /// 语言转盘停在哪，商标键跟着它转。
     let spin: DialSpin
+    /// 进专注时面板往下沉，话筒变成长条留下来；往下划收成一条的面板也能进（2026-12-27 做进 App）。
+    let keys: KeyStage
     /// 刚打开、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
     @Binding var arc: Bool
     var languagesEnabled: Bool
@@ -52,6 +54,8 @@ struct FaceToFaceBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
     @GestureState private var isTouchingDial = false
+    /// 手指正把面板往下划。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
+    @GestureState private var isSinking = false
     @State private var modeTicks = 0
     /// 从弧形开始的这一次：语言环先藏着，点开才长出来，压回一条以后复位。
     @State private var hidesRing: Bool
@@ -64,6 +68,7 @@ struct FaceToFaceBar: View {
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
          spin: DialSpin,
+         keys: KeyStage,
          arc: Binding<Bool> = .constant(false),
          languagesEnabled: Bool,
          enabledLanguages: Set<String>,
@@ -89,6 +94,7 @@ struct FaceToFaceBar: View {
         _target = target
         _editing = editing
         self.spin = spin
+        self.keys = keys
         _arc = arc
         _hidesRing = State(initialValue: arc.wrappedValue)
         self.languagesEnabled = languagesEnabled
@@ -200,13 +206,17 @@ struct FaceToFaceBar: View {
             dial(board: board)
                 .environment(\.modeKeysLock, lock)
                 .environment(\.modeStage, stage)
+                .environment(\.keyStage, keys)
                 .allowsHitTesting(isRound)
-            if !isRound {
+                .modifier(FocusSink(keys: keys, unit: u))
+            if !isRound, !keys.isFocused {
                 expandArea(u, board: board)
             }
             modeKeys(u, board: board)
+                .modifier(FocusSink(keys: keys, unit: u))
             recordKey(u, board: board)
                 .offset(slide(from: L.record, to: DialLayout.record, u))
+                .modifier(FocusSink(keys: keys, unit: u))
             // 锁从话筒里分裂出来：话筒的键面和锁是同一团，画在话筒图标底下。
             DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
                 TalkLockKey(side: .near, lock: lock, unit: u, isTalking: isTalking, isEnding: isEnding,
@@ -214,10 +224,16 @@ struct FaceToFaceBar: View {
                     .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut))
             }
             .offset(slide(from: L.archive, to: DialLayout.archive, u))
+            .modifier(MicShift(lock: lock, unit: u))
             nearMic(u, board: board)
                 .offset(slide(from: L.archive, to: DialLayout.archive, u))
+                .modifier(MicShift(lock: lock, unit: u))
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
+        .onChange(of: isSinking) { _, sinking in
+            // 正常松手时等 `onEnded` 先走。
+            if !sinking { DispatchQueue.main.async { keys.endSink(isCancelled: true) } }
+        }
     }
 
     private func slide(from: CGPoint, to: CGPoint, _ u: CGFloat) -> CGSize {
@@ -234,10 +250,25 @@ struct FaceToFaceBar: View {
             .onTapGesture { location in
                 expand(location.x < L.panelSourceWidth * u ? .source : .target)
             }
+            .gesture(sink(u))
             .offset(y: L.barTop * u)
             // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
             .accessibilityHidden(true)
     }
+
+    /// 往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
+    private func sink(_ u: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: Self.sinkSlop, coordinateSpace: .global)
+            .updating($isSinking) { _, sinking, _ in sinking = true }
+            .onChanged { value in
+                let move = value.translation
+                guard isFace, keys.fan.isDragging || (move.height > 0 && move.height > abs(move.width)) else { return }
+                keys.sink(by: (move.height - Self.sinkSlop) / u)
+            }
+            .onEnded { _ in keys.endSink(isCancelled: false) }
+    }
+
+    private static let sinkSlop: CGFloat = 8
 
     /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
     private func dial(board: CGSize) -> some View {
@@ -381,16 +412,29 @@ struct FaceToFaceBar: View {
     }
 
     private func micFace(_ u: CGFloat) -> some View {
-        ZStack {
-            Circle().fill(LT.Color.pressed)
+        FocusMoving(keys: keys) { focus in
+            let mic = lock.mic(.near, unit: u), glass = Double(min(1, max(0, focus)))
+            let icon = 19.207 * u + (21 - 19.207 * u) * focus
+            ZStack {
+                ZStack {
+                    let shape = Capsule(style: .circular)
+                    if glass > 0 { shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28 * glass), radius: 7, y: 4) }
+                    shape.fill(LT.Color.pressed)
+                    if glass > 0 {
+                        shape.fill(LT.Color.glassOnPage.opacity(glass))
+                        shape.strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(glass)
+                    }
+                }
                 .modifier(HidesUnderGoo(lock: lock, side: .near))
-            FigmaIcon.mic(color: LT.Color.icon)
-                .frame(width: 19.207 * u, height: 19.207 * u)
-            TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
-                .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding))
+                FigmaIcon.mic(color: LT.Color.icon)
+                    .frame(width: icon, height: icon)
+                TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
+                    .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding, unit: u))
+            }
+            .frame(width: mic.width * u, height: mic.radius * 2 * u)
+            // 专注时在屏幕角上，点按范围一直到屏幕边。
+            .contentShape(MicReach(share: focus))
         }
-        .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
-        .contentShape(Circle())
     }
 
     private func expand(_ side: DialSide) {
@@ -417,6 +461,26 @@ private struct PanelTapShape: Shape {
                                        width: size * unit, height: size * unit))
         }
         return path
+    }
+}
+
+/// 我方话筒和它的锁：进专注时往左让，变成和对方那枚对称。
+private struct MicShift: ViewModifier {
+    let lock: TalkLock
+    let unit: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: lock.micShift(unit: unit) * unit)
+    }
+}
+
+/// 我方话筒点得到的地方：平时就是那个圆，专注时比看到的大一圈。
+private struct MicReach: Shape {
+    let share: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard share > 0.5 else { return Path(ellipseIn: rect) }
+        return ReachShape(top: 14, right: 16, bottom: 28, left: 14).path(in: rect)
     }
 }
 

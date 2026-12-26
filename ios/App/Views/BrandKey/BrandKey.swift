@@ -1,0 +1,389 @@
+import SwiftUI
+import LiveTransCore
+
+/// 面对面的商标键，和它分裂出来的小键（画板「专注界面」，2026-12-27 做进 App）。
+///
+/// 点一下全部展开：缩放键在正上方，菜单键在旁边，专注时再多一个录音键；按住只长出缩放键，往上推就进出专注。
+/// 有事要说时胶囊从它左边分裂出来（`NoticeCapsule`），专注时它自己拉长变成胶囊。
+struct BrandKey: View {
+    let keys: KeyStage
+    let stage: NoticeStage
+    let spin: DialSpin
+    /// 专注走到哪时，商标键在哪一行。
+    let row: (CGFloat) -> NoticeRow
+    let size: CGSize
+    /// 等着的那条提示要不要让键亮边：红或者黄。
+    let hint: Color?
+    let isRecording: Bool
+    /// 没有麦克风，录不了音。
+    let isMicOff: Bool
+    /// 换模式的途中只有画面。
+    let isActive: Bool
+    /// 手指一碰到键：大转盘先收起来。
+    let onDown: () -> Void
+    let onPetal: (KeyStage.Petal) -> Void
+
+    var body: some View {
+        KeyMoving(keys: keys) { fan in
+            let pose = KeyFanPose(fan, isOpen: keys.isOpen, row: row)
+            ZStack(alignment: .topLeading) {
+                if pose.isDrawn { KeyFanArt(pose: pose, fan: fan, size: size) }
+                BrandKeyFace(stage: stage, spin: spin, fan: fan, pose: pose, tilt: tilt(fan), hint: hint)
+                    .modifier(BrandKeyTouch(keys: keys, center: pose.center, isActive: isActive, isCovered: stage.isCovering,
+                                            onDown: onDown, onPetal: onPetal))
+                    .position(pose.center)
+                if pose.isFanned {
+                    ForEach(pose.keys, id: \.petal) { key in
+                        petal(key)
+                            .frame(width: NoticeRow.height + key.tail, height: NoticeRow.height)
+                            .position(x: key.center.x + key.tail / 2, y: key.center.y)
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            // 每一帧的位置都已经算好，不再叠别处的动画。
+            .transaction { $0.animation = nil }
+        }
+    }
+
+    private func tilt(_ fan: KeyFan) -> CGFloat {
+        let line = row(fan.focus)
+        return line.spot(line.key).degrees
+    }
+
+    // MARK: - 小键
+
+    private func petal(_ key: KeyFanPose.Key) -> some View {
+        ZStack {
+            if key.tint > 0.003 { Capsule(style: .circular).fill(LT.Color.text.opacity(Double(key.tint))) }
+            PetalArt(petal: key.petal, isFocused: keys.isFocused, isDimmed: isMicOff && !isRecording)
+                .scaleEffect(key.scale)
+                .blur(radius: key.blur)
+                .opacity(Double(key.opacity))
+            // 收回的途中只剩画面，旁白读不到、也点不到。
+            if keys.isOpen, isActive {
+                Button { onPetal(key.petal) } label: { Color.clear.contentShape(Capsule(style: .circular)) }
+                    .buttonStyle(PetalPress { keys.press($0 ? key.petal : nil) })
+                    .allowsHitTesting(key.isReady)
+                    .accessibilityLabel(label(key.petal))
+                    .accessibilityIdentifier("f2f.key.\(name(key.petal))")
+                    .transition(.identity)
+            }
+        }
+    }
+
+    private func label(_ petal: KeyStage.Petal) -> String {
+        switch petal {
+        case .zoom: keys.isFocused ? "退出专注" : "专注"
+        case .menu: "菜单"
+        case .record: isRecording ? "停止录音" : "开始录音"
+        }
+    }
+
+    private func name(_ petal: KeyStage.Petal) -> String {
+        switch petal {
+        case .zoom: "zoom"
+        case .menu: "menu"
+        case .record: "record"
+        }
+    }
+}
+
+/// 只报手指按着没有，样子由 `KeyFan` 的弹簧管。
+private struct PetalPress: ButtonStyle {
+    let onPress: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { _, isPressed in onPress(isPressed) }
+    }
+}
+
+/// 小键上的图标。
+private struct PetalArt: View {
+    let petal: KeyStage.Petal
+    let isFocused: Bool
+    let isDimmed: Bool
+
+    var body: some View {
+        switch petal {
+        case .zoom:
+            ZoomArt(isFocused: isFocused)
+        case .menu:
+            FigmaIcon.menu()
+                .frame(width: 20, height: 20)
+                .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
+        case .record:
+            Circle()
+                .strokeBorder(LT.Color.accent, lineWidth: 2)
+                .background(Circle().fill(LT.Color.accentLight))
+                .frame(width: 16, height: 16)
+                .opacity(isDimmed ? 0.38 : 1)
+        }
+    }
+}
+
+/// 缩放键：平时箭头朝外，专注时朝里。
+struct ZoomArt: View {
+    let isFocused: Bool
+
+    private static let outward = ["M14.5 4H20V9.5", "M20 4L13.6 10.4", "M9.5 20H4V14.5", "M4 20L10.4 13.6"]
+    private static let inward = ["M19.2 10.4H13.6V4.8", "M13.6 10.4L20 4", "M4.8 13.6H10.4V19.2", "M10.4 13.6L4 20"]
+
+    var body: some View {
+        FigmaIcon.Stroke(draws: isFocused ? Self.inward : Self.outward, viewBox: CGSize(width: 24, height: 24),
+                         stroke: 2.2, color: LT.Color.onLight)
+            .frame(width: 20, height: 20)
+    }
+}
+
+// MARK: - 商标键自己
+
+private struct BrandKeyFace: View {
+    let stage: NoticeStage
+    let spin: DialSpin
+    let fan: KeyFan
+    let pose: KeyFanPose
+    let tilt: CGFloat
+    let hint: Color?
+
+    var body: some View {
+        NoticeMoving(stage: stage) { motion in
+            let gone = motion.gone
+            let mark = KeyMark(fold: fan.fold, spin: fan.spin)
+            DialGear(spin: spin) { gear in
+                BrandMarkArt(mark: mark)
+                    .rotationEffect(.degrees(Double(KeyMark.degrees(tilt: tilt, gear: gear, fold: fan.fold, focus: fan.focus))))
+            }
+            .scaleEffect(1 - 0.45 * gone)
+            .opacity(Double(max(0, 1 - 2.4 * gone)))
+            .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
+            .background {
+                // 和小键融成一团时，底由那一团来画。减弱动态效果时那一团是淡入的，底先留着。
+                MenuKeyFace(stage: stage).opacity(pose.isDrawn && fan.fade >= 1 ? 0 : 1)
+            }
+            .overlay { KeyHint(color: hint) }
+            .scaleEffect(1 + max(-0.03, fan.swell) + (pose.isDrawn ? 0 : max(-0.02, motion.swell)))
+        }
+    }
+}
+
+/// 展开着的时候来了提示：「×」亮起同色的边，收起以后胶囊再出来。
+private struct KeyHint: View {
+    let color: Color?
+
+    var body: some View {
+        ZStack {
+            if let color {
+                ZStack {
+                    Circle().strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)
+                    Circle().strokeBorder(color, lineWidth: 2)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: color)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 手指在商标键上：点一下展开、收起；按住长出缩放键；滑到哪个小键松手就选哪个。
+private struct BrandKeyTouch: ViewModifier {
+    let keys: KeyStage
+    let center: CGPoint
+    let isActive: Bool
+    /// 专注时商标键变成了胶囊，这时点的是胶囊。
+    let isCovered: Bool
+    let onDown: () -> Void
+    let onPetal: (KeyStage.Petal) -> Void
+    @GestureState private var isDown = false
+    @State private var hasBegun = false
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content
+                // 专注时在屏幕角上，点按范围一直到屏幕边。
+                .contentShape(ReachShape(top: 14, right: 8, bottom: 28, left: 16, share: keys.isFocused ? 1 : 0))
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($isDown) { _, down, _ in down = true }
+                    .onChanged { value in
+                        if !hasBegun {
+                            hasBegun = true
+                            onDown()
+                            keys.keyDown()
+                        }
+                        keys.keyMoved(by: value.translation, to: value.location, center: center)
+                    }
+                    .onEnded { _ in finish(isCancelled: false) })
+                .onChange(of: isDown) { _, down in
+                    // 来电、切后台时没有 `onEnded`，靠这里收尾；正常松手时等它先走。
+                    if !down { DispatchQueue.main.async { finish(isCancelled: true) } }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(keys.isOpen ? "收起" : "更多")
+                .accessibilityHint(keys.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
+                .accessibilityIdentifier("f2f.more")
+                .accessibilityAction { keys.toggle() }
+                .allowsHitTesting(!isCovered)
+        } else {
+            content.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    private func finish(isCancelled: Bool) {
+        guard hasBegun else { return }
+        hasBegun = false
+        if let petal = keys.keyUp(isCancelled: isCancelled) { onPetal(petal) }
+    }
+}
+
+/// 点按范围比看到的大一圈。`share`：0 就是原样，1 是全部。
+struct ReachShape: Shape {
+    let top, right, bottom, left: CGFloat
+    var share: CGFloat = 1
+
+    func path(in rect: CGRect) -> Path {
+        let share = max(0, min(1, share))
+        return Path(CGRect(x: rect.minX - left * share, y: rect.minY - top * share,
+                           width: rect.width + (left + right) * share, height: rect.height + (top + bottom) * share))
+    }
+}
+
+// MARK: - 融成一团的底
+
+/// 小键后面压暗的那一圈，画在字幕上面、所有键下面。
+struct KeyShade: View {
+    let keys: KeyStage
+    let row: (CGFloat) -> NoticeRow
+
+    var body: some View {
+        KeyMoving(keys: keys) { fan in
+            let pose = KeyFanPose(fan, isOpen: keys.isOpen, row: row), radius = KeyFanPose.shadeRadius
+            if pose.shade > 0 {
+                RadialGradient(stops: [.init(color: LT.Color.page.opacity(0.9), location: 0.3),
+                                       .init(color: LT.Color.page.opacity(0.66), location: 0.62),
+                                       .init(color: LT.Color.page.opacity(0), location: 1)],
+                               center: .center, startRadius: 0, endRadius: radius)
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(pose.shadeCenter)
+                    .opacity(Double(pose.shade))
+                    .transaction { $0.animation = nil }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 商标键和小键的底：融着的时候是一团，断开以后是几个圆，都由 `GooField` 描出来。
+private struct KeyFanArt: View {
+    let pose: KeyFanPose
+    let fan: KeyFan
+    let size: CGSize
+
+    var body: some View {
+        let field = GooField(pose.drops)
+        let body = Self.path(field.outlines())
+        ZStack(alignment: .topLeading) {
+            body.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+            body.fill(LT.Color.glassTint)
+            if pose.white > 0, pose.drops.count > 1 { white(body, pose.drops[1]) }
+            if fan.link > 0.01 { halo(Self.path(field.outlines(inset: 1))) }
+            GooRims(outlines: field.outlines(inset: 0.375), size: size)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .compositingGroup()
+        .opacity(Double(fan.fade))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    static func path(_ outlines: [[CGPoint]]) -> Path {
+        var path = Path()
+        for points in outlines where !points.isEmpty {
+            path.addLines(points)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    /// 缩放键单独是白的：从它的圆心往外化开，脖子里由白过渡到灰，不碰到商标键。
+    private func white(_ body: Path, _ drop: GooField.Drop) -> some View {
+        let light = LT.Color.primaryButton
+        return body.fill(RadialGradient(stops: [.init(color: light, location: pose.whiteStop), .init(color: light.opacity(0), location: 1)],
+                                        center: UnitPoint(x: drop.center.x / size.width, y: drop.center.y / size.height),
+                                        startRadius: 0, endRadius: drop.radius + 5))
+            .opacity(Double(pose.white))
+    }
+
+    /// 按住时连着的那一团亮一圈蓝边，告诉人往哪推。
+    private func halo(_ line: Path) -> some View {
+        ZStack {
+            line.stroke(LT.Color.talk, lineWidth: 3).blur(radius: 3).opacity(0.6)
+            line.stroke(LT.Color.talk, lineWidth: 2)
+        }
+        .opacity(Double(min(1, fan.link)))
+    }
+}
+
+/// 每一团自己的玻璃亮边：左上最亮，右下还有一圈淡的反光。
+struct GooRims: View {
+    let outlines: [[CGPoint]]
+    let size: CGSize
+
+    var body: some View {
+        ForEach(outlines.indices, id: \.self) { index in
+            let line = Self.path(outlines[index]), box = line.boundingRect
+            line.stroke(LinearGradient(stops: Self.stops, startPoint: at(box, -0.105, 0.257), endPoint: at(box, 1.105, 0.743)),
+                        lineWidth: 0.75)
+        }
+    }
+
+    private static func path(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        path.addLines(points)
+        path.closeSubpath()
+        return path
+    }
+
+    private func at(_ box: CGRect, _ x: CGFloat, _ y: CGFloat) -> UnitPoint {
+        UnitPoint(x: (box.minX + box.width * x) / size.width, y: (box.minY + box.height * y) / size.height)
+    }
+
+    private static let stops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.5), location: 0),
+        .init(color: .white.opacity(0.22), location: 0.3),
+        .init(color: .white.opacity(0.1), location: 0.6),
+        .init(color: .white.opacity(0.36), location: 1),
+    ]
+}
+
+// MARK: - 专注时键底下垫的页面底色
+
+/// 专注时字幕一直铺到底，几枚键周围淡出一圈，字不会贴着键被切断。
+struct FocusGlow: View {
+    let keys: KeyStage
+    /// 每枚键多大、在哪，屏幕坐标。
+    let spots: [CGRect]
+
+    var body: some View {
+        FocusMoving(keys: keys) { focus in
+            if focus > 0.002 {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                    ForEach(spots.indices, id: \.self) { index in
+                        let spot = spots[index]
+                        Capsule(style: .circular).fill(LT.Color.page)
+                            .frame(width: spot.width + 20, height: spot.height + 20)
+                            .blur(radius: 7)
+                            .overlay { Capsule(style: .circular).fill(LT.Color.page).frame(width: spot.width, height: spot.height) }
+                            .offset(x: spot.minX - 10, y: spot.minY - 10)
+                    }
+                }
+                .opacity(Double(0.94 * min(1, focus)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
