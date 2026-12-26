@@ -5,6 +5,7 @@ import LiveTransCore
 /// 商标键上的图标。灰白色，橙色只留给录音和左上角的商标（2026-12-27 Ralph 定）。
 struct BrandMarkArt: View {
     var mark = KeyMark()
+    var color: Color = LT.Color.icon
 
     var body: some View {
         Canvas { context, size in
@@ -15,11 +16,11 @@ struct BrandMarkArt: View {
                 dots.addEllipse(in: CGRect(x: dot.center.x - dot.radius, y: dot.center.y - dot.radius,
                                            width: dot.radius * 2, height: dot.radius * 2))
             }
-            board.fill(dots, with: .color(LT.Color.icon))
+            board.fill(dots, with: .color(color))
             for points in mark.strokes {
                 var stroke = Path()
                 stroke.addLines(points)
-                board.stroke(stroke, with: .color(LT.Color.icon),
+                board.stroke(stroke, with: .color(color),
                              style: StrokeStyle(lineWidth: KeyMark.strokeWidth, lineCap: .round, lineJoin: .round))
             }
         }

@@ -30,15 +30,19 @@ public struct KeyMark: Equatable, Sendable {
     ]
 
     /// `fold`：0 是商标，1 是「×」。`spin`：此刻每秒转多少度，减弱动态效果时传 0。
-    public init(fold: CGFloat = 0, spin: CGFloat = 0) {
+    /// `bloom`：换到面对面时，点从正中旋着散开到哪了，外圈比里圈慢半拍。
+    public init(fold: CGFloat = 0, spin: CGFloat = 0, bloom: CGFloat = 1) {
         let fold = min(1, max(0, fold))
         let lag: CGFloat = -34 * tanh(spin / 520)
         let moved = smooth(fold / 0.85)
         let radius = Self.dotRadius + (Self.strokeWidth / 2 - Self.dotRadius) * moved
         dots = Self.places.map { place -> Dot in
             let x = place.0 + (place.2 - place.0) * moved, y = place.1 + (place.3 - place.1) * moved
-            let turn: CGFloat = lag * hypot(x, y) / 7.4 * .pi / 180
-            return Dot(center: CGPoint(x: x * cos(turn) - y * sin(turn), y: x * sin(turn) + y * cos(turn)), radius: radius)
+            let far = hypot(place.0, place.1) / 8.4, start: CGFloat = 0.16 + 0.22 * far, end: CGFloat = 0.58 + 0.4 * far
+            let grown: CGFloat = bloom >= 1 ? 1 : smooth((bloom - start) / (end - start))
+            let turn: CGFloat = lag * hypot(x, y) / 7.4 * .pi / 180 - 1.5 * (1 - grown)
+            return Dot(center: CGPoint(x: grown * (x * cos(turn) - y * sin(turn)), y: grown * (x * sin(turn) + y * cos(turn))),
+                       radius: radius * min(1, 1.6 * grown))
         }
         let length: CGFloat = Self.reach * CGFloat(2).squareRoot() * smooth((fold - 0.35) / 0.6)
         let slants: [CGFloat] = length > 0.05 ? [-45, 45] : []

@@ -491,7 +491,7 @@ struct MainView: View {
                 collapsePanel()
                 keys.zoom()
             }
-            .modifier(ModeFade(stage: modeStage) { $0.soloOpacity })
+            .modifier(ModeZoom(stage: modeStage))
             .allowsHitTesting(!isFace)
             .accessibilityHidden(isFace)
             .position(x: w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2, y: Self.topRowY * sy)
@@ -500,7 +500,7 @@ struct MainView: View {
 
     /// 开关菜单的那枚键：面对面是商标键，单向是左上角的菜单键。画在压暗的那层上面。
     @ViewBuilder private func menuKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
-        if isFace || modeStage.isMoving {
+        if isFace || modeStage.isTurning {
             Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
                 brandKey(size: size) { faceRow(progress, ring, size: size, sx: sx, focus: $0) }
             }
@@ -694,14 +694,14 @@ struct MainView: View {
         // 订阅方案页 2026-12-06 撤下（Ralph：先别做），代码留在 App/Subscriptions，入口去掉。
         // 打开侧边菜单（80:6848）；设置、退出登录、删除账户从菜单底部的账户行进。
         Button { toggleMenu(from: y) } label: { label() }
-            .buttonStyle(.plain)
+            .buttonStyle(PuffStyle())
             .accessibilityLabel(menu.isOpen ? "关闭菜单" : "菜单")
             .accessibilityIdentifier("solo.menu")
     }
 
     private func menuFace() -> some View {
         keyFace {
-            MenuBarsArt(menu: menu)
+            PuffInk { MenuBarsArt(menu: menu, color: $0) }
         }
         .overlay { KeyHint(color: hint) }
     }
@@ -709,7 +709,10 @@ struct MainView: View {
     private func keyFace(@ViewBuilder _ icon: () -> some View) -> some View {
         icon()
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
-            .background { MenuKeyFace(stage: noticeStage) }
+            .background {
+                MenuKeyFace(stage: noticeStage)
+                PuffGlow()
+            }
             .modifier(MenuKeySwell(stage: noticeStage))
     }
 
@@ -727,11 +730,12 @@ struct MainView: View {
     private func brandKey(size: CGSize, row: @escaping (CGFloat) -> NoticeRow) -> some View {
         let rest = row(keys.isFocused ? 1 : 0), at = rest.spot(rest.key).point
         return ModeMoving(stage: modeStage) { turn, scene in
-            BrandKey(keys: keys, stage: noticeStage, clocks: clocks, spin: spin, row: row, size: size, hint: hint, isRecording: isRecording,
+            BrandKey(keys: keys, stage: noticeStage, clocks: clocks, spin: spin, row: row, size: size, hint: hint,
+                     bloom: turn.keyBloom(isCalm: scene.isCalm), isRecording: isRecording,
                      isTalking: isNearTalking, isMicOff: isMicOff, isActive: isFace, menu: menu, onDown: collapsePanel,
                      onPetal: { run($0, from: at.y) }, onMenu: { toggleMenu(from: at.y) })
-                .scaleEffect(turn.menuScale(isCalm: scene.isCalm), anchor: UnitPoint(x: at.x / size.width, y: at.y / size.height))
-                .opacity(turn.menuOpacity)
+                .scaleEffect(turn.keyScale(isCalm: scene.isCalm), anchor: UnitPoint(x: at.x / size.width, y: at.y / size.height))
+                .opacity(turn.keyOpacity(isCalm: scene.isCalm))
         }
     }
 
@@ -1012,6 +1016,15 @@ struct MainView: View {
 
     private func show(_ next: MainMode) {
         guard mode != next else { return }
+        // 专注里换模式：先退出来，再播切换的动画。每次都从平时的界面开始。
+        if keys.isFocused {
+            keys.setFocus(false)
+            Task {
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0 : 0.42))
+                show(next)
+            }
+            return
+        }
         mode = next
         modeStage.turn(toFace: next == .faceToFace)
     }
