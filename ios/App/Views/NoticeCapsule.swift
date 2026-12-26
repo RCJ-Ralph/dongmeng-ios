@@ -554,7 +554,8 @@ private struct NoticeArt: View {
 
     private func line(_ start: CGFloat, _ end: CGFloat) -> some View {
         let from = start + face.icon.inset + face.icon.open + face.icon.gap
-        let room = end - mix(NoticeFace.keyInset, face.keyLength > 0 ? 16 + face.keyLength : NoticeFace.trailing)
+        // 白键一直在右端，字到它左边 12 为止，拉长途中也不钻到键底下。
+        let room = end - (face.keyLength > 0 ? NoticeFace.keyInset + face.keyLength + NoticeFace.keyGap : NoticeFace.trailing)
         let shade = clamp(motion.open * 1.6 - 0.5) * clamp(motion.ink)
         let out = face.text.rise - NoticeFace.textDrop * face.text.fontSize
         return ForEach(face.text.glyphs) { glyph in
