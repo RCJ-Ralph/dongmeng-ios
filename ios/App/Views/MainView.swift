@@ -20,6 +20,8 @@ struct MainView: View {
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
     @State private var editing: DialSide?
+    /// 语言转盘停在哪：转盘和商标键一起转。
+    @State private var spin: DialSpin
     /// 没开始时的问候语，用那一边的语言；单向翻译正中那句就是我方这一句。
     @State private var nearGreeting = Greeting(language: "zh")
     @State private var farGreeting = Greeting(language: "en")
@@ -103,9 +105,10 @@ struct MainView: View {
         self.translator = translator
         self.opensMenu = opensMenu
         self.keyPreview = keyPreview
-        if let initialTarget { _target = State(initialValue: initialTarget) }
+        let target = Self.launchLanguage("-LTLanguage") ?? initialTarget ?? .english
+        _target = State(initialValue: target)
+        _spin = State(initialValue: DialSpin(position: CGFloat(DialLanguage.index(of: target))))
         if let language = Self.launchLanguage("-LTSourceLanguage") { _source = State(initialValue: language) }
-        if let language = Self.launchLanguage("-LTLanguage") { _target = State(initialValue: language) }
         if opensDial { _editing = State(initialValue: .target) }
         _modeStage = State(initialValue: ModeStage(isFace: faceToFace, stillFrames: switchFrames))
         if faceToFace {
@@ -727,32 +730,38 @@ struct MainView: View {
             .accessibilityLabel("菜单")
     }
 
-    /// `tilt`：面对面转盘展开时，图标跟着弧转多少度（2026-12-26 Ralph 定）。`drawn`：换模式时三条线各画开了多少。
-    private func menuFace(tilt: CGFloat = 0, drawn: [Double]? = nil) -> some View {
-        ZStack {
-            if let drawn {
-                MenuMicArt(drawn: drawn)
-            } else {
-                FigmaIcon.menu()
-                    .frame(width: 20, height: 20)
-                    .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
-            }
+    private func menuFace() -> some View {
+        keyFace {
+            FigmaIcon.menu()
+                .frame(width: 20, height: 20)
+                .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
         }
-        .rotationEffect(.degrees(Double(tilt)))
-        .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
-        .background { MenuKeyFace(stage: noticeStage) }
-        .modifier(MenuKeySwell(stage: noticeStage))
     }
 
-    /// 面对面的菜单键，换模式时在自己的位置上长出来，三条线再从左往右画开（2026-12-26 Ralph 定）。
+    /// 面对面的商标键。`tilt`：转盘展开时，图标跟着弧侧过去多少度；拨语言时再跟着转盘咬合着转。
+    private func brandFace(tilt: CGFloat) -> some View {
+        keyFace {
+            DialGear(spin: spin) { gear in
+                BrandMarkArt().rotationEffect(.degrees(Double(BrandMark.degrees(tilt: tilt, gear: gear))))
+            }
+        }
+    }
+
+    private func keyFace(@ViewBuilder _ icon: () -> some View) -> some View {
+        icon()
+            .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
+            .background { MenuKeyFace(stage: noticeStage) }
+            .modifier(MenuKeySwell(stage: noticeStage))
+    }
+
+    /// 面对面的商标键，换模式时在自己的位置上长出来。
     private func faceMenuKey(_ spot: PanelBend.Spot) -> some View {
         ModeMoving(stage: modeStage) { turn, scene in
-            let drawn = modeStage.isMoving ? (0..<3).map { turn.menuLine($0, isCalm: scene.isCalm) } : nil
             Group {
                 if isFace {
-                    menuButton { menuFace(tilt: spot.degrees, drawn: drawn) }
+                    menuButton { brandFace(tilt: spot.degrees) }
                 } else {
-                    menuFace(tilt: spot.degrees, drawn: drawn).allowsHitTesting(false).accessibilityHidden(true)
+                    brandFace(tilt: spot.degrees).allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .scaleEffect(turn.menuScale(isCalm: scene.isCalm))
@@ -932,6 +941,7 @@ struct MainView: View {
                       source: $source,
                       target: $target,
                       editing: $editing,
+                      spin: spin,
                       arc: $arc,
                       languagesEnabled: languagesEnabled,
                       enabledLanguages: languages.enabledCodes,

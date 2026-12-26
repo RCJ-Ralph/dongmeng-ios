@@ -13,6 +13,8 @@ struct FaceToFaceBar: View {
     @Binding var source: DialLanguage
     @Binding var target: DialLanguage
     @Binding var editing: DialSide?
+    /// 语言转盘停在哪，商标键跟着它转。
+    let spin: DialSpin
     /// 刚打开、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
     @Binding var arc: Bool
     var languagesEnabled: Bool
@@ -61,6 +63,7 @@ struct FaceToFaceBar: View {
          source: Binding<DialLanguage>,
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
+         spin: DialSpin,
          arc: Binding<Bool> = .constant(false),
          languagesEnabled: Bool,
          enabledLanguages: Set<String>,
@@ -85,6 +88,7 @@ struct FaceToFaceBar: View {
         _source = source
         _target = target
         _editing = editing
+        self.spin = spin
         _arc = arc
         _hidesRing = State(initialValue: arc.wrappedValue)
         self.languagesEnabled = languagesEnabled
@@ -240,6 +244,7 @@ struct FaceToFaceBar: View {
         LanguageDial(source: $source,
                      target: $target,
                      editing: $editing,
+                     spin: spin,
                      languagesEnabled: languagesEnabled,
                      enabledLanguages: enabledLanguages,
                      panel: panelProgress,
