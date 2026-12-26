@@ -12,6 +12,7 @@ struct HistoryView: View {
     @State private var titleError: String?
     @State private var pendingDeletion: HistorySessionRecord?
     @State private var deletionTask: Task<Void, Never>?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var confirmClear = false
 
     private var sessions: [HistorySessionRecord] {
@@ -88,6 +89,8 @@ struct HistoryView: View {
         }
         .task { await store.sync() }
         .onDisappear { commitPendingDeletion() }
+        // 退到后台后 App 可能直接被系统关掉，等着删的先删掉。
+        .onChange(of: scenePhase) { _, phase in if phase == .background { commitPendingDeletion() } }
     }
 
     private var footerText: String {

@@ -201,6 +201,24 @@ final class AccountAPITests: XCTestCase {
         XCTAssertNil(store.read())
     }
 
+    /// 服务器说得出是哪一条不行，就只认那一条；云端满了、服务器出错、旧服务器不说，都不算。
+    func testRejectedHistoryOperationIsNamed() async {
+        let cases: [(Int, String, String?)] = [(409, #"{"error":"conflict","operation_id":"o1"}"#, "o1"),
+                                               (400, #"{"error":"invalid_input","operation_id":"o2"}"#, "o2"),
+                                               (409, #"{"error":"history_limit_exceeded","operation_id":"o3"}"#, nil),
+                                               (503, #"{"error":"unavailable","operation_id":"o4"}"#, nil),
+                                               (409, #"{"error":"conflict"}"#, nil)]
+        for (status, body, expected) in cases {
+            let (api, _, _) = client([(status, body)])
+            do {
+                try await api.pushHistory([.deleteSession(sessionId: "s", operationId: "o1")])
+                XCTFail("expected \(status)")
+            } catch let error as CloudAPIError {
+                XCTAssertEqual(error.rejectedOperation, expected, body)
+            } catch { XCTFail("\(error)") }
+        }
+    }
+
     func testDeleteAccountWrongUsernameKeepsTokens() async {
         let (api, _, store) = client([(409, #"{"error":"conflict"}"#)])
         do {

@@ -53,7 +53,7 @@ struct ArchiveSearchView: View {
         .onAppear { if !startsWithQuery { focused = true } }
         .onDisappear { dictation.stop() }
         // 自己打字了就不再听，免得识别结果盖掉刚打的字。
-        .onChange(of: focused) { _, typing in if typing { dictation.stop() } }
+        .onChange(of: focused) { _, typing in if typing { dictation.cancel() } }
         .alert(dictation.problem?.title ?? "", isPresented: Binding(get: { dictation.problem != nil },
                                                                    set: { if !$0 { dictation.problem = nil } }),
                presenting: dictation.problem) { problem in
@@ -271,6 +271,8 @@ final class SearchDictation: ObservableObject {
     private let engine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    /// 最近一次听的。停下以后它的最后一次修正还收，再早的不收。
+    private var latest: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var silence: DispatchWorkItem?
 
@@ -297,6 +299,12 @@ final class SearchDictation: ObservableObject {
                 return
             }
         }
+    }
+
+    /// 不要后面的结果了：自己开始打字，晚到的识别结果不能盖掉刚打的字。
+    func cancel() {
+        latest = nil
+        stop()
     }
 
     func stop() {
@@ -348,15 +356,17 @@ final class SearchDictation: ObservableObject {
             return false
         }
         self.request = request
+        latest = request
         listening = true
         armSilence(after: Self.patience)
-        task = Self.recognize(recognizer, request) { [weak self] text, done in
-            guard let self else { return }
+        task = Self.recognize(recognizer, request) { [weak self, weak request] text, done in
+            guard let self, let request, self.latest === request else { return }
+            let isCurrent = self.request === request
             if let text, !text.isEmpty {
                 onText(text)
-                self.armSilence(after: Self.pause)
+                if isCurrent { self.armSilence(after: Self.pause) }
             }
-            if done { self.stop() }
+            if done, isCurrent { self.stop() }
         }
         return true
     }

@@ -115,6 +115,7 @@ final class AppModel: ObservableObject {
 
     /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去。
     private func finishLogin() async throws {
+        subscriptions.reset()
         if let user = api.signedInUserID {
             claimRecords(for: user)
         } else if UserDefaults.standard.string(forKey: Self.ownerKey) != nil {
@@ -147,6 +148,7 @@ final class AppModel: ObservableObject {
         if owner != user { UserDefaults.standard.set(user, forKey: Self.ownerKey) }
     }
 
+    /// 本机马上退出，不等服务器：网络卡着时也不会停在主屏。
     func logout() async {
         translator.forget()
         #if DEBUG || PREVIEW_BYPASS
@@ -158,12 +160,12 @@ final class AppModel: ObservableObject {
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
-        await api.logout()
-        // 等服务器的时候主屏还能用，这段时间拉回来的、新说的也要清。
+        let old = await api.forgetTokens()
         translator.forget()
         history.discardLocal()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
+        if let old { Task { await api.revoke(old) } }
     }
 
     /// 注销账户成功之后：令牌已经由 `CloudAPIClient.deleteAccount` 清掉，这里收尾本机状态。
