@@ -130,17 +130,22 @@ struct TalkLockKey: View {
     }
 
     private func key(out: CGFloat, shut: CGFloat, push: CGFloat) -> some View {
-        Button(action: onTap) {
-            face(shut: min(1, max(0, shut)), push: min(1, max(0, push)))
-                .scaleEffect(scale(out: out, shut: shut))
-        }
-        .buttonStyle(.plain)
-        .opacity(shown(out))
-        .allowsHitTesting(isLocked)
-        .accessibilityHidden(!isLocked)
-        .accessibilityIdentifier(side == .near ? "f2f.lock.near" : "f2f.lock.far")
-        .accessibilityLabel("已锁定，点一下结束这一句")
-        .offset(x: travel(out: out, shut: shut, push: push))
+        face(shut: min(1, max(0, shut)), push: min(1, max(0, push)))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .overlay {
+                // 锁上以后才能点、旁白才读得到；没锁时整层不在。
+                if isLocked {
+                    Button(action: onTap) { Color.clear.contentShape(Circle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(side == .near ? "f2f.lock.near" : "f2f.lock.far")
+                        .accessibilityLabel("已锁定，点一下结束这一句")
+                        .transition(.identity)
+                }
+            }
+            .scaleEffect(scale(out: out, shut: shut))
+            .opacity(shown(out))
+            .offset(x: travel(out: out, shut: shut, push: push))
     }
 
     /// 减弱动态效果时我方的锁等模式键淡掉、换好位置再出来。
