@@ -29,10 +29,22 @@ w=$!
   done ) &
 w2=$!
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$BASE" \
-  -derivedDataPath build -test-iterations "${LT_DIAG_TIMES:-8}" "${only[@]}" CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
+  -derivedDataPath build $( [ "${LT_DIAG_TIMES:-8}" -gt 1 ] && echo "-test-iterations $LT_DIAG_TIMES" ) "${only[@]}" CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
 code=$?
 touch results/stop; wait $w $w2
 grep -E "Test Case.*(passed|failed)|error:|\*\* TEST" results/diag.log | cut -c1-220
+for f in $(ls -t ~/Library/Logs/DiagnosticReports/LiveTrans-*.ips 2>/dev/null | head -2); do echo "##### $f"; python3 - "$f" <<'PY'
+import json,sys
+t=open(sys.argv[1]).read(); d=json.loads(t[t.index('\n'):])
+print('exception',d.get('exception'),d.get('termination')); print('asi',d.get('asi'))
+im=d['usedImages']
+for th in d['threads']:
+    if not th.get('triggered'): continue
+    fr=th['frames']; print('frames',len(fr))
+    for x in fr[:60]+fr[-25:]:
+        print('  ',im[x['imageIndex']].get('name'),x.get('symbol','?')[:170],x.get('sourceFile',''),x.get('sourceLine',''))
+PY
+done
 grep -E "idle notification" results/diag.log | head
 for f in results/hang-*.txt; do [ -f "$f" ] || continue; echo "##### $f"; sed -n '1,260p' "$f" | cut -c1-260; done
 exit $code
