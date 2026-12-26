@@ -2465,7 +2465,7 @@ final class InteractionTests: XCTestCase {
 
     private func openFace(_ screen: String, _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", screen, "-LTKeyIdle", "60", "-LTNoticeIdle", "60"] + extra
+        app.launchArguments = ["-LTScreen", screen, "-LTKeyIdle", "60", "-LTNoticeIdle", screen.hasSuffix("-circle") ? "0.5" : "60"] + extra
             + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8), screen)
