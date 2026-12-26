@@ -26,7 +26,6 @@ struct SoloSubtitles: View {
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
     @State private var topID: UUID?
-    @State private var scrollID: UUID?
     /// 用大字的那一句，滚动停下后才换；nil 是最新一句。
     @State private var largeID: UUID?
     @State private var scrubStart: Double?
@@ -190,7 +189,8 @@ struct SoloSubtitles: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        .scrollPosition(id: $scrollID, anchor: .top)
+        // 不用系统的 `scrollPosition(id:)`：没露出来的句子高度是估的，它每帧又去找离顶部最近的一句，
+        // 甩一下松手后两边来回改主意，一帧里算不完，整个 App 卡死（2026-12-27）。
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: L.height * sy, grow: L.grow * sy))
@@ -307,7 +307,9 @@ struct SoloSubtitles: View {
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrubLead * max(0, 1 - abs(position - start))
-                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) { scrollID = topID }
+                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) {
+                    roll.proxy?.scrollTo(rows[index].id, anchor: .top)
+                }
             }
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
@@ -354,12 +356,7 @@ struct SoloSubtitles: View {
             topID = id
             roll.id = id
             roll.fraction = 0
-            if scrollID == id {
-                // 滚动视图以为已经在这一句了，其实停在它和下一句之间。
-                roll.proxy?.scrollTo(id, anchor: .top)
-            } else {
-                scrollID = id
-            }
+            roll.proxy?.scrollTo(id, anchor: .top)
         }
     }
 }
