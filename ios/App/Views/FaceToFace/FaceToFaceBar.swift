@@ -256,23 +256,29 @@ struct FaceToFaceBar: View {
 
     private func broadcastKey(_ merge: ModeMerge, _ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.broadcast.x * u, y: L.broadcast.y * u), board: board) {
-            Button {
-                modeTicks += 1
-                onBroadcast()
-            } label: {
-                ModeKeyArt.broadcast
-                    .frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
-                    .contentShape(Circle())
+            let art = ModeKeyArt.broadcast.frame(width: L.broadcastArt * u, height: L.broadcastArt * u)
+            ZStack {
+                // 合成一枚以后只剩画面：直接在按键上写 accessibilityHidden，旁白照样读得到。
+                if lock.near.isOut {
+                    art.accessibilityHidden(true).transition(.identity)
+                } else {
+                    Button {
+                        modeTicks += 1
+                        onBroadcast()
+                    } label: {
+                        art.contentShape(Circle())
+                    }
+                    .buttonStyle(LTPressStyle())
+                    // 录音中、说话中不能换模式；样子不变。
+                    .disabled(modeLocked)
+                    .accessibilityIdentifier("f2f.mode.broadcast")
+                    .accessibilityLabel("单向播报")
+                    .accessibilityHint("切换到单向播报")
+                    .transition(.identity)
+                }
             }
-            .buttonStyle(LTPressStyle())
-            // 录音中、说话中不能换模式；样子不变。
-            .disabled(modeLocked)
             .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * merge.hidden)
             .opacity(Double(1 - merge.hidden))
-            .accessibilityIdentifier("f2f.mode.broadcast")
-            .accessibilityLabel("单向播报")
-            .accessibilityHint("切换到单向播报")
-            .accessibilityHidden(lock.near.isOut)
         }
     }
 
