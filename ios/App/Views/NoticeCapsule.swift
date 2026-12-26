@@ -201,6 +201,8 @@ struct NoticeCapsule: View {
     let slides: Bool
     /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
     var isExplaining = false
+    /// 出来、收回快多少：侧边菜单打开时要赶紧收。
+    var haste: Double = 1
     var onFold: () -> Void
     var onOpen: () -> Void
     /// 按了白键。传的是眼睛看到的那一种，它可能正往回收、下一种已经在排着了。
@@ -227,9 +229,9 @@ struct NoticeCapsule: View {
     }
 
     private var goal: NoticeMotion.Goal {
-        guard let front else { return .init(isHeld: isPressed, isFocused: row.isFocused) }
+        guard let front else { return .init(isHeld: isPressed, isFocused: row.isFocused, haste: haste) }
         return .init(notice: front.notice, isOpen: !front.isCircle, isHeld: isPressed, length: layout(front.notice).length,
-                     isFocused: row.isFocused)
+                     isFocused: row.isFocused, haste: haste)
     }
 
     /// 停稳以后胶囊沿线从哪到哪。

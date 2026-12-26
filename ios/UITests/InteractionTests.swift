@@ -265,6 +265,11 @@ final class InteractionTests: XCTestCase {
         let french = recents.matching(NSPredicate(format: "label == '法语'")).firstMatch
         XCTAssertTrue(french.exists)
         XCTAssertEqual(french.value as? String, "面对面，21:49")
+        // 最近用过的项目展开着，别的折着；点右边的小箭头展开。
+        XCTAssertTrue(app.buttons["收起样品与质检"].exists)
+        XCTAssertFalse(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.exists)
+        app.buttons["展开海防港 · 进口"].tap()
+        XCTAssertTrue(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.waitForExistence(timeout: 4))
         XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "单向播报，08:00")
         save(app, "side-menu.png")
         app.descendants(matching: .any)["menu.close"].tap()
@@ -291,6 +296,83 @@ final class InteractionTests: XCTestCase {
         let closed = NSPredicate { _, _ in !panel.exists }
         expectation(for: closed, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
+    }
+
+    /// 从哪个键打开就从哪个键关上：键跟着页面走，停在页面露出来的那条边上。
+    func testMenuKeyClosesMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let key = app.buttons["solo.menu"], panel = app.descendants(matching: .any)["menu.panel"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertEqual(key.label, "菜单")
+        key.tap()
+        waitFor("菜单键停在页面边上") { abs(key.frame.midX - 348.3) < 1 }
+        XCTAssertEqual(key.label, "关闭菜单")
+        key.tap()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(key.frame.midX, 38, accuracy: 1)
+        XCTAssertEqual(key.label, "菜单")
+
+        // 直接在菜单上往左划也关得上，手指底下的那一行不算点。
+        key.tap()
+        XCTAssertTrue(app.buttons["menu.projects"].waitForExistence(timeout: 4))
+        waitFor("菜单开好") { abs(key.frame.midX - 348.3) < 1 }
+        app.buttons["menu.projects"].swipeLeft()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(key.label, "菜单")
+        app.terminate()
+
+        let face = openFace("main-f2f")
+        let more = face.buttons["f2f.more"], home = more.frame
+        openFaceMenu(face)
+        waitFor("商标键变成叉，还在手指底下") { more.label == "关闭菜单" && abs(more.frame.midX - 348.3) < 1 }
+        XCTAssertEqual(more.frame.midY, home.midY, accuracy: 1)
+        save(face, "side-menu-from-brand-key.png")
+        more.tap()
+        XCTAssertTrue(face.descendants(matching: .any)["menu.panel"].waitForNonExistence(timeout: 4))
+        XCTAssertEqual(more.frame.midX, home.midX, accuracy: 1)
+        XCTAssertEqual(more.label, "更多")
+    }
+
+    /// 菜单里边打字边筛；点框里的叉，列表复原。
+    func testMenuSearchFiltersList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "side-menu-search", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let recents = app.buttons.matching(identifier: "menu.recent")
+        func row(_ name: String) -> XCUIElement { recents.matching(NSPredicate(format: "label == %@", name)).firstMatch }
+        XCTAssertTrue(row("港口提货").waitForExistence(timeout: 8), "折着的项目也打开")
+        XCTAssertTrue(row("港口到货时间确认").exists)
+        XCTAssertFalse(row("供应商报价沟通").exists)
+        XCTAssertFalse(app.buttons["menu.archive"].exists, "筛的时候只剩筛出来的")
+        XCTAssertFalse(app.buttons["menu.new"].isHittable, "搜索时「新建翻译」收走")
+        app.buttons["menu.search.cancel"].tap()
+        XCTAssertTrue(app.buttons["menu.archive"].waitForExistence(timeout: 4))
+        XCTAssertTrue(row("供应商报价沟通").waitForExistence(timeout: 4))
+
+        app.buttons["menu.search"].tap()
+        let field = app.textFields["menu.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        waitFor("搜索框拉开") { field.isHittable }
+        field.tap()
+        field.typeText("zzz")
+        XCTAssertTrue(app.staticTexts["没有找到「zzz」"].waitForExistence(timeout: 4))
+        save(app, "side-menu-nothing.png")
+    }
+
+    /// 正在进行的这一段排在「最近使用」第一行，点它就回到主屏。
+    func testMenuListsOngoing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "side-menu-solo-rec", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let ongoing = app.buttons["menu.ongoing"]
+        XCTAssertTrue(ongoing.waitForExistence(timeout: 8))
+        XCTAssertEqual(ongoing.label, "英语")
+        XCTAssertEqual(ongoing.value as? String, "正在进行")
+        ongoing.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["solo.menu"].isHittable)
     }
 
     /// 面对面时上半屏是对方的：在那边往右滑不开菜单，在我方这边才开。

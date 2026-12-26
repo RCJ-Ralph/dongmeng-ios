@@ -22,9 +22,12 @@ struct BrandKey: View {
     let isMicOff: Bool
     /// 换模式的途中只有画面。
     let isActive: Bool
+    /// 侧边菜单开着时它是「×」，点一下关上菜单。
+    let menu: MenuStage
     /// 手指一碰到键：大转盘先收起来。
     let onDown: () -> Void
     let onPetal: (KeyStage.Petal) -> Void
+    let onMenu: () -> Void
 
     var body: some View {
         KeyMoving(keys: keys) { fan in
@@ -40,9 +43,11 @@ struct BrandKey: View {
         return ZStack(alignment: .topLeading) {
             if pose.isDrawn { KeyFanArt(pose: pose, fan: fan, size: size) }
             BrandKeyFace(stage: stage, clocks: clocks, spin: spin, fan: fan, pose: pose, pill: pill, tilt: tilt(fan), hint: hint,
-                         isLit: isRecording && !keys.isOpen && !isTalking)
-                .modifier(BrandKeyTouch(keys: keys, clocks: clocks, center: pose.center, isActive: isActive,
-                                        isCovered: stage.isCovering, isRecording: isRecording, onDown: onDown, onPetal: onPetal))
+                         isLit: isRecording && !keys.isOpen && (menu.isAway ? !isTalking : hint == nil),
+                         menuRim: menu.isAway ? 0 : min(1, max(0, fan.fold)))
+                .modifier(BrandKeyTouch(keys: keys, clocks: clocks, menu: menu, center: pose.center, isActive: isActive,
+                                        isCovered: stage.isCovering && menu.isAway, isRecording: isRecording, onDown: onDown,
+                                        onPetal: onPetal, onMenu: onMenu))
                 .position(x: pose.center.x + pill / 2, y: pose.center.y)
             if pose.isFanned {
                 ForEach(pose.keys, id: \.petal) { key in
@@ -230,6 +235,8 @@ private struct BrandKeyFace: View {
     let hint: Color?
     /// 外面那圈橙色呼吸亮不亮。
     let isLit: Bool
+    /// 菜单开着、正录着音：「×」外面也留一圈。
+    let menuRim: CGFloat
 
     var body: some View {
         NoticeMoving(stage: stage) { motion in
@@ -252,7 +259,7 @@ private struct BrandKeyFace: View {
             .overlay {
                 if clocks.isShown {
                     RecordRim()
-                        .opacity(Double(clock.rim))
+                        .opacity(Double(max(clock.rim, menuRim)))
                         .opacity(isLit ? 1 : 0)
                         .animation(.easeOut(duration: 0.3), value: isLit)
                     KeyTime(clocks: clocks, reveal: pill, leading: 40, opacity: clock.time)
@@ -265,7 +272,7 @@ private struct BrandKeyFace: View {
 }
 
 /// 展开着的时候来了提示：「×」亮起同色的边，收起以后胶囊再出来。
-private struct KeyHint: View {
+struct KeyHint: View {
     let color: Color?
 
     var body: some View {
@@ -287,6 +294,7 @@ private struct KeyHint: View {
 private struct BrandKeyTouch: ViewModifier {
     let keys: KeyStage
     let clocks: ClockStage
+    let menu: MenuStage
     let center: CGPoint
     let isActive: Bool
     /// 专注时商标键变成了胶囊，这时点的是胶囊。
@@ -294,8 +302,11 @@ private struct BrandKeyTouch: ViewModifier {
     let isRecording: Bool
     let onDown: () -> Void
     let onPetal: (KeyStage.Petal) -> Void
+    let onMenu: () -> Void
     @GestureState private var isDown = false
     @State private var hasBegun = false
+    /// 这一下按在「×」上：只管菜单，不展开小键。
+    @State private var isForMenu = false
 
     func body(content: Content) -> some View {
         if isActive {
@@ -307,9 +318,13 @@ private struct BrandKeyTouch: ViewModifier {
                     .onChanged { value in
                         if !hasBegun {
                             hasBegun = true
-                            onDown()
-                            keys.keyDown()
+                            isForMenu = !menu.isAway
+                            if !isForMenu {
+                                onDown()
+                                keys.keyDown()
+                            }
                         }
+                        guard !isForMenu else { return }
                         keys.keyMoved(by: value.translation, to: value.location, center: center)
                     }
                     .onEnded { _ in finish(isCancelled: false) })
@@ -319,11 +334,11 @@ private struct BrandKeyTouch: ViewModifier {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(keys.isOpen ? "收起" : "更多")
+                .accessibilityLabel(menu.isOpen ? "关闭菜单" : keys.isOpen ? "收起" : "更多")
                 .modifier(ClockValue(clocks: clocks, isOn: isRecording && keys.isFocused && !keys.isOpen))
-                .accessibilityHint(keys.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
+                .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
                 .accessibilityIdentifier("f2f.more")
-                .accessibilityAction { keys.toggle() }
+                .accessibilityAction { if menu.isOpen { onMenu() } else { keys.toggle() } }
                 .allowsHitTesting(!isCovered)
         } else {
             content.allowsHitTesting(false).accessibilityHidden(true)
@@ -333,6 +348,11 @@ private struct BrandKeyTouch: ViewModifier {
     private func finish(isCancelled: Bool) {
         guard hasBegun else { return }
         hasBegun = false
+        if isForMenu {
+            isForMenu = false
+            if !isCancelled { onMenu() }
+            return
+        }
         if let petal = keys.keyUp(isCancelled: isCancelled) { onPetal(petal) }
     }
 }

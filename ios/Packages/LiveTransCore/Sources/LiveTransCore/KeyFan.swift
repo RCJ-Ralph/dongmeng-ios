@@ -26,16 +26,24 @@ public struct KeyFan: Equatable, Sendable {
         public var isFocused: Bool
         /// 胶囊还连着商标键：等它融回去再分裂。
         public var waits: Bool
+        /// 侧边菜单开着、正被拖开时，商标收成「×」多少；0 是菜单关着。
+        public var menuFold: CGFloat
+        /// 侧边菜单正开着、正被拖着：小键赶紧收回去。
+        public var isHurried: Bool
 
         public init(isOpen: Bool = false, isHolding: Bool = false, isPushed: Bool = false, held: Petal? = nil,
-                    isFocused: Bool = false, waits: Bool = false) {
+                    isFocused: Bool = false, waits: Bool = false, menuFold: CGFloat = 0, isHurried: Bool = false) {
             self.isOpen = isOpen
             self.isHolding = isHolding
             self.isPushed = isPushed
             self.held = held
             self.isFocused = isFocused
             self.waits = waits
+            self.menuFold = menuFold
+            self.isHurried = isHurried
         }
+
+        fileprivate var fold: CGFloat { isOpen && !isHolding ? 1 : menuFold }
 
         fileprivate var count: Int { isHolding ? 1 : isFocused ? 3 : 2 }
     }
@@ -150,7 +158,7 @@ public struct KeyFan: Equatable, Sendable {
 
         let focusTo: CGFloat = goal.isFocused ? 1 : 0
         let isLinked = goal.isOpen && goal.isHolding && !goal.isPushed
-        let foldTo: CGFloat = goal.isOpen && !goal.isHolding ? 1 : 0
+        let foldTo = goal.fold
         if isCalm, !isDragging {
             fade = max(0, min(1, (isFading ? fade : 0) + (goal.isOpen ? 1 : -1) * time / 0.18))
             isFading = true
@@ -186,14 +194,14 @@ public struct KeyFan: Equatable, Sendable {
     private mutating func move(_ time: CGFloat, _ goal: Goal, waits: Bool, isLinked: Bool, foldTo: CGFloat, focusTo: CGFloat) {
         let before = outs.map(\.value)
         let isOpen = goal.isOpen
-        let outResponse: CGFloat = isOpen ? 0.56 : 0.42, outDamping: CGFloat = isOpen ? 0.72 : 1
+        let outResponse: CGFloat = isOpen ? 0.56 : goal.isHurried ? 0.25 : 0.42, outDamping: CGFloat = isOpen ? 0.72 : 1
         let linkTo: CGFloat = isLinked ? 1 : 0, linkResponse: CGFloat = isLinked ? 0.3 : 0.24
         // 按住时轻轻地一伸一缩，告诉人往上推。
         let linkedOut: CGFloat = 0.86 + 0.035 * sin(age * 4)
         var targets = [CGFloat](repeating: 0, count: 3)
         for i in 0..<count {
             // 一个接一个出来，收回时倒过来。
-            let late: CGFloat = isOpen ? CGFloat(i) * 0.06 : CGFloat(count - 1 - i) * 0.045
+            let late: CGFloat = isOpen ? CGFloat(i) * 0.06 : CGFloat(count - 1 - i) * (goal.isHurried ? 0.018 : 0.045)
             let isDue = age > late
             if isOpen {
                 targets[i] = waits || !isDue ? 0 : (isLinked ? linkedOut : 1)
@@ -201,11 +209,14 @@ public struct KeyFan: Equatable, Sendable {
                 targets[i] = isDue ? 0 : 1
             }
         }
+        // 菜单开着时「×」紧跟着页面，不弹。
+        let isFollowing = goal.isHurried || goal.menuFold > 0.01
+        let foldResponse: CGFloat = isFollowing ? 0.2 : 0.5, foldDamping: CGFloat = isFollowing ? 1 : 0.78
         var rest = time
         while rest > 0 {
             let h = min(rest, 0.004)
             for i in 0..<3 { outs[i].pull(to: targets[i], response: outResponse, damping: outDamping, h) }
-            foldSpring.pull(to: foldTo, response: 0.5, damping: 0.78, h)
+            foldSpring.pull(to: foldTo, response: foldResponse, damping: foldDamping, h)
             linkSpring.pull(to: linkTo, response: linkResponse, damping: 1, h)
             swellSpring.pull(to: 0, response: 0.36, damping: 0.5, h)
             if !isDragging { focusSpring.pull(to: focusTo, response: 0.56, damping: 1, h) }
@@ -235,7 +246,7 @@ public struct KeyFan: Equatable, Sendable {
             outs[i] = Spring(value: goal.isOpen && i < count ? 1 : 0)
             presses[i] = Spring(value: goal.held?.rawValue == i ? 1 : 0)
         }
-        foldSpring = Spring(value: goal.isOpen && !goal.isHolding ? 1 : 0)
+        foldSpring = Spring(value: goal.fold)
         linkSpring = Spring(value: goal.isOpen && goal.isHolding && !goal.isPushed ? 1 : 0)
         swellSpring = Spring()
         focusSpring = Spring(value: goal.isFocused ? 1 : 0)

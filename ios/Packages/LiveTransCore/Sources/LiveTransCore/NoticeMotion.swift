@@ -27,14 +27,17 @@ public struct NoticeMotion: Equatable, Sendable {
         public var length: CGFloat
         /// 专注界面：商标键自己拉长变成胶囊，收成圆时再分成两个。
         public var isFocused: Bool
+        /// 侧边菜单正打开：收得多快，1 是平时，越小越快。
+        public var haste: Double
 
         public init(notice: CapsuleNotice? = nil, isOpen: Bool = false, isHeld: Bool = false, length: CGFloat = NoticeRow.height,
-                    isFocused: Bool = false) {
+                    isFocused: Bool = false, haste: Double = 1) {
             self.notice = notice
             self.isOpen = isOpen
             self.isHeld = isHeld
             self.length = length
             self.isFocused = isFocused
+            self.haste = haste
         }
     }
 
@@ -76,6 +79,7 @@ public struct NoticeMotion: Equatable, Sendable {
     private var fadeSpring = Spring()
     private var mergeSpring = Spring()
     private var isFocused = false
+    private var haste: Double = 1
     /// 换字时旧字淡掉、新字淡入多少。
     public private(set) var ink: CGFloat = 1
     /// 拉长、收短得快时，字在边缘化开得宽一点，不是一个字一个字地冒。
@@ -132,6 +136,7 @@ public struct NoticeMotion: Equatable, Sendable {
             return false
         }
         isFocused = goal.isFocused
+        haste = goal.haste
         if notice == nil {
             guard let first = goal.notice else {
                 settle(goal)
@@ -197,15 +202,15 @@ public struct NoticeMotion: Equatable, Sendable {
         var rest = dt
         while rest > 0 {
             let h = min(rest, 0.004)
-            openSpring.pull(h, to: openTo, response: openTo > 0 ? 0.56 : 0.31, damping: openTo > 0 ? 0.88 : 1)
+            openSpring.pull(h, to: openTo, response: (openTo > 0 ? 0.56 : 0.31) * haste, damping: openTo > 0 ? 0.88 : 1)
             // 收成圆时先缩短，再分成商标键和圆。
             if isComing {
                 mergeSpring.pull(h, to: opens ? 1 : ramp(open, 0.12, 0.5), response: opens ? 0.42 : 0.44, damping: opens ? 1 : 0.86)
             }
             rest -= 0.004
         }
-        outSpring.pull(dt, to: outTo, response: isComing ? 0.6 : 0.34, damping: isComing ? 0.86 : 1)
-        cutSpring.pull(dt, to: cutTo, response: isComing ? 0.52 : 0.22, damping: 1)
+        outSpring.pull(dt, to: outTo, response: (isComing ? 0.6 : 0.34) * haste, damping: isComing ? 0.86 : 1)
+        cutSpring.pull(dt, to: cutTo, response: (isComing ? 0.52 : 0.22) * haste, damping: 1)
         swellSpring.pull(dt, to: 0, response: 0.36, damping: 0.5)
         lengthSpring.pull(dt, to: lastLength, response: 0.46, damping: 1)
         if !isComing, !isFocused, before > 0.14, out <= 0.14 { swellSpring.velocity = 0.6 }
@@ -219,8 +224,8 @@ public struct NoticeMotion: Equatable, Sendable {
         mergeSpring = Spring()
         let openTo: CGFloat = isShown && goal.isOpen && out > 0.6 ? 1 : 0
         let outTo: CGFloat = isShown || open > 0.03 ? 1 : 0
-        openSpring.pull(dt, to: openTo, response: openTo > 0 ? 0.46 : 0.4, damping: openTo > 0 ? 0.8 : 0.95)
-        outSpring.pull(dt, to: outTo, response: 0.34, damping: outTo > 0 ? 0.82 : 1)
+        openSpring.pull(dt, to: openTo, response: (openTo > 0 ? 0.46 : 0.4) * haste, damping: openTo > 0 ? 0.8 : 0.95)
+        outSpring.pull(dt, to: outTo, response: 0.34 * haste, damping: outTo > 0 ? 0.82 : 1)
         lengthSpring.pull(dt, to: lastLength, response: 0.42, damping: 0.9)
         changeInk(dt, isShown: isShown)
     }
@@ -281,6 +286,7 @@ public struct NoticeMotion: Equatable, Sendable {
         fadeSpring = Spring(value: isShown ? 1 : 0)
         mergeSpring = Spring(value: goal.isOpen ? 1 : 0)
         isFocused = goal.isFocused
+        haste = goal.haste
         softness = 0
         ink = 1
         hasSnapped = isShown

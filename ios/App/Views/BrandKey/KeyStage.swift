@@ -33,6 +33,10 @@ import LiveTransCore
     /// 展开的时候胶囊正开着：那一条已经看到过，键不为它亮边。
     private(set) var seen: String?
 
+    /// 侧边菜单拉开多少，商标跟着收成「×」；菜单说了算的时候小键赶紧收。
+    @ObservationIgnored private var menuFold: CGFloat
+    @ObservationIgnored private var isHurried = false
+
     /// 我方正在说：专注时胶囊把地方让给锁。
     @ObservationIgnored var isNearTalking = false {
         didSet { if oldValue != isNearTalking { refresh() } }
@@ -55,17 +59,19 @@ import LiveTransCore
         var isPushed = false
     }
 
-    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil) {
+    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil, menuFold: CGFloat = 0) {
         self.notices = notices
         self.lock = lock
         self.clocks = clocks
+        self.menuFold = menuFold
         isStill = still?.isOpen == true
         let start = still ?? Still()
         isFocused = start.isFocused
         isOpen = start.isOpen
         isHolding = start.isHolding
         isPushed = start.isPushed
-        let goal = KeyFan.Goal(isOpen: start.isOpen, isHolding: start.isHolding, isPushed: start.isPushed, isFocused: start.isFocused)
+        let goal = KeyFan.Goal(isOpen: start.isOpen, isHolding: start.isHolding, isPushed: start.isPushed, isFocused: start.isFocused,
+                               menuFold: menuFold)
         var fan = KeyFan(settled: goal)
         if start.isHolding {
             // 连着的那一截要走一会儿才有。
@@ -82,7 +88,7 @@ import LiveTransCore
 
     private var goal: KeyFan.Goal {
         .init(isOpen: isOpen, isHolding: isHolding, isPushed: isPushed, held: held, isFocused: isFocused,
-              waits: notices.notice != nil && notices.motion.out > 0.12)
+              waits: notices.notice != nil && notices.motion.out > 0.12, menuFold: menuFold, isHurried: isHurried)
     }
 
     // MARK: - 展开、收起
@@ -146,6 +152,14 @@ import LiveTransCore
         guard held != petal else { return }
         held = petal
         if petal == nil { arm() } else { idle?.cancel() }
+        run()
+    }
+
+    /// 侧边菜单动了一下。
+    func follow(fold: CGFloat, isHurried: Bool) {
+        guard menuFold != fold || self.isHurried != isHurried else { return }
+        menuFold = fold
+        self.isHurried = isHurried
         run()
     }
 

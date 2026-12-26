@@ -7,7 +7,7 @@ import LiveTransCore
 /// 单向翻译的字幕在 `SoloSubtitles`；面对面上下分屏在 `FaceToFaceSplitView`，两边各一个话筒轮流说。
 /// 要点的提示都用同一枚状态胶囊（`NoticeCapsule`）：面对面从菜单键里分裂出来，单向翻译在顶栏右边原地出现。
 /// 菜单键或向右滑打开侧边菜单（80:6848，`SideMenuPanel`），菜单底部账户行进设置首页（466:35768，`SettingsHomeView`）。
-/// 菜单里的「存档」全屏打开存档（`ArchiveScreen`，Figma 存档页 8:146：月历、单日时间轴、记录详情）。
+/// 菜单里的「翻译存档」全屏打开存档（`ArchiveScreen`，Figma 存档页 8:146：月历、单日时间轴、记录详情）。
 struct MainView: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject var translator: TranslationController
@@ -39,8 +39,6 @@ struct MainView: View {
     @State private var showArchive = false
     /// 从侧边菜单「最近使用」点进来时直接打开的那条。
     @State private var archiveSession: String?
-    /// 侧边菜单「搜索」直接进存档的搜索页。
-    @State private var archiveRoute: ArchiveRoute?
     /// 项目弹层（侧边菜单「项目」、分组标题）。
     @State private var showProjects = false
     /// 分组标题点进来时直接打开的项目。
@@ -51,12 +49,8 @@ struct MainView: View {
     @State private var accountCenter: AccountCenterModel?
     /// 侧边菜单用的账户数据，第一次打开菜单时建。
     @State private var menuAccount: AccountCenterModel?
-    @State private var menuOpen = false
-    /// 手指拖动中的位移（打开时向右为正，关闭时向左为负）。
-    @State private var menuDrag: CGFloat = 0
-    /// 这次拖动一开始是不是横着走的。竖着拖字幕、定位条时往右偏，不能把菜单带出来。
-    @State private var menuDragIsHorizontal: Bool?
-    @GestureState private var isDraggingMenu = false
+    /// 侧边菜单开到哪了。
+    @State private var menu: MenuStage
     @State private var confirmNewTranslation = false
     /// 面对面还有没存的句子时换模式：先问，存好了再换过去。
     @State private var modeToSwitch: MainMode?
@@ -101,7 +95,7 @@ struct MainView: View {
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
          initialTarget: DialLanguage? = nil, keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false,
          conversation: Bool = false, arc: Bool = LaunchScreen.name == nil, noticePreview: CapsuleNotice? = nil,
-         lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, switchFrames: Int? = nil, clockSeconds: Int? = nil) {
+         lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, menuPreview: MenuStage.Still? = nil, switchFrames: Int? = nil, clockSeconds: Int? = nil) {
         self.translator = translator
         self.opensMenu = opensMenu
         self.keyPreview = keyPreview
@@ -122,7 +116,14 @@ struct MainView: View {
         _noticeStage = State(initialValue: noticeStage)
         let clocks = ClockStage(still: clockSeconds ?? (conversation ? 192 : nil))
         _clocks = State(initialValue: clocks)
-        _keys = State(initialValue: KeyStage(notices: noticeStage, lock: lock, clocks: clocks, still: keysPreview))
+        let menu = MenuStage(still: opensMenu ? menuPreview ?? .init() : nil)
+        let keys = KeyStage(notices: noticeStage, lock: lock, clocks: clocks, still: keysPreview, menuFold: menu.fold)
+        // 商标跟着菜单收成「×」；菜单一动，小键赶紧收。
+        menu.onMove = { [weak menu] in
+            if let menu { keys.follow(fold: menu.fold, isHurried: menu.isLeading) }
+        }
+        _menu = State(initialValue: menu)
+        _keys = State(initialValue: keys)
         self.noticePreview = noticePreview
     }
 
@@ -199,61 +200,36 @@ struct MainView: View {
 
     // MARK: - 侧边菜单（80:6848）
 
-    /// 主屏整块右移露出侧边菜单。菜单键点开；主屏上半部（转盘以上）向右滑也能拉开，跟手。
-    /// 打开后点右边露出的主屏、或向左滑关上。
+    /// 主屏整块右移露出侧边菜单。菜单键点开；从字幕上往右划也能拉开，跟手。
+    /// 从哪个键打开就从哪个键关上；点露出来的主屏、按住它的边或者在菜单上往左划，也关上（2026-12-26 Ralph 定）。
     var body: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
             let u = w / 393
-            let panel = SideMenuLayout.panelWidth * u
-            let x = min(max((menuOpen ? panel : 0) + menuDrag, 0), panel)
-            let progress = panel > 0 ? x / panel : 0
-            let shape = RoundedRectangle(cornerRadius: SideMenuLayout.cardRadius * u * progress, style: .continuous)
             ZStack(alignment: .topLeading) {
                 LT.Color.page
-                if progress > 0, let account = menuAccount {
-                    // 「搜索」进存档的搜索页（21:12478），关闭键直接回主界面。
-                    SideMenuPanel(history: app.history, account: account, unit: u,
-                                  onNewTranslation: newTranslation,
-                                  onSearch: { openArchive(nil, route: .search("")) },
-                                  onArchive: { openArchive(nil) },
-                                  onProjects: { openProjects(nil) },
-                                  onOpenProject: { openProjects($0) },
-                                  onOpenSession: { openArchive($0) },
-                                  onAccount: { accountCenter = account })
-                    .frame(width: panel, height: h)
-                    .allowsHitTesting(menuOpen)
+                if menu.isShown, let account = menuAccount {
+                    menuPanel(account, unit: u, titleY: Self.topRowY * h / 852)
+                        .frame(width: SideMenuLayout.panelWidth * u, height: h)
+                        .allowsHitTesting(menu.isOpen)
                 }
                 screen
                     .frame(width: w, height: h)
-                    .clipShape(shape)
-                    .overlay {
-                        if progress > 0 {
-                            ZStack {
-                                // 遮罩按卡片圆角画；用方块会把圆角外露出的菜单底色压暗，圆角就看不出来（2026-12-16 Ralph 指出）。
-                                shape.fill(Color.black.opacity(SideMenuLayout.dimOpacity * progress))
-                                shape.strokeBorder(LT.Color.divider.opacity(progress), lineWidth: SideMenuLayout.cardStroke * u)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { setMenu(false) }
-                            .gesture(closeDrag(panel: panel))
-                            .accessibilityElement()
-                            .accessibilityLabel("关闭菜单")
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityIdentifier("menu.close")
-                        }
-                    }
-                    .offset(x: x)
-                    .simultaneousGesture(openDrag(panel: panel, startY: menuDragArea(h)))
+                    .modifier(MenuPage(menu: menu, unit: u))
+                MenuDrag(menu: menu, travel: SideMenuLayout.panelWidth * u,
+                         canOpen: { menuDragArea(h).contains($0.y) },
+                         isFree: { editing == nil && heldMic == nil && !keys.isOpen },
+                         seen: { seenNotice }, onBegin: readyMenu, onOpen: refreshMenu)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             .frame(width: w, height: h)
         }
         .ignoresSafeArea()
+        .sensoryFeedback(.impact(weight: .light), trigger: menu.halfTicks)
         .onAppear {
-            guard opensMenu, !menuOpen else { return }
-            menuAccount = app.makeAccountCenter()
-            menuOpen = true
+            if opensMenu, menuAccount == nil { menuAccount = app.makeAccountCenter() }
         }
         .confirmationDialog("结束当前翻译？", isPresented: $confirmNewTranslation, titleVisibility: .visible) {
             Button("结束并保存") {
@@ -269,7 +245,7 @@ struct MainView: View {
                 linesAreClosed = keepsText
                 if let project = projectToStart { prepare(in: project) }
                 projectToStart = nil
-                setMenu(false)
+                menu.close()
                 if let next = modeToSwitch { show(next) }
                 modeToSwitch = nil
             }
@@ -282,84 +258,77 @@ struct MainView: View {
         }
     }
 
-    /// `velocity`：松手时离终点还差的那一段，每秒走几倍；越快甩越快到。
-    private func setMenu(_ open: Bool, velocity: CGFloat = 0) {
-        if open {
-            collapsePanel()
-            keys.close()
-            if menuAccount == nil { menuAccount = app.makeAccountCenter() }
-            if let model = menuAccount { Task { await model.refresh() } }
-            // 别的设备上新说的、删掉的，菜单里也跟着变。
-            Task { await app.history.sync() }
-        }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(duration: 0.36, bounce: 0.12, initialVelocity: Double(velocity))) {
-            menuOpen = open
-            menuDrag = 0
-        }
+    private func menuPanel(_ account: AccountCenterModel, unit: CGFloat, titleY: CGFloat) -> some View {
+        SideMenuPanel(history: app.history, account: account, menu: menu, ongoing: ongoing, unit: unit, titleY: titleY,
+                      onNewTranslation: newTranslation,
+                      onOngoing: { menu.close(hit: SideMenuPanel.ongoingID) },
+                      onArchive: { openArchive(nil) },
+                      onProjects: { openProjects(nil) },
+                      onOpenProject: { openProjects($0) },
+                      onOpenSession: { openArchive($0) },
+                      onAccount: { accountCenter = account })
+    }
+
+    /// `y`：手指按在屏幕上哪个高度，菜单从那里荡开。
+    private func openMenu(from y: CGFloat) {
+        let seen = seenNotice
+        readyMenu()
+        keys.close()
+        menu.open(from: y, seen: seen)
+        refreshMenu()
+    }
+
+    private func readyMenu() {
+        collapsePanel()
+        if menuAccount == nil { menuAccount = app.makeAccountCenter() }
+    }
+
+    /// 别的设备上新说的、删掉的，菜单里也跟着变。
+    private func refreshMenu() {
+        if let model = menuAccount { Task { await model.refresh() } }
+        Task { await app.history.sync() }
+    }
+
+    /// 点了开关菜单的那枚键。
+    private func toggleMenu(from y: CGFloat) {
+        guard !menu.hasDragged else { return }
+        if menu.isOpen { menu.close() } else { openMenu(from: y) }
+    }
+
+    /// 胶囊正开着的那一条，已经看到过了。
+    private var seenNotice: String? {
+        if keys.isOpen { return keys.seen }
+        return noticeStage.isCircle ? nil : noticeStage.notice?.text
+    }
+
+    /// 正在进行的这一段：菜单「最近使用」的第一行。
+    private var ongoing: MenuOngoing? {
+        let lines = isFace ? faceLines : soloLines
+        guard !linesAreClosed, !lines.isEmpty || translator.isActive || isRecording else { return nil }
+        let home = DialLanguage.prefersEnglish ? "en" : "zh"
+        return MenuOngoing(isFaceToFace: isFace, language: (target.id == home ? source : target).displayName,
+                           sentence: lines.first { !$0.source.isEmpty }?.source ?? "", recordIDs: translator.ongoingRecords)
     }
 
     /// 从哪一段往右滑能拉开菜单：转盘以上。面对面时上半屏是对方的，只认中线以下，
     /// 和菜单键挪到我方这边同一个道理，免得对方误开（2026-12-26）。
     private func menuDragArea(_ h: CGFloat) -> Range<CGFloat> {
         let fall: CGFloat = keys.isFocused ? FaceToFaceSplitView.dividerFall : 0
-        let top = isFace ? FaceToFaceSplitView.dividerY + fall : 0
+        // 单向顶上那一排键下面才算。
+        let top = isFace ? FaceToFaceSplitView.dividerY + fall : 110
         // 专注时面板不在，字幕一直铺到最底下那排键上面。
         return top * h / 852 ..< (keys.isFocused ? Self.focusKeysTop : FaceToFaceLayout.panelTop) * h / 852
     }
 
-    /// 向右滑拉开：只认转盘以上起手、横向为主的拖动，免得和转盘、字幕的拖动打架。
-    private func openDrag(panel: CGFloat, startY: Range<CGFloat>) -> some Gesture {
-        DragGesture(minimumDistance: Self.menuOpenSlop, coordinateSpace: .global)
-            .updating($isDraggingMenu) { _, dragging, _ in dragging = true }
-            .onChanged { value in
-                if menuDragIsHorizontal == nil {
-                    menuDragIsHorizontal = value.translation.width > abs(value.translation.height)
-                }
-                guard menuDragIsHorizontal == true, !menuOpen, editing == nil, heldMic == nil,
-                      startY.contains(value.startLocation.y) else { return }
-                if menuAccount == nil { menuAccount = app.makeAccountCenter() }
-                // 认出是拖动以前手指已经走了一段，减掉它，起步不跳。
-                menuDrag = max(0, value.translation.width - Self.menuOpenSlop)
-            }
-            .onEnded { value in
-                guard !menuOpen, menuDrag > 0 else { return }
-                let opens = value.predictedEndTranslation.width > panel / 2 || menuDrag > panel / 3
-                setMenu(opens, velocity: fling(value.velocity.width, left: (opens ? panel : 0) - menuDrag))
-            }
-    }
-
-    private func closeDrag(panel: CGFloat) -> some Gesture {
-        // 半路被系统打断由 `openDrag` 那边收尾，它和这个手势一起认。
-        DragGesture(minimumDistance: Self.menuCloseSlop, coordinateSpace: .global)
-            .onChanged { value in
-                guard menuOpen else { return }
-                menuDrag = min(0, value.translation.width + Self.menuCloseSlop)
-            }
-            .onEnded { value in
-                guard menuOpen else { return }
-                let closes = value.predictedEndTranslation.width < -panel / 2 || menuDrag < -panel / 3
-                setMenu(!closes, velocity: fling(value.velocity.width, left: (closes ? -panel : 0) - menuDrag))
-            }
-    }
-
-    private static let menuOpenSlop: CGFloat = 16
-    private static let menuCloseSlop: CGFloat = 10
-
-    /// 手指的速度换成动画的起步速度。往反方向甩的不算；太快的收着点，不冲过头。
-    private func fling(_ speed: CGFloat, left: CGFloat) -> CGFloat {
-        abs(left) < 1 ? 0 : min(10, max(0, speed / left))
-    }
-
-    private func openArchive(_ session: String?, route: ArchiveRoute? = nil) {
+    private func openArchive(_ session: String?) {
         archiveSession = session
-        archiveRoute = route
-        setMenu(false)
+        menu.close(hit: session ?? "archive")
         showArchive = true
     }
 
     private func openProjects(_ project: String?) {
         projectToOpen = project
-        setMenu(false)
+        menu.close(hit: project ?? "projects")
         showProjects = true
     }
 
@@ -373,7 +342,7 @@ struct MainView: View {
         } else {
             startOver()
             prepare(in: project)
-            setMenu(false)
+            menu.close()
         }
     }
 
@@ -407,7 +376,7 @@ struct MainView: View {
             confirmNewTranslation = true
         } else {
             startOver()
-            setMenu(false)
+            menu.close()
         }
     }
 
@@ -470,20 +439,18 @@ struct MainView: View {
                 // 胶囊在菜单键底下：面对面时它从菜单键里分裂出来，连着时菜单键的底也归它画。两个都沿着同一条线，跟着转盘一起弯。
                 Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
                     let size = CGSize(width: w, height: h)
-                    ZStack {
-                        FocusMoving(keys: keys) { focus in
-                            noticeLayer(faceRow: faceRow(progress, ring, size: size, sx: sx, focus: focus), size: size, sx: sx, sy: sy)
-                        }
-                        if isFace || modeStage.isMoving {
-                            brandKey(size: size) { faceRow(progress, ring, size: size, sx: sx, focus: $0) }
-                        }
+                    FocusMoving(keys: keys) { focus in
+                        noticeLayer(faceRow: faceRow(progress, ring, size: size, sx: sx, focus: focus), size: size, sx: sx, sy: sy)
                     }
                 }
+                topKeys(CGSize(width: w, height: h), sx: sx, sy: sy)
+                // 菜单打开时压暗整页，只有开关菜单的那枚键还亮着。
+                MenuVeil(menu: menu)
+                menuKeys(CGSize(width: w, height: h), sx: sx, sy: sy)
                 // 点了别处小键就收起来；这一下照样算数，按话筒就直接开始说。
                 TouchWatch(onDown: { touchedAway($0, size: CGSize(width: w, height: h), sx: sx, sy: sy) }, onMove: { _ in }, onUp: {})
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                topKeys(CGSize(width: w, height: h), sx: sx, sy: sy)
             }
             .frame(width: w, height: h)
         }
@@ -497,7 +464,7 @@ struct MainView: View {
         .onChange(of: isNearTalking, initial: true) { _, isTalking in keys.isNearTalking = isTalking }
     }
 
-    /// 顶栏那一行：左上角菜单键或对方话筒，右上角缩放键。
+    /// 顶栏那一行：左上角对方话筒，右上角缩放键。单向的菜单键在 `menuKeys`。
     @ViewBuilder private func topKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
         let w = size.width
         if isFace {
@@ -518,9 +485,6 @@ struct MainView: View {
                 .padding(.leading, ArchiveTopBarMetrics.inset * sx)
                 .frame(width: w, alignment: .leading)
                 .position(x: w / 2, y: Self.topRowY * sy)
-        } else {
-            menuButton { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle()) }
-                .position(x: Self.menuX * sx, y: Self.topRowY * sy)
         }
         if !isFace || modeStage.isTurning {
             ZoomKey(keys: keys, stage: noticeStage) {
@@ -531,6 +495,20 @@ struct MainView: View {
             .allowsHitTesting(!isFace)
             .accessibilityHidden(isFace)
             .position(x: w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2, y: Self.topRowY * sy)
+        }
+    }
+
+    /// 开关菜单的那枚键：面对面是商标键，单向是左上角的菜单键。画在压暗的那层上面。
+    @ViewBuilder private func menuKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
+        if isFace || modeStage.isMoving {
+            Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+                brandKey(size: size) { faceRow(progress, ring, size: size, sx: sx, focus: $0) }
+            }
+            .modifier(MenuKeyShift(menu: menu, keys: keys, unit: sx))
+        }
+        if !isFace {
+            menuButton(from: Self.topRowY * sy) { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle()) }
+                .position(x: Self.menuX * sx, y: Self.topRowY * sy)
         }
     }
 
@@ -596,7 +574,7 @@ struct MainView: View {
                 }
             }
             .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
-            .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen))
+            .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen || !menu.isAway))
             .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
             .task(id: tapHint) {
                 guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
@@ -616,19 +594,13 @@ struct MainView: View {
                 }
             }
             .onChange(of: languages.list) { _, _ in reconcileSelection() }
-            .onChange(of: isDraggingMenu) { _, dragging in
-                guard !dragging else { return }
-                menuDragIsHorizontal = nil
-                // 手势被系统打断时没有 `onEnded`，菜单不能停在半路。
-                if menuDrag != 0 { setMenu(menuOpen) }
-            }
     }
 
     /// 盖在上面的页面和弹窗。
     private func covers(_ content: some View) -> some View {
         content
             .fullScreenCover(isPresented: $showArchive) {
-                ArchiveScreen(store: app.history, openSession: archiveSession, initialRoute: archiveRoute,
+                ArchiveScreen(store: app.history, openSession: archiveSession,
                               micBusy: translator.isActive || isRecording, onClose: { showArchive = false })
             }
             .sheet(isPresented: $showProjects, onDismiss: { if projectToStart != nil { confirmNewTranslation = true } }) {
@@ -718,20 +690,20 @@ struct MainView: View {
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
     /// 中心 (38, 82)（同日 Ralph 定：边距 16，往上挪到和 Claude App 一样的高度），
     /// 填充 rgba(249,249,247,0.2)，阴影 0 4 14。
-    private func menuButton(@ViewBuilder label: () -> some View) -> some View {
+    private func menuButton(from y: CGFloat, @ViewBuilder label: () -> some View) -> some View {
         // 订阅方案页 2026-12-06 撤下（Ralph：先别做），代码留在 App/Subscriptions，入口去掉。
         // 打开侧边菜单（80:6848）；设置、退出登录、删除账户从菜单底部的账户行进。
-        Button { setMenu(!menuOpen) } label: { label() }
+        Button { toggleMenu(from: y) } label: { label() }
             .buttonStyle(.plain)
-            .accessibilityLabel("菜单")
+            .accessibilityLabel(menu.isOpen ? "关闭菜单" : "菜单")
+            .accessibilityIdentifier("solo.menu")
     }
 
     private func menuFace() -> some View {
         keyFace {
-            FigmaIcon.menu()
-                .frame(width: 20, height: 20)
-                .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
+            MenuBarsArt(menu: menu)
         }
+        .overlay { KeyHint(color: hint) }
     }
 
     private func keyFace(@ViewBuilder _ icon: () -> some View) -> some View {
@@ -756,27 +728,28 @@ struct MainView: View {
         let rest = row(keys.isFocused ? 1 : 0), at = rest.spot(rest.key).point
         return ModeMoving(stage: modeStage) { turn, scene in
             BrandKey(keys: keys, stage: noticeStage, clocks: clocks, spin: spin, row: row, size: size, hint: hint, isRecording: isRecording,
-                     isTalking: isNearTalking, isMicOff: isMicOff, isActive: isFace, onDown: collapsePanel, onPetal: run)
+                     isTalking: isNearTalking, isMicOff: isMicOff, isActive: isFace, menu: menu, onDown: collapsePanel,
+                     onPetal: { run($0, from: at.y) }, onMenu: { toggleMenu(from: at.y) })
                 .scaleEffect(turn.menuScale(isCalm: scene.isCalm), anchor: UnitPoint(x: at.x / size.width, y: at.y / size.height))
                 .opacity(turn.menuOpacity)
         }
     }
 
-    /// 小键展开着，又来了红的或者黄的：「×」亮起同色的边。展开的时候已经在屏幕上的那条不算。
+    /// 小键展开着、菜单开着，又来了红的或者黄的：「×」亮起同色的边。展开的时候已经在屏幕上的那条不算。
     private var hint: Color? {
-        guard keys.isOpen, !keys.isHolding, let front = notices.front, !front.isCircle, front.notice.text != keys.seen,
-              front.notice.tone == .danger || front.notice.tone == .warning else { return nil }
-        return front.notice.tone.color
+        guard let front = notices.front, !front.isCircle, front.notice.tone == .danger || front.notice.tone == .warning else { return nil }
+        let text = front.notice.text
+        let isLit = menu.isAway ? keys.isOpen && !keys.isHolding && text != keys.seen : text != menu.seen
+        return isLit ? front.notice.tone.color : nil
     }
 
     /// 选了一个小键。
-    private func run(_ petal: KeyStage.Petal) {
+    private func run(_ petal: KeyStage.Petal, from y: CGFloat) {
         switch petal {
         case .zoom:
             keys.zoom()
         case .menu:
-            keys.close()
-            setMenu(true)
+            openMenu(from: y)
         case .record:
             keys.close()
             toggleRecording()
@@ -798,13 +771,16 @@ struct MainView: View {
         keys.close()
     }
 
-    /// 胶囊先等着：面对面是小键开着、正在进出专注；单向只有面板正被往下划的时候。
-    private var noticesWait: Bool { isFace ? !keys.isClear : keys.isSinking }
+    /// 胶囊先等着：面对面是小键开着、正在进出专注；单向只有面板正被往下划的时候。菜单开着时都等，关到快到位再出来。
+    private var noticesWait: Bool { !menu.isAway || (isFace ? !keys.isClear : keys.isSinking) }
+
+    /// 菜单打开时胶囊收得快一点，给它让路。
+    private var noticeHaste: Double { !menu.isLeading ? 1 : isFace ? 0.58 : 0.7 }
 
     /// 录音时间现在该在哪。面对面专注时装在商标键里，胶囊展开、小键开着时先让位。
     private var clockInput: ClockStage.Input {
         let isCapsuleOpen = !noticesWait && notices.front.map { !$0.isCircle } == true
-        return .init(since: translator.recordingSince, isCarried: keys.isFocused && !keys.isOpen && !isCapsuleOpen, isFace: isFace)
+        return .init(since: translator.recordingSince, isCarried: keys.isFocused && !keys.isOpen && !isCapsuleOpen && menu.isAway, isFace: isFace)
     }
 
     /// 我方正在说，或者正按着话筒：专注时胶囊把地方让给锁。
@@ -845,7 +821,7 @@ struct MainView: View {
         let trailing = inset + (isFace && faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
         return NoticeCapsule(front: noticesWait ? nil : notices.front, stage: noticeStage, clocks: clocks,
                              row: isFace ? faceRow : NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset), size: size,
-                             maxLength: max(key, size.width - leading - trailing), slides: isFace, isExplaining: showsNotice,
+                             maxLength: max(key, size.width - leading - trailing), slides: isFace, isExplaining: showsNotice, haste: noticeHaste,
                              onFold: { notices.fold() }, onOpen: { notices.open() }, onAction: press, onDetails: showDetails)
             // 两种模式里是两枚，切换时不从一处飞到另一处。
             .id(isFace)
