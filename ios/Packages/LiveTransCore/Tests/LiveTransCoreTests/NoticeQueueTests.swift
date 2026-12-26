@@ -167,4 +167,23 @@ final class NoticeQueueTests: XCTestCase {
         queue.update([usage80])
         check(queue, usage80, circle: true)
     }
+
+    /// 自己冒出来的黄色、红色震一下；点掉以后接着出来的、收成圆的、不是出问题的都不震。
+    func testOnlyFreshTroubleAlerts() {
+        var queue = NoticeQueue()
+        func alerts(_ change: (inout NoticeQueue) -> Void) -> Bool {
+            let previous = queue.front
+            change(&queue)
+            return queue.front?.alerts(after: previous) ?? false
+        }
+        XCTAssertFalse(alerts { $0.update([.connecting]) })
+        XCTAssertTrue(alerts { $0.update([timeout]) })
+        XCTAssertFalse(alerts { $0.fold() })
+        XCTAssertFalse(alerts { $0.open() })
+        XCTAssertTrue(alerts { $0.update([timeout, .recordingCut, .textCut]) }, "红的顶掉黄的")
+        XCTAssertFalse(alerts { $0.update([timeout, .textCut]) }, "点掉一个，下一个接着出来")
+        XCTAssertFalse(alerts { $0.update([timeout]) })
+        XCTAssertFalse(alerts { $0.update([]) })
+        XCTAssertFalse(alerts { $0.update([.saved]) })
+    }
 }

@@ -275,7 +275,8 @@ struct MainView: View {
         }
     }
 
-    private func setMenu(_ open: Bool) {
+    /// `velocity`：松手时离终点还差的那一段，每秒走几倍；越快甩越快到。
+    private func setMenu(_ open: Bool, velocity: CGFloat = 0) {
         if open {
             collapsePanel()
             if menuAccount == nil { menuAccount = app.makeAccountCenter() }
@@ -283,7 +284,7 @@ struct MainView: View {
             // 别的设备上新说的、删掉的，菜单里也跟着变。
             Task { await app.history.sync() }
         }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(duration: 0.36, bounce: 0.12, initialVelocity: Double(velocity))) {
             menuOpen = open
             menuDrag = 0
         }
@@ -298,7 +299,7 @@ struct MainView: View {
 
     /// 向右滑拉开：只认转盘以上起手、横向为主的拖动，免得和转盘、字幕的拖动打架。
     private func openDrag(panel: CGFloat, startY: Range<CGFloat>) -> some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .global)
+        DragGesture(minimumDistance: Self.menuOpenSlop, coordinateSpace: .global)
             .updating($isDraggingMenu) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 if menuDragIsHorizontal == nil {
@@ -307,24 +308,36 @@ struct MainView: View {
                 guard menuDragIsHorizontal == true, !menuOpen, editing == nil, heldMic == nil,
                       startY.contains(value.startLocation.y) else { return }
                 if menuAccount == nil { menuAccount = app.makeAccountCenter() }
-                menuDrag = max(0, value.translation.width)
+                // 认出是拖动以前手指已经走了一段，减掉它，起步不跳。
+                menuDrag = max(0, value.translation.width - Self.menuOpenSlop)
             }
             .onEnded { value in
                 guard !menuOpen, menuDrag > 0 else { return }
-                setMenu(value.predictedEndTranslation.width > panel / 2 || menuDrag > panel / 3)
+                let opens = value.predictedEndTranslation.width > panel / 2 || menuDrag > panel / 3
+                setMenu(opens, velocity: fling(value.velocity.width, left: (opens ? panel : 0) - menuDrag))
             }
     }
 
     private func closeDrag(panel: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+        // 半路被系统打断由 `openDrag` 那边收尾，它和这个手势一起认。
+        DragGesture(minimumDistance: Self.menuCloseSlop, coordinateSpace: .global)
             .onChanged { value in
                 guard menuOpen else { return }
-                menuDrag = min(0, value.translation.width)
+                menuDrag = min(0, value.translation.width + Self.menuCloseSlop)
             }
             .onEnded { value in
                 guard menuOpen else { return }
-                setMenu(!(value.predictedEndTranslation.width < -panel / 2 || menuDrag < -panel / 3))
+                let closes = value.predictedEndTranslation.width < -panel / 2 || menuDrag < -panel / 3
+                setMenu(!closes, velocity: fling(value.velocity.width, left: (closes ? -panel : 0) - menuDrag))
             }
+    }
+
+    private static let menuOpenSlop: CGFloat = 16
+    private static let menuCloseSlop: CGFloat = 10
+
+    /// 手指的速度换成动画的起步速度。往反方向甩的不算；太快的收着点，不冲过头。
+    private func fling(_ speed: CGFloat, left: CGFloat) -> CGFloat {
+        abs(left) < 1 ? 0 : min(10, max(0, speed / left))
     }
 
     private func openArchive(_ session: String?, route: ArchiveRoute? = nil) {
@@ -598,7 +611,7 @@ struct MainView: View {
             guard !dragging else { return }
             menuDragIsHorizontal = nil
             // 手势被系统打断时没有 `onEnded`，菜单不能停在半路。
-            if !menuOpen, menuDrag > 0 { setMenu(false) }
+            if menuDrag != 0 { setMenu(menuOpen) }
         }
         .fullScreenCover(isPresented: $showArchive) {
             ArchiveScreen(store: app.history, openSession: archiveSession, initialRoute: archiveRoute,

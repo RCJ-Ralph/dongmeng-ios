@@ -70,7 +70,7 @@ struct RecordKeyFace: View {
         } else if reduceMotion {
             edge
         } else {
-            TimelineView(.animation) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
                 edge.opacity(Breathing.opacity(at: context.date.timeIntervalSince(litSince)))
             }
         }

@@ -162,6 +162,8 @@ final class FrameTicker: NSObject {
         self.onFrame = onFrame
         super.init()
         let link = CADisplayLink(target: self, selector: #selector(tick))
+        // 屏幕能多快就多快；60 帧的机型还是 60。
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }

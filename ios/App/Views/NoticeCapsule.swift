@@ -152,6 +152,8 @@ struct NoticeFeed: ViewModifier {
     /// 数字一变就把「没权限」重新展开：按了用不了的话筒，要让人看到原因。
     let reminder: Int
     @Binding var queue: NoticeQueue
+    /// 一打开 App 就有的不震。
+    @State private var opened = Date()
 
     func body(content: Content) -> some View {
         content
@@ -160,6 +162,11 @@ struct NoticeFeed: ViewModifier {
                 // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
                 DispatchQueue.main.async { queue.remindMicrophone() }
             }
+            .sensoryFeedback(trigger: queue.front) { previous, front in
+                front?.alerts(after: previous) == true && Date().timeIntervalSince(opened) > 1 ? .warning : nil
+            }
+            // 按了用不了的话筒，也震一下。
+            .sensoryFeedback(.warning, trigger: reminder)
             .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder))
     }
 }
@@ -190,6 +197,7 @@ struct NoticeCapsule: View {
     var onDetails: (CapsuleNotice) -> Void
 
     @State private var isPressed = false
+    @State private var openTicks = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
 
@@ -221,7 +229,7 @@ struct NoticeCapsule: View {
                 controls(face)
                     .allowsHitTesting(front != nil)
             }
-            TouchWatch(onDown: touchDown, onUp: { isPressed = false })
+            TouchWatch(onDown: touchDown, onMove: touchMoved, onUp: { isPressed = false })
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -229,6 +237,7 @@ struct NoticeCapsule: View {
         .onChange(of: goal, initial: true) { _, goal in
             stage.show(goal, style: reduceMotion ? .calm : slides ? .split : .inPlace)
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
         .task(id: IdleKey(turn: front?.turn, isCircle: front?.isCircle, isPressed: isPressed, isExplaining: isExplaining)) {
             guard let front, front.notice.collapses, !front.isCircle, !isPressed, !isExplaining,
                   !UIAccessibility.isVoiceOverRunning else { return }
@@ -250,7 +259,9 @@ struct NoticeCapsule: View {
             if stage.isCircle {
                 area(whole, in: box) { shape in
                     Button {
-                        if front?.notice.text == notice.text { onOpen() }
+                        guard front?.notice.text == notice.text else { return }
+                        openTicks += 1
+                        onOpen()
                     } label: { Color.clear.contentShape(shape) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(notice.text)
@@ -307,6 +318,15 @@ struct NoticeCapsule: View {
             isPressed = true
         } else if front.notice.collapses, !front.isCircle, !UIAccessibility.isVoiceOverRunning {
             onFold()
+        }
+    }
+
+    /// 手指滑出去就松开，和系统按键一样：看得出这一下不算数了。
+    private func touchMoved(_ point: CGPoint) {
+        guard isPressed, let shown = stage.notice else { return }
+        let length = stage.isCircle ? NoticeRow.height : layout(shown).length, slack: CGFloat = 24
+        if !row.band(from: row.end - length - slack, to: row.end + slack, thickness: NoticeRow.height + slack * 2).contains(point) {
+            isPressed = false
         }
     }
 }
@@ -586,12 +606,14 @@ private struct OnRow: ViewModifier {
 /// 只看不抢：手指一落下、全部抬起时各说一声，别的按键、滚动照常。
 private struct TouchWatch: UIViewRepresentable {
     var onDown: (CGPoint) -> Void
+    var onMove: (CGPoint) -> Void
     var onUp: () -> Void
 
     func makeUIView(context: Context) -> WatchView { WatchView() }
 
     func updateUIView(_ view: WatchView, context: Context) {
         view.watcher.onDown = onDown
+        view.watcher.onMove = onMove
         view.watcher.onUp = onUp
     }
 
@@ -625,10 +647,15 @@ private struct TouchWatch: UIViewRepresentable {
 private final class TouchWatcher: UIGestureRecognizer {
     weak var host: UIView?
     var onDown: ((CGPoint) -> Void)?
+    var onMove: ((CGPoint) -> Void)?
     var onUp: (() -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         for touch in touches { onDown?(touch.location(in: host)) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches { onMove?(touch.location(in: host)) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }

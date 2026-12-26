@@ -22,6 +22,13 @@ public struct NoticeQueue: Equatable, Sendable {
         public var isCircle: Bool
         /// 每次换一个、或者同一个重新弹出来就加一，停留时间从头算。
         public var turn: Int
+
+        /// 要不要震一下提醒：出问题了、而且是自己冒出来的。点掉一个、排在后面的接着出来，不震；收成圆的也不震。
+        public func alerts(after previous: Front?) -> Bool {
+            guard !isCircle, notice.tone == .danger || notice.tone == .warning,
+                  notice.kind != previous?.notice.kind || notice.text != previous?.notice.text else { return false }
+            return previous.map { notice.urgency < $0.notice.urgency } ?? true
+        }
     }
 
     public private(set) var front: Front?

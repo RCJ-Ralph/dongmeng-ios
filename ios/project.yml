@@ -31,6 +31,8 @@ targets:
         CFBundleLocalizations: [zh-Hans, en]
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
+        # 高刷屏的 iPhone 上，自己逐帧画的动画（锁、状态胶囊）也能到 120 帧；不写会被系统压到 60。
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: 实时翻译需要用麦克风收音。你点录音时，声音会存进这台手机
