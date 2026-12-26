@@ -1,4 +1,7 @@
 import SwiftUI
+import os
+
+let ltDiag = Logger(subsystem: "lt.diag", category: "solo")
 import LiveTransCore
 
 /// 单向翻译的字幕（画板「单向翻译 · 新界面」，2026-12-26 Ralph 定）：最新一句在最底下，越往上越早、越淡，滑到顶栏后面渐渐隐去。
@@ -127,7 +130,8 @@ struct SoloSubtitles: View {
             // 滑完再对准一次，差的那点小数去掉。
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             roll.slid = 0
-            roll.scroll(to: topID)
+            let ok = roll.scroll(to: topID)
+            ltDiag.notice("FIX \(ok)")
         }
         .onChange(of: restTicks) { _, _ in rested() }
         .onChange(of: isScrubbing) { _, scrubbing in
@@ -152,6 +156,7 @@ struct SoloSubtitles: View {
         let large = rows.contains { $0.id == largeID } ? largeID : rows.first?.id
         let largeIndex = rows.firstIndex { $0.id == large } ?? 0
         let top = topIndex, base = self.base
+        let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.count + $0.translation.count) })
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, line in
@@ -187,7 +192,7 @@ struct SoloSubtitles: View {
             .background { ScrollViewFinder { roll.scrollView = $0 } }
         }
         .contentMargins(.top, inset, for: .scrollContent)
-        .onPreferenceChange(SplitRowSpots.self) { rolled($0) }
+        .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
         .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
@@ -198,11 +203,14 @@ struct SoloSubtitles: View {
     }
 
     /// 每排一次版、每滚一帧都会来。
-    private func rolled(_ spots: [SplitRowSpot]) {
+    private func rolled(_ spots: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
         roll.rows = spots.sorted { $0.y < $1.y }
+        let near = roll.rows.filter { abs($0.top - L.inset * sy) < 90 }.map { r in "\(rows.firstIndex { $0.id == r.id } ?? -1):y\(String(format: "%.2f", r.y)) t\(String(format: "%.2f", r.top)) h\(String(format: "%.1f", r.height))" }.joined(separator: " ")
+        let off = String(format: "%.2f", roll.scrollView?.contentOffset.y ?? -1), all = String(format: "%.1f", roll.scrollView?.contentSize.height ?? -1)
+        ltDiag.notice("rolled n\(spots.count) off\(off) size\(all) glide\(roll.glide != nil) top\(topIndex) base\(base) f\(roll.fraction) moving\(roll.isMoving) | \(near)")
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(topID), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
+        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
            roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
         guard let place = roll.place(inset: L.inset * sy) else { return }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。
@@ -217,6 +225,7 @@ struct SoloSubtitles: View {
         let rows = self.rows
         guard scrubStart == nil, roll.glide == nil, !rows.isEmpty else { return }
         let index = topIndex, id = rows[index].id
+        ltDiag.notice("RESTED top\(index) f\(roll.fraction) large\(rows.firstIndex { $0.id == largeID } ?? -1)")
         guard roll.fraction > 0 || (index == 0 ? nil : id) != largeID else { return }
         glide(to: index, duration: 0.32)
     }
@@ -347,6 +356,7 @@ struct SoloSubtitles: View {
         let index = min(max(0, index), rows.count - 1), id = rows[index].id
         let animation = LT.Motion.settle(reduceMotion, duration)
         roll.atTail = false
+        ltDiag.notice("GLIDE to\(index) same\(scrollID == id)")
         roll.beginGlide(animation, duration: duration) { glideTicks += 1 }
         withAnimation(animation) {
             largeID = index == 0 ? nil : id

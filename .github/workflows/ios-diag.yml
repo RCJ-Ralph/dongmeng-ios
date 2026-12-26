@@ -4,6 +4,20 @@ on:
     branches: ['claude/ios-diag-*']
 permissions:
   contents: read
+env:
+  # 截图用这把公钥加密后再上传，私钥不在仓库里。
+  SHOTS_PUBLIC_KEY: |
+    -----BEGIN PUBLIC KEY-----
+    MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApbhIAw4/BC7jS1QVirGe
+    ciRle9AY8ESkDauoO30IRuCHGMVobRD33sy20pWtKMCvU1HNU421tCm/GFpxhpaq
+    vPipcP8B4md5ghQU+tG/n5kB/DfO03TPEVWyyyj1n1Fwu2Ver9oASdHSmKsJ86yr
+    zZ3cQUOb2O5PmWpNZqOzV/UuxOmvqRvdL4KQNfnr6xK4xk3L1bjwlsfvgwyq686P
+    /N5ET6KLC+7R5a3ag2mQWGv8X3Va0seL4z8tvRSTijjwHKXUN4BFsd3Fu9iGDyA+
+    u50I1Y/34FbpxehBptkInrI1Jniq0rQbp+nJdiZHpoN5RrcZTtSKYze18ob6HTza
+    wazTyZGB3a+xof77I7gO6gM6LpJSEoYET4jNKsdf7zejA87QRaa9nRFFrGfONfd+
+    eekUgax0PHCgAgabHE/A+NkIiGHaAS/zklYLhxnx2aheTtHcXcNwgtL6Q4QtBuJY
+    AxLxWpslG5UPBluqal/S0S4ae4u6GrVmptLoAZYcUwJLAgMBAAE=
+    -----END PUBLIC KEY-----
 defaults:
   run:
     working-directory: ios
@@ -41,7 +55,8 @@ jobs:
 
       - name: 反复跑
         env:
-          LT_DIAG_TESTS: testMenuKeyClosesMenu testFaceToFaceRoundTrip
+          LT_DIAG_TESTS: testSoloPositionBar
           LT_DIAG_TIMES: 1
+          LT_DIAG_SCREENS: 'main'
           LT_DIAG_CORE: ''
         run: scripts/ci-diag.sh

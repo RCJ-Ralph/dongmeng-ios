@@ -47,7 +47,7 @@ struct BrandKey: View {
             BrandKeyFace(stage: stage, clocks: clocks, spin: spin, fan: fan, pose: pose, pill: pill, tilt: tilt(fan), hint: hint, bloom: bloom,
                          isLit: isRecording && !keys.isOpen && (menu.isAway ? !isTalking : hint == nil),
                          menuRim: menu.isAway ? 0 : min(1, max(0, fan.fold)))
-                .modifier(BrandKeyTouch(keys: keys, clocks: clocks, menu: menu, center: pose.center, isActive: isActive,
+                .modifier(BrandKeyTouch(keys: keys, clocks: clocks, menu: menu, center: pose.center, length: NoticeRow.height + pill, isActive: isActive,
                                         isCovered: stage.isCovering && menu.isAway, isRecording: isRecording, onDown: onDown,
                                         onPetal: onPetal, onMenu: onMenu))
                 .position(x: pose.center.x + pill / 2, y: pose.center.y)
@@ -89,7 +89,7 @@ struct BrandKey: View {
             // 收回的途中只剩画面，旁白读不到、也点不到。
             if keys.isOpen, isActive {
                 Button { onPetal(key.petal) } label: { Color.clear.contentShape(Capsule(style: .circular)) }
-                    .buttonStyle(PetalPress { keys.press($0 ? key.petal : nil) })
+                    .buttonStyle(PressReport { keys.press($0 ? key.petal : nil) })
                     .allowsHitTesting(key.isReady)
                     .accessibilityLabel(label(key.petal))
                     .modifier(ClockValue(clocks: clocks, isOn: isRecording && key.petal == .record))
@@ -116,8 +116,8 @@ struct BrandKey: View {
     }
 }
 
-/// 只报手指按着没有，样子由 `KeyFan` 的弹簧管。
-private struct PetalPress: ButtonStyle {
+/// 只报手指按着没有，样子由别处管。
+struct PressReport: ButtonStyle {
     let onPress: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
@@ -194,7 +194,7 @@ struct ZoomKey: View {
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
             .contentShape(Circle().inset(by: -8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PuffStyle())
         .accessibilityLabel(keys.isFocused ? "退出专注" : "专注")
         .accessibilityIdentifier("solo.zoom")
     }
@@ -248,7 +248,7 @@ private struct BrandKeyFace: View {
                                               fan: KeyFan.Petal.allCases.map { fan.out($0) }.max() ?? 0)
             let mark = KeyMark(fold: fan.fold, spin: fan.spin, bloom: bloom)
             DialGear(spin: spin) { gear in
-                BrandMarkArt(mark: mark)
+                PuffInk { BrandMarkArt(mark: mark, color: $0) }
                     .rotationEffect(.degrees(Double(KeyMark.degrees(tilt: tilt, gear: gear, fold: fan.fold, focus: fan.focus))))
             }
             .scaleEffect(1 - 0.45 * gone)
@@ -258,6 +258,7 @@ private struct BrandKeyFace: View {
             .background {
                 // 和小键融成一团时，底由那一团来画。减弱动态效果时那一团是淡入的，底先留着。
                 MenuKeyFace(stage: stage).opacity(pose.isDrawn && fan.fade >= 1 ? 0 : 1)
+                PuffGlow().opacity(Double(max(0, 1 - 2.4 * gone)))
             }
             .overlay {
                 if clocks.isShown {
@@ -299,6 +300,8 @@ private struct BrandKeyTouch: ViewModifier {
     let clocks: ClockStage
     let menu: MenuStage
     let center: CGPoint
+    /// 装着录音时间时键有多长。
+    let length: CGFloat
     let isActive: Bool
     /// 专注时商标键变成了胶囊，这时点的是胶囊。
     let isCovered: Bool
@@ -314,6 +317,7 @@ private struct BrandKeyTouch: ViewModifier {
     func body(content: Content) -> some View {
         if isActive {
             content
+                .modifier(Puff(isPressed: isDown && !isCovered, length: length))
                 // 专注时在屏幕角上，点按范围一直到屏幕边。
                 .contentShape(ReachShape(top: 14, right: 8, bottom: 28, left: 16, share: keys.isFocused ? 1 : 0))
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)

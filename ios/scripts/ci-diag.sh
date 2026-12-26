@@ -33,6 +33,8 @@ xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans 
 code=$?
 touch results/stop; wait $w $w2
 grep -E "Test Case.*(passed|failed)|error:|\*\* TEST" results/diag.log | cut -c1-220
+xcrun simctl spawn "$BASE" log show --last 10m --style compact --predicate 'subsystem == "lt.diag"' > results/lt.log 2>&1; wc -l results/lt.log
+grep -c "GLIDE" results/lt.log; tail -260 results/lt.log | cut -c1-420
 for f in $(ls -t ~/Library/Logs/DiagnosticReports/LiveTrans-*.ips 2>/dev/null | head -2); do echo "##### $f"; python3 - "$f" <<'PY'
 import json,sys
 t=open(sys.argv[1]).read(); d=json.loads(t[t.index('\n'):])
