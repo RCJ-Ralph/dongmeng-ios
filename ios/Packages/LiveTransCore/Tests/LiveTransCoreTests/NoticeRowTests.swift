@@ -8,15 +8,15 @@ final class NoticeRowTests: XCTestCase {
                   unit: unit, inset: 16 * unit)
     }
 
-    /// 收成一条：底栏上面 12，菜单键右边距 16，胶囊在它左边 8。
+    /// 收成一条：底栏上面 12，菜单键右边距 16，胶囊在它左边 12。
     func testFlat() {
         let row = makeRow(0)
         XCTAssertEqual(row.curvature, 0)
         XCTAssertEqual(row.spot(row.key).point, CGPoint(x: 355, y: 667))
-        XCTAssertEqual(row.spot(row.end).point.x, 325, accuracy: 0.001)
+        XCTAssertEqual(row.spot(row.end).point.x, 321, accuracy: 0.001)
         let box = row.band(from: row.end - 160, to: row.end, thickness: 44).boundingBoxOfPath
-        XCTAssertEqual(box.minX, 165, accuracy: 0.01)
-        XCTAssertEqual(box.maxX, 325, accuracy: 0.01)
+        XCTAssertEqual(box.minX, 161, accuracy: 0.01)
+        XCTAssertEqual(box.maxX, 321, accuracy: 0.01)
         XCTAssertEqual(box.minY, 645, accuracy: 0.01)
         XCTAssertEqual(box.maxY, 689, accuracy: 0.01)
     }
@@ -30,7 +30,7 @@ final class NoticeRowTests: XCTestCase {
         let key = row.spot(row.key)
         XCTAssertEqual(key.point.x, 355, accuracy: 0.001)
         XCTAssertEqual(key.degrees, 31.4, accuracy: 0.1)
-        XCTAssertEqual(row.key - row.end, 30, accuracy: 0.001)
+        XCTAssertEqual(row.key - row.end, 34, accuracy: 0.001)
     }
 
     /// 刚切进面对面的弧形没有语言名，贴着圆盘。
