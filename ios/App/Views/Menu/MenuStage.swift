@@ -218,13 +218,13 @@ struct MenuPage: ViewModifier {
     /// 1pt 画板长度在屏幕上的长度。
     let unit: CGFloat
 
-    /// 屏幕自己有圆角的机型，一开始就按屏幕的圆角来。
-    private static let hasRoundScreen = UIApplication.shared.connectedScenes
-        .compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { $0.safeAreaInsets.bottom > 0 }
+    /// 屏幕自己有圆角的机型（都比两倍宽还长），一开始就按屏幕的圆角来。
+    /// 不能在这里读窗口的安全边距：系统会马上再画一次主屏，自己等自己，App 打开就退出（2026-12-27 修）。
+    let isRoundScreen: Bool
 
     func body(content: Content) -> some View {
         let flow = menu.flow, share = max(0, flow.share), isOut = menu.isShown
-        let start: CGFloat = Self.hasRoundScreen ? 55 : 0
+        let start: CGFloat = isRoundScreen ? 55 : 0
         let radius = isOut ? start + (SideMenuLayout.cardRadius * unit - start) * min(1, share) : 0
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
