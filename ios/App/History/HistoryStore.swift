@@ -37,6 +37,10 @@ final class HistoryStore: ObservableObject {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
+    /// 存档里的「今天」。示例数据固定在 2026-12-05，和示例记录同一天。
+    var now: Date { previewNow ?? Date() }
+    private var previewNow: Date?
+
     /// 录音文件，只在这台手机上；文件夹建不出来时是 nil。
     let recordings: RecordingFiles?
     /// 正在压缩的录音（会话编号），压好才能播。
@@ -108,6 +112,7 @@ final class HistoryStore: ObservableObject {
         // 本地时间 2026-12-05，存档月历和单日时间轴照设计稿那天（20:1445 / 21:17104）摆。
         let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 5)) ?? Date(timeIntervalSince1970: 1_796_428_800)
         func at(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600 + minute * 60)) }
+        store.previewNow = at(22, 0)
         func add(_ id: String, _ kind: HistorySessionRecord.Kind, start: Date, _ turns: [(String, String, String, String, Date)], title: String?) {
             for turn in turns {
                 store.library.record(HistoryTurnRecord(sourceLanguage: turn.0, targetLanguage: turn.1, sourceText: turn.2,

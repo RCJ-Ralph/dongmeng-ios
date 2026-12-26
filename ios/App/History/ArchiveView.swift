@@ -62,6 +62,18 @@ enum ArchiveData {
                             codes: codes, color: project?.tint ?? unassigned)
     }
 
+    /// 月历上默认选中哪一天：今天；别的月选最近有记录的一天，整个月都没有就不选。
+    static func defaultDay(in month: Date, today: Date, entries: [ArchiveEntry]) -> Date? {
+        if calendar.isDate(today, equalTo: month, toGranularity: .month) { return calendar.startOfDay(for: today) }
+        return entries.map(\.start).filter { calendar.isDate($0, equalTo: month, toGranularity: .month) }.max()
+            .map { calendar.startOfDay(for: $0) }
+    }
+
+    /// 某一天的记录，按时间先后。
+    static func entries(_ all: [ArchiveEntry], on day: Date) -> [ArchiveEntry] {
+        all.filter { calendar.isDate($0.start, inSameDayAs: day) }.sorted { $0.start < $1.start }
+    }
+
     static func monthStart(_ date: Date) -> Date {
         calendar.dateInterval(of: .month, for: date)?.start ?? date
     }
@@ -132,20 +144,28 @@ struct ArchiveScreen: View {
     @State private var path = NavigationPath()
     /// 月视图正在看的月（月初）。放在这里，年视图点某个月时能直接换过去。
     @State private var shownMonth: Date?
+    /// 月历上点选的那一天。没点过、换到别的月，按 `ArchiveData.defaultDay` 选。
+    @State private var pickedDay: Date?
 
     var body: some View {
         GeometryReader { geo in
             NavigationStack(path: $path) {
-                ArchiveMonthView(store: store, shownMonth: $shownMonth, onClose: onClose, open: open)
+                ArchiveMonthView(store: store, shownMonth: $shownMonth, pickedDay: $pickedDay, onClose: onClose, open: open)
                     .navigationDestination(for: ArchiveRoute.self) { route in
                         switch route {
                         case .day(let day):
-                            ArchiveDayView(store: store, initialDay: day, onBack: back, open: open)
+                            // 在时间轴里换过日子，回到月历就选中最后看的那天。
+                            ArchiveDayView(store: store, initialDay: day, onBack: { last in
+                                shownMonth = ArchiveData.monthStart(last)
+                                pickedDay = last
+                                back()
+                            }, open: open)
                         case .record(let id):
                             ArchiveRecordView(store: store, sessionId: id, onBack: back)
                         case .year(let year):
                             ArchiveYearView(store: store, initialYear: year, onBack: back, open: open) { month in
                                 shownMonth = month
+                                pickedDay = nil
                                 back()
                             }
                         case .list:
@@ -343,6 +363,7 @@ struct ArchiveLanguageTag: View {
 struct ArchiveMonthView: View {
     @ObservedObject var store: HistoryStore
     @Binding var shownMonth: Date?
+    @Binding var pickedDay: Date?
     var onClose: () -> Void
     var open: (ArchiveRoute) -> Void
 
@@ -355,8 +376,11 @@ struct ArchiveMonthView: View {
 
     var body: some View {
         let entries = ArchiveData.entries(store.library)
-        let month = shownMonth ?? ArchiveData.monthStart(entries.first?.start ?? Date())
+        // 进来是这个月、选中今天（2026-12-26 Ralph 定）。
+        let month = shownMonth ?? ArchiveData.monthStart(store.now)
         let year = calendar.component(.year, from: month)
+        let day = pickedDay.flatMap { calendar.isDate($0, equalTo: month, toGranularity: .month) ? $0 : nil }
+            ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries)
         VStack(spacing: 0) {
             ArchiveTopBar(backAccessibility: "关闭存档", backId: "archive.close", onBack: onClose) {
                 ArchiveListKeys(open: open)
@@ -375,14 +399,14 @@ struct ArchiveMonthView: View {
                         .accessibilityIdentifier("archive.month")
                         // verbatim：本地化字符串里插 Int 会加千位分隔符（读成「2,026年」）。
                         .accessibilityLabel(Text(verbatim: "\(year)年\(calendar.component(.month, from: month))月"))
-                    MonthGrid(month: month, entries: entries, open: open)
+                    MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { pickedDay = $0 }
                         .id(month)
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
                         .pageSwipe(offset: $dragOffset) { step in
                             turn.bump(-step)
                             shownMonth = calendar.date(byAdding: .month, value: step, to: month)
                         }
-                    MonthRecordList(month: month, entries: entries, open: open)
+                    DayRecordList(day: day, entries: entries, open: open)
                         .padding(.top, 11 * u)
                         .padding(.bottom, 120 * u)
                 }
@@ -396,10 +420,14 @@ struct ArchiveMonthView: View {
 }
 
 /// 星期行 + 每周一行日期格（76×76），周与周之间分隔线。
+/// 点一天是选中，再点一次选中的那天进它的时间轴。
 struct MonthGrid: View {
     let month: Date
+    let today: Date
+    let selected: Date?
     let entries: [ArchiveEntry]
     var open: (ArchiveRoute) -> Void
+    var pick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
 
     private var calendar: Calendar { ArchiveData.calendar }
@@ -425,10 +453,11 @@ struct MonthGrid: View {
                         let number = row * 7 + column - leading + 1
                         if number >= 1, number <= days,
                            let date = calendar.date(byAdding: .day, value: number - 1, to: month) {
-                            DayCell(date: date, number: number,
-                                    colors: entries.filter { calendar.isDate($0.start, inSameDayAs: date) }
-                                        .sorted { $0.start < $1.start }.map(\.color),
-                                    action: { open(.day(date)) })
+                            let isSelected = selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false
+                            DayCell(date: date, number: number, isToday: calendar.isDate(date, inSameDayAs: today),
+                                    isSelected: isSelected,
+                                    colors: ArchiveData.entries(entries, on: date).map(\.color),
+                                    action: { if isSelected { open(.day(date)) } else { pick(date) } })
                         } else {
                             Color.clear.frame(maxWidth: .infinity).frame(height: 76 * u)
                         }
@@ -443,19 +472,23 @@ struct MonthGrid: View {
 private struct DayCell: View {
     let date: Date
     let number: Int
+    let isToday: Bool
+    let isSelected: Bool
     let colors: [Color]
     var action: () -> Void
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
-        let today = ArchiveData.calendar.isDateInToday(date)
         Button(action: action) {
             VStack(spacing: 6 * u) {
                 Text("\(number)")
                     .font(LTFont.soraFixed(22 * u))
-                    .foregroundStyle(today ? LT.Color.onLight : (colors.isEmpty ? LT.Color.chevron : LT.Color.text))
+                    // 橙色圆底是选中的一天，和单日页的周条一样；今天没被选中时只把数字变橙。
+                    .foregroundStyle(isSelected ? LT.Color.onLight
+                                     : (isToday ? LT.Color.accent : (colors.isEmpty ? LT.Color.chevron : LT.Color.text)))
                     .frame(width: 40 * u, height: 40 * u)
-                    .background(Circle().fill(today ? LT.Color.accent : .clear))
+                    .background(Circle().fill(LT.Color.accent).opacity(isSelected ? 1 : 0))
+                    .animation(.easeOut(duration: 0.18), value: isSelected)
                 if !colors.isEmpty {
                     // 记录色条：当天每次翻译一段，最多六段。
                     HStack(spacing: 0) {
@@ -475,32 +508,31 @@ private struct DayCell: View {
         .buttonStyle(LTPressStyle())
         .accessibilityIdentifier("archive.date.\(number)")
         .accessibilityLabel(colors.isEmpty ? ArchiveData.monthDay(date) : "\(ArchiveData.monthDay(date))，\(colors.count) 次翻译")
+        .accessibilityHint(isSelected ? "再点一次看这天的时间轴" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// 月历下面这个月的记录：日期新的在前，同一天按时间先后。
-struct MonthRecordList: View {
-    let month: Date
+/// 月历下面只列选中那一天的记录，按时间先后；点别的日子就换成那天的（2026-12-26 Ralph 定）。
+struct DayRecordList: View {
+    /// nil：这个月一条记录都没有，今天也不在这个月，没有哪天可选。
+    let day: Date?
     let entries: [ArchiveEntry]
     var open: (ArchiveRoute) -> Void
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
-        let calendar = ArchiveData.calendar
-        let shown = entries
-            .filter { calendar.isDate($0.start, equalTo: month, toGranularity: .month) }
-            .sorted { lhs, rhs in
-                let l = calendar.startOfDay(for: lhs.start), r = calendar.startOfDay(for: rhs.start)
-                return l == r ? lhs.start < rhs.start : l > r
-            }
-        if shown.isEmpty {
-            Text("这个月没有翻译记录")
-                .font(LTFont.han(17 * u))
-                .foregroundStyle(LT.Color.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40 * u)
-        } else {
+        let shown = day.map { ArchiveData.entries(entries, on: $0) } ?? []
+        // 叠着放：换日时旧的淡出、新的淡入，不会上下排成两份。
+        ZStack(alignment: .top) {
             VStack(spacing: 0) {
+                if shown.isEmpty {
+                    Text(day == nil ? "这个月没有翻译记录" : "这天没有记录")
+                        .font(LTFont.han(17 * u))
+                        .foregroundStyle(LT.Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40 * u)
+                }
                 ForEach(shown) { entry in
                     Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
                         .buttonStyle(LTPressStyle())
@@ -509,7 +541,11 @@ struct MonthRecordList: View {
                         .accessibilityIdentifier("archive.record")
                 }
             }
+            .id(day)
+            .transition(.opacity)
         }
+        .animation(.easeOut(duration: 0.18), value: day)
+        .sensoryFeedback(.selection, trigger: day)
     }
 }
 
@@ -560,7 +596,8 @@ struct ArchiveRecordRow: View {
 struct ArchiveDayView: View {
     @ObservedObject var store: HistoryStore
     let initialDay: Date
-    var onBack: () -> Void
+    /// 带上最后看的那天。
+    var onBack: (Date) -> Void
     var open: (ArchiveRoute) -> Void
 
     @State private var shownDay: Date?
@@ -577,11 +614,11 @@ struct ArchiveDayView: View {
         let all = ArchiveData.entries(store.library)
         let entries = dayEntries(all, day)
         VStack(spacing: 0) {
-            ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.day.back", onBack: onBack) {
+            ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.day.back", onBack: { onBack(day) }) {
                 ArchiveListKeys(open: open)
                 ArchivePeriodCapsule(text: "\(calendar.component(.month, from: day))月",
                                      accessibility: "\(calendar.component(.month, from: day))月", hint: "回到月历",
-                                     id: "archive.day.month", action: onBack)
+                                     id: "archive.day.month", action: { onBack(day) })
             }
             WeekStrip(day: day, turn: weekTurn) { picked in go(to: picked, from: day) }
             Text(ArchiveData.fullDate(day))
@@ -724,6 +761,7 @@ private struct WeekStrip: View {
                     }
                     .buttonStyle(LTPressStyle())
                     .accessibilityLabel(ArchiveData.monthDay(date))
+                    .accessibilityIdentifier("archive.week.\(calendar.component(.day, from: date))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }

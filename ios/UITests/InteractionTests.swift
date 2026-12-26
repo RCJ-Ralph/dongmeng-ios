@@ -403,7 +403,41 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["面对面翻译"].exists)
     }
 
-    /// 存档：月历点一天进单日时间轴，点日程块进记录详情，再一层层返回（Figma 20:1445 → 21:17104 → 20:3574）。
+    /// 存档月历：进来选中今天，下面只列选中那天的记录；点别的日子就换，再点一次进时间轴。
+    /// 示例数据的今天是 2026-12-05。
+    func testArchiveMonthListsSelectedDay() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let today = app.buttons["archive.date.5"], other = app.buttons["archive.date.9"]
+        let month = app.descendants(matching: .any)["archive.month"]
+        XCTAssertTrue(today.waitForExistence(timeout: 8))
+        XCTAssertTrue(today.isSelected, "进来选中今天")
+        XCTAssertEqual(app.buttons.matching(identifier: "archive.record").count, 6)
+
+        other.tap()
+        XCTAssertTrue(app.staticTexts["这天没有记录"].waitForExistence(timeout: 4))
+        XCTAssertTrue(other.isSelected)
+        XCTAssertFalse(today.isSelected)
+        XCTAssertTrue(month.exists, "点别的日子只是选中，不跳走")
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertFalse(app.buttons["港口提货"].exists)
+        save(app, "archive-month-empty-day.png")
+
+        today.tap()
+        XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["共 6 次翻译"].exists, "第一下只选中")
+
+        today.tap()
+        XCTAssertTrue(app.staticTexts["共 6 次翻译"].waitForExistence(timeout: 4))
+        app.buttons["archive.week.4"].tap()
+        XCTAssertTrue(app.staticTexts["星期五 2026年12月4日"].waitForExistence(timeout: 4))
+        app.buttons["archive.day.back"].tap()
+        XCTAssertTrue(app.staticTexts["这天没有记录"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["archive.date.4"].isSelected, "回到月历，选中最后看的那天")
+    }
+
+    /// 存档：月历再点一次选中的今天，进单日时间轴，点日程块进记录详情，再一层层返回（Figma 20:1445 → 21:17104 → 20:3574）。
     func testArchiveMonthDayAndRecord() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

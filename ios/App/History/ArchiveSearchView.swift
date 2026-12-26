@@ -7,7 +7,7 @@ import LiveTransCore
 
 /// 存档顶栏「搜索」键、侧边菜单「搜索」进来的搜索页。只在本机记录里搜（同步拉下来的也在本机），不走后端：
 /// 标题、原文、译文、语言名（中文、英语）和代号（CHN、USA）都能搜。
-/// 没输入时和设计稿一样显示最近一个月的月历和记录；输入后按日期分组列出结果，新的在上，同一天里按时间先后。
+/// 没输入时显示最近一个月的月历，下面是选中那天的记录；输入后按日期分组列出结果，新的在上，同一天里按时间先后。
 struct ArchiveSearchView: View {
     @ObservedObject var store: HistoryStore
     var onClose: () -> Void
@@ -16,6 +16,7 @@ struct ArchiveSearchView: View {
     @State private var query: String
     private let startsWithQuery: Bool
     @FocusState private var focused: Bool
+    @State private var pickedDay: Date?
     @StateObject private var dictation = SearchDictation()
     @Environment(\.archiveUnit) private var u
     @Environment(\.archiveMicBusy) private var micBusy
@@ -126,7 +127,8 @@ struct ArchiveSearchView: View {
     // MARK: 没输入：最近一个月（21:12478）
 
     private func recentMonth(_ entries: [ArchiveEntry]) -> some View {
-        let month = ArchiveData.monthStart(entries.first?.start ?? Date())
+        let month = ArchiveData.monthStart(entries.first?.start ?? store.now)
+        let day = pickedDay ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries)
         return VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: "\(calendar.component(.month, from: month))月")
                 .font(LTFont.soraFixed(34 * u, .semibold))
@@ -134,8 +136,12 @@ struct ArchiveSearchView: View {
                 .padding(.top, 38 * u)
                 .padding(.leading, 26 * u)
                 .padding(.bottom, 21 * u)
-            MonthGrid(month: month, entries: entries, open: open)
-            MonthRecordList(month: month, entries: entries, open: open)
+            MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { picked in
+                // 键盘会挡住下面的记录。
+                focused = false
+                pickedDay = picked
+            }
+            DayRecordList(day: day, entries: entries, open: open)
                 .padding(.top, 11 * u)
                 .padding(.bottom, 120 * u)
         }

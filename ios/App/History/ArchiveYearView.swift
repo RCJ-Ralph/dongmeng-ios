@@ -31,7 +31,7 @@ struct ArchiveYearView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(year)
-                    YearGrid(year: year, recordDays: recordDays, onPick: onPick)
+                    YearGrid(year: year, today: store.now, recordDays: recordDays, onPick: onPick)
                         .id(year)
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
                         .padding(.top, 29 * u)
@@ -68,7 +68,7 @@ struct ArchiveYearView: View {
     /// 「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。不在今年时换到今年，已经在今年就回到这个月的月历。
     private func todayButton(_ year: Int) -> some View {
         Button {
-            let today = Date()
+            let today = store.now
             let thisYear = calendar.component(.year, from: today)
             if year == thisYear {
                 onPick(ArchiveData.monthStart(today))
@@ -99,6 +99,7 @@ struct ArchiveYearView: View {
 /// 12 个月：三列（147 宽，间隔 20），每季度一行（行距 198）。
 private struct YearGrid: View {
     let year: Int
+    let today: Date
     let recordDays: Set<Date>
     var onPick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
@@ -108,7 +109,7 @@ private struct YearGrid: View {
             ForEach(0..<4, id: \.self) { quarter in
                 HStack(alignment: .top, spacing: 20 * u) {
                     ForEach(1...3, id: \.self) { column in
-                        MiniMonth(year: year, month: quarter * 3 + column, recordDays: recordDays, onPick: onPick)
+                        MiniMonth(year: year, month: quarter * 3 + column, today: today, recordDays: recordDays, onPick: onPick)
                     }
                 }
                 .frame(height: 198 * u, alignment: .top)
@@ -122,6 +123,7 @@ private struct YearGrid: View {
 private struct MiniMonth: View {
     let year: Int
     let month: Int
+    let today: Date
     let recordDays: Set<Date>
     var onPick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
@@ -133,7 +135,7 @@ private struct MiniMonth: View {
         let count = calendar.range(of: .day, in: .month, for: start)?.count ?? 30
         // 周一开头：这个月 1 号前面空几格。
         let lead = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
-        let today = calendar.startOfDay(for: Date())
+        let today = calendar.startOfDay(for: self.today)
         let isCurrent = calendar.isDate(start, equalTo: today, toGranularity: .month)
         let days: [Int?] = Array(repeating: nil, count: lead) + (1...count).map { Optional($0) }
         let weeks = stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<min($0 + 7, days.count)]) }
