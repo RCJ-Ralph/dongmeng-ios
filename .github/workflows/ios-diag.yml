@@ -1,0 +1,46 @@
+name: LiveTrans diag
+on:
+  push:
+    branches: ['claude/ios-diag-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: ios
+    shell: bash
+jobs:
+  diag:
+    name: 诊断
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 反复跑
+        env:
+          LT_DIAG_TESTS: testSoloPositionBar
+          LT_DIAG_TIMES: 8
+        run: scripts/ci-diag.sh
