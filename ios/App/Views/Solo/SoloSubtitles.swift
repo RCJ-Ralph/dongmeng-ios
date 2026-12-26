@@ -25,6 +25,8 @@ struct SoloSubtitles: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
+    /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
+    @State private var reach = 0
     @State private var topID: UUID?
     /// 用大字的那一句，滚动停下后才换；nil 是最新一句。
     @State private var largeID: UUID?
@@ -127,6 +129,7 @@ struct SoloSubtitles: View {
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             roll.slid = 0
             roll.scroll(to: topID)
+            if topIndex == 0 { reach = 0 }
         }
         .onChange(of: restTicks) { _, _ in rested() }
         .onChange(of: isScrubbing) { _, scrubbing in
@@ -153,8 +156,8 @@ struct SoloSubtitles: View {
         let top = topIndex, base = self.base
         let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.count + $0.translation.count) })
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, line in
+            VStack(alignment: .leading, spacing: L.lineGap * sy) {
+                ForEach(Array(rows.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     let gap = (index == largeIndex ? L.gapAbove : index == largeIndex - 1 ? L.gapBelow : 0) * sy
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
                             isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
@@ -165,7 +168,8 @@ struct SoloSubtitles: View {
                             let shown = min(frame.height - gap, CGFloat(long.clear))
                             // 滑到顶栏后面的几句变虚。高过一屏的一句只看露出来的部分。
                             let middle = proxy.frame(in: .global).maxY - shown / 2
-                            let depth = min(max(0, (136 - middle / sy) / 58), 1)
+                            // 早就滑出屏幕的不用虚。
+                            let depth = middle < -60 * sy ? 0 : min(max(0, (136 - middle / sy) / 58), 1)
                             // 往底下滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
                             let gone = min(max(0, (inset - frame.minY) / max(frame.height, 1)), 1)
                             return content
@@ -189,8 +193,6 @@ struct SoloSubtitles: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        // 不用系统的 `scrollPosition(id:)`：没露出来的句子高度是估的，它每帧又去找离顶部最近的一句，
-        // 甩一下松手后两边来回改主意，一帧里算不完，整个 App 卡死（2026-12-27）。
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: L.height * sy, grow: L.grow * sy))
@@ -229,6 +231,8 @@ struct SoloSubtitles: View {
         let rows = self.rows
         let index = min(Int((Double(base) + fraction).rounded()), rows.count - 1)
         if topID != rows[index].id { topID = rows[index].id }
+        let needed = SplitRoll.reach(for: index)
+        if reach < needed { reach = needed }
     }
 
     // MARK: - 快速定位条
