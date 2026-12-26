@@ -1795,7 +1795,7 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertEqual(code(target), "USA")
 
-        target.tap()
+        // 点字母时转盘已经展开；再点一次「英语」反而会收起来。
         let indonesian = app.descendants(matching: .any)["印尼语"]
         XCTAssertTrue(indonesian.waitForExistence(timeout: 4))
         XCTAssertEqual(indonesian.value as? String, "未开通")
