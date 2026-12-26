@@ -77,6 +77,11 @@ import LiveTransCore
         return holdUntil.map { ContinuousClock.now < $0 } ?? false
     }
 
+    /// 正在看第 `index` 句时，从最新往回要排多少句：后面至少还有三十句，一次加三十。
+    /// 不用 `LazyVStack`：没露出来的句子高度是它估的，甩一下松手，滑行途中估的高度一变它又重新预备，
+    /// 每一帧都把自己叫醒，滑到半路停住，整个 App 卡死（2026-12-27）。
+    static func reach(for index: Int) -> Int { (index / 30 + 2) * 30 }
+
     /// 每一句是谁、有多长，合成一个数。
     static func stamp(_ sentences: some Sequence<(UUID, Int)>) -> Int {
         var hasher = Hasher()
