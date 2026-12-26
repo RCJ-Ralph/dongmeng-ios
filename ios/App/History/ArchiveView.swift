@@ -13,12 +13,20 @@ import LiveTransCore
 struct ArchiveEntry: Identifiable, Equatable {
     let id: String
     let title: String
+    /// 列表里写的名字：没起名的写语言。
+    let listTitle: String
+    let kind: HistorySessionRecord.Kind
     let start: Date
     let end: Date
     let codes: [String]
     let color: Color
 
     var minutes: Int { max(1, Int((end.timeIntervalSince(start) / 60).rounded())) }
+
+    /// 旁白的附加内容：先说模式，再说时间。
+    func spoken(_ detail: String) -> String {
+        [HistoryFormat.mode(kind), detail].compactMap { $0 }.joined(separator: "，")
+    }
 }
 
 enum ArchiveRoute: Hashable {
@@ -58,7 +66,8 @@ enum ArchiveData {
                 if !codes.contains(code) { codes.append(code) }
             }
         }
-        return ArchiveEntry(id: session.id, title: session.displayTitle, start: session.createdAt, end: end,
+        return ArchiveEntry(id: session.id, title: session.displayTitle, listTitle: HistoryFormat.listTitle(session),
+                            kind: session.kind, start: session.createdAt, end: end,
                             codes: codes, color: project?.tint ?? unassigned)
     }
 
@@ -93,6 +102,14 @@ enum ArchiveData {
     static func monthDay(_ date: Date) -> String {
         let parts = calendar.dateComponents([.month, .day], from: date)
         return "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+    }
+
+    /// 侧边菜单右边的时间：今天写几点，昨天写「昨天」，再早写日期，不是今年的带上年份。
+    static func recentTime(_ date: Date, now: Date) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return time(date) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "昨天" }
+        let year = calendar.component(.year, from: date)
+        return year == calendar.component(.year, from: now) ? monthDay(date) : "\(year)年" + monthDay(date)
     }
 
     static func fullDate(_ date: Date) -> String {
@@ -536,8 +553,8 @@ struct DayRecordList: View {
                 ForEach(shown) { entry in
                     Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
                         .buttonStyle(LTPressStyle())
-                        .accessibilityLabel(entry.title)
-                        .accessibilityValue("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟")
+                        .accessibilityLabel(entry.listTitle)
+                        .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"))
                         .accessibilityIdentifier("archive.record")
                 }
             }
@@ -549,7 +566,7 @@ struct DayRecordList: View {
     }
 }
 
-/// 记录条（20:1411）：色条、标题、时长 | 语言标签、开始时间。
+/// 记录条（20:1411）：色条、模式图标（画板 MonthKind）、标题、时长 | 语言标签、开始时间。
 struct ArchiveRecordRow: View {
     let entry: ArchiveEntry
     @Environment(\.archiveUnit) private var u
@@ -559,11 +576,16 @@ struct ArchiveRecordRow: View {
             Capsule().fill(entry.color).frame(width: 4 * u, height: 60 * u)
             VStack(alignment: .leading, spacing: 16 * u) {
                 VStack(alignment: .leading, spacing: 4 * u) {
-                    Text(entry.title)
-                        .font(LTFont.hanFixed(21 * u, .medium))
-                        .tracking(-0.2)
-                        .foregroundStyle(LT.Color.text)
-                        .lineLimit(1)
+                    HStack(spacing: 9 * u) {
+                        if entry.kind != .synced {
+                            ModeIcon(isFaceToFace: entry.kind == .faceToFace).frame(width: 24 * u, height: 24 * u)
+                        }
+                        Text(entry.listTitle)
+                            .font(LTFont.hanFixed(21 * u, .medium))
+                            .tracking(-0.2)
+                            .foregroundStyle(LT.Color.text)
+                            .lineLimit(1)
+                    }
                     HStack(spacing: 10 * u) {
                         HStack(spacing: 0) {
                             Text("\(entry.minutes)").font(LTFont.soraFixed(13 * u, .semibold)).tracking(0.5)
@@ -928,8 +950,8 @@ private struct EventBlock: View {
         if let onOpen {
             Button { onOpen(entry.id) } label: { block }
                 .buttonStyle(LTPressStyle())
-                .accessibilityLabel(entry.title)
-                .accessibilityValue(ArchiveData.range(entry))
+                .accessibilityLabel(entry.listTitle)
+                .accessibilityValue(entry.spoken(ArchiveData.range(entry)))
                 .accessibilityIdentifier("archive.event.\(entry.id)")
         } else {
             block.accessibilityElement(children: .combine)
@@ -941,9 +963,15 @@ private struct EventBlock: View {
             entry.color.opacity(0.4)
             entry.color.frame(width: 4 * u).frame(maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 2 * u) {
-                Text(entry.title)
-                    .font(LTFont.hanFixed(15 * u, .bold))
-                    .foregroundStyle(LT.Color.title)
+                HStack(spacing: 7 * u) {
+                    if entry.kind != .synced {
+                        ModeIcon(isFaceToFace: entry.kind == .faceToFace, color: LT.Color.title, lineWidth: 1.7)
+                            .frame(width: 20 * u, height: 20 * u)
+                    }
+                    Text(entry.listTitle)
+                        .font(LTFont.hanFixed(15 * u, .bold))
+                        .foregroundStyle(LT.Color.title)
+                }
                 Text(ArchiveData.range(entry))
                     .font(LTFont.soraFixed(13 * u, .semibold))
                     .tracking(0.5)

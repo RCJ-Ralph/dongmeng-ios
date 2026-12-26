@@ -250,6 +250,12 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(greeting.label, "Good morning")
         app.buttons["菜单"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
+        // 每条记录：没起名的写语言，右边是时间；旁白先读模式。
+        let recents = app.buttons.matching(identifier: "menu.recent")
+        let french = recents.matching(NSPredicate(format: "label == '法语'")).firstMatch
+        XCTAssertTrue(french.exists)
+        XCTAssertEqual(french.value as? String, "面对面，21:49")
+        XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "单向播报，08:00")
         save(app, "side-menu.png")
         app.descendants(matching: .any)["menu.close"].tap()
         let closed = NSPredicate { _, _ in !app.descendants(matching: .any)["menu.panel"].exists }
@@ -400,7 +406,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(archive.waitForExistence(timeout: 4))
         archive.tap()
         XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["面对面翻译"].exists)
+        XCTAssertTrue(app.buttons["法语"].exists, "没起名的写语言")
     }
 
     /// 存档月历：进来选中今天，下面只列选中那天的记录；点别的日子就换，再点一次进时间轴。
@@ -446,6 +452,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(month.waitForExistence(timeout: 8))
         XCTAssertEqual(month.label, "2026年12月")
         XCTAssertTrue(app.buttons["供应商报价沟通"].exists)
+        XCTAssertEqual(app.buttons["法语"].value as? String, "面对面，12月5日 21:49，1 分钟")
+        XCTAssertEqual(app.buttons["港口提货"].value as? String, "单向播报，12月5日 08:00，25 分钟")
         save(app, "archive-month.png")
 
         app.buttons["archive.date.5"].tap()
@@ -453,7 +461,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["星期六 2026年12月5日"].exists)
         let event = app.buttons["archive.event.preview-port"]
         XCTAssertTrue(event.waitForExistence(timeout: 4))
-        XCTAssertEqual(event.value as? String, "09:05 – 09:50")
+        XCTAssertEqual(event.value as? String, "单向播报，09:05 – 09:50")
         save(app, "archive-day.png")
 
         // 日程区左右滑换日：往左到 12 月 6 日（没有记录），再往右回到 5 日。

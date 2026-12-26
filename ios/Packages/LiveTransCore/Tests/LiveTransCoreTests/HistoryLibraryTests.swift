@@ -37,6 +37,17 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.outbox.map(\.kind), [.turnUpsert, .turnUpsert, .turnUpsert])
     }
 
+    func testOtherLanguagesSkipHomeAndRepeats() {
+        func turn(_ id: String, _ source: String, _ target: String) -> HistoryTurnRecord {
+            HistoryTurnRecord(id: id, sourceLanguage: source, targetLanguage: target, sourceText: "a", translatedText: "b", completedAt: t0)
+        }
+        let session = HistorySessionRecord(kind: .faceToFace, createdAt: t0,
+                                           turns: [turn("1", "fr", "zh"), turn("2", "zh", "fr"), turn("3", "zh", "en")])
+        XCTAssertEqual(session.otherLanguages(home: "zh"), ["fr", "en"])
+        XCTAssertEqual(session.otherLanguages(home: "en"), ["fr", "zh"])
+        XCTAssertEqual(HistorySessionRecord(kind: .solo, createdAt: t0).otherLanguages(home: "zh"), [])
+    }
+
     func testNewestSessionFirst() {
         var library = HistoryLibrary()
         library.record(turn("a", "旧"), sessionId: "old", kind: .solo, startedAt: t0)

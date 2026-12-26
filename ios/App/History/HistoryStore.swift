@@ -459,6 +459,23 @@ enum HistoryFormat {
         DialLanguage.all.first { $0.id == code }?.displayName ?? code
     }
 
+    /// 列表里写的名字：起过名用名字；没起名写对方的语言（「法语」），模式由前面的图标说。
+    /// 只有录音、看不出语言的，还是「面对面翻译」「同传翻译」。
+    static func listTitle(_ session: HistorySessionRecord) -> String {
+        if let title = session.title, !title.isEmpty { return title }
+        let others = session.otherLanguages(home: DialLanguage.prefersEnglish ? "en" : "zh")
+        return others.isEmpty ? session.displayTitle : others.map(language).joined(separator: "、")
+    }
+
+    /// 旁白读的模式。以前同步下来、不知道模式的记录是 nil，也不放图标。
+    static func mode(_ kind: HistorySessionRecord.Kind) -> String? {
+        switch kind {
+        case .faceToFace: return "面对面"
+        case .solo: return "单向播报"
+        case .synced: return nil
+        }
+    }
+
     /// 「中文 → English、中文 → Français」；没有时「语言待识别」。
     static func pairs(_ session: HistorySessionRecord) -> String {
         let pairs = session.languagePairs

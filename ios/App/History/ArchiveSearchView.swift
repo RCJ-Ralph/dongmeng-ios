@@ -174,8 +174,8 @@ struct ArchiveSearchView: View {
                     ForEach(group.value.sorted { $0.start < $1.start }) { entry in
                         Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
                             .buttonStyle(LTPressStyle())
-                            .accessibilityLabel(entry.title)
-                            .accessibilityValue("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟")
+                            .accessibilityLabel(entry.listTitle)
+                            .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"))
                             .accessibilityIdentifier("archive.search.result")
                     }
                 }

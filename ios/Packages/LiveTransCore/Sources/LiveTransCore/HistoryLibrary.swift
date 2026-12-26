@@ -134,6 +134,15 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         return seen
     }
 
+    /// 除了 `home`（用户自己的语言）以外出现过的语言，按出现顺序。全是 `home` 或没有译文时是空的。
+    public func otherLanguages(home: String) -> [String] {
+        var seen: [String] = []
+        for pair in languagePairs {
+            for id in [pair.source, pair.target] where !id.isEmpty && id != home && !seen.contains(id) { seen.append(id) }
+        }
+        return seen
+    }
+
     public struct LanguagePair: Equatable, Sendable {
         public var source: String
         public var target: String

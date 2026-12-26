@@ -476,12 +476,15 @@ private enum ModeKeyArt {
     /// 面对面键（选中）：63.4323 见方，底圆 r 29.8694，环宽 3.69361。
     /// 环的颜色按 Figma 原稿用白色 `#F9F9F7`（DECISIONS.md 2026-11-27，Ralph 决定）。
     /// 只限面对面底栏；单向转盘的选中模式环仍是 `#C3C2B7`，不在这个文件里。
+    /// 图标是两个完整的人，和存档、菜单里记录前面的一样（2026-12-26 Ralph 定）；单向转盘上那枚还是原来的。
+    /// 放大到 1.12 倍，和旁边单向键的图标一样宽；图形中心（9.6, 9.9）落在键心。
+    private static let pair: Path = {
+        let k: CGFloat = 1.12, center: CGFloat = 31.7162
+        return ModeIcon.pair.applying(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: center - 9.6 * k, ty: center - 9.9 * k))
+    }()
+
     static var faceSelected: some View {
-        KeyArt(viewBox: 63.4323, center: 31.7162, radius: 29.8694, ring: 3.69361, ringColor: LT.Color.text, icon: [
-            "M37.0179 39.4187C37.0179 37.7207 36.3433 36.0923 35.1427 34.8916C33.942 33.691 32.3136 33.0164 30.6156 33.0164C28.9176 33.0164 27.2892 33.691 26.0885 34.8916C24.8879 36.0923 24.2133 37.7207 24.2133 39.4187",
-            "M34.617 29.015C34.617 31.225 32.8255 33.0164 30.6156 33.0164C28.4057 33.0164 26.6142 31.225 26.6142 29.015C26.6142 26.8051 28.4057 25.0136 30.6156 25.0136C32.8255 25.0136 34.617 26.8051 34.617 29.015Z",
-            "M40.219 38.6184C40.219 35.9215 38.6184 33.4166 37.0179 32.2162C37.544 31.8214 37.9647 31.3031 38.2427 30.707C38.5208 30.111 38.6476 29.4556 38.612 28.7988C38.5764 28.142 38.3795 27.5042 38.0386 26.9417C37.6977 26.3792 37.2234 25.9094 36.6577 25.5738",
-        ])
+        KeyArt(viewBox: 63.4323, center: 31.7162, radius: 29.8694, ring: 3.69361, ringColor: LT.Color.text, icon: pair)
     }
 }
 
@@ -492,7 +495,7 @@ private struct KeyArt: View {
     var ring: CGFloat?
     /// 选中环颜色。面对面键用 `#F9F9F7`；默认跟图标同色 `#C3C2B7`。
     var ringColor: SwiftUI.Color = LT.Color.icon
-    var icon: [String]
+    var icon: Path
 
     var body: some View {
         Canvas { context, size in
@@ -506,9 +509,7 @@ private struct KeyArt: View {
             }
             let transform = CGAffineTransform(scaleX: s, y: s)
             let style = StrokeStyle(lineWidth: 1.47744 * s, lineCap: .round, lineJoin: .round)
-            for d in icon {
-                context.stroke(SVGPath.parse(d).applying(transform), with: .color(LT.Color.icon), style: style)
-            }
+            context.stroke(icon.applying(transform), with: .color(LT.Color.icon), style: style)
         }
         .aspectRatio(1, contentMode: .fit)
     }

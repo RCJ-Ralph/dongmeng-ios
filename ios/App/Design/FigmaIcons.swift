@@ -240,6 +240,46 @@ enum FigmaIcon {
     ]
 }
 
+/// 记录前面的模式图标（画板 MenuKindPair，2026-12-26 Ralph 定）：面对面是两个完整的人，单向是一个人加两道声波。
+/// 都画在 19.2 见方的格子里，两种的头顶和肩底对齐。只是画，旁白由所在的行读出模式。
+struct ModeIcon: View {
+    static let box: CGFloat = 19.2
+    let isFaceToFace: Bool
+    var color: SwiftUI.Color = LT.Color.chevron
+    var lineWidth: CGFloat = 1.48
+
+    var body: some View {
+        Canvas { context, size in
+            let s = size.width / Self.box
+            let path = (isFaceToFace ? Self.pair : Self.broadcast).applying(CGAffineTransform(scaleX: s, y: s))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth * s, lineCap: .round, lineJoin: .round))
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityHidden(true)
+    }
+
+    /// 两个人：头是 r 2.7 的圆，肩是 r 3.7 的半圆，中间留空。底栏的「面对面」键也用它。
+    static let pair: Path = {
+        var path = Path()
+        for x: CGFloat in [4.75, 14.45] {
+            path.addEllipse(in: CGRect(x: x - 2.7, y: 3.9, width: 5.4, height: 5.4))
+            let r: CGFloat = 3.7, k = r * 0.5523, base: CGFloat = 15.9
+            path.move(to: CGPoint(x: x - r, y: base))
+            path.addCurve(to: CGPoint(x: x, y: base - r), control1: CGPoint(x: x - r, y: base - k), control2: CGPoint(x: x - k, y: base - r))
+            path.addCurve(to: CGPoint(x: x + r, y: base), control1: CGPoint(x: x + k, y: base - r), control2: CGPoint(x: x + r, y: base - k))
+        }
+        return path
+    }()
+
+    /// 单向播报键的原图标，缩到人和肩一样高，左上角放在 (1.35, 2.4)。
+    static let broadcast: Path = {
+        let k: CGFloat = 0.7385
+        var path = Path()
+        for d in FigmaIcon.BroadcastButton.icon { path.addPath(SVGPath.parse(d)) }
+        return path.applying(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: 1.35 - 23.6961 * k, ty: 2.4 - 25.8628 * k))
+    }()
+}
+
 enum SVGPath {
     static func parse(_ d: String) -> Path {
         var path = Path()

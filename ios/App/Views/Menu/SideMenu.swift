@@ -152,23 +152,43 @@ struct SideMenuPanel: View {
                 groupHeader(group, u)
                 Color.clear.frame(height: (L.firstItemGap - L.headerSize * 0.75 - L.rowPitch / 2) * u)
                 ForEach(group.sessions) { session in
-                    Button { onOpenSession(session.id) } label: {
-                        Text(session.displayTitle)
-                            .font(LTFont.hanFixed(L.rowText * u))
-                            .tracking(-0.074 * u)
-                            .foregroundStyle(LT.Color.text)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(width: L.dividerWidth * u, height: L.rowPitch * u, alignment: .leading)
-                            .padding(.leading, L.left * u)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("menu.recent")
+                    let title = HistoryFormat.listTitle(session)
+                    let when = ArchiveData.recentTime(session.createdAt, now: history.now)
+                    Button { onOpenSession(session.id) } label: { recentRow(session.kind, title: title, when: when, u) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(title)
+                        .accessibilityValue([HistoryFormat.mode(session.kind), when].compactMap { $0 }.joined(separator: "，"))
+                        .accessibilityIdentifier("menu.recent")
                 }
             }
         }
         .frame(width: L.panelWidth * u, alignment: .leading)
+    }
+
+    /// 一条记录（画板 MenuKindPair）：模式图标占导航图标那一列，字和「新建翻译」对齐，时间靠右。
+    /// 不知道模式的旧记录不放图标，字还是对齐这一列。
+    private func recentRow(_ kind: HistorySessionRecord.Kind, title: String, when: String, _ u: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Group {
+                if kind == .synced { Color.clear } else { ModeIcon(isFaceToFace: kind == .faceToFace) }
+            }
+            .frame(width: L.navIcon * u, height: L.navIcon * u)
+            .padding(.trailing, (L.navTextX - L.left - L.navIcon) * u)
+            Text(title)
+                .font(LTFont.hanFixed(L.rowText * u))
+                .tracking(-0.074 * u)
+                .foregroundStyle(LT.Color.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 12 * u)
+            ProjectText.mixed(when, size: L.headerSize * u)
+                .foregroundStyle(LT.Color.chevron)
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
+        .frame(width: L.dividerWidth * u, height: L.rowPitch * u, alignment: .leading)
+        .padding(.leading, L.left * u)
+        .contentShape(Rectangle())
     }
 
     /// 分组标题：项目的是彩色圆点 + 项目名（点开项目页），「最近使用」只有字。
