@@ -19,6 +19,8 @@ struct GreetingScene: View {
     /// 底栏鼓成转盘多少、语言环长出来多少：正中那句始终在剩下的地方居中。
     let progress: CGFloat
     let ring: CGFloat
+    /// 进了专注，中线和我方那半边一起往下。
+    let keys: KeyStage
     let sx: CGFloat
     let sy: CGFloat
     let onSide: (DialSide) -> Void
@@ -41,10 +43,10 @@ struct GreetingScene: View {
         .init(text: text, language: language.id, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
     }
 
-    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中。
+    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中；进了专注往下 38。
     private var soloY: CGFloat {
         let open = max(0, progress) * min(1, ring)
-        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open
+        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open + 38 * keys.focus
     }
 
     var body: some View {
@@ -52,17 +54,18 @@ struct GreetingScene: View {
         let near = stage.layout(key(nearText, self.near), at: .near)
         let far = stage.layout(key(farText, self.far), at: .far)
         ModeMoving(stage: stage) { turn, scene in
+            let dividerY = L.dividerY + FaceToFaceSplitView.dividerFall * keys.focus
             ZStack(alignment: .topLeading) {
                 LT.Color.hairline
                     .frame(width: L.width * sx, height: L.dividerHeight * sy)
-                    .offset(x: L.leading * sx, y: L.dividerY * sy)
+                    .offset(x: L.leading * sx, y: dividerY * sy)
                     .opacity(turn.divider(in: scene))
                     .allowsHitTesting(false)
                 half(.far, layout: far, turn: turn, scene: scene)
-                    .frame(width: FaceToFaceLayout.pageWidth * sx, height: L.dividerY * sy, alignment: .topLeading)
+                    .frame(width: FaceToFaceLayout.pageWidth * sx, height: dividerY * sy, alignment: .topLeading)
                     .rotationEffect(.degrees(180))
                 half(.near, layout: near, turn: turn, scene: scene)
-                    .offset(y: (L.dividerY + L.dividerHeight) * sy)
+                    .offset(y: (dividerY + L.dividerHeight) * sy)
                 center(solo, turn: turn, scene: scene)
                 if turn.showsLine(in: scene) {
                     SwitchLineArt(line: line(solo: solo, near: near, far: far, turn: turn, scene: scene))

@@ -123,6 +123,15 @@ struct ModeFade: ViewModifier {
     func body(content: Content) -> some View { content.opacity(opacity(stage.turn)) }
 }
 
+/// 单向的缩放键：换到面对面时缩小、淡掉，切回来倒着走。
+struct ModeZoom: ViewModifier {
+    let stage: ModeStage
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(stage.turn.zoomScale(isCalm: stage.scene.isCalm)).opacity(stage.turn.zoomOpacity)
+    }
+}
+
 extension EnvironmentValues {
     /// 底部面板里的互换箭头靠它给白圈让路。
     var modeStage: ModeStage? {

@@ -64,7 +64,7 @@ final class FaceToFaceSession {
     private let microphone: ConversationMicrophone
     private let player: TTSPlayer
     /// 没录音、最后点「结束并保存」时，这些句子存进这一条。
-    private let whole = Archive()
+    let whole = Archive()
     /// 翻完但没跟着录音存的句子，按说的先后。
     private var unsaved: [HistoryTurnRecord] = []
     /// 正在录的那一段。按着话筒时开始录，正在说的这句也算进去。

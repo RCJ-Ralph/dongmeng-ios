@@ -31,6 +31,7 @@ struct PanelFace: View, Animatable {
     let onSwap: () -> Void
     @Environment(\.modeKeysLock) private var modeKeysLock
     @Environment(\.modeStage) private var modeStage
+    @Environment(\.keyStage) private var keyStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
@@ -70,8 +71,11 @@ struct PanelFace: View, Animatable {
             if progress > 0.02 {
                 letters
             }
-            code(.source)
-            code(.target)
+            Group {
+                code(.source)
+                code(.target)
+            }
+            .modifier(FocusFade(keys: keyStage))
             if progress > 0.02 {
                 swapButton
             }

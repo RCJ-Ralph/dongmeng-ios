@@ -116,6 +116,7 @@ struct RootView: View {
             case "main-f2f-key-recording": MainView(translator: screenshotTranslator, faceToFace: true, keyPreview: .full)
             case "account": SettingsHomeView(model: app.makeAccountCenter())
             case "side-menu": MainView(translator: screenshotTranslator, opensMenu: true)
+            case let screen? where screen.hasPrefix("side-menu-"): MenuScreenshot(screen: screen)
             case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
             case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
             case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
@@ -202,15 +203,22 @@ private struct ConversationScreenshot: View {
 /// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
 /// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
-/// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+/// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`hour`（录满 100 分钟了）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`；
+/// `focus`（专注界面）、`fan`（小键展开着）、`hold`（按住商标键）、`push`（推到缩放键上了），例如 `f2f-lines-7-focus-fan`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
     private let notice: CapsuleNotice?
     private let lock: TalkLock?
+    private let keys: KeyStage.Still
+    private let seconds: Int
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        let isHolding = parts.contains("hold") || parts.contains("push")
+        keys = .init(isFocused: parts.contains("focus"), isOpen: isHolding || parts.contains("fan"),
+                     isHolding: isHolding, isPushed: parts.contains("push"))
+        seconds = parts.contains("hour") ? 6321 : 192
         let moment = parts.compactMap(TalkLock.Moment.init(rawValue:)).first
         let isOver = moment == .touch || moment == .melt
         _translator = StateObject(wrappedValue: TranslationController.boardPreview(
@@ -227,17 +235,19 @@ private struct BoardScreenshot: View {
 
     var body: some View {
         MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
-                 lockPreview: lock)
+                 lockPreview: lock, keysPreview: keys, clockSeconds: seconds)
     }
 }
 
 /// 单向翻译和画板逐屏对照：`solo-lines-<几句>`，后面可以接 `at<第几句>`（往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句很长）、`longpast`（第 3 句很长）、`grow`（最新一句慢慢变长）、`say`（麦克风开着）、
-/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
+/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`hour`（录满 100 分钟了）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
 private struct SoloScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
     private let notice: CapsuleNotice?
+    private let isFocused: Bool
+    private let seconds: Int
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
@@ -249,11 +259,41 @@ private struct SoloScreenshot: View {
             grows: parts.contains("grow"),
             waits: parts.contains("wait")))
         opensDial = parts.contains("dial")
+        isFocused = parts.contains("focus")
+        seconds = parts.contains("hour") ? 6321 : 192
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
     }
 
     var body: some View {
-        MainView(translator: translator, opensDial: opensDial, noticePreview: notice, freezesClock: true)
+        MainView(translator: translator, opensDial: opensDial, noticePreview: notice, keysPreview: .init(isFocused: isFocused),
+                 clockSeconds: seconds)
+    }
+}
+
+/// 侧边菜单和画板逐屏对照：`side-menu-solo`、`side-menu-face`，后面可以接 `focus`、`rec` 和一种提示的名字；
+/// `side-menu-search`（搜「港口」）、`side-menu-search-none`（没有找到）。
+private struct MenuScreenshot: View {
+    @StateObject private var translator: TranslationController
+    private let isFace: Bool
+    private let isFocused: Bool
+    private let menu: MenuStage.Still
+    private let notice: CapsuleNotice?
+
+    init(screen: String) {
+        let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        let isFace = parts.contains("face"), isSearching = parts.contains("search"), records = parts.contains("rec")
+        self.isFace = isFace
+        isFocused = parts.contains("focus")
+        menu = .init(isSearching: isSearching, query: !isSearching ? "" : parts.contains("none") ? "集装箱码头" : "港口")
+        notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
+        _translator = StateObject(wrappedValue: isFace
+            ? .boardPreview(count: 7, talking: nil, recording: records, long: nil, grows: false)
+            : .soloPreview(count: isSearching ? 0 : 7, talking: !isSearching, recording: records, long: nil, grows: false, waits: false))
+    }
+
+    var body: some View {
+        MainView(translator: translator, faceToFace: isFace, opensMenu: true, conversation: isFace, noticePreview: notice,
+                 keysPreview: .init(isFocused: isFocused), menuPreview: menu, clockSeconds: 192)
     }
 }
 

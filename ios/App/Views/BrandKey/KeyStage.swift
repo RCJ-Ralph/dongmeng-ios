@@ -1,0 +1,425 @@
+import SwiftUI
+import UIKit
+import Observation
+import LiveTransCore
+
+/// 商标键展开、按住、进出专注这一刻走到哪了；动作由 `KeyFan` 一帧一帧走过去（画板「专注界面」，2026-12-27 做进 App）。
+///
+/// 总规则：手上正在做的事最先。小键开着、正在收、正在进出专注时，胶囊都先等着（`isClear`），停稳了再出来、从头计时。
+@Observable final class KeyStage {
+    typealias Petal = KeyFan.Petal
+
+    /// 每帧都变，只让真正要重画的小块去读（`KeyMoving`）。
+    private(set) var fan: KeyFan
+    /// 专注走到哪了，0 平时、1 专注。和 `fan` 分开，小键动的时候整页不用跟着重画（`FocusMoving`）。
+    private(set) var focus: CGFloat
+    private(set) var isOpen = false
+    /// 按住商标键长出来的：只有缩放键，还连着。
+    private(set) var isHolding = false
+    /// 推到缩放键上了，松手就进出专注。
+    private(set) var isPushed = false
+    private(set) var isFocused: Bool
+    /// 都收好、停稳了，胶囊可以出来。
+    private(set) var isClear: Bool
+    /// 面板完全沉下去了。
+    private(set) var isSunk: Bool
+    /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
+    private(set) var isRoomy: Bool
+    /// 手指正把面板往下划，和松手以后还没停稳：单向的胶囊只在这时候等着，点缩放键不用等。
+    private(set) var isSinking = false
+    /// 小键长出来、断开，各轻轻震一下。
+    private(set) var growTicks = 0
+    private(set) var splitTicks = 0
+    /// 展开的时候胶囊正开着：那一条已经看到过，键不为它亮边。
+    private(set) var seen: String?
+
+    /// 侧边菜单拉开多少，商标跟着收成「×」；菜单说了算的时候小键赶紧收。
+    @ObservationIgnored private var menuFold: CGFloat
+    @ObservationIgnored private var isHurried = false
+
+    /// 我方正在说：专注时胶囊把地方让给锁。
+    @ObservationIgnored var isNearTalking = false {
+        didSet { if oldValue != isNearTalking { refresh() } }
+    }
+
+    @ObservationIgnored private let notices: NoticeStage
+    @ObservationIgnored private let lock: TalkLock
+    @ObservationIgnored private let clocks: ClockStage
+    @ObservationIgnored private let isStill: Bool
+    @ObservationIgnored private var held: Petal?
+    @ObservationIgnored private var ticker: FrameTicker?
+    @ObservationIgnored private var idle: Task<Void, Never>?
+    @ObservationIgnored private var swap: Task<Void, Never>?
+
+    /// 停在某个样子，截图用；平时都从没展开开始。
+    struct Still {
+        var isFocused = false
+        var isOpen = false
+        var isHolding = false
+        var isPushed = false
+    }
+
+    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil, menuFold: CGFloat = 0) {
+        self.notices = notices
+        self.lock = lock
+        self.clocks = clocks
+        self.menuFold = menuFold
+        isStill = still?.isOpen == true
+        let start = still ?? Still()
+        isFocused = start.isFocused
+        isOpen = start.isOpen
+        isHolding = start.isHolding
+        isPushed = start.isPushed
+        let goal = KeyFan.Goal(isOpen: start.isOpen, isHolding: start.isHolding, isPushed: start.isPushed, isFocused: start.isFocused,
+                               menuFold: menuFold)
+        var fan = KeyFan(settled: goal)
+        if start.isHolding {
+            // 连着的那一截要走一会儿才有。
+            fan = KeyFan(settled: .init(isFocused: start.isFocused))
+            for _ in 0..<72 { _ = fan.step(1.0 / 60, to: goal) }
+        }
+        self.fan = fan
+        focus = fan.focus
+        isClear = !start.isOpen
+        isSunk = start.isFocused
+        isRoomy = start.isFocused
+        if lock.focus != fan.focus { lock.focus = fan.focus }
+    }
+
+    private var goal: KeyFan.Goal {
+        .init(isOpen: isOpen, isHolding: isHolding, isPushed: isPushed, held: held, isFocused: isFocused,
+              waits: notices.notice != nil && notices.motion.out > 0.12, menuFold: menuFold, isHurried: isHurried)
+    }
+
+    // MARK: - 展开、收起
+
+    /// 小键多久没人碰就收。截图和界面测试用 `-LTKeyIdle 60` 放长。
+    private static let idleSeconds: Double = {
+        #if DEBUG || PREVIEW_BYPASS
+        let value = UserDefaults.standard.double(forKey: "LTKeyIdle")
+        if value > 0 { return value }
+        #endif
+        return 4
+    }()
+
+    func toggle() {
+        if isOpen { close() } else { open() }
+    }
+
+    func open() {
+        begin(holding: false)
+        arm()
+    }
+
+    /// 按住：先只长出缩放键，还连着。
+    private func hold() {
+        guard !isOpen else { return }
+        begin(holding: true)
+        growTicks += 1
+    }
+
+    private func begin(holding: Bool) {
+        if !isOpen { seen = notices.isCircle ? nil : notices.notice?.text }
+        idle?.cancel()
+        if isHolding != holding { isHolding = holding }
+        if isPushed { isPushed = false }
+        if !isOpen { isOpen = true }
+        run()
+    }
+
+    func close() {
+        idle?.cancel()
+        held = nil
+        guard isOpen else { return }
+        isHolding = false
+        isPushed = false
+        isOpen = false
+        run()
+    }
+
+    /// 从头计时。手指按着、用旁白时不自己收。
+    private func arm() {
+        idle?.cancel()
+        guard isOpen, !isHolding, !isStill, !UIAccessibility.isVoiceOverRunning else { return }
+        idle = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil else { return }
+            self?.close()
+        }
+    }
+
+    /// 手指按在哪个小键上，抬起来是 nil。
+    func press(_ petal: Petal?) {
+        guard held != petal else { return }
+        held = petal
+        if petal == nil { arm() } else { idle?.cancel() }
+        run()
+    }
+
+    /// 侧边菜单动了一下。
+    func follow(fold: CGFloat, isHurried: Bool) {
+        guard menuFold != fold || self.isHurried != isHurried else { return }
+        menuFold = fold
+        self.isHurried = isHurried
+        run()
+    }
+
+    // MARK: - 专注
+
+    func setFocus(_ focused: Bool) {
+        guard isFocused != focused else { return }
+        isFocused = focused
+        run()
+    }
+
+    /// 点了缩放键：小键先动，紧接着进出专注。
+    func zoom() {
+        close()
+        swap?.cancel()
+        swap = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, let self else { return }
+            setFocus(!isFocused)
+        }
+    }
+
+    // MARK: - 手指在商标键上
+
+    @ObservationIgnored private var pressedAt = Date.distantPast
+    @ObservationIgnored private var hasSlid = false
+    @ObservationIgnored private var aimed: Petal?
+    @ObservationIgnored private var holding: Task<Void, Never>?
+
+    /// 按住四分之一秒左右就长出缩放键。
+    private static let holdDelay = 0.24
+    /// 按超过这么久再松手，不算点。
+    static let tapLimit = 0.45
+
+    func keyDown() {
+        pressedAt = Date()
+        hasSlid = false
+        aimed = nil
+        holding?.cancel()
+        guard !isOpen else { return }
+        holding = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, let self else { return }
+            hasSlid = true
+            hold()
+        }
+    }
+
+    /// `moved`：从按下的地方走了多远；`point`、`center`：手指和商标键的圆心在屏幕上哪里。
+    func keyMoved(by moved: CGSize, to point: CGPoint, center: CGPoint) {
+        if !hasSlid {
+            guard hypot(moved.width, moved.height) >= 12 else { return }
+            holding?.cancel()
+            hasSlid = true
+            // 直接往上一推就是进出专注，不用等它长出来；往别处滑就全部展开。
+            if !isOpen, moved.height < 0, -moved.height > abs(moved.width) { hold() } else { open() }
+        }
+        idle?.cancel()
+        let dx = (point.x - center.x) * (isFocused ? 1 : -1), dy = point.y - center.y
+        if isHolding, dx > 30, dy > -30 {
+            isHolding = false
+            isPushed = false
+            run()
+        }
+        let target = KeyFanPose.target(dx: dx, dy: dy, count: isFocused ? 3 : 2, isHolding: isHolding,
+                                       time: clocks.clock.width * clocks.clock.shown)
+        aimed = target
+        if isHolding {
+            push(target == .zoom)
+        } else if held != target {
+            held = target
+            run()
+        }
+    }
+
+    private func push(_ pushed: Bool) {
+        guard isPushed != pushed else { return }
+        isPushed = pushed
+        held = pushed ? .zoom : nil
+        if pushed { splitTicks += 1 }
+        run()
+    }
+
+    /// 松手。选中了哪个小键就返回哪个。
+    func keyUp(isCancelled: Bool) -> Petal? {
+        holding?.cancel()
+        let target = aimed
+        aimed = nil
+        guard hasSlid else {
+            if !isCancelled, Date().timeIntervalSince(pressedAt) <= Self.tapLimit { toggle() } else { arm() }
+            return nil
+        }
+        hasSlid = false
+        if let target, !isCancelled { return target }
+        if isHolding {
+            close()
+        } else {
+            held = nil
+            arm()
+            run()
+        }
+        return nil
+    }
+
+    // MARK: - 面板往下划
+
+    @ObservationIgnored private var sinkFrom: CGFloat = 0
+    @ObservationIgnored private var sinkSpeed: CGFloat = 0
+    @ObservationIgnored private var sinkLast: (y: CGFloat, at: CFTimeInterval) = (0, 0)
+    /// 手指走这么远（393 画板），界面走完一整程。
+    private static let sinkTravel: CGFloat = 151
+
+    /// `distance`：手指往下走了多远，393 画板坐标。
+    func sink(by distance: CGFloat) {
+        let now = CACurrentMediaTime()
+        if !fan.isDragging {
+            guard !isFocused, !isStill else { return }
+            close()
+            isSinking = true
+            sinkFrom = fan.focus
+            sinkSpeed = 0
+            sinkLast = (distance, now)
+        }
+        if now - sinkLast.at > 0.004 {
+            sinkSpeed = sinkSpeed * 0.4 + 0.6 * (distance - sinkLast.y) / CGFloat(now - sinkLast.at)
+            sinkLast = (distance, now)
+        }
+        var next = fan
+        next.drag(to: sinkFrom + distance / Self.sinkTravel)
+        apply(next)
+        run()
+    }
+
+    func endSink(isCancelled: Bool) {
+        guard fan.isDragging else { return }
+        let rests = CACurrentMediaTime() - sinkLast.at > 0.09
+        var next = fan
+        let goes = next.drop(velocity: rests ? 0 : sinkSpeed / Self.sinkTravel)
+        apply(next)
+        isFocused = goes && !isCancelled
+        run()
+        // 松手时就停在位上的，没有动画要等。
+        if ticker == nil { isSinking = false }
+    }
+
+    // MARK: - 一帧一帧走
+
+    /// 专注时我方正在说、或者锁还没收完：胶囊等着，把地方让给锁。
+    private var yields: Bool { isFocused && isNearTalking }
+    private var isLockOut: Bool { isFocused && lock.motion(.near).out > 0.12 }
+
+    private func refresh() {
+        let clear = fan.isClear(for: goal) && !yields && !isLockOut
+        if isClear != clear { isClear = clear }
+        if !clear { run() }
+    }
+
+    private func apply(_ next: KeyFan) {
+        if fan != next { fan = next }
+        if focus != next.focus {
+            focus = next.focus
+            lock.focus = next.focus
+        }
+        let sunk = next.focus > 0.995
+        if isSunk != sunk { isSunk = sunk }
+        let roomy = isFocused || next.focus > 0.001
+        if isRoomy != roomy { isRoomy = roomy }
+    }
+
+    /// 只在有东西要动的时候跟着屏幕刷新，停稳就歇。
+    private func run() {
+        guard !isStill else { return }
+        let clear = fan.isClear(for: goal) && !yields && !isLockOut
+        if isClear, !clear { isClear = false }
+        guard ticker == nil else { return }
+        let isCalm = UIAccessibility.isReduceMotionEnabled
+        ticker = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            var next = fan
+            let moves = next.step(dt, to: goal, isCalm: isCalm)
+            apply(next)
+            // 说完以后还要等锁收回去。
+            let waits = isLockOut && !yields
+            let clear = fan.isClear(for: goal) && !yields && !isLockOut
+            if isClear != clear { isClear = clear }
+            if isSinking, !fan.isDragging, abs(fan.focus - (isFocused ? 1 : 0)) < 0.04 { isSinking = false }
+            if !moves, !waits { ticker = nil }
+            return moves || waits
+        }
+    }
+}
+
+/// 商标键每动一帧，只重画里面这一小块。
+struct KeyMoving<Content: View>: View {
+    let keys: KeyStage
+    @ViewBuilder let content: (KeyFan) -> Content
+
+    var body: some View { content(keys.fan) }
+}
+
+/// 进出专注每走一帧，只重画里面这一小块。
+struct FocusMoving<Content: View>: View {
+    let keys: KeyStage
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var body: some View { content(keys.focus) }
+}
+
+/// 进专注时跟着长高：`base` 加上走到哪了那么多份 `grow`。
+struct FocusHeight: ViewModifier {
+    let keys: KeyStage
+    var width: CGFloat?
+    let base: CGFloat
+    let grow: CGFloat
+    var alignment: Alignment = .topLeading
+
+    func body(content: Content) -> some View {
+        content.frame(width: width, height: max(0, base + grow * keys.focus), alignment: alignment)
+    }
+}
+
+/// 进专注时挪开多少。
+struct FocusShift: ViewModifier {
+    let keys: KeyStage
+    let shift: CGSize
+
+    func body(content: Content) -> some View {
+        content.offset(x: shift.width * keys.focus, y: shift.height * keys.focus)
+    }
+}
+
+/// 底部面板、录音键、模式键：进专注时一起沉到屏幕外面，沉下去以后整个不在。
+struct FocusSink: ViewModifier {
+    let keys: KeyStage
+    /// 1pt 画板长度在屏幕上的长度。
+    let unit: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: 190 * unit * keys.focus)
+            .opacity(keys.isSunk ? 0 : 1)
+            .allowsHitTesting(!keys.isFocused)
+    }
+}
+
+/// 两种语言的名字跟着面板往下走时先淡掉，不压在话筒上。
+struct FocusFade: ViewModifier {
+    let keys: KeyStage?
+
+    func body(content: Content) -> some View {
+        content.opacity(Double(max(0, min(1, 1 - 5 * (keys?.focus ?? 0)))))
+    }
+}
+
+extension EnvironmentValues {
+    /// 底部面板里的语言名靠它知道专注走到哪了。
+    var keyStage: KeyStage? {
+        get { self[KeyStageKey.self] }
+        set { self[KeyStageKey.self] = newValue }
+    }
+}
+
+private struct KeyStageKey: EnvironmentKey {
+    static let defaultValue: KeyStage? = nil
+}

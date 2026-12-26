@@ -50,6 +50,8 @@ enum LT {
         static let onLight = SwiftUI.Color(hex: 0x151515)
         /// 菜单键的磨砂填充。
         static let glassTint = SwiftUI.Color(hex: 0xF9F9F7, opacity: 0.2)
+        /// 上面这层玻璃叠在页面底色上看到的颜色，不透明。
+        static let glassOnPage = SwiftUI.Color(hex: 0x434342)
         static let raised = SwiftUI.Color(hex: 0x3A3A3A)
     }
 

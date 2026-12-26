@@ -48,6 +48,18 @@ public struct CapsuleNotice: Equatable, Sendable {
         self.staysAfterDismiss = staysAfterDismiss
     }
 
+    // MARK: - 停多久
+
+    /// 「录音已保存到本机」说完就消失，「正在连接」收成圆：不用点的只停这么久（2026-12-27 Ralph 定）。
+    public static let glance: Double = 1.4
+
+    /// 展开以后几秒没人碰就收成圆；nil 是一直开着，或者像「已保存」那样自己消失。
+    /// 专注时商标键被胶囊占着，「用量已用完」也要收，不然键点不到。
+    public func dwell(isFocused: Bool) -> Double? {
+        guard tone != .success, collapses || isFocused else { return nil }
+        return action == nil ? Self.glance : 4
+    }
+
     // MARK: - 固定的几种
 
     public static let saved = CapsuleNotice(text: "录音已保存到本机", icon: .check, tone: .success, collapses: false)
@@ -91,7 +103,7 @@ public struct CapsuleNotice: Equatable, Sendable {
         case "尝试太频繁": return warning("操作过于频繁", .hourglass)
         case "出错了": return warning("发生未知错误", .alert)
         case "麦克风权限已关闭": return danger("麦克风权限已关闭", .micOff, .openSettings, "去设置")
-        case "已在另一台设备开始翻译": return danger("翻译已转至其他设备", .phone, .restart, "在此继续")
+        case "已在另一台设备开始翻译": return danger("已转至其他设备", .phone, .restart, "在此继续")
         case "翻译已结束": return danger("翻译会话已结束", .stop, .restart, "重新开始")
         // 翻译途中没人在输密码，「账户或密码不对」就是登录凭证失效了。
         case "登录已过期", "账户或密码不对": return danger("登录已过期", .key, .login, "重新登录")

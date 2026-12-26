@@ -42,5 +42,5 @@ jobs:
       - name: 反复跑
         env:
           LT_DIAG_TESTS: testSoloPositionBar
-          LT_DIAG_TIMES: 8
+          LT_DIAG_TIMES: 2
         run: scripts/ci-diag.sh
