@@ -41,6 +41,8 @@ final class TranslationController: ObservableObject {
     @Published private(set) var recordingSince: Date?
     /// 按了话筒、还没连上翻译服务。
     @Published private(set) var isWaitingForService = false
+    /// 面对面锁住以后太久没人说话，蓝边正在收短，收完就结束。
+    @Published private(set) var isTalkEnding = false
 
     enum RecordingOutcome: Equatable { case saved, cut }
     /// 上一段录音存好没有；胶囊看过以后清掉。
@@ -287,6 +289,7 @@ final class TranslationController: ObservableObject {
                 phase = .failed(message)
             }
         }
+        session.onEnding = { [weak self] in self?.isTalkEnding = $0 }
         session.onError = { [weak self, weak session] message in
             guard let self, let session, conversation === session else { return }
             guard !isActive else {
@@ -398,6 +401,7 @@ final class TranslationController: ObservableObject {
     var hasPending: Bool { conversation?.hasPending == true }
 
     private func retire(_ session: FaceToFaceSession) {
+        isTalkEnding = false
         if session.hasUnsaved { ended.append(session) }
         isWaitingForService = false
     }
@@ -419,10 +423,34 @@ final class TranslationController: ObservableObject {
             else { conversation.release(side) }
         } else if api == nil {
             // 截图和界面测试预览不打开真实麦克风。
+            previewQuiet?.cancel()
+            isTalkEnding = false
             self.side = side
             phase = pressed ? .listening : .idle
             if previewsTurns { previewTurn(side, pressed: pressed) }
         }
+    }
+
+    /// 锁住：松手也接着收，再点一下才结束。
+    func lockMicrophone(_ side: Side) {
+        if let conversation {
+            conversation.lock(side)
+        } else if api == nil, previewsTurns {
+            // 预览里没有声音，当成一直没人说话。
+            previewQuiet = Task { [weak self] in
+                guard (try? await Task.sleep(for: .seconds(Self.previewQuietSeconds))) != nil else { return }
+                self?.isTalkEnding = true
+                guard (try? await Task.sleep(for: .seconds(TalkTurn.ending))) != nil else { return }
+                self?.setMicrophone(side, pressed: false, source: "", target: "")
+            }
+        }
+    }
+
+    private var previewQuiet: Task<Void, Never>?
+    /// 界面测试用 `-LTTalkQuiet 1` 缩短。
+    private static var previewQuietSeconds: Double {
+        let override = UserDefaults.standard.double(forKey: "LTTalkQuiet")
+        return override > 0 ? override : TalkTurn.quiet
     }
 
     /// 单向听写。面对面的连接和音频由 FaceToFaceSession 独立处理。

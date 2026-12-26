@@ -7,7 +7,7 @@ public struct TurnAudioBuffer: Sendable {
     private var capacity = 20 * AudioFormat.sampleRate
     private var packetizer = PCMPacketizer()
     private var packets: [Data] = []
-    /// 已经交出去的，断线重连时从头再发。一句最长 25 秒，约 800 KB。
+    /// 已经交出去的，断线重连时从头再发。每分钟约 2 MB，一段最多几分钟。
     private var sent: [Data] = []
     private var queuedSamples = 0
     private var sealed = false

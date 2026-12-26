@@ -32,8 +32,10 @@ struct FaceToFaceBar: View {
     var isMicOff: Bool
     /// 我方话筒正按着（含旁白的「轻点两下」）。
     var isHeld: Bool
-    /// 我方话筒：true 为按下，false 为松开或中断。
-    var onTalk: (Bool) -> Void
+    /// 锁住以后太久没人说话，蓝边正在收短。
+    var isEnding: Bool
+    var lock: TalkLock
+    var onTalk: (MicTouch) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
@@ -60,7 +62,9 @@ struct FaceToFaceBar: View {
          isOtherTalking: Bool = false,
          isMicOff: Bool = false,
          isHeld: Bool = false,
-         onTalk: @escaping (Bool) -> Void = { _ in }) {
+         isEnding: Bool = false,
+         lock: TalkLock,
+         onTalk: @escaping (MicTouch) -> Void = { _ in }) {
         _source = source
         _target = target
         _editing = editing
@@ -78,6 +82,8 @@ struct FaceToFaceBar: View {
         self.isOtherTalking = isOtherTalking
         self.isMicOff = isMicOff
         self.isHeld = isHeld
+        self.isEnding = isEnding
+        self.lock = lock
         self.onTalk = onTalk
     }
 
@@ -167,6 +173,7 @@ struct FaceToFaceBar: View {
         // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
             dial(board: board)
+                .environment(\.hidesTargetName, lock.side == .near)
                 .allowsHitTesting(isRound)
             if !isRound {
                 expandArea(u, board: board)
@@ -177,6 +184,11 @@ struct FaceToFaceBar: View {
                 .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
             recordKey(u, board: board)
                 .offset(slide(from: L.record, to: DialLayout.record, u))
+            // 锁从话筒后面出来，所以先画。
+            DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
+                TalkLockKey(side: .near, lock: lock, unit: u) { onTalk(.toggle) }
+            }
+            .offset(slide(from: L.archive, to: DialLayout.archive, u))
             nearMic(u, board: board)
                 .offset(slide(from: L.archive, to: DialLayout.archive, u))
         }
@@ -283,13 +295,14 @@ struct FaceToFaceBar: View {
                 Circle().fill(LT.Color.pressed)
                 FigmaIcon.mic(color: LT.Color.icon)
                     .frame(width: 19.207 * u, height: 19.207 * u)
-                TalkEdge(isTalking: isTalking, unit: u)
+                TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
-            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isOff: isMicOff, press: onTalk))
+            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked && lock.side == .near,
+                              isOff: isMicOff, touch: onTalk))
             .modifier(DimmedMic(isActive: isOtherTalking || isMicOff))
-            .modifier(HeldScale(isHeld: isHeld))
+            .modifier(HeldScale(isHeld: isHeld && !lock.isLocked))
         }
     }
 
@@ -316,24 +329,35 @@ private struct PanelTapShape: Shape {
     }
 }
 
+/// 手指在话筒上做了什么。
+enum MicTouch {
+    case down
+    /// 往屏幕中间走了多远，反方向是负的。
+    case move(CGFloat)
+    case up
+    /// 旁白轻点两下、或者点了锁：没在说就开始并锁住，在说就结束。
+    case toggle
+}
+
 /// 按住说话键的手势和旁白，右下角（我方）和左上角（对方）共用。
 struct TalkKey: ViewModifier {
     let side: SubtitleTranscript.Side
     let isTalking: Bool
     let isHeld: Bool
+    var isLocked = false
     var isOff = false
-    let press: (Bool) -> Void
+    let touch: (MicTouch) -> Void
 
     func body(content: Content) -> some View {
         content
-            .modifier(MicPress(changed: press))
+            .modifier(MicPress(inward: side == .near ? -1 : 1, touch: touch))
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(side == .near ? "f2f.mic.near" : "f2f.mic.far")
             .accessibilityLabel(side == .near ? "我方话筒" : "对方话筒")
-            .accessibilityValue(isOff ? TranslationController.microphoneDenied : isTalking ? "正在说" : "按住说话")
+            .accessibilityValue(isOff ? TranslationController.microphoneDenied : isLocked ? "已锁定，正在说" : isTalking ? "正在说" : "按住说话")
             .accessibilityHint(isOff ? "到设置里打开麦克风权限后才能用" : isHeld ? "轻点两下停止收音" : "轻点两下开始收音")
-            .accessibilityAction { press(!isHeld) }
+            .accessibilityAction { touch(.toggle) }
             .accessibilityAddTraits(isTalking ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 }
@@ -363,18 +387,23 @@ struct DimmedMic: ViewModifier {
 
 /// 零距离按下，系统取消手势时 GestureState 也会复位。每个话筒独立跟踪一根手指。
 struct MicPress: ViewModifier {
-    let changed: (Bool) -> Void
+    /// 屏幕中间在哪边：我方往上是 -1，对方往下是 1。
+    let inward: CGFloat
+    let touch: (MicTouch) -> Void
     @GestureState private var pressed = false
     @State private var sentDown = false
 
     func body(content: Content) -> some View {
         content
-            .gesture(DragGesture(minimumDistance: 0)
+            // 面板缩回时话筒自己也在动，按整个屏幕量才准。
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .updating($pressed) { _, state, _ in state = true }
-                .onChanged { _ in
-                    guard !sentDown else { return }
-                    sentDown = true
-                    changed(true)
+                .onChanged { value in
+                    if !sentDown {
+                        sentDown = true
+                        touch(.down)
+                    }
+                    touch(.move(value.translation.height * inward))
                 }
                 .onEnded { _ in release() })
             .onChange(of: pressed) { _, down in
@@ -385,7 +414,7 @@ struct MicPress: ViewModifier {
     private func release() {
         guard sentDown else { return }
         sentDown = false
-        changed(false)
+        touch(.up)
     }
 }
 

@@ -188,6 +188,12 @@ final class ConversationMicrophone {
     func begin(_ id: UUID) { turns.begin(id, at: AudioCapture.now) }
     func end(_ id: UUID) { turns.end(id, at: AudioCapture.now) }
     func cancel(_ id: UUID) { turns.cancel(id) }
+    /// 从这一刻起算下一段，中间不漏一帧。
+    func hand(_ id: UUID, to next: UUID) {
+        let now = AudioCapture.now
+        turns.end(id, at: now)
+        turns.begin(next, at: now)
+    }
 
     func suspend() {
         observers.forEach(NotificationCenter.default.removeObserver)

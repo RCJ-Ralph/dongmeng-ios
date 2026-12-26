@@ -64,6 +64,7 @@ struct MainView: View {
     @State private var heldMic: TranslationController.Side?
     /// 一方正在说时另一方已经按住了话筒：等那边松手，从那时起收这一方。
     @State private var waitingMic: TranslationController.Side?
+    @State private var lock = TalkLock()
     @State private var pressedAt = Date.distantPast
     /// 还没有句子时只轻点了一下话筒：「按住话筒说话」多留一会儿，不然一闪就没了。每点一次加一，留完归零。
     @State private var tapHint = 0
@@ -72,7 +73,7 @@ struct MainView: View {
     /// 权限关着时又按了话筒或录音键：让提示胶囊重新展开。
     @State private var micReminder = 0
     @State private var recordTicks = 0
-    /// 一句说完：松手，或者到 25 秒自动收住。
+    /// 一句说完：松手，再点一下，或者锁住以后太久没人说话自动结束。
     @State private var releaseTicks = 0
     /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
     @State private var openedNotice: CapsuleNotice?
@@ -95,7 +96,7 @@ struct MainView: View {
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
          initialTarget: DialLanguage? = nil, capsulePreview: StatusCapsulePreview? = nil,
          keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false, conversation: Bool = false,
-         arc: Bool = false, noticePreview: CapsuleNotice? = nil) {
+         arc: Bool = false, noticePreview: CapsuleNotice? = nil, lockPreview: TalkLock? = nil) {
         self.translator = translator
         self.opensMenu = opensMenu
         self.capsulePreview = capsulePreview
@@ -107,6 +108,7 @@ struct MainView: View {
         if faceToFace { _mode = State(initialValue: .faceToFace) }
         if conversation { _inConversation = State(initialValue: true) }
         if arc { _arc = State(initialValue: true) }
+        if let lockPreview { _lock = State(initialValue: lockPreview) }
         self.noticePreview = noticePreview
         clockFrozen = conversation
     }
@@ -464,7 +466,9 @@ struct MainView: View {
                                   isOtherTalking: talkingSide == .far,
                                   isMicOff: isMicOff,
                                   isHeld: heldMic == .near,
-                                  onTalk: { pressMic(.near, down: $0) })
+                                  isEnding: translator.isTalkEnding,
+                                  lock: lock,
+                                  onTalk: { touchMic(.near, $0) })
                 }
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
@@ -488,6 +492,8 @@ struct MainView: View {
                     }
                     .animation(LT.Motion.letter(reduceMotion), value: isRecording)
                     .position(x: w / 2, y: Self.topRowY * sy)
+                    TalkLockKey(side: .far, lock: lock) { touchMic(.far, .toggle) }
+                        .position(x: ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2, y: Self.topRowY * sy)
                     farMic
                         .padding(.leading, ArchiveTopBarMetrics.inset * sx)
                         .frame(width: w, alignment: .leading)
@@ -536,15 +542,19 @@ struct MainView: View {
             if let heldMic { pressMic(heldMic, down: false) }
             translator.setConversationInputVisible(false)
         }
-        // 单句到时长上限或出错时控制器自己停，手指还按着也要清掉。
+        // 锁住以后太久没人说话、或者出错时控制器自己停，手指还按着也要清掉。
         .onChange(of: talkingSide) { previous, current in
-            if previous == heldMic, current == nil { heldMic = nil }
+            if previous == heldMic, current == nil {
+                heldMic = nil
+                lock.end()
+            }
             if previous != nil { releaseTicks += 1 }
         }
         .onChange(of: inConversation) { _, active in
             if !active {
                 heldMic = nil
                 waitingMic = nil
+                lock.end()
             }
         }
         .modifier(NoticeSpeaker(notice: notice, reminder: micReminder))
@@ -622,7 +632,7 @@ struct MainView: View {
             // 图标倒过来，朝向对面的人；蓝边也从对方看到的正上方开始收短。
             FigmaIcon.mic(color: LT.Color.icon)
                 .frame(width: 21, height: 21)
-            TalkEdge(isTalking: isTalking)
+            TalkEdge(isTalking: isTalking, isEnding: translator.isTalkEnding)
         }
         .rotationEffect(.degrees(180))
         .frame(width: FaceToFaceLayout.farMicWidth, height: ArchiveTopBarMetrics.key)
@@ -635,11 +645,12 @@ struct MainView: View {
         }
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
-                          isOff: isMicOff, press: { pressMic(.far, down: $0) }))
+                          isLocked: lock.isLocked && lock.side == .far,
+                          isOff: isMicOff, touch: { touchMic(.far, $0) }))
         .modifier(DimmedMic(isActive: talkingSide == .near || isMicOff))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
         .background(shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
-        .modifier(HeldScale(isHeld: heldMic == .far))
+        .modifier(HeldScale(isHeld: heldMic == .far && !lock.isLocked))
     }
 
     /// 录音时长，顶栏正中，和菜单键、对方话筒同一行；只在录音时有（2026-12-25 Ralph 定）。
@@ -984,6 +995,38 @@ struct MainView: View {
 
     // MARK: - 翻译
 
+    /// 按下、往屏幕中间推、松开。锁住以后松手不算，再点一下话筒或锁才结束。
+    private func touchMic(_ side: TranslationController.Side, _ touch: MicTouch) {
+        switch touch {
+        case .down:
+            if lock.isLocked, let locked = heldMic {
+                pressMic(locked, down: false)
+                // 点的是另一只话筒：那边结束，这边接着说。
+                if locked == side { return }
+            }
+            pressMic(side, down: true)
+        case .move(let distance):
+            if heldMic == side, lock.move(side, by: distance) { lockMic(side) }
+        case .up:
+            if heldMic == side, lock.isLocked { return }
+            pressMic(side, down: false)
+        case .toggle:
+            if let held = heldMic, held == side || lock.isLocked {
+                pressMic(held, down: false)
+                if held == side { return }
+            }
+            pressMic(side, down: true)
+            lockMic(side)
+        }
+    }
+
+    private func lockMic(_ side: TranslationController.Side) {
+        guard heldMic == side else { return }
+        lock.lock(side)
+        recordTicks += 1
+        translator.lockMicrophone(side)
+    }
+
     /// 只接受先按下的手指，避免另一侧的松手事件结束本轮。
     private func pressMic(_ side: TranslationController.Side, down: Bool) {
         if down {
@@ -1003,11 +1046,13 @@ struct MainView: View {
                 beginConversation()
             }
             heldMic = side
+            lock.begin(side)
             pressedAt = Date()
         } else {
             if waitingMic == side { waitingMic = nil }
             guard heldMic == side else { return }
             heldMic = nil
+            lock.end()
             if translator.lines.isEmpty, Date().timeIntervalSince(pressedAt) < TalkTurn.minimum { tapHint += 1 }
         }
         talk(side, down: down)

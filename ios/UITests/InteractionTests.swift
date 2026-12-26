@@ -1229,14 +1229,76 @@ final class InteractionTests: XCTestCase {
                                 timeout: timeout) == .completed
     }
 
-    /// 蓝边在最后 5 秒收短，只截图给人看。
-    func testFaceToFaceTalkLightShrinks() {
+    /// 按住话筒往屏幕中间推就锁住，松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
+    func testFaceToFaceLockTalk() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "120",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8))
-        Thread.sleep(forTimeInterval: 22)
+        let near = app.buttons["f2f.mic.near"], far = app.buttons["f2f.mic.far"]
+        let nearLock = app.buttons["f2f.lock.near"], farLock = app.buttons["f2f.lock.far"]
+        let locked = "已锁定，正在说"
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        XCTAssertFalse(nearLock.exists)
+
+        // 没推到头就松手，和平时一样结束。
+        push(near, by: -24)
+        XCTAssertTrue(waitForValue(near, "按住说话"))
+        XCTAssertFalse(nearLock.exists)
+        expectLabel(app.staticTexts["f2f.near.current"], "好的，我马上整理。")
+
+        push(near, by: -70)
+        XCTAssertTrue(waitForValue(near, locked), "松手以后还在收")
+        XCTAssertTrue(nearLock.waitForExistence(timeout: 2))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(nearLock.frame.midX, near.frame.midX, accuracy: 1)
+        XCTAssertEqual(nearLock.frame.midY, near.frame.midY - 63.5 * app.frame.width / 393, accuracy: 1)
+        assertMicrophones(app)
+        save(app, "f2f-lock-near.png")
+        nearLock.tap()
+        XCTAssertTrue(waitForValue(near, "按住说话"), "点锁结束")
+        XCTAssertTrue(nearLock.waitForNonExistence(timeout: 2))
+
+        push(near, by: -70)
+        XCTAssertTrue(waitForValue(near, locked))
+        near.tap()
+        XCTAssertTrue(waitForValue(near, "按住说话"), "点话筒结束")
+
+        push(far, by: 70)
+        XCTAssertTrue(waitForValue(far, locked))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(farLock.frame.midY, far.frame.midY + 53, accuracy: 1)
+        save(app, "f2f-lock-far.png")
+        // 另一方开口：锁着的一句结束，这一方接着说。
+        push(near, by: -70)
+        XCTAssertTrue(waitForValue(near, locked))
+        XCTAssertEqual(far.value as? String, "按住说话")
+        XCTAssertFalse(farLock.exists)
+        near.tap()
+        XCTAssertTrue(waitForValue(near, "按住说话"))
+        assertMicrophones(app, locked: false)
+    }
+
+    /// 锁住以后一直没人说话：蓝边慢慢收短，收完自己结束。
+    func testFaceToFaceLockedTalkEndsWhenQuiet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "3",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        push(near, by: -70)
+        XCTAssertTrue(waitForValue(near, "已锁定，正在说"))
+        Thread.sleep(forTimeInterval: 4)
         save(app, "f2f-talk-ending.png")
+        XCTAssertTrue(waitForValue(near, "按住说话", timeout: 12))
+        XCTAssertFalse(app.buttons["f2f.lock.near"].exists)
+        XCTAssertTrue(near.isHittable)
+    }
+
+    private func push(_ mic: XCUIElement, by distance: CGFloat) {
+        let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
     }
 
     private func drag(_ bar: XCUIElement, by distance: CGFloat) {
@@ -1326,7 +1388,9 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app)
         XCTAssertEqual(far.value as? String, "正在说")
         XCTAssertEqual(near.value as? String, "按住说话")
-        far.press(forDuration: 0.25, thenDragTo: near)
+        // 手指往屏幕外面滑、在别处松开，也算松手。
+        let start = far.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 160, dy: -20)))
         XCTAssertTrue(waitForValue(far, "按住说话"))
         XCTAssertEqual(near.value as? String, "按住说话")
         XCTAssertEqual(app.buttons["f2f.record"].label, "停止录音")

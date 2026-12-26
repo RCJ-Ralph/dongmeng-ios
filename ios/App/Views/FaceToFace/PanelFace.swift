@@ -29,6 +29,7 @@ struct PanelFace: View, Animatable {
     let onLetter: (Int) -> Void
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
+    @Environment(\.hidesTargetName) private var hidesTargetName
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
     var animatableData: Pair {
@@ -278,6 +279,8 @@ struct PanelFace: View, Animatable {
                         .lineLimit(1)
                         .fixedSize()
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
+                        .opacity(hidesTargetName && side == .target ? 0 : 1)
+                        .animation(.easeOut(duration: 0.15), value: hidesTargetName)
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)
                 .contentShape(Capsule())

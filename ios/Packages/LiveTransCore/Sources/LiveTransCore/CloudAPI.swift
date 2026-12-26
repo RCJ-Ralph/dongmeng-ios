@@ -54,7 +54,7 @@ public struct TranslationSessionGrant: Codable, Equatable, Sendable {
         return expiresAt.timeIntervalSince(now) < 5
     }
 
-    /// 一句最长 25 秒，再留出握手和等译文的时间，免得说到一半到期。没有过期时间的旧授权只使用一次。
+    /// 至少够说 25 秒，再留出握手和等译文的时间；说得更久，由 `TalkPace` 在到期前换新的。没有过期时间的旧授权只使用一次。
     public func canStartNextTurn(at now: Date) -> Bool {
         guard let expiresAt else { return false }
         return expiresAt.timeIntervalSince(now) > 45

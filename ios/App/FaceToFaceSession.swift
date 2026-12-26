@@ -39,6 +39,8 @@ final class FaceToFaceSession {
         var waitingForTail = false
         var sealed = false
         var samples = 0
+        /// 锁住以后一直没人说话，自己结束的：这一段不用翻。
+        var isIdle = false
 
         init(id: UUID, side: Side, source: String, target: String, socket: ConversationSocket) {
             self.id = id
@@ -79,6 +81,10 @@ final class FaceToFaceSession {
     private var turns: [UUID: Turn] = [:]
     private var recording: Turn?
     private var held: Side?
+    /// 锁住了：松手也接着收。
+    private var isLocked = false
+    private var pace = TalkPace()
+    private var isEnding = false
     private var enabled = false
     private(set) var stopped = false
     private var inputVisible = true
@@ -86,9 +92,10 @@ final class FaceToFaceSession {
     private var languages: Languages?
     private var changing: Task<Void, Never>?
     private var opening: Task<Void, Never>?
-    private var limit: Task<Void, Never>?
     private var rest: Task<Void, Never>?
     var onCapture: ((Side?) -> Void)?
+    /// 锁住以后太久没人说话，快要自己结束了；又有人说话就取消。
+    var onEnding: ((Bool) -> Void)?
     var onLines: (([SubtitleTranscript.Line]) -> Void)?
     var onError: ((String) -> Void)?
     /// 话已经说了、还没连上翻译服务，过了 0.8 秒才报，免得每次一闪。
@@ -159,6 +166,7 @@ final class FaceToFaceSession {
             if !samples.isEmpty {
                 turn.samples += samples.count
                 turn.socket.append(samples)
+                follow(turn, samples)
             }
             if isLast { seal(turn) }
         }, onFailure: { [weak self] error in
@@ -199,6 +207,7 @@ final class FaceToFaceSession {
     func press(_ side: Side, source: String, target: String) {
         guard !stopped, inputVisible, held == nil else { return }
         held = side
+        isLocked = false
         if enabled { record(side, source: source, target: target) }
     }
 
@@ -209,15 +218,12 @@ final class FaceToFaceSession {
         if player.isPlaying { player.stop() }
         languages = Languages(near: source, far: target)
         startInput()
-        let id = UUID()
-        let socket = makeSocket(id)
-        let turn = Turn(id: id, side: side, source: side == .near ? source : target,
-                        target: side == .near ? target : source, socket: socket)
-        turn.archive = archive
+        let turn = makeTurn(side, source: side == .near ? source : target, target: side == .near ? target : source)
+        let id = turn.id
+        pace = TalkPace()
+        pace.isLocked = isLocked
         microphone.begin(id)
         recording = turn
-        turns[id] = turn
-        timeline.begin(id, side: side)
         onCapture?(side)
         // 按住够久才先占一句的位置（两边显示三个点）；一碰就松开的不算。
         Task { [weak self] in
@@ -226,17 +232,64 @@ final class FaceToFaceSession {
             timeline.reveal(id)
             onLines?(timeline.shown)
         }
-        limit = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(TalkTurn.limit))
-            guard let self, recording?.id == id else { return }
-            release(side)
-        }
+        link(turn)
+    }
+
+    private func makeTurn(_ side: Side, source: String, target: String) -> Turn {
+        let id = UUID()
+        let turn = Turn(id: id, side: side, source: source, target: target, socket: makeSocket(id))
+        turn.archive = archive
+        turns[id] = turn
+        timeline.begin(id, side: side)
+        return turn
+    }
+
+    private func link(_ turn: Turn) {
         if let authorization = usableAuthorization {
             connect(turn, using: authorization)
         } else {
             requestAuthorization()
         }
         reportWaiting()
+    }
+
+    /// 按住、锁住都不限时（2026-12-26 Ralph 定）。说得很久就在停顿的地方换一条连接；锁住以后太久没人说话就结束。
+    private func follow(_ turn: Turn, _ samples: [Int16]) {
+        guard recording === turn else { return }
+        let left = turn.authorization?.grant.expiresAt?.timeIntervalSinceNow
+        let next = pace.feed(samples, timeLeft: left)
+        reportEnding(pace.isEnding)
+        switch next {
+        case .keep: break
+        case .split: carryOn(from: turn)
+        case .end:
+            turn.isIdle = !pace.hasSpeech
+            release(turn.side)
+        }
+    }
+
+    private func reportEnding(_ ending: Bool) {
+        guard isEnding != ending else { return }
+        isEnding = ending
+        onEnding?(ending)
+    }
+
+    /// 换一条连接接着收，话筒不断；前一段在后面翻完。屏幕上不先占位置，有了文字才多出一句。
+    private func carryOn(from turn: Turn) {
+        guard recording === turn else { return }
+        let next = makeTurn(turn.side, source: turn.source, target: turn.target)
+        microphone.hand(turn.id, to: next.id)
+        recording = next
+        pace.beginSegment()
+        finishInput(turn)
+        link(next)
+    }
+
+    /// 手指往屏幕中间推到头：松手也接着收，再点一下才结束。
+    func lock(_ side: Side) {
+        guard held == side else { return }
+        isLocked = true
+        pace.isLocked = true
     }
 
     private func makeSocket(_ id: UUID, buffer: TurnAudioBuffer = TurnAudioBuffer()) -> ConversationSocket {
@@ -266,9 +319,14 @@ final class FaceToFaceSession {
         guard held == side else { return }
         held = nil
         guard let turn = recording else { return }
-        turn.waitingForTail = true
         microphone.end(turn.id)
         clearRecording()
+        finishInput(turn)
+    }
+
+    /// 等最后一帧到了再收尾。
+    private func finishInput(_ turn: Turn) {
+        turn.waitingForTail = true
         // 切后台或系统音频中断时可能不再收到下一帧。只给这一轮兜底，不阻塞下一次按下。
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak self, weak turn] in
             guard let self, let turn, turn.waitingForTail else { return }
@@ -282,14 +340,14 @@ final class FaceToFaceSession {
         turn.waitingForTail = false
         turn.sealed = true
         // 误碰：收到的声音太短，不送去翻译。
-        if turn.samples < Int(TalkTurn.minimum * Double(AudioFormat.sampleRate)) { complete(turn.id) }
+        if turn.isIdle || turn.samples < Int(TalkTurn.minimum * Double(AudioFormat.sampleRate)) { complete(turn.id) }
         else { turn.socket.seal() }
     }
 
     private func clearRecording() {
-        limit?.cancel()
-        limit = nil
         recording = nil
+        isLocked = false
+        reportEnding(false)
         restIfQuiet()
         onCapture?(nil)
     }
@@ -339,6 +397,11 @@ final class FaceToFaceSession {
             turn.authorization?.characters += update.characterDelta
             turn.characters += update.characterDelta
             onLines?(timeline.shown)
+            // 声音很轻、没听出来时，出了字也算有人在说。
+            if recording === turn, kind.isSource {
+                pace.heard()
+                reportEnding(false)
+            }
             let line = update.line
             if line.completedAt != nil { turn.hasResult = true }
             if line.isSourceFinal, let date = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty {
@@ -354,10 +417,19 @@ final class FaceToFaceSession {
                 }
             }
         case .finished:
+            continueIfTalking(turn)
             complete(id)
         case .error(let code, let message):
+            let continues = continueIfTalking(turn)
             complete(id)
-            onError?(AgentProtocol.errorText(code: code, message: message))
+            if !continues { onError?(AgentProtocol.errorText(code: code, message: message)) }
+        case .sessionTerminated(.ended) where turn.authorization?.grant.hasExpired(at: Date()) == true:
+            // 说得太久，这份授权到点了：不是在别处被结束的，换一份接着收。
+            if authorization === turn.authorization { authorization = nil }
+            let isTalking = recording === turn
+            carryOn(from: turn)
+            complete(id)
+            if !isTalking, !turn.hasResult { onError?("翻译连接超时，请重新说一次") }
         case .sessionTerminated(let reason):
             // 录音和翻译各管各的：正在录就只断开翻译，下次按话筒重新连。
             if archive == nil { stop() } else { disconnect() }
@@ -366,6 +438,15 @@ final class FaceToFaceSession {
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break
         }
+    }
+
+    /// 还在说，翻译服务先断了：已经翻出过句子，就换一条连接接着收，不打断说话的人。
+    /// 一句都没翻出来的照常报错，不会一直换。
+    @discardableResult
+    private func continueIfTalking(_ turn: Turn) -> Bool {
+        guard recording === turn, turn.hasResult else { return false }
+        carryOn(from: turn)
+        return true
     }
 
     private func disconnect() {
@@ -383,6 +464,7 @@ final class FaceToFaceSession {
         self.project = project
         if let held { release(held) }
         onCapture = nil
+        onEnding = nil
         onLines = nil
         onError = nil
         onWaiting = nil
@@ -439,6 +521,7 @@ final class FaceToFaceSession {
     private func failTurn(_ id: UUID, error: Error) {
         guard let turn = turns[id] else { return }
         if reconnect(turn, after: error) { return }
+        if continueIfTalking(turn) { return complete(id) }
         complete(id)
         if error is TurnAudioBuffer.BufferError || (error as? URLError)?.code == .timedOut {
             onError?("翻译连接超时，请重新说一次")

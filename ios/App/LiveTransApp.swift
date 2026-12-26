@@ -185,11 +185,12 @@ private struct ConversationScreenshot: View {
 
 /// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
-/// `near`、`far`（这一方正按着话筒）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+/// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`lock`（锁住了）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
     private let notice: CapsuleNotice?
+    private let lock: TalkLock?
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
@@ -200,11 +201,14 @@ private struct BoardScreenshot: View {
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
             grows: parts.contains("grow")))
         opensDial = parts.contains("dial")
+        lock = parts.contains("offer") || parts.contains("lock")
+            ? TalkLock(showing: parts.contains("far") ? .far : .near, isLocked: parts.contains("lock")) : nil
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
     }
 
     var body: some View {
-        MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice)
+        MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
+                 lockPreview: lock)
     }
 }
 
