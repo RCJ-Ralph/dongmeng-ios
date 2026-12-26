@@ -68,11 +68,12 @@ final class AccountCenterModel: ObservableObject, Identifiable {
 
     /// 用量页热力图要最近 `UsageHeatmap.weeks` 周的会话。
     /// 后端只有分页的会话列表，没有按天汇总的接口：每页 50 条往前翻，翻到窗口以外或者没有了为止，
-    /// 最多 `usagePageLimit` 页（500 次会话），免得重度用户一进页面就发一长串请求。
-    static let usagePageLimit = 10
+    /// 最多 `usagePageLimit` 页（2000 次会话），免得重度用户一进页面就发一长串请求。
+    static let usagePageLimit = 40
 
     func loadUsage() async {
         guard let api else { return }
+        stats.reset(now: Date())
         if usage.value == nil { usage = .loading }
         let windowStart = UsageHeatmap.windowStart(now: Date())
         usage = await Self.capture(keeping: usage) {
@@ -117,6 +118,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         } catch let error as CloudAPIError {
             switch error.statusCode {
             case 400: return "提交的用户名无效，请检查后重试。"
+            case 403 where error.code == "account_disabled": return AppModel.describe(error)
             case 403: return "管理员账户不支持自助删除。"
             case 409: return "输入的用户名与当前账户不一致，请检查后重试。"
             default: return AppModel.describe(error)
@@ -148,6 +150,8 @@ final class AccountCenterModel: ObservableObject, Identifiable {
 
     private static func capture<Value: Equatable>(keeping shown: Load<Value>, _ work: () async throws -> Value) async -> Load<Value> {
         do { return .loaded(try await work()) } catch {
+            // 离开这一页时自己取消的，不是出错。
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return shown }
             return shown.afterFailure(error, message: AppModel.describe(error))
         }
     }

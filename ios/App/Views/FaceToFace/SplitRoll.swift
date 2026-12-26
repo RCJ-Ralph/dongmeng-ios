@@ -30,8 +30,8 @@ import LiveTransCore
     @ObservationIgnored var rows: [SplitRowSpot] = []
     @ObservationIgnored weak var scrollView: UIScrollView?
     @ObservationIgnored var proxy: ScrollViewProxy?
-    /// 正在看的那句上次排在哪。它没滚动却挪了，就是前面插进了新句子，或者前面那句变长了。
-    @ObservationIgnored private var watched: (id: UUID, y: CGFloat)?
+    /// 上次排版时的文字，见 `stamp`。变了就是前面插进了新句子，或者前面那句变长了。
+    @ObservationIgnored private var seenStamp: Int?
     @ObservationIgnored private var holdUntil: ContinuousClock.Instant?
     @ObservationIgnored private var glideEnd: Task<Void, Never>?
     @ObservationIgnored private var rest: Task<Void, Never>?
@@ -68,12 +68,23 @@ import LiveTransCore
         return CGFloat(y)
     }
 
-    /// 往回看时前面多出内容，要不要把 `id` 按在原处。排版可能分几次到位，所以按住 0.3 秒。
-    func holds(_ id: UUID) -> Bool {
-        guard let y = rows.first(where: { $0.id == id })?.y else { return false }
-        if let watched, watched.id == id, abs(watched.y - y) > 0.3 { holdUntil = .now + .milliseconds(300) }
-        watched = (id, y)
+    /// 往回看时前面多出内容，要不要把正在看的按在原处。排版可能分几次到位，所以按住 0.3 秒。
+    /// 只认文字变没变，不认它排的位置：没露出来的句子高度是系统估的，自己滚一下估的就会变，
+    /// 按位置认会滚一下、变一点、再滚一下，停不下来（2026-12-27，单向松手后卡死）。
+    func holds(_ stamp: Int) -> Bool {
+        if let seenStamp, seenStamp != stamp { holdUntil = .now + .milliseconds(300) }
+        seenStamp = stamp
         return holdUntil.map { ContinuousClock.now < $0 } ?? false
+    }
+
+    /// 每一句是谁、有多长，合成一个数。
+    static func stamp(_ sentences: some Sequence<(UUID, Int)>) -> Int {
+        var hasher = Hasher()
+        for (id, length) in sentences {
+            hasher.combine(id)
+            hasher.combine(length)
+        }
+        return hasher.finalize()
     }
 
     func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
@@ -265,6 +276,7 @@ struct SplitRow: View {
             } else {
                 Text(line.text)
                     .modifier(style)
+                    .spoken(line.text, in: language.id)
                     .modifier(RightAligned(isOn: language.isRightToLeft))
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。

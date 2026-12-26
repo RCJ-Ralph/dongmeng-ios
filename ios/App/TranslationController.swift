@@ -378,6 +378,7 @@ final class TranslationController: ObservableObject {
         recordingOutcome = nil
         recorderStarted = Date()
         recorder.start(RecordingName(sessionId: archive.id, kind: kind, startedAt: archive.startedAt), in: history?.recordings)
+        history?.liveRecording = archive.id
         if kind == .solo { soloArchive = archive } else { conversation?.archive = archive }
         recordingSince = archive.startedAt
     }
@@ -398,7 +399,9 @@ final class TranslationController: ObservableObject {
     private func finishRecording() {
         let started = recorderStarted
         recorderStarted = nil
-        guard let result = recorder.finish() else { return }
+        let recorded = recorder.finish()
+        history?.liveRecording = nil
+        guard let result = recorded else { return }
         guard let history else {
             // 截图用的控制器没有存档。
             recordingOutcome = .saved
@@ -410,7 +413,8 @@ final class TranslationController: ObservableObject {
             if result.isCut || started.map({ Date().timeIntervalSince($0) > 2 }) == true { recordingOutcome = .cut }
             return
         }
-        history.saveRecording(result.name, seconds: result.seconds)
+        // 录的时候把这一条删掉了：没有存，也不说「已保存」。
+        guard history.saveRecording(result.name, seconds: result.seconds) else { return }
         recordingOutcome = result.isCut ? .cut : .saved
     }
 
@@ -889,6 +893,9 @@ final class TranslationController: ObservableObject {
             switch event {
             case .ready: return linked(socket)
             // 服务端明确拒绝：和平时一样提示，不再试。
+            // 上游还没缓过来：和没接上一样再试，20 秒到了才算失败。
+            case .error(let code, let message) where AgentProtocol.isUpstreamDrop(code: code, message: message):
+                throw AgentProtocolError(code)
             case .error, .sessionTerminated: return handle(text)
             default: break
             }
@@ -962,6 +969,8 @@ final class TranslationController: ObservableObject {
             teardown()
             releaseSession(reporting: usage)
         case .error(let code, let message):
+            // 上游自己断开了：和断线一样接回来，用户不用管。刚接上又断的照常提示。
+            if AgentProtocol.isUpstreamDrop(code: code, message: message), reconnect() { return }
             // 例如 INVALID_START：会话已在 Cloud 建好，也要 /end 释放名额。
             finish()
             phase = .failed(AgentProtocol.errorText(code: code, message: message))

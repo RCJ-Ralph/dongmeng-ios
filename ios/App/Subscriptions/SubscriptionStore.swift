@@ -57,13 +57,20 @@ final class SubscriptionStore: ObservableObject {
         if updates == nil {
             updates = Task { [weak self] in
                 for await update in Transaction.updates {
-                    await self?.handle(update)
+                    await self?.handle(update, isBackground: true)
                 }
             }
         }
         if let user = try? await api.me() { userID = UUID(uuidString: user.id) }
         await loadProducts()
         if let current = try? await api.currentSubscription() { status = current }
+    }
+
+    /// 换人登录：上一个人的编号和方案不留。
+    func reset() {
+        userID = nil
+        status = .free
+        message = nil
     }
 
     func loadProducts() async {
@@ -99,6 +106,8 @@ final class SubscriptionStore: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            // 登录后没取到编号的，付款前再取一次，这笔才记得到对的人。
+            if userID == nil, let user = try? await api?.me() { userID = UUID(uuidString: user.id) }
             var options: Set<Product.PurchaseOption> = []
             if let userID { options.insert(.appAccountToken(userID)) }
             switch try await product.purchase(options: options) {
@@ -141,9 +150,10 @@ final class SubscriptionStore: ObservableObject {
         }
     }
 
-    private func handle(_ verification: VerificationResult<Transaction>) async {
+    /// `isBackground`：系统自己送来的续订、上次没报上去的购买。这时没人在等结果，没成也不弹提示。
+    private func handle(_ verification: VerificationResult<Transaction>, isBackground: Bool = false) async {
         guard case .verified(let transaction) = verification else {
-            message = "这笔购买没有通过 App Store 校验"
+            if !isBackground { message = "这笔购买没有通过 App Store 校验" }
             return
         }
         guard let api else { return }
@@ -153,7 +163,7 @@ final class SubscriptionStore: ObservableObject {
             await transaction.finish()
         } catch {
             // 不 finish：下次启动 Transaction.updates 会再给一次，后端恢复后自动补开通。
-            message = AppModel.describe(error)
+            if !isBackground { message = AppModel.describe(error) }
         }
     }
 }

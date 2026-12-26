@@ -323,6 +323,15 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     public mutating func acknowledge(_ sent: [HistoryOperation]) {
         let ids = Set(sent.map(\.operationId))
         outbox.removeAll { ids.contains($0.operationId) }
+        // 新内容又收得下了（在别的设备上删掉了一些）：恢复写新记录。
+        if sent.contains(where: { $0.kind == .turnUpsert }) { quotaExceeded = false }
+    }
+
+    /// 服务器认定这一条不行：只不再推它，本机的内容不动。队列里没有这一条时返回 false。
+    public mutating func skip(_ operationId: String) -> Bool {
+        let count = outbox.count
+        outbox.removeAll { $0.operationId == operationId }
+        return outbox.count < count
     }
 
     /// 应用一页云端变更，再把游标挪到这一页的 `next_cursor`。

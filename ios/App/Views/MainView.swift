@@ -355,6 +355,8 @@ struct MainView: View {
     private func startOver() {
         if isFace { endConversation() } else { translator.stopListening() }
         translator.clearLines()
+        // 之前选过「在此项目新建翻译」却没翻：这次是普通的新建，不再放进那个项目。
+        app.history.pendingProject = nil
     }
 
     private func prepare(in project: HistoryProject) {
@@ -589,6 +591,7 @@ struct MainView: View {
                 if phase == .active {
                     Task { await loadLanguages() }
                     Task { await app.refreshPlan() }
+                    Task { await app.history.sync() }
                 } else if let heldMic {
                     pressMic(heldMic, down: false)
                 }

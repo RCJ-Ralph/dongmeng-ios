@@ -282,6 +282,32 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.cursor, 3)
     }
 
+    /// 云端满了以后，在别的设备上腾出了地方：推得上去就恢复写新记录。
+    func testAcceptedTurnClearsTheFullFlag() {
+        var library = HistoryLibrary()
+        library.record(turn("t1", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.quotaExceeded = true
+        XCTAssertFalse(library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0))
+        library.acknowledge([.deleteSession(sessionId: "x")])
+        XCTAssertTrue(library.quotaExceeded, "只推了删除，还不知道放不放得下")
+        library.acknowledge(library.outbox)
+        XCTAssertFalse(library.quotaExceeded)
+        XCTAssertTrue(library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0))
+    }
+
+    /// 服务器不收的那一条不再推，别的照常排着，本机的内容还在。
+    func testSkippingARefusedOperationKeepsTheRest() {
+        var library = HistoryLibrary()
+        library.record(turn("t1", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0)
+        let ids = library.outbox.map(\.operationId)
+        XCTAssertGreaterThan(ids.count, 1)
+        XCTAssertTrue(library.skip(ids[0]))
+        XCTAssertEqual(library.outbox.map(\.operationId), Array(ids.dropFirst()))
+        XCTAssertFalse(library.skip(ids[0]), "队列里没有了")
+        XCTAssertEqual(library.sessions.first?.turns.count, 2)
+    }
+
     func testLibraryRoundTripsThroughJSON() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)

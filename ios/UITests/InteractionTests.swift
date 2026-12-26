@@ -2561,14 +2561,14 @@ final class InteractionTests: XCTestCase {
         app.buttons["f2f.key.zoom"].tap()
         waitFor("商标键拉长") { abs(more.frame.width - 96) < 1 }
         XCTAssertEqual(more.frame.minX, 16, accuracy: 1)
-        XCTAssertEqual(more.value as? String, "录音时长 03:12")
+        XCTAssertEqual(more.value as? String, "录音时长 3分12秒")
         XCTAssertFalse(clock.exists, "只在一个地方读")
         save(app, "f2f-focus-recording.png")
         more.tap()
         XCTAssertTrue(record.waitForExistence(timeout: 4))
         waitFor("录音小键拉长") { abs(record.frame.width - 96) < 1 }
         XCTAssertEqual(record.label, "停止录音")
-        XCTAssertEqual(record.value as? String, "录音时长 03:12")
+        XCTAssertEqual(record.value as? String, "录音时长 3分12秒")
         XCTAssertEqual(more.frame.width, 44, accuracy: 1, "商标键缩回圆")
         save(app, "f2f-focus-recording-fan.png")
         app.terminate()
@@ -2583,7 +2583,7 @@ final class InteractionTests: XCTestCase {
         solo.launch()
         let key = solo.buttons["dial.record"]
         XCTAssertTrue(key.waitForExistence(timeout: 8))
-        XCTAssertEqual(key.value as? String, "录音时长 03:12")
+        XCTAssertEqual(key.value as? String, "录音时长 3分12秒")
         XCTAssertFalse(solo.descendants(matching: .any)["solo.clock"].exists)
     }
 

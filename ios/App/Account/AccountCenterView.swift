@@ -12,6 +12,13 @@ import LiveTransCore
 struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
 
+    /// 两样一起取：前一个慢或者断了，不耽误后一个。
+    private func load() async {
+        async let home: Void = model.refresh()
+        async let usage: Void = model.loadUsage()
+        _ = await (home, usage)
+    }
+
     var body: some View {
         StatsPage(title: "用量") {
             VStack(alignment: .leading, spacing: 0) {
@@ -51,14 +58,8 @@ struct AccountUsagePage: View {
                 }
             }
         }
-        .task {
-            await model.refresh()
-            await model.loadUsage()
-        }
-        .refreshable {
-            await model.refresh()
-            await model.loadUsage()
-        }
+        .task { await load() }
+        .refreshable { await load() }
     }
 }
 

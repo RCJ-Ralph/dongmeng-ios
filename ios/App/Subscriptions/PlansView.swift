@@ -8,6 +8,7 @@ import LiveTransCore
 struct PlansView: View {
     @ObservedObject var store: SubscriptionStore
     var onClose: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var period: SubscriptionStore.Period = .monthly
     @State private var selected: CloudSubscription.Plan?
     @State private var manageSubscriptions = false
@@ -65,16 +66,18 @@ struct PlansView: View {
     }
 
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {
-        Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { period = value } } label: {
+        Button { withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) { period = value } } label: {
             Text(title)
                 .font(LTFont.hanFixed(16, .medium))
                 .foregroundStyle(period == value ? LT.Color.text : LT.Color.secondary)
                 // 定稿（③ 08）两段各约 82pt 宽、32 高。
                 .frame(width: 82, height: 32)
                 .background(period == value ? LT.Color.pressed : Color.clear, in: Capsule())
-                .contentShape(Capsule())
+                // 看着 32 高，上下各多接 6，够 44。
+                .contentShape(Rectangle().inset(by: -6))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(period == value ? .isSelected : [])
         .accessibilityIdentifier(value == .monthly ? "plan.monthly" : "plan.yearly")
     }
 
@@ -133,7 +136,7 @@ struct PlansView: View {
                     .frame(width: plan == current ? 18 : 6, height: 6)
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.9), value: current)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9), value: current)
     }
 
     private func price(_ plan: CloudSubscription.Plan) -> String {

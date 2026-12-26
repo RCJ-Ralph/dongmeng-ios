@@ -701,6 +701,7 @@ struct ProjectEditorSheet: View {
                         .foregroundStyle(LT.Color.text)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40 * u)
+                        .accessibilityAddTraits(.isHeader)
                     label("名称", u).padding(.top, 26 * u)
                     nameField(u).padding(.top, 12 * u)
                     if let error {
@@ -795,7 +796,8 @@ struct ProjectEditorSheet: View {
                                 }
                             }
                             .frame(width: 54 * u, height: 54 * u)
-                            .contentShape(Circle())
+                            // 圈只有 40，往四周的空隙里多接 3，够 44。
+                            .contentShape(Rectangle().inset(by: -3 * u))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(value.name)
