@@ -22,13 +22,15 @@ public struct LockGoo: Equatable, Sendable {
             let half = (dx * dx + dy * dy).squareRoot() / 2
             // 半径够不着两头时按正好半圈算。
             let r = max(radius, half)
-            self.radius = r
             guard half > 0.0001 else {
+                // 两头重合：没有这一段。
+                self.radius = 0
                 center = from
                 start = 0
                 turn = 0
                 return
             }
+            self.radius = r
             let side: CGFloat = sweeps ? 1 : -1
             let rise = side * max(0, r * r - half * half).squareRoot() / (2 * half)
             let middle = CGPoint(x: from.x + dx / 2 - dy * rise, y: from.y + dy / 2 + dx * rise)
