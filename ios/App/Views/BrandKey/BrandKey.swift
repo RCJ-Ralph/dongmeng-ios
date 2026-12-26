@@ -8,6 +8,7 @@ import LiveTransCore
 struct BrandKey: View {
     let keys: KeyStage
     let stage: NoticeStage
+    let clocks: ClockStage
     let spin: DialSpin
     /// 专注走到哪时，商标键在哪一行。
     let row: (CGFloat) -> NoticeRow
@@ -15,6 +16,8 @@ struct BrandKey: View {
     /// 等着的那条提示要不要让键亮边：红或者黄。
     let hint: Color?
     let isRecording: Bool
+    /// 我方正在说：橙边先让给话筒的蓝边。
+    let isTalking: Bool
     /// 没有麦克风，录不了音。
     let isMicOff: Bool
     /// 换模式的途中只有画面。
@@ -25,25 +28,33 @@ struct BrandKey: View {
 
     var body: some View {
         KeyMoving(keys: keys) { fan in
-            let pose = KeyFanPose(fan, isOpen: keys.isOpen, row: row)
-            ZStack(alignment: .topLeading) {
-                if pose.isDrawn { KeyFanArt(pose: pose, fan: fan, size: size) }
-                BrandKeyFace(stage: stage, spin: spin, fan: fan, pose: pose, tilt: tilt(fan), hint: hint)
-                    .modifier(BrandKeyTouch(keys: keys, center: pose.center, isActive: isActive, isCovered: stage.isCovering,
-                                            onDown: onDown, onPetal: onPetal))
-                    .position(pose.center)
-                if pose.isFanned {
-                    ForEach(pose.keys, id: \.petal) { key in
-                        petal(key)
-                            .frame(width: NoticeRow.height + key.tail, height: NoticeRow.height)
-                            .position(x: key.center.x + key.tail / 2, y: key.center.y)
-                    }
+            ClockMoving(clocks: clocks) { clock in
+                drawing(fan, clock)
+            }
+        }
+    }
+
+    private func drawing(_ fan: KeyFan, _ clock: RecordClock) -> some View {
+        let pill = clock.pill(focus: fan.focus)
+        let pose = KeyFanPose(fan, isOpen: keys.isOpen, pill: pill, time: clock.width * min(1, max(0, clock.shown)), row: row)
+        return ZStack(alignment: .topLeading) {
+            if pose.isDrawn { KeyFanArt(pose: pose, fan: fan, size: size) }
+            BrandKeyFace(stage: stage, clocks: clocks, spin: spin, fan: fan, pose: pose, pill: pill, tilt: tilt(fan), hint: hint,
+                         isLit: isRecording && !keys.isOpen && !isTalking)
+                .modifier(BrandKeyTouch(keys: keys, clocks: clocks, center: pose.center, isActive: isActive,
+                                        isCovered: stage.isCovering, isRecording: isRecording, onDown: onDown, onPetal: onPetal))
+                .position(x: pose.center.x + pill / 2, y: pose.center.y)
+            if pose.isFanned {
+                ForEach(pose.keys, id: \.petal) { key in
+                    petal(key)
+                        .frame(width: NoticeRow.height + key.tail, height: NoticeRow.height)
+                        .position(x: key.center.x + key.tail / 2, y: key.center.y)
                 }
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-            // 每一帧的位置都已经算好，不再叠别处的动画。
-            .transaction { $0.animation = nil }
         }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // 每一帧的位置都已经算好，不再叠别处的动画。
+        .transaction { $0.animation = nil }
     }
 
     private func tilt(_ fan: KeyFan) -> CGFloat {
@@ -57,6 +68,14 @@ struct BrandKey: View {
         ZStack {
             if key.tint > 0.003 { Capsule(style: .circular).fill(LT.Color.text.opacity(Double(key.tint))) }
             PetalArt(petal: key.petal, isFocused: keys.isFocused, isDimmed: isMicOff && !isRecording)
+                .frame(width: NoticeRow.height, height: NoticeRow.height)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    if key.petal == .record, clocks.isShown {
+                        RecordRim().opacity(isRecording ? Double(key.ring) : 0)
+                        KeyTime(clocks: clocks, reveal: key.tail, leading: 38, opacity: key.time)
+                    }
+                }
                 .scaleEffect(key.scale)
                 .blur(radius: key.blur)
                 .opacity(Double(key.opacity))
@@ -66,6 +85,7 @@ struct BrandKey: View {
                     .buttonStyle(PetalPress { keys.press($0 ? key.petal : nil) })
                     .allowsHitTesting(key.isReady)
                     .accessibilityLabel(label(key.petal))
+                    .modifier(ClockValue(clocks: clocks, isOn: isRecording && key.petal == .record))
                     .accessibilityIdentifier("f2f.key.\(name(key.petal))")
                     .transition(.identity)
             }
@@ -200,15 +220,22 @@ private struct ZoomArrows: Shape {
 
 private struct BrandKeyFace: View {
     let stage: NoticeStage
+    let clocks: ClockStage
     let spin: DialSpin
     let fan: KeyFan
     let pose: KeyFanPose
+    /// 专注时录着音，往右拉长多少来装时间。
+    let pill: CGFloat
     let tilt: CGFloat
     let hint: Color?
+    /// 外面那圈橙色呼吸亮不亮。
+    let isLit: Bool
 
     var body: some View {
         NoticeMoving(stage: stage) { motion in
             let gone = motion.gone
+            let clock = clocks.clock.brandKey(focus: fan.focus, merge: motion.merge, out: motion.out, hasNotice: motion.notice != nil,
+                                              fan: KeyFan.Petal.allCases.map { fan.out($0) }.max() ?? 0)
             let mark = KeyMark(fold: fan.fold, spin: fan.spin)
             DialGear(spin: spin) { gear in
                 BrandMarkArt(mark: mark)
@@ -217,9 +244,19 @@ private struct BrandKeyFace: View {
             .scaleEffect(1 - 0.45 * gone)
             .opacity(Double(max(0, 1 - 2.4 * gone)))
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
+            .frame(width: ArchiveTopBarMetrics.key + pill, alignment: .leading)
             .background {
                 // 和小键融成一团时，底由那一团来画。减弱动态效果时那一团是淡入的，底先留着。
                 MenuKeyFace(stage: stage).opacity(pose.isDrawn && fan.fade >= 1 ? 0 : 1)
+            }
+            .overlay {
+                if clocks.isShown {
+                    RecordRim()
+                        .opacity(Double(clock.rim))
+                        .opacity(isLit ? 1 : 0)
+                        .animation(.easeOut(duration: 0.3), value: isLit)
+                    KeyTime(clocks: clocks, reveal: pill, leading: 40, opacity: clock.time)
+                }
             }
             .overlay { KeyHint(color: hint) }
             .scaleEffect(1 + max(-0.03, fan.swell) + (pose.isDrawn ? 0 : max(-0.02, motion.swell)))
@@ -235,8 +272,8 @@ private struct KeyHint: View {
         ZStack {
             if let color {
                 ZStack {
-                    Circle().strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)
-                    Circle().strokeBorder(color, lineWidth: 2)
+                    Capsule(style: .circular).strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)
+                    Capsule(style: .circular).strokeBorder(color, lineWidth: 2)
                 }
                 .transition(.opacity)
             }
@@ -249,10 +286,12 @@ private struct KeyHint: View {
 /// 手指在商标键上：点一下展开、收起；按住长出缩放键；滑到哪个小键松手就选哪个。
 private struct BrandKeyTouch: ViewModifier {
     let keys: KeyStage
+    let clocks: ClockStage
     let center: CGPoint
     let isActive: Bool
     /// 专注时商标键变成了胶囊，这时点的是胶囊。
     let isCovered: Bool
+    let isRecording: Bool
     let onDown: () -> Void
     let onPetal: (KeyStage.Petal) -> Void
     @GestureState private var isDown = false
@@ -281,6 +320,7 @@ private struct BrandKeyTouch: ViewModifier {
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(keys.isOpen ? "收起" : "更多")
+                .modifier(ClockValue(clocks: clocks, isOn: isRecording && keys.isFocused && !keys.isOpen))
                 .accessibilityHint(keys.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
                 .accessibilityIdentifier("f2f.more")
                 .accessibilityAction { keys.toggle() }
@@ -423,8 +463,11 @@ struct GooRims: View {
 /// 专注时字幕一直铺到底，几枚键周围淡出一圈，字不会贴着键被切断。
 struct FocusGlow: View {
     let keys: KeyStage
+    let clocks: ClockStage
     /// 每枚键多大、在哪，屏幕坐标。
     let spots: [CGRect]
+    /// 左下角那枚装着录音时间时会拉长。
+    let growing: Int
 
     var body: some View {
         FocusMoving(keys: keys) { focus in
@@ -433,10 +476,11 @@ struct FocusGlow: View {
                     Color.clear
                     ForEach(spots.indices, id: \.self) { index in
                         let spot = spots[index]
+                        let width = spot.width + (index == growing ? max(0, clocks.clock.width * clocks.clock.carry) : 0)
                         Capsule(style: .circular).fill(LT.Color.page)
-                            .frame(width: spot.width + 20, height: spot.height + 20)
+                            .frame(width: width + 20, height: spot.height + 20)
                             .blur(radius: 7)
-                            .overlay { Capsule(style: .circular).fill(LT.Color.page).frame(width: spot.width, height: spot.height) }
+                            .overlay { Capsule(style: .circular).fill(LT.Color.page).frame(width: width, height: spot.height) }
                             .offset(x: spot.minX - 10, y: spot.minY - 10)
                     }
                 }

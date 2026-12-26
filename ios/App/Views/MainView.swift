@@ -34,8 +34,6 @@ struct MainView: View {
     @State private var linesMode: MainMode = .broadcast
     /// 屏幕上那些已经结束、存好了，等动画停稳就收。
     @State private var linesAreClosed = false
-    /// 听着的时候换语言，等转盘停下再换会话。
-    @State private var languageChange: Task<Void, Never>?
     /// 单向翻译每开始一次加一，字幕回到最新一句。
     @State private var listenTicks = 0
     @State private var showArchive = false
@@ -86,6 +84,8 @@ struct MainView: View {
     @State private var noticeStage: NoticeStage
     /// 商标键展开了没有、在不在专注界面；它们没停稳时胶囊先等着。
     @State private var keys: KeyStage
+    /// 录音时间：平时在面板里，专注时装进键里。
+    @State private var clocks: ClockStage
     @State private var showsNotice = false
     /// `app.history.saveFailed` 的副本：主屏不直接观察存档，变了要自己收。
     @State private var saveFailed = false
@@ -95,15 +95,13 @@ struct MainView: View {
     @State private var usageAccount: AccountCenterModel?
     /// 只给截图入口用：固定显示这一种提示胶囊。
     private let noticePreview: CapsuleNotice?
-    /// 只给截图入口用：录音时长固定在 03:12。
-    private let clockFrozen: Bool
     /// 只给截图入口用：一进来就打开侧边菜单。
     private let opensMenu: Bool
 
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
          initialTarget: DialLanguage? = nil, keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false,
          conversation: Bool = false, arc: Bool = LaunchScreen.name == nil, noticePreview: CapsuleNotice? = nil,
-         lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, switchFrames: Int? = nil, freezesClock: Bool = false) {
+         lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, switchFrames: Int? = nil, clockSeconds: Int? = nil) {
         self.translator = translator
         self.opensMenu = opensMenu
         self.keyPreview = keyPreview
@@ -122,9 +120,10 @@ struct MainView: View {
         let lock = lockPreview ?? TalkLock(), noticeStage = NoticeStage()
         _lock = State(initialValue: lock)
         _noticeStage = State(initialValue: noticeStage)
-        _keys = State(initialValue: KeyStage(notices: noticeStage, lock: lock, still: keysPreview))
+        let clocks = ClockStage(still: clockSeconds ?? (conversation ? 192 : nil))
+        _clocks = State(initialValue: clocks)
+        _keys = State(initialValue: KeyStage(notices: noticeStage, lock: lock, clocks: clocks, still: keysPreview))
         self.noticePreview = noticePreview
-        clockFrozen = conversation || freezesClock
     }
 
     private var isFace: Bool { mode == .faceToFace }
@@ -456,8 +455,13 @@ struct MainView: View {
                 if isFace {
                     KeyShade(keys: keys) { faceRow(0, 0, size: CGSize(width: w, height: h), sx: sx, focus: $0) }
                 }
-                FocusGlow(keys: keys, spots: focusSpots(w, sx: sx, sy: sy))
+                FocusGlow(keys: keys, clocks: clocks, spots: focusSpots(w, sx: sx, sy: sy), growing: 1)
                 bar
+                // 录音时间在面板里、两种语言正中间；贴着屏幕底边量，和面板一样（2026-12-27 做进 App）。
+                Bending(progress: panelIsOpen ? 1 : 0, ring: 0) { progress, _ in
+                    PanelClock(clocks: clocks, keys: keys, dial: progress, unit: sx, isFace: isFace)
+                }
+                .frame(width: w, height: h, alignment: .bottomLeading)
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时菜单键在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
                 // 胶囊在菜单键底下：面对面时它从菜单键里分裂出来，连着时菜单键的底也归它画。两个都沿着同一条线，跟着转盘一起弯。
@@ -482,15 +486,6 @@ struct MainView: View {
                         .modifier(HeldScale(isHeld: heldMic == .far && !lock.far.isOut))
                         .position(x: ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2, y: Self.topRowY * sy)
                 }
-                // 排在锁后面画：锁周围淡出的那一圈不会压暗它。
-                ZStack {
-                    if let start = translator.recordingSince {
-                        recordingClock(since: start, width: w, sx: sx)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(LT.Motion.letter(reduceMotion), value: isRecording)
-                .position(x: w / 2, y: Self.topRowY * sy)
                 // 左上角：单向翻译是菜单键，面对面是对方话筒；换模式时原地拉长、线弯过去，途中由 `MenuMicKey` 画。
                 if modeStage.isMoving {
                     MenuMicKey(stage: modeStage, menuX: Self.menuX * sx - ArchiveTopBarMetrics.key / 2,
@@ -524,6 +519,7 @@ struct MainView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: releaseTicks)
         .modifier(KeyFeel(keys: keys))
+        .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
         // 小键展开和大转盘展开，同时只有一个。
         .onChange(of: keys.isOpen) { _, isOpen in if isOpen { collapsePanel() } }
         .onChange(of: isNearTalking, initial: true) { _, isTalking in keys.isNearTalking = isTalking }
@@ -692,64 +688,6 @@ struct MainView: View {
         .modifier(HeldScale(isHeld: heldMic == .far && !lock.far.isOut))
     }
 
-    /// 录音时长，顶栏正中，和左上角的键同一行；只在录音时有（2026-12-25 Ralph 定）。
-    private func recordingClock(since start: Date, width: CGFloat, sx: CGFloat) -> some View {
-        TimelineView(.periodic(from: start, by: 1)) { context in
-            let seconds = clockFrozen ? 192 : max(0, Int(context.date.timeIntervalSince(start)))
-            let text = SessionStatus.format(seconds: seconds)
-            let label = Text(text)
-                .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
-                .monospacedDigit()
-                .foregroundStyle(LT.Color.archiveSecondary)
-                .fixedSize()
-                .accessibilityLabel("录音时长")
-                .accessibilityValue(text)
-                .accessibilityIdentifier(isFace ? "f2f.clock" : "solo.clock")
-            if isFace {
-                let shift = clockShift(text, width: width, sx: sx)
-                LockMoving(lock: lock, side: .far) { motion in
-                    label.offset(x: shift * motion.out)
-                }
-            } else {
-                let half = clockWidth(text) / 2
-                NoticeMoving(stage: noticeStage) { motion in
-                    let place = clockPlace(motion, half: half, width: width, sx: sx)
-                    label.offset(x: place.shift).opacity(place.opacity)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func clockWidth(_ text: String) -> CGFloat {
-        let font = UIFont(name: LTFont.SoraWeight.semibold.name, size: FaceToFaceLayout.clockSize)
-            ?? .monospacedDigitSystemFont(ofSize: FaceToFaceLayout.clockSize, weight: .semibold)
-        // 时长用等宽数字，比「0」还窄的数字也占一格。
-        let widest = String(text.map { (digit: Character) -> Character in digit.isNumber ? "0" : digit })
-        return (widest as NSString).size(withAttributes: [.font: font]).width
-    }
-
-    /// 单向翻译：状态胶囊拉长、会压到时长时，时长让到菜单键和胶囊的正中，两边一样远；放不下就淡掉（2026-12-26 Ralph 定）。
-    private func clockPlace(_ motion: NoticeMotion, half: CGFloat, width: CGFloat, sx: CGFloat) -> (shift: CGFloat, opacity: Double) {
-        let menu = Self.menuX * sx + ArchiveTopBarMetrics.key / 2
-        guard motion.notice != nil else { return (0, 1) }
-        let length = max(NoticeRow.height, NoticeRow.height + (motion.length - NoticeRow.height) * motion.open)
-        let capsule = width - ArchiveTopBarMetrics.inset * sx - (NoticeRow.height + NoticeRow.gap) * motion.out - length
-        // 胶囊本来就短的，时长留在正中。
-        let gives = min(1, max(0, (motion.length - 118) / 58))
-        let shift = gives * min(0, (menu + capsule) / 2 - width / 2)
-        let gap = width / 2 + shift - half - menu
-        return (shift, Double(min(1, max(0, (gap - 4) / 6))))
-    }
-
-    /// 时长平时在正中。屏幕窄、或者录满一小时字变长时，对方的锁出来会碰到它，就往右让开一点；放得下就不动。
-    private func clockShift(_ text: String, width: CGFloat, sx: CGFloat) -> CGFloat {
-        let half = clockWidth(text) / 2
-        let lockEdge = ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2
-            + TalkLockKey.mic(.far).home + ArchiveTopBarMetrics.key / 2
-        return max(0, lockEdge + 6 - (width / 2 - half))
-    }
-
     /// 菜单键的中心，393 坐标。
     private static let menuX: CGFloat = ArchiveTopBarMetrics.inset + 22
 
@@ -793,8 +731,8 @@ struct MainView: View {
     private func brandKey(size: CGSize, row: @escaping (CGFloat) -> NoticeRow) -> some View {
         let rest = row(keys.isFocused ? 1 : 0), at = rest.spot(rest.key).point
         return ModeMoving(stage: modeStage) { turn, scene in
-            BrandKey(keys: keys, stage: noticeStage, spin: spin, row: row, size: size, hint: hint, isRecording: isRecording,
-                     isMicOff: isMicOff, isActive: isFace, onDown: collapsePanel, onPetal: run)
+            BrandKey(keys: keys, stage: noticeStage, clocks: clocks, spin: spin, row: row, size: size, hint: hint, isRecording: isRecording,
+                     isTalking: isNearTalking, isMicOff: isMicOff, isActive: isFace, onDown: collapsePanel, onPetal: run)
                 .scaleEffect(turn.menuScale(isCalm: scene.isCalm), anchor: UnitPoint(x: at.x / size.width, y: at.y / size.height))
                 .opacity(turn.menuOpacity)
         }
@@ -825,18 +763,25 @@ struct MainView: View {
     private func touchedAway(_ point: CGPoint, size: CGSize, sx: CGFloat, sy: CGFloat) {
         guard keys.isOpen, !UIAccessibility.isVoiceOverRunning,
               point.y >= (FaceToFaceSplitView.dividerY + FaceToFaceSplitView.dividerFall * keys.focus) * sy else { return }
-        let pose = KeyFanPose(keys.fan, isOpen: true) { faceRow(0, 0, size: size, sx: sx, focus: $0) }
+        let clock = clocks.clock, pill = clock.pill(focus: keys.fan.focus)
+        let pose = KeyFanPose(keys.fan, isOpen: true, pill: pill, time: clock.width * clock.shown) { faceRow(0, 0, size: size, sx: sx, focus: $0) }
         let reach = NoticeRow.height / 2 + 6
         func isOn(_ center: CGPoint, tail: CGFloat = 0) -> Bool {
             let x = min(max(point.x, center.x), center.x + tail)
             return hypot(point.x - x, point.y - center.y) <= reach
         }
-        guard !isOn(pose.center), !pose.keys.contains(where: { isOn($0.center, tail: $0.tail) }) else { return }
+        guard !isOn(pose.center, tail: pill), !pose.keys.contains(where: { isOn($0.center, tail: $0.tail) }) else { return }
         keys.close()
     }
 
     /// 胶囊先等着：面对面是小键开着、正在进出专注；单向只有面板正被往下划的时候。
     private var noticesWait: Bool { isFace ? !keys.isClear : keys.isSinking }
+
+    /// 录音时间现在该在哪。面对面专注时装在商标键里，胶囊展开、小键开着时先让位。
+    private var clockInput: ClockStage.Input {
+        let isCapsuleOpen = !noticesWait && notices.front.map { !$0.isCircle } == true
+        return .init(since: translator.recordingSince, isCarried: keys.isFocused && !keys.isOpen && !isCapsuleOpen, isFace: isFace)
+    }
 
     /// 我方正在说，或者正按着话筒：专注时胶囊把地方让给锁。
     private var isNearTalking: Bool { isFace && (talkingSide == .near || heldMic == .near) }
@@ -874,7 +819,7 @@ struct MainView: View {
         // 单向翻译左边离菜单键至少 12、右边离缩放键 12；面对面左边距也是 16，专注时右边不碰到话筒。
         let leading = isFace ? inset : Self.menuX * sx + key / 2 + NoticeRow.gap
         let trailing = inset + (isFace && faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
-        return NoticeCapsule(front: noticesWait ? nil : notices.front, stage: noticeStage,
+        return NoticeCapsule(front: noticesWait ? nil : notices.front, stage: noticeStage, clocks: clocks,
                              row: isFace ? faceRow : NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset), size: size,
                              maxLength: max(key, size.width - leading - trailing), slides: isFace, isExplaining: showsNotice,
                              onFold: { notices.fold() }, onOpen: { notices.open() }, onAction: press, onDetails: showDetails)
@@ -952,14 +897,7 @@ struct MainView: View {
 
     private func languagesChanged() {
         refreshGreeting()
-        languageChange?.cancel()
-        languageChange = nil
-        guard isListening else { return translator.setLanguages(source: source.bcp47, target: target.bcp47) }
-        // 正听着：转盘停下再换，拖过去的那些不算。
-        languageChange = Task { @MainActor in
-            guard (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
-            translator.setLanguages(source: source.bcp47, target: target.bcp47)
-        }
+        translator.setLanguages(source: source.bcp47, target: target.bcp47)
     }
 
     /// 同一时段里不变，免得看着看着跳字；过了时段、换了语言，或者一次翻译把它收掉之后，才换一句。
@@ -1022,6 +960,7 @@ struct MainView: View {
                       editing: $editing,
                       spin: spin,
                       keys: keys,
+                      clocks: clocks,
                       arc: $arc,
                       languagesEnabled: languagesEnabled,
                       enabledLanguages: languages.enabledCodes,
@@ -1044,8 +983,9 @@ struct MainView: View {
                       onMic: toggleMic)
     }
 
-    /// 面对面从下一句开始用新语言，有人按着话筒时不能换；单向翻译听着也能换，接着听。
-    private var languagesEnabled: Bool { !isFace || (!translator.isActive && heldMic == nil) }
+    /// 翻译进行中不能换语言（2026-12-27 做进 App）：单向是话筒开着，停下来才能换；面对面是有人在说、或者这句译文还没出完，
+    /// 两句之间可以。只是在录音、没人说话时，可以换。
+    private var languagesEnabled: Bool { !translator.isActive && heldMic == nil && !translator.isTranslating }
 
     /// 点两边的语言名：没开着就展开，换一边，再点同一边收起。专注时面板不在，先点缩放键退出来再换。
     private func editLanguage(_ side: DialSide) {

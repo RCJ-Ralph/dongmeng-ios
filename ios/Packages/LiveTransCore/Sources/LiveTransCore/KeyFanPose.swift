@@ -16,6 +16,9 @@ public struct KeyFanPose: Equatable, Sendable {
         public let blur: CGFloat
         /// 手指按着时底色亮起多少。缩放键本来就是白的，不用。
         public let tint: CGFloat
+        /// 录音小键：外面那圈橙边、里面的时间看得清多少。
+        public let ring: CGFloat
+        public let time: CGFloat
         /// 点得到。
         public let isReady: Bool
     }
@@ -79,9 +82,13 @@ public struct KeyFanPose: Equatable, Sendable {
             drops.append(GooField.Drop(center: CGPoint(x: place.x + tail, y: place.y), radius: radius * shrink * swell,
                                        tail: tail, blend: blend))
             let shown = ramp(out, 0.4, 0.92)
+            // 和菜单小键分开了，橙边才合成完整的一圈。
+            let isRecord = petal == .record
+            let ring = isRecord ? ramp(Self.pitch * (2 * out - fan.out(.menu)), 45, 55) : 0
             keys.append(Key(petal: petal, center: place, tail: tail, out: out, opacity: shown * fan.fade,
                             scale: (0.55 + 0.45 * shown) * swell, blur: shown < 0.98 ? 3 * (1 - shown) : 0,
-                            tint: petal == .zoom ? 0 : 0.34 * clamp(press), isReady: isOpen && out > 0.6))
+                            tint: petal == .zoom ? 0 : 0.34 * clamp(press),
+                            ring: ring, time: isRecord && time > 0 ? ramp(tail / time, 0.3, 0.95) : 0, isReady: isOpen && out > 0.6))
         }
         if abs(lag) > 1.5 {
             // 滑过去时拖一点尾巴：尾巴追着商标键，停下时正好并回来。

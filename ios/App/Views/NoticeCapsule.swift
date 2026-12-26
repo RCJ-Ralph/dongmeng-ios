@@ -132,11 +132,11 @@ struct MenuKeyFace: View {
     var body: some View {
         ZStack {
             // 阴影画在底色那层：画在玻璃上会透上来把键压暗，外面那圈又被底色盖住。
-            Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
-            Circle().fill(LT.Color.glassTint)
+            Capsule(style: .circular).fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+            Capsule(style: .circular).fill(LT.Color.glassTint)
             // 466:31136 的玻璃边：大约 0.7pt。左上最亮，右下还有一圈淡的反光。
             // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
-            Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75)
+            Capsule(style: .circular).strokeBorder(LT.glassEdge, lineWidth: 0.75)
         }
         .opacity(stage.isJoined ? 0 : 1)
         .transaction { $0.animation = nil }
@@ -191,6 +191,8 @@ struct NoticeCapsule: View {
     /// nil 就是现在没有要说的。
     var front: NoticeQueue.Front?
     let stage: NoticeStage
+    /// 面对面专注时商标键装着录音时间，收成的圆排在它右边。
+    let clocks: ClockStage
     let row: NoticeRow
     let size: CGSize
     /// 最多多长。
@@ -232,7 +234,7 @@ struct NoticeCapsule: View {
 
     /// 停稳以后胶囊沿线从哪到哪。
     private func range(_ notice: CapsuleNotice) -> ClosedRange<CGFloat> {
-        row.capsule(length: layout(notice).length, isCircle: stage.isCircle)
+        row.capsule(length: layout(notice).length, isCircle: stage.isCircle, pill: clocks.pill)
     }
 
     var body: some View {
@@ -240,7 +242,7 @@ struct NoticeCapsule: View {
             if let shown = stage.notice {
                 let face = layout(shown)
                 NoticeMoving(stage: stage) { motion in
-                    NoticeArt(motion: motion, face: face, row: row, size: size)
+                    NoticeArt(motion: motion, face: face, row: row, size: size, pill: slides ? clocks.clock.pill(focus: row.focus) : 0)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -478,12 +480,13 @@ private struct NoticeArt: View {
     let size: CGSize
     private let pose: NoticePose
 
-    init(motion: NoticeMotion, face: NoticeFace, row: NoticeRow, size: CGSize) {
+    /// `pill`：专注时商标键装着录音时间、拉长了多少。
+    init(motion: NoticeMotion, face: NoticeFace, row: NoticeRow, size: CGSize, pill: CGFloat) {
         self.motion = motion
         self.face = face
         self.row = row
         self.size = size
-        pose = NoticePose(motion, row: row)
+        pose = NoticePose(motion, row: row, pill: pill)
     }
 
     private static let height = NoticeRow.height

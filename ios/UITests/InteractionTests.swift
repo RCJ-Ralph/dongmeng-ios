@@ -2045,7 +2045,7 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
-    /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时长在正中，压得到就淡掉。
+    /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时间在底下，和它互不影响。
     func testSoloCapsuleBesideZoomKey() {
         func open(_ screen: String) -> XCUIApplication {
             let app = XCUIApplication()
@@ -2056,6 +2056,7 @@ final class InteractionTests: XCTestCase {
         }
         let plain = open("solo-lines-7-rec")
         XCTAssertEqual(plain.descendants(matching: .any)["solo.clock"].firstMatch.frame.midX, 196.5, accuracy: 1)
+        XCTAssertEqual(plain.descendants(matching: .any)["solo.clock"].firstMatch.frame.midY, 735.5, accuracy: 1)
         plain.terminate()
 
         let app = open("solo-lines-7-rec-offline")
@@ -2442,6 +2443,64 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(near.frame.midX, mic.midX, accuracy: 1)
         XCTAssertEqual(near.frame.width, mic.width, accuracy: 1)
         XCTAssertTrue(app.buttons["f2f.record"].isHittable)
+    }
+
+    /// 录音时间在面板正中；进专注就装进键里，键拉长到和话筒一样大；小键展开时改由录音小键装着，胶囊收成的圆排在它右边。
+    func testRecordingTimeMovesIntoKeys() {
+        let app = openFace("f2f-lines-7-rec")
+        let more = app.buttons["f2f.more"], clock = app.staticTexts["f2f.clock"], record = app.buttons["f2f.key.record"]
+        XCTAssertTrue(clock.waitForExistence(timeout: 4))
+        XCTAssertEqual(clock.frame.midX, 196.5, accuracy: 1)
+        XCTAssertEqual(clock.frame.midY, 735.5, accuracy: 1)
+        more.tap()
+        XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForExistence(timeout: 4))
+        app.buttons["f2f.key.zoom"].tap()
+        waitFor("商标键拉长") { abs(more.frame.width - 96) < 1 }
+        XCTAssertEqual(more.frame.minX, 16, accuracy: 1)
+        XCTAssertEqual(more.value as? String, "录音时长 03:12")
+        XCTAssertFalse(clock.exists, "只在一个地方读")
+        save(app, "f2f-focus-recording.png")
+        more.tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 4))
+        waitFor("录音小键拉长") { abs(record.frame.width - 96) < 1 }
+        XCTAssertEqual(record.label, "停止录音")
+        XCTAssertEqual(record.value as? String, "录音时长 03:12")
+        XCTAssertEqual(more.frame.width, 44, accuracy: 1, "商标键缩回圆")
+        save(app, "f2f-focus-recording-fan.png")
+        app.terminate()
+
+        let circle = openFace("f2f-lines-7-focus-rec-usage90-circle").buttons["capsule.notice.circle"]
+        XCTAssertTrue(circle.waitForExistence(timeout: 8))
+        waitFor("圆排在时间右边，隔 12") { abs(circle.frame.minX - 124) < 1 }
+        XCUIApplication().terminate()
+
+        let solo = XCUIApplication()
+        solo.launchArguments = ["-LTScreen", "solo-lines-7-focus-rec", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        solo.launch()
+        let key = solo.buttons["dial.record"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertEqual(key.value as? String, "录音时长 03:12")
+        XCTAssertFalse(solo.descendants(matching: .any)["solo.clock"].exists)
+    }
+
+    /// 翻译进行中不能换语言：单向话筒开着时点面板没有反应，停下来才能打开转盘。
+    func testLanguagesStayPutWhileTranslating() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main", "-LTPanelIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let mic = app.buttons["solo.mic"], name = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        mic.tap()
+        XCTAssertTrue(waitForLabel(mic, "停止翻译"))
+        let strip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 197, dy: 735))
+        strip.tap()
+        XCTAssertFalse(name.waitForExistence(timeout: 2), "话筒开着，转盘打不开")
+        mic.tap()
+        XCTAssertTrue(waitForLabel(mic, "开始翻译"))
+        strip.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 4), "停下来就能换")
+        mic.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 4), "一开始就收起转盘")
     }
 
     /// 按住商标键往上推，松手就进专注；没推到位松手什么都不做。

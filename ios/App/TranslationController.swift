@@ -467,6 +467,8 @@ final class TranslationController: ObservableObject {
     var hasUnsaved: Bool {
         !ended.isEmpty || conversation?.hasUnsaved == true || lines.contains { soloTurns[$0.id]?.isUnsaved($0) == true }
     }
+    /// 面对面还有话没翻完。
+    var isTranslating: Bool { conversation?.hasPending == true }
     /// 刚说完、还没翻好的句子。
     var hasPending: Bool { conversation?.hasPending == true || lastSentences.contains(where: \.isUnsaved) }
 

@@ -40,6 +40,7 @@ import LiveTransCore
 
     @ObservationIgnored private let notices: NoticeStage
     @ObservationIgnored private let lock: TalkLock
+    @ObservationIgnored private let clocks: ClockStage
     @ObservationIgnored private let isStill: Bool
     @ObservationIgnored private var held: Petal?
     @ObservationIgnored private var ticker: FrameTicker?
@@ -54,9 +55,10 @@ import LiveTransCore
         var isPushed = false
     }
 
-    init(notices: NoticeStage, lock: TalkLock, still: Still? = nil) {
+    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil) {
         self.notices = notices
         self.lock = lock
+        self.clocks = clocks
         isStill = still?.isOpen == true
         let start = still ?? Still()
         isFocused = start.isFocused
@@ -206,7 +208,8 @@ import LiveTransCore
             isPushed = false
             run()
         }
-        let target = KeyFanPose.target(dx: dx, dy: dy, count: isFocused ? 3 : 2, isHolding: isHolding)
+        let target = KeyFanPose.target(dx: dx, dy: dy, count: isFocused ? 3 : 2, isHolding: isHolding,
+                                       time: clocks.clock.width * clocks.clock.shown)
         aimed = target
         if isHolding {
             push(target == .zoom)

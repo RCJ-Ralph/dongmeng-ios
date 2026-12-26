@@ -17,6 +17,8 @@ struct FaceToFaceBar: View {
     let spin: DialSpin
     /// 进专注时面板往下沉，话筒变成长条留下来；往下划收成一条的面板也能进（2026-12-27 做进 App）。
     let keys: KeyStage
+    /// 单向专注时录音键拉长，里面装着录音时间。
+    let clocks: ClockStage
     /// 刚打开、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
     @Binding var arc: Bool
     var languagesEnabled: Bool
@@ -69,6 +71,7 @@ struct FaceToFaceBar: View {
          editing: Binding<DialSide?>,
          spin: DialSpin,
          keys: KeyStage,
+         clocks: ClockStage,
          arc: Binding<Bool> = .constant(false),
          languagesEnabled: Bool,
          enabledLanguages: Set<String>,
@@ -95,6 +98,7 @@ struct FaceToFaceBar: View {
         _editing = editing
         self.spin = spin
         self.keys = keys
+        self.clocks = clocks
         _arc = arc
         _hidesRing = State(initialValue: arc.wrappedValue)
         self.languagesEnabled = languagesEnabled
@@ -383,11 +387,17 @@ struct FaceToFaceBar: View {
         DialSpot(center: CGPoint(x: L.record.x * u, y: L.record.y * u), board: board) {
             Button(action: onRecord) {
                 FocusMoving(keys: keys) { focus in
-                    RecordKeyFace(isLit: isBreathing,
-                                  frozenAt: breathFrozenAt,
-                                  unit: u,
-                                  focus: isFace ? 0 : focus)
-                        .contentShape(RecordReach(share: isFace ? 0 : focus))
+                    ClockMoving(clocks: clocks) { clock in
+                        let z = isFace ? 0 : focus, key = clock.recordKey(focus: z)
+                        RecordKeyFace(isLit: isBreathing,
+                                      frozenAt: breathFrozenAt,
+                                      unit: u,
+                                      focus: z,
+                                      stretch: key.stretch,
+                                      time: key.opacity,
+                                      clocks: clocks)
+                            .contentShape(RecordReach(share: z, stretch: key.stretch))
+                    }
                 }
                 .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
             }
@@ -397,6 +407,7 @@ struct FaceToFaceBar: View {
             .animation(.easeOut(duration: 0.3), value: canRecord)
             .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
             .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
+            .modifier(ClockValue(clocks: clocks, isOn: isRecording && !isFace && keys.isFocused))
             .accessibilityHint(canRecord ? "" : "打开麦克风以后才能录音")
         }
     }
@@ -494,11 +505,13 @@ private struct MicShift: ViewModifier {
 /// 录音键点得到的地方：平时就是那个圆，专注时缩小了，点按范围一直到屏幕边。
 private struct RecordReach: Shape {
     let share: CGFloat
+    /// 装着时间，往右拉长了多少。`rect` 的正中一直是最左边那个圆的圆心。
+    let stretch: CGFloat
 
     func path(in rect: CGRect) -> Path {
         guard share > 0.5 else { return Path(ellipseIn: rect) }
         let key = ArchiveTopBarMetrics.key
-        let spot = CGRect(x: rect.midX - key / 2, y: rect.midY - key / 2, width: key, height: key)
+        let spot = CGRect(x: rect.midX - key / 2, y: rect.midY - key / 2, width: key + stretch, height: key)
         return ReachShape(top: 14, right: 14, bottom: 28, left: 16).path(in: spot)
     }
 }
