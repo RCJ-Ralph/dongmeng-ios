@@ -251,6 +251,7 @@ private struct SplitHalf: View {
         let top = topIndex
         let base = self.base
         let long = self.long
+        let stamp = SplitRoll.stamp(texts.lazy.map { ($0.id, $0.text.count) })
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(texts.enumerated()), id: \.element.id) { index, line in
@@ -287,7 +288,7 @@ private struct SplitHalf: View {
         }
         // 滚动区一直到中线，正文仍从离中线 22 的地方排起，中间这段用来渐隐。
         .contentMargins(.top, inset, for: .scrollContent)
-        .onPreferenceChange(SplitRowSpots.self) { rolled($0) }
+        .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
         .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
@@ -304,11 +305,11 @@ private struct SplitHalf: View {
     }
 
     /// 每排一次版、每滚一帧都会来。
-    private func rolled(_ rows: [SplitRowSpot]) {
+    private func rolled(_ rows: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
         roll.rows = rows.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(topID), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
+        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
            roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
         guard let place = roll.place(inset: L.textTop * sy) else { return }
         if roll.lineHeight != place.lineHeight { roll.lineHeight = place.lineHeight }

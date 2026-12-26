@@ -145,6 +145,7 @@ struct SoloSubtitles: View {
         let large = rows.contains { $0.id == largeID } ? largeID : rows.first?.id
         let largeIndex = rows.firstIndex { $0.id == large } ?? 0
         let top = topIndex, base = self.base
+        let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.count + $0.translation.count) })
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, line in
@@ -180,7 +181,7 @@ struct SoloSubtitles: View {
             .background { ScrollViewFinder { roll.scrollView = $0 } }
         }
         .contentMargins(.top, inset, for: .scrollContent)
-        .onPreferenceChange(SplitRowSpots.self) { rolled($0) }
+        .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
         .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
@@ -191,11 +192,11 @@ struct SoloSubtitles: View {
     }
 
     /// 每排一次版、每滚一帧都会来。
-    private func rolled(_ spots: [SplitRowSpot]) {
+    private func rolled(_ spots: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
         roll.rows = spots.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(topID), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
+        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
            roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
         guard let place = roll.place(inset: L.inset * sy) else { return }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。
