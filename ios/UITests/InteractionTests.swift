@@ -1205,7 +1205,7 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-long-middle.png")
 
         // 往上翻过头一点，停在句尾；再翻才到下一句。
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: tail - middle - 20)), withVelocity: .slow, thenHoldForDuration: 0.3)
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("先停在句尾")
         page.withOffset(CGVector(dx: 0, dy: 60)).press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -110)),
@@ -2465,7 +2465,7 @@ final class InteractionTests: XCTestCase {
 
     private func openFace(_ screen: String, _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", screen, "-LTKeyIdle", "60", "-LTNoticeIdle", "60"] + extra
+        app.launchArguments = ["-LTScreen", screen, "-LTKeyIdle", "60", "-LTNoticeIdle", screen.hasSuffix("-circle") ? "0.5" : "60"] + extra
             + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 8), screen)
