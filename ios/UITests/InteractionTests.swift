@@ -1123,7 +1123,7 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-long-middle.png")
 
         // 往上翻过头一点，停在句尾；再翻才到下一句。
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: tail - middle - 20)), withVelocity: .slow, thenHoldForDuration: 0.3)
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("先停在句尾")
         page.withOffset(CGVector(dx: 0, dy: 60)).press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -110)),
@@ -2018,6 +2018,28 @@ final class InteractionTests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)))
         expectation(for: NSPredicate { _, _ in (bar.value as? String)?.contains("第 14 句") == false }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
+    }
+
+    /// 来回甩字幕，松手后滑行时不能卡住：甩完还点得动、停得下来。
+    func testFlickingSubtitlesNeverHangs() {
+        for (screen, id) in [("solo-lines-24", "solo.bar"), ("f2f-lines-24", "f2f.near.bar")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let bar = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: screen.hasPrefix("solo") ? 0.6 : 0.72))
+            let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: screen.hasPrefix("solo") ? 0.2 : 0.54))
+            for round in 0..<4 {
+                for (from, to) in [(high, low), (low, high)] {
+                    let began = Date()
+                    from.press(forDuration: 0.05, thenDragTo: to)
+                    // 卡死时测试要等满 60 秒才放弃。
+                    XCTAssertLessThan(Date().timeIntervalSince(began), 30, "\(screen) 第 \(round) 轮卡住了")
+                }
+            }
+            app.terminate()
+        }
     }
 
     /// 往回看的时候又来了新句子：正在看的不动，定位条说有新的；点小点回到最新。
