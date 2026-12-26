@@ -860,9 +860,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         row.swipeLeft()
         app.buttons["删除会话"].tap()
-        XCTAssertFalse(row.waitForExistence(timeout: 1))
+        // 撤销只留 5 秒，先点它；不多查一遍，免得慢机器上来不及。
         let undo = app.buttons["history.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 2))
+        XCTAssertFalse(row.exists)
         undo.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 2))
 
