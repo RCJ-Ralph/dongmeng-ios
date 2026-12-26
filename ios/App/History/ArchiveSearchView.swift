@@ -172,10 +172,12 @@ struct ArchiveSearchView: View {
                 ForEach(days, id: \.key) { group in
                     dayHeader(group.key)
                     ForEach(group.value.sorted { $0.start < $1.start }) { entry in
-                        Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
+                        let hit = Self.hit(entry, library: store.library, query: needle)
+                        Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry, hit: hit) }
                             .buttonStyle(LTPressStyle())
                             .accessibilityLabel(entry.listTitle)
-                            .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"))
+                            .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"
+                                                             + (hit.map { "，对话里有：\($0.text)" } ?? "")))
                             .accessibilityIdentifier("archive.search.result")
                     }
                 }
@@ -205,6 +207,12 @@ struct ArchiveSearchView: View {
     }
 
     // MARK: 匹配
+
+    /// 标题里没有搜的词、是对话里的一句搜到的，带出那一句（画板 SearchLine）。标题里看得到的不用再带。
+    static func hit(_ entry: ArchiveEntry, library: HistoryLibrary, query: String) -> HistorySearchHit? {
+        guard !entry.listTitle.localizedCaseInsensitiveContains(query) else { return nil }
+        return library.session(entry.id)?.searchHit(query)
+    }
 
     /// 标题、原文、译文、语言 id 用记录库自己的搜索；再加上语言代号（CHN）和语言名（中文、英语）。
     static func matches(_ entries: [ArchiveEntry], library: HistoryLibrary, query: String) -> [ArchiveEntry] {

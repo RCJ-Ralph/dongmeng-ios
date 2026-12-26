@@ -147,6 +147,56 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         public var source: String
         public var target: String
     }
+
+    /// 对话里第一处写着 `query` 的那句（先看原文，再看译文）。对话里没有就是 nil：可能是标题或语言搜到的。
+    public func searchHit(_ query: String) -> HistorySearchHit? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        for turn in turns {
+            for text in [turn.sourceText, turn.translatedText] {
+                if let hit = HistorySearchHit(text, matching: needle) { return hit }
+            }
+        }
+        return nil
+    }
+}
+
+/// 搜索结果里带出来的那一句，拆成搜的词和它前后的字。只有一行：搜的词前面太长就从中间截起，保证看得到搜的词。
+public struct HistorySearchHit: Equatable, Sendable {
+    public var before: String
+    /// 句子里原来的写法（大小写可能和搜的不一样）。
+    public var match: String
+    public var after: String
+
+    public var text: String { before + match + after }
+
+    init?(_ text: String, matching needle: String) {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        guard let range = line.range(of: needle, options: .caseInsensitive, locale: .current) else { return nil }
+        before = Self.shortened(String(line[..<range.lowerBound]))
+        match = String(line[range])
+        after = String(line[range.upperBound...])
+    }
+
+    /// 按半个汉字宽算：一行约 54。前面超过 32 就只留最后 20，前面加「…」；不从一个外文单词中间截开。
+    private static func shortened(_ before: String) -> String {
+        func width(_ character: Character) -> Int { character.isASCII ? 1 : 2 }
+        guard before.reduce(0, { $0 + width($1) }) > 32 else { return before }
+        var used = 0
+        var start = before.endIndex
+        while start > before.startIndex {
+            let previous = before.index(before: start)
+            used += width(before[previous])
+            if used > 20 { break }
+            start = previous
+        }
+        var tail = before[start...]
+        if start > before.startIndex, before[before.index(before: start)].isCased, tail.first?.isCased == true,
+           let space = tail.firstIndex(where: \.isWhitespace) {
+            tail = tail[space...]
+        }
+        return "…" + tail.drop { $0.isWhitespace || $0.isPunctuation }
+    }
 }
 
 public struct HistoryLibrary: Codable, Equatable, Sendable {

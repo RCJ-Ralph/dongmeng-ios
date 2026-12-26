@@ -340,6 +340,28 @@ struct ArchiveListKeys: View {
     }
 }
 
+/// 左下角的「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。年视图和月视图共用。
+struct ArchiveTodayKey: View {
+    let id: String
+    var action: () -> Void
+    @Environment(\.archiveUnit) private var u
+
+    var body: some View {
+        Button(action: action) {
+            Text("今天")
+                .font(LTFont.hanFixed(16 * u))
+                .foregroundStyle(LT.Color.text)
+                .frame(width: 82 * u, height: ArchiveTopBarMetrics.key)
+                .archiveKeyBackground(Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(LTPressStyle())
+        .padding(.leading, 36 * u)
+        .padding(.bottom, 12 * u)
+        .accessibilityIdentifier(id)
+    }
+}
+
 /// 屏幕底部的渐变淡出（形状 / 边缘淡出 32:13861）。
 struct ArchiveBottomFade: View {
     @Environment(\.archiveUnit) private var u
@@ -388,8 +410,10 @@ struct ArchiveMonthView: View {
     @State private var turn = StatsPageTurn()
     @State private var dragOffset: CGFloat = 0
     @Environment(\.archiveUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var calendar: Calendar { ArchiveData.calendar }
+    private static let top = "archive.month.top"
 
     var body: some View {
         let entries = ArchiveData.entries(store.library)
@@ -398,6 +422,7 @@ struct ArchiveMonthView: View {
         let year = calendar.component(.year, from: month)
         let day = pickedDay.flatMap { calendar.isDate($0, equalTo: month, toGranularity: .month) ? $0 : nil }
             ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries)
+        let away = !calendar.isDate(store.now, equalTo: month, toGranularity: .month)
         VStack(spacing: 0) {
             ArchiveTopBar(backAccessibility: "关闭存档", backId: "archive.close", onBack: onClose) {
                 ArchiveListKeys(open: open)
@@ -405,34 +430,57 @@ struct ArchiveMonthView: View {
                     open(.year(year))
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("\(calendar.component(.month, from: month))月")
-                        .font(LTFont.soraFixed(34 * u, .semibold))
-                        .foregroundStyle(LT.Color.text)
-                        .padding(.top, 56 * u)
-                        .padding(.leading, 26 * u)
-                        .padding(.bottom, 22 * u)
-                        .accessibilityIdentifier("archive.month")
-                        // verbatim：本地化字符串里插 Int 会加千位分隔符（读成「2,026年」）。
-                        .accessibilityLabel(Text(verbatim: "\(year)年\(calendar.component(.month, from: month))月"))
-                    MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { pickedDay = $0 }
-                        .id(month)
-                        .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-                        .pageSwipe(offset: $dragOffset) { step in
-                            turn.bump(-step)
-                            shownMonth = calendar.date(byAdding: .month, value: step, to: month)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(calendar.component(.month, from: month))月")
+                            .font(LTFont.soraFixed(34 * u, .semibold))
+                            .foregroundStyle(LT.Color.text)
+                            .padding(.top, 56 * u)
+                            .padding(.leading, 26 * u)
+                            .padding(.bottom, 22 * u)
+                            .accessibilityIdentifier("archive.month")
+                            // verbatim：本地化字符串里插 Int 会加千位分隔符（读成「2,026年」）。
+                            .accessibilityLabel(Text(verbatim: "\(year)年\(calendar.component(.month, from: month))月"))
+                        MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { pickedDay = $0 }
+                            .id(month)
+                            .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
+                            .pageSwipe(offset: $dragOffset) { step in
+                                turn.bump(-step)
+                                shownMonth = calendar.date(byAdding: .month, value: step, to: month)
+                            }
+                        DayRecordList(day: day, entries: entries, open: open)
+                            .padding(.top, 11 * u)
+                            .padding(.bottom, 120 * u)
+                    }
+                    .id(Self.top)
+                }
+                .scrollIndicators(.hidden)
+                .overlay(alignment: .bottom) { ArchiveBottomFade() }
+                // 翻到别的月才有「今天」（画板 MonthBackToday），不用一个月一个月滑回来。
+                .overlay(alignment: .bottomLeading) {
+                    ZStack {
+                        if away {
+                            ArchiveTodayKey(id: "archive.month.today") { goToday(from: month, proxy) }
+                                .accessibilityHint("回到这个月，选中今天")
+                                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.94)))
                         }
-                    DayRecordList(day: day, entries: entries, open: open)
-                        .padding(.top, 11 * u)
-                        .padding(.bottom, 120 * u)
+                    }
+                    .animation(.easeOut(duration: 0.26), value: away)
                 }
             }
-            .scrollIndicators(.hidden)
-            .overlay(alignment: .bottom) { ArchiveBottomFade() }
         }
         .background(LT.Color.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// 回到这个月、选中今天，页面滚回最上面。从以前的月回来，新内容从右边进；从以后的月回来，从左边进。
+    private func goToday(from month: Date, _ proxy: ScrollViewProxy) {
+        let target = ArchiveData.monthStart(store.now)
+        turn.bump(target > month ? -1 : 1)
+        shownMonth = target
+        pickedDay = nil
+        withAnimation(.easeOut(duration: 0.26)) { proxy.scrollTo(Self.top, anchor: .top) }
     }
 }
 
@@ -569,11 +617,13 @@ struct DayRecordList: View {
 /// 记录条（20:1411）：色条、模式图标（画板 MonthKind）、标题、时长 | 语言标签、开始时间。
 struct ArchiveRecordRow: View {
     let entry: ArchiveEntry
+    /// 搜索结果里，标题下面带出命中的那一句（画板 SearchLine）：多一行 25，行距 4，整条高 29。
+    var hit: HistorySearchHit? = nil
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
         HStack(alignment: .top, spacing: 14 * u) {
-            Capsule().fill(entry.color).frame(width: 4 * u, height: 60 * u)
+            Capsule().fill(entry.color).frame(width: 4 * u, height: (hit == nil ? 60 : 89) * u)
             VStack(alignment: .leading, spacing: 16 * u) {
                 VStack(alignment: .leading, spacing: 4 * u) {
                     HStack(spacing: 9 * u) {
@@ -585,6 +635,13 @@ struct ArchiveRecordRow: View {
                             .tracking(-0.2)
                             .foregroundStyle(LT.Color.text)
                             .lineLimit(1)
+                    }
+                    if let hit {
+                        (Text(verbatim: hit.before) + Text(verbatim: hit.match).foregroundStyle(LT.Color.accent) + Text(verbatim: hit.after))
+                            .font(LTFont.hanFixed(17 * u, .medium))
+                            .foregroundStyle(LT.Color.archiveSecondary)
+                            .lineLimit(1)
+                            .frame(height: 25 * u)
                     }
                     HStack(spacing: 10 * u) {
                         HStack(spacing: 0) {
@@ -608,7 +665,7 @@ struct ArchiveRecordRow: View {
         }
         .padding(.top, 12 * u)
         .padding(.horizontal, 22 * u)
-        .frame(height: 85 * u, alignment: .top)
+        .frame(height: (hit == nil ? 85 : 114) * u, alignment: .top)
         .contentShape(Rectangle())
     }
 }

@@ -174,6 +174,32 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertTrue(library.visibleSessions(matching: "机场").isEmpty)
     }
 
+    func testSearchHitShowsTheSentence() {
+        func hit(_ texts: [String], _ query: String) -> HistorySearchHit? {
+            let turns = texts.enumerated().map { turn("t\($0.offset)", $0.element) }
+            return HistorySessionRecord(kind: .solo, createdAt: t0, title: "清关", turns: turns).searchHit(query)
+        }
+        let first = hit(["船期确认了吗？", "这批货在海关抽查", "海关放行了"], " 海关 ")
+        XCTAssertEqual(first?.before, "这批货在")
+        XCTAssertEqual(first?.match, "海关")
+        XCTAssertEqual(first?.after, "抽查")
+        // 只有标题、语言对得上时没有这一句。
+        XCTAssertNil(hit(["船期确认了吗？"], "清关"))
+        XCTAssertNil(hit(["船期确认了吗？"], "  "))
+        // 换行并成一行；大小写不一样也算，显示句子里的写法。
+        XCTAssertEqual(hit(["第一行\nABC 仓库"], "abc")?.text, "第一行 ABC 仓库")
+        XCTAssertEqual(hit(["第一行\nABC 仓库"], "abc")?.match, "ABC")
+    }
+
+    func testSearchHitCutsALongLeadIn() {
+        let chinese = HistorySearchHit("我们昨天已经把所有的文件都交给了货代，他们说海关还要再看一遍", matching: "海关")
+        XCTAssertEqual(chinese?.before, "…都交给了货代，他们说")
+        XCTAssertEqual(chinese?.after, "还要再看一遍")
+        let english = HistorySearchHit("Please remember to tell the truck driver that the container is late", matching: "Container")
+        XCTAssertEqual(english?.before, "…driver that the ")
+        XCTAssertEqual(english?.match, "container")
+    }
+
     // MARK: 项目
 
     func testProjectLifecycleQueuesOperationsInOrder() throws {

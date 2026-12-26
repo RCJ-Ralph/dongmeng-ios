@@ -67,7 +67,7 @@ struct ArchiveYearView: View {
 
     /// 「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。不在今年时换到今年，已经在今年就回到这个月的月历。
     private func todayButton(_ year: Int) -> some View {
-        Button {
+        ArchiveTodayKey(id: "archive.year.today") {
             let today = store.now
             let thisYear = calendar.component(.year, from: today)
             if year == thisYear {
@@ -75,18 +75,7 @@ struct ArchiveYearView: View {
             } else {
                 go(to: thisYear, from: year)
             }
-        } label: {
-            Text("今天")
-                .font(LTFont.hanFixed(16 * u))
-                .foregroundStyle(LT.Color.text)
-                .frame(width: 82 * u, height: ArchiveTopBarMetrics.key)
-                .archiveKeyBackground(Capsule())
-                .contentShape(Capsule())
         }
-        .buttonStyle(LTPressStyle())
-        .padding(.leading, 36 * u)
-        .padding(.bottom, 12 * u)
-        .accessibilityIdentifier("archive.year.today")
     }
 
     private func go(to year: Int, from current: Int) {

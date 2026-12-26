@@ -524,6 +524,39 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(month.label, "2026年3月")
     }
 
+    /// 月历翻到别的月，左下角出现「今天」；点一下回到这个月、选中今天，键收起来（画板 MonthBackToday）。
+    func testArchiveMonthBackToToday() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let month = app.descendants(matching: .any)["archive.month"]
+        let back = app.buttons["archive.month.today"]
+        let today = app.buttons["archive.date.5"]
+        XCTAssertTrue(month.waitForExistence(timeout: 8))
+        XCTAssertFalse(back.exists, "就在这个月，不用回")
+
+        // 在这个月里点别的日子，也不出现。
+        app.buttons["archive.date.9"].tap()
+        XCTAssertTrue(app.staticTexts["这天没有记录"].waitForExistence(timeout: 4))
+        XCTAssertFalse(back.exists)
+
+        app.buttons["archive.year"].tap()
+        XCTAssertTrue(app.buttons["archive.year.month.10"].waitForExistence(timeout: 4))
+        app.buttons["archive.year.month.10"].tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        XCTAssertEqual(month.label, "2026年10月")
+        Thread.sleep(forTimeInterval: 0.6)
+        save(app, "archive-month-today-key.png")
+
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(month.label, "2026年12月")
+        XCTAssertTrue(today.isSelected, "回来选中今天")
+        XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 0.6)
+        save(app, "archive-month-today-back.png")
+    }
+
     /// 项目（44:14714）：列表 → 项目页 → 记录详情，删除项目后记录还在；新建项目后直接进它的项目页。
     func testProjectsBrowseDeleteAndCreate() {
         let app = XCUIApplication()
@@ -620,6 +653,13 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["港口提货"].exists)
         XCTAssertFalse(app.buttons["供应商报价沟通"].exists)
         save(app, "archive-search-typing.png")
+
+        // 标题里没有、对话里有的，带出那一句；标题里就有的不带。
+        XCTAssertFalse((app.buttons["港口提货"].value as? String ?? "").contains("对话里有"))
+        field.clearAndType("海关")
+        XCTAssertEqual(count.label, "找到 1 条记录")
+        XCTAssertEqual(app.buttons["港口提货"].value as? String, "单向播报，12月5日 08:00，25 分钟，对话里有：海关最近查得比较严。")
+        save(app, "archive-search-line.png")
 
         // 语言代号也能搜。
         field.clearAndType("KOR")
