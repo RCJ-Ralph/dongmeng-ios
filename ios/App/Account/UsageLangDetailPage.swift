@@ -129,6 +129,8 @@ struct UsageLangDetailPage: View {
         rows.append(("翻译次数", count.map { "\($0) 次" } ?? "—"))
         return StatsCard {
             StatsHeadline(label: label, minutes: shown)
+                .accessibilityAction(named: isDay ? "前一天" : "上一周") { page(1) }
+                .accessibilityAction(named: isDay ? "后一天" : "下一周") { page(-1) }
             StatsGap(height: 12)
             Group {
                 if isDay { dayChart } else { weekChart(values: values, average: average, loaded: minutes != nil) }
@@ -190,6 +192,7 @@ struct UsageLangDetailPage: View {
                               grow: turn.dir == 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(dayName(at) + "每个钟点用" + pair.title + "翻译的时长")
+            .accessibilityValue(StatsFormat.spokenHours(perHour))
             .accessibilityIdentifier("lang.dayChart")
     }
 

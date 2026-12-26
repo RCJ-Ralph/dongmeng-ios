@@ -449,12 +449,12 @@ private struct SoloRow: View {
         let weight = max(0, 1 - distance)
         VStack(alignment: .leading, spacing: 0) {
             if !line.source.isEmpty {
-                text(line.source, SubtitleStyle(size: isLarge ? 15 : 13, lineHeight: isLarge ? 21 : 18, han: .medium, sora: .regular,
+                text(line.source, source, SubtitleStyle(size: isLarge ? 15 : 13, lineHeight: isLarge ? 21 : 18, han: .medium, sora: .regular,
                                                 language: source))
                     .foregroundStyle(LT.Color.solo(isSource: true, current: weight))
             }
             if !line.translation.isEmpty {
-                text(line.translation, SubtitleStyle(size: isLarge ? (isLong ? 17 : 20) : 15, lineHeight: lineHeight,
+                text(line.translation, target, SubtitleStyle(size: isLarge ? (isLong ? 17 : 20) : 15, lineHeight: lineHeight,
                                                      han: isLarge ? .bold : .regular, sora: isLarge ? .semibold : .regular, language: target))
                     .foregroundStyle(LT.Color.solo(isSource: false, current: weight))
                     .padding(.top, line.source.isEmpty ? 0 : isLarge ? 3 : 1)
@@ -484,9 +484,10 @@ private struct SoloRow: View {
         .accessibilityIdentifier(isCurrent ? "solo.current" : "solo.line")
     }
 
-    private func text(_ string: String, _ style: SubtitleStyle) -> some View {
+    private func text(_ string: String, _ language: DialLanguage, _ style: SubtitleStyle) -> some View {
         Text(string)
             .modifier(style)
+            .spoken(string, in: language.id)
             // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。
             .contentTransition(line.completedAt == nil ? .identity : .interpolate)
     }

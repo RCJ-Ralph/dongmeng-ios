@@ -281,6 +281,7 @@ struct SplitRow: View {
             } else {
                 Text(line.text)
                     .modifier(style)
+                    .spoken(line.text, in: language.id)
                     .modifier(RightAligned(isOn: language.isRightToLeft))
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。

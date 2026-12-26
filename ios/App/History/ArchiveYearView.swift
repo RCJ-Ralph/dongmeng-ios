@@ -59,6 +59,8 @@ struct ArchiveYearView: View {
                 .accessibilityLabel(Text(verbatim: "\(year)年"))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("archive.year.title")
+                .accessibilityAction(named: "上一年") { go(to: year - 1, from: year) }
+                .accessibilityAction(named: "下一年") { go(to: year + 1, from: year) }
             LT.Color.hairline.frame(height: 1)
         }
         .padding(.horizontal, 22 * u)

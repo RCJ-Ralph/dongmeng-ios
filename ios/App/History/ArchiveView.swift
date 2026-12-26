@@ -112,6 +112,11 @@ enum ArchiveData {
         return year == calendar.component(.year, from: now) ? monthDay(date) : "\(year)年" + monthDay(date)
     }
 
+    /// 旁白读的一天：「12月5日，星期六，今天」。画面上今天只靠颜色分。
+    static func spokenDay(_ date: Date, isToday: Bool) -> String {
+        "\(monthDay(date))，\(weekday(date))" + (isToday ? "，今天" : "")
+    }
+
     static func fullDate(_ date: Date) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return "\(weekday(date)) \(parts.year ?? 0)年\(parts.month ?? 0)月\(parts.day ?? 0)日"
@@ -394,6 +399,8 @@ struct ArchiveLanguageTag: View {
             .foregroundStyle(LT.Color.archiveSecondary)
             .padding(.horizontal, 8 * u)
             .background(Capsule().fill(LT.Color.hairline))
+            // 三字母代码旁白会逐个字母念。
+            .accessibilityLabel(DialLanguage.all.first { $0.code == code }?.displayName ?? code)
     }
 }
 
@@ -442,13 +449,13 @@ struct ArchiveMonthView: View {
                             .accessibilityIdentifier("archive.month")
                             // verbatim：本地化字符串里插 Int 会加千位分隔符（读成「2,026年」）。
                             .accessibilityLabel(Text(verbatim: "\(year)年\(calendar.component(.month, from: month))月"))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityAction(named: "上个月") { turnMonth(-1, from: month) }
+                            .accessibilityAction(named: "下个月") { turnMonth(1, from: month) }
                         MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { pickedDay = $0 }
                             .id(month)
                             .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-                            .pageSwipe(offset: $dragOffset) { step in
-                                turn.bump(-step)
-                                shownMonth = calendar.date(byAdding: .month, value: step, to: month)
-                            }
+                            .pageSwipe(offset: $dragOffset) { turnMonth($0, from: month) }
                         DayRecordList(day: day, entries: entries, open: open)
                             .padding(.top, 11 * u)
                             .padding(.bottom, 120 * u)
@@ -474,13 +481,18 @@ struct ArchiveMonthView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    private func turnMonth(_ step: Int, from month: Date) {
+        turn.bump(-step)
+        shownMonth = calendar.date(byAdding: .month, value: step, to: month)
+    }
+
     /// 回到这个月、选中今天，页面滚回最上面。从以前的月回来，新内容从右边进；从以后的月回来，从左边进。
     private func goToday(from month: Date, _ proxy: ScrollViewProxy) {
         let target = ArchiveData.monthStart(store.now)
         turn.bump(target > month ? -1 : 1)
         shownMonth = target
         pickedDay = nil
-        withAnimation(.easeOut(duration: 0.26)) { proxy.scrollTo(Self.top, anchor: .top) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.26)) { proxy.scrollTo(Self.top, anchor: .top) }
     }
 }
 
@@ -511,6 +523,8 @@ struct MonthGrid: View {
                         .frame(height: 31 * u)
                 }
             }
+            // 每一天自己会读星期几。
+            .accessibilityHidden(true)
             Rectangle().fill(LT.Color.hairline).frame(height: 1)
             ForEach(0..<rows, id: \.self) { row in
                 HStack(spacing: 0) {
@@ -572,7 +586,7 @@ private struct DayCell: View {
         }
         .buttonStyle(LTPressStyle())
         .accessibilityIdentifier("archive.date.\(number)")
-        .accessibilityLabel(colors.isEmpty ? ArchiveData.monthDay(date) : "\(ArchiveData.monthDay(date))，\(colors.count) 次翻译")
+        .accessibilityLabel(ArchiveData.spokenDay(date, isToday: isToday) + (colors.isEmpty ? "" : "，\(colors.count) 次翻译"))
         .accessibilityHint(isSelected ? "再点一次看这天的时间轴" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -699,13 +713,16 @@ struct ArchiveDayView: View {
                                      accessibility: "\(calendar.component(.month, from: day))月", hint: "回到月历",
                                      id: "archive.day.month", action: { onBack(day) })
             }
-            WeekStrip(day: day, turn: weekTurn) { picked in go(to: picked, from: day) }
+            WeekStrip(day: day, today: store.now, turn: weekTurn) { picked in go(to: picked, from: day) }
             Text(ArchiveData.fullDate(day))
                 .font(LTFont.hanFixed(19 * u, .medium))
                 .tracking(-0.1)
                 .foregroundStyle(LT.Color.title)
                 .padding(.top, 15 * u)
                 .padding(.bottom, 12 * u)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityAction(named: "前一天") { step(-1, from: day) }
+                .accessibilityAction(named: "后一天") { step(1, from: day) }
             HStack(spacing: 11.5 * u) {
                 Text("全天")
                     .font(LTFont.hanFixed(13 * u, .medium))
@@ -726,9 +743,7 @@ struct ArchiveDayView: View {
             .padding(.bottom, 10 * u)
             Rectangle().fill(LT.Color.pressed).frame(height: 1)
             // 日程区左右滑换日（2026-12-16 Ralph 要求，参照系统日历）；动效和用量页一样。
-            ArchiveDayPage(day: day, entries: entries, open: open, dragOffset: $dragOffset) { step in
-                if let target = calendar.date(byAdding: .day, value: step, to: day) { go(to: target, from: day) }
-            }
+            ArchiveDayPage(day: day, entries: entries, open: open, dragOffset: $dragOffset) { step($0, from: day) }
                 .id(day)
                 .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
                 .clipped()
@@ -741,6 +756,10 @@ struct ArchiveDayView: View {
 
     private func dayEntries(_ all: [ArchiveEntry], _ day: Date) -> [ArchiveEntry] {
         all.filter { calendar.isDate($0.start, inSameDayAs: day) }.sorted { $0.start < $1.start }
+    }
+
+    private func step(_ days: Int, from day: Date) {
+        if let target = calendar.date(byAdding: .day, value: days, to: day) { go(to: target, from: day) }
     }
 
     /// 换到另一天：往前（更早）的新内容从左边进来，往后的从右边进来。
@@ -806,6 +825,7 @@ private extension ArchiveDayPage {
 /// 周条：一行星期、一行日期（44 圆），选中的那天橙底。左右滑换周。
 private struct WeekStrip: View {
     let day: Date
+    let today: Date
     var turn: StatsPageTurn
     var pick: (Date) -> Void
     @State private var dragOffset: CGFloat = 0
@@ -825,6 +845,7 @@ private struct WeekStrip: View {
                         .frame(height: 20 * u)
                 }
             }
+            .accessibilityHidden(true)
             HStack(spacing: 0) {
                 ForEach(week, id: \.self) { date in
                     let selected = calendar.isDate(date, inSameDayAs: day)
@@ -839,7 +860,7 @@ private struct WeekStrip: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(LTPressStyle())
-                    .accessibilityLabel(ArchiveData.monthDay(date))
+                    .accessibilityLabel(ArchiveData.spokenDay(date, isToday: calendar.isDate(date, inSameDayAs: today)))
                     .accessibilityIdentifier("archive.week.\(calendar.component(.day, from: date))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -1059,6 +1080,8 @@ struct ArchiveRecordView: View {
     @StateObject private var playback = RecordingPlayback()
     @Environment(\.archiveUnit) private var u
     @Environment(\.archiveMicBusy) private var micBusy
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let transcriptId = "archive.record.transcript"
 
@@ -1148,8 +1171,10 @@ struct ArchiveRecordView: View {
             Text(entry.title)
                 .font(LTFont.han(34 * u, .medium))
                 .foregroundStyle(LT.Color.title)
-                .lineLimit(2)
+                // 系统字体开到最大几档时两行放不下几个字，这一页要看得全。
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .padding(.top, 24 * u)
+                .accessibilityAddTraits(.isHeader)
             Text("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.weekday(entry.start)) · \(ArchiveData.range(entry))")
                 .font(LTFont.han(17 * u))
                 .foregroundStyle(LT.Color.archiveSecondary)
@@ -1164,7 +1189,7 @@ struct ArchiveRecordView: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 10 * u)
-                .frame(height: 29 * u)
+                .frame(minHeight: 29 * u)
                 .background(Capsule().fill(LT.Color.pressed))
                 .padding(.top, 10 * u)
                 .accessibilityElement(children: .combine)
@@ -1183,7 +1208,7 @@ struct ArchiveRecordView: View {
                 RecordingPlayerView(playback: playback, recordedSeconds: seconds, audio: store.audio(sessionId),
                                     title: entry.title, isEnabled: !micBusy,
                                     onTranscript: session.turns.isEmpty ? nil : {
-                                        withAnimation { scroll.scrollTo(Self.transcriptId, anchor: .top) }
+                                        withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(Self.transcriptId, anchor: .top) }
                                     })
                     .padding(.top, 40 * u)
             }
@@ -1200,6 +1225,7 @@ struct ArchiveRecordView: View {
                     .foregroundStyle(LT.Color.title)
                     .padding(.top, 32 * u)
                     .padding(.bottom, 4 * u)
+                    .accessibilityAddTraits(.isHeader)
                     .id(Self.transcriptId)
             }
             ForEach(session.turns) { turn in
@@ -1207,14 +1233,17 @@ struct ArchiveRecordView: View {
                     Text("\(ArchiveData.time(turn.completedAt)) · \(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))")
                         .font(LTFont.han(13 * u, .medium))
                         .foregroundStyle(LT.Color.secondary)
+                        .accessibilityLabel("\(ArchiveData.time(turn.completedAt))，\(HistoryFormat.spokenPair(turn))")
                     Text(turn.sourceText)
                         .font(LTFont.han(17 * u))
                         .foregroundStyle(LT.Color.archiveSecondary)
                         .textSelection(.enabled)
+                        .spoken(turn.sourceText, in: turn.sourceLanguage)
                     Text(turn.translatedText)
                         .font(LTFont.han(19 * u, .medium))
                         .foregroundStyle(LT.Color.text)
                         .textSelection(.enabled)
+                        .spoken(turn.translatedText, in: turn.targetLanguage)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 14 * u)

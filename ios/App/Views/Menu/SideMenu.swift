@@ -67,6 +67,9 @@ struct SideMenuPanel: View {
     var onOpenSession: (String) -> Void
     var onAccount: () -> Void
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private typealias L = SideMenuLayout
 
     /// 有记录的项目最多列 5 条；「最近使用」（不在项目里的）最多 30 条。
@@ -129,13 +132,31 @@ struct SideMenuPanel: View {
                 MenuNewKey(menu: menu, unit: u) { act { onNewTranslation() } }
                     .frame(width: L.panelWidth * u, height: L.key * u, alignment: .trailing)
                     .position(x: L.panelWidth * u / 2, y: h - L.keysFromBottom * u)
+                // 旁白只读菜单时，主屏上那枚「×」读不到，这里补一个看不见的。
+                if isVoiceOverOn {
+                    Color.clear
+                        .frame(width: 24 * u, height: h * 0.4)
+                        .accessibilityElement()
+                        .accessibilityLabel("关闭菜单")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { menu.close() }
+                        .accessibilitySortPriority(-1)
+                        .allowsHitTesting(false)
+                        .position(x: (L.panelWidth - 12) * u, y: h * 0.5)
+                }
             }
             .frame(width: L.panelWidth * u, height: h, alignment: .topLeading)
         }
         // 先声明成容器，不然 menu.panel 会盖掉滚动区外子元素自己的标识（menu.account 曾因此找不到）。
         .accessibilityElement(children: .contain)
+        // 开着旁白时，菜单打开就只读菜单，不读后面的话筒和字幕；双指来回划（Z 字）关掉。
+        .accessibilityAddTraits(isVoiceOverOn ? .isModal : [])
+        .accessibilityAction(.escape) { menu.close() }
         .accessibilityIdentifier("menu.panel")
     }
+
+    /// 系统打开「减弱动态效果」时，展开收起、筛选都直接换，只留淡入淡出。
+    private func moving(_ animation: Animation) -> Animation? { reduceMotion ? nil : animation }
 
     /// 拖过页面、半路按住过页面的那一下，松手时不算点。
     private func act(_ action: () -> Void) {
@@ -174,7 +195,7 @@ struct SideMenuPanel: View {
                 }
                 .frame(width: L.panelWidth * unit, alignment: .leading)
                 .padding(.bottom, (L.listBottom + (menu.isSearching ? 250 : 0)) * unit)
-                .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36), value: sifted)
+                .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: sifted)
                 .background { ScrollSense(menu: menu, unit: unit) }
             }
             .coordinateSpace(.named(ScrollSense.space))
@@ -222,7 +243,7 @@ struct SideMenuPanel: View {
                         FigmaIcon.chevronRight(color: LT.Color.chevron)
                             .frame(width: 18 * unit, height: 18 * unit)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: isOpen)
+                            .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)), value: isOpen)
                             .frame(width: 44 * unit, height: L.row * unit)
                     }
                     .buttonStyle(FoldPress(unit: unit))
@@ -234,11 +255,12 @@ struct SideMenuPanel: View {
             }
             ForEach(Array(kids.enumerated()), id: \.element.id) { index, session in
                 kid(session)
-                    .transition(.modifier(active: KidDrop(share: 0, unit: unit), identity: KidDrop(share: 1, unit: unit))
+                    .transition(reduceMotion ? AnyTransition.opacity.animation(.easeOut(duration: 0.2))
+                        : AnyTransition.modifier(active: KidDrop(share: 0, unit: unit), identity: KidDrop(share: 1, unit: unit))
                         .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38).delay(sifted.isAll ? 0.035 * Double(index) : 0)))
             }
         }
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36), value: isOpen)
+        .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: isOpen)
     }
 
     private func kid(_ session: HistorySessionRecord) -> some View {
@@ -754,6 +776,7 @@ private struct MenuSearch: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .focused($isFocused)
+                .accessibilityLabel("搜索记录和项目")
                 .accessibilityIdentifier("menu.search.field")
                 .padding(.leading, 42 * unit)
             Button { menu.search(false) } label: {

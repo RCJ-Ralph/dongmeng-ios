@@ -21,6 +21,10 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(RecordingName.clock(675.9), "11:15")
         XCTAssertEqual(RecordingName.clock(3_723), "1:02:03")
         XCTAssertEqual(RecordingName.clock(-1), "0:00")
+        XCTAssertEqual(RecordingName.spoken(7), "7秒")
+        XCTAssertEqual(RecordingName.spoken(192), "3分12秒")
+        XCTAssertEqual(RecordingName.spoken(3_605), "1小时0分5秒")
+        XCTAssertEqual(RecordingName.spoken(-1), "0秒")
     }
 
     /// 只录了音、一句都没翻译：存档里要有，但不能往服务器推它没见过的会话。

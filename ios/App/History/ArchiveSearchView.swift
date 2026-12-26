@@ -84,6 +84,7 @@ struct ArchiveSearchView: View {
                     .submitLabel(.search)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .accessibilityLabel("搜索主题、语言或代号")
                     .accessibilityIdentifier("archive.search.field")
                 Button {
                     focused = false
@@ -136,6 +137,7 @@ struct ArchiveSearchView: View {
                 .padding(.top, 38 * u)
                 .padding(.leading, 26 * u)
                 .padding(.bottom, 21 * u)
+                .accessibilityAddTraits(.isHeader)
             MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: open) { picked in
                 // 键盘会挡住下面的记录。
                 focused = false

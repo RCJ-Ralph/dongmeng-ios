@@ -24,6 +24,8 @@ struct NameBelt: View {
     let onSelect: (DialLanguage) -> Void
     /// 点圆牌。面板里点它没有动作。
     var onPill: (() -> Void)?
+    /// 旁白在圆牌上上下划：换成后一种（1）、前一种（-1）。
+    var onNudge: ((Int) -> Void)?
 
     private typealias D = DialLayout
     private typealias Track = LanguageDial.NameTrack
@@ -149,6 +151,13 @@ struct NameBelt: View {
             .accessibilityIdentifier("dial.selectedLanguage")
             .accessibilityLabel(selected.displayName)
             .accessibilityAddTraits(.isSelected)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: onNudge?(1)
+                case .decrement: onNudge?(-1)
+                @unknown default: break
+                }
+            }
         }
     }
 }
