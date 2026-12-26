@@ -147,6 +147,8 @@ enum ProjectRoute: Hashable {
 /// 侧边菜单「项目」或分组标题打开的弹层：自带导航栈，项目列表 → 项目页 → 记录详情。
 struct ProjectsScreen: View {
     @ObservedObject var store: HistoryStore
+    /// 正在翻译或录音：录音不能回放，会打断收音。
+    var micBusy = false
     /// 直接打开这个项目（侧边菜单的分组标题）。
     var initialProject: String? = nil
     /// 「在此项目新建翻译」。
@@ -172,6 +174,7 @@ struct ProjectsScreen: View {
                     }
             }
             .environment(\.archiveUnit, u)
+            .environment(\.archiveMicBusy, micBusy)
             // 弹层里没有状态栏：顶部键中心在面板顶下 51（原稿 25 + 52 / 2），记录详情也跟着放这里。
             .environment(\.archiveKeyCenter, 51 * u)
         }
@@ -419,6 +422,8 @@ struct ProjectPage: View {
     var openRecord: (String) -> Void
 
     @State private var editing = false
+    /// 从「重命名」进来的：直接光标落在名称上。
+    @State private var renaming = false
     @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.archiveUnit) private var u
@@ -509,6 +514,9 @@ struct ProjectPage: View {
         .sheet(isPresented: $editing) {
             ProjectEditorSheet(store: store, project: project) { _ in }
         }
+        .sheet(isPresented: $renaming) {
+            ProjectEditorSheet(store: store, project: project, startsWithName: true) { _ in }
+        }
         .confirmationDialog("删除这个项目？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除项目", role: .destructive) {
                 store.deleteProject(projectId)
@@ -523,7 +531,7 @@ struct ProjectPage: View {
     /// 更多操作（21:14828）：重命名、颜色、默认语言都在编辑弹卡里改；删除项目。
     private var moreMenu: some View {
         Menu {
-            Button("重命名", systemImage: "pencil") { editing = true }
+            Button("重命名", systemImage: "pencil") { renaming = true }
             Button("颜色", systemImage: "folder") { editing = true }
             Button("默认语言", systemImage: "character.bubble") { editing = true }
             Divider()
@@ -622,6 +630,7 @@ struct ProjectEditorSheet: View {
     /// 保存后（新建时是新项目）。
     var onSaved: (HistoryProject) -> Void
 
+    @ObservedObject private var supported = SupportedLanguagesStore.app
     @State private var name: String
     @State private var color: Int
     @State private var source: String
@@ -635,9 +644,14 @@ struct ProjectEditorSheet: View {
     @State private var expanded: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(store: HistoryStore, project: HistoryProject?, onSaved: @escaping (HistoryProject) -> Void) {
+    /// 打开就聚焦名称框：新建，或者点「重命名」进来。
+    private let startsWithName: Bool
+
+    init(store: HistoryStore, project: HistoryProject?, startsWithName: Bool = false,
+         onSaved: @escaping (HistoryProject) -> Void) {
         self.store = store
         self.project = project
+        self.startsWithName = project == nil || startsWithName
         self.onSaved = onSaved
         _name = State(initialValue: project?.name ?? "")
         // 新建时默认取下一个没用过的颜色。
@@ -646,7 +660,7 @@ struct ProjectEditorSheet: View {
         _color = State(initialValue: project?.color ?? unused)
         _source = State(initialValue: project?.sourceLanguage ?? DialLanguage.chinese.id)
         _target = State(initialValue: project?.targetLanguage ?? DialLanguage.english.id)
-        _expanded = State(initialValue: project == nil)
+        _expanded = State(initialValue: project == nil || startsWithName)
     }
 
     private var compactDetent: PresentationDetent { .height(822 * width / 532) }
@@ -715,7 +729,7 @@ struct ProjectEditorSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(LT.Color.card)
         .presentationCornerRadius(40 * 393 / 532)
-        .onAppear { if project == nil { nameFocused = true } }
+        .onAppear { if startsWithName { nameFocused = true } }
     }
 
     private func label(_ text: String, _ u: CGFloat) -> some View {
@@ -777,17 +791,31 @@ struct ProjectEditorSheet: View {
     /// 语言卡片（21:14628）：我说 / 对方说，点开选语言。
     private func languages(_ u: CGFloat) -> some View {
         VStack(spacing: 0) {
-            languageRow("我说", selection: $source, u, id: "project.editor.source")
+            languageRow("我说", selection: choice($source, other: $target), u, id: "project.editor.source")
             LT.Color.hairline.frame(height: 1).padding(.leading, 88 * u).padding(.trailing, 22 * u)
-            languageRow("对方说", selection: $target, u, id: "project.editor.target")
+            languageRow("对方说", selection: choice($target, other: $source), u, id: "project.editor.target")
         }
         .background(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous).fill(LT.Color.pressed))
+    }
+
+    /// 选了对面那一种就两边对调，和转盘一样，不会留下两边相同的语言。
+    private func choice(_ mine: Binding<String>, other: Binding<String>) -> Binding<String> {
+        Binding(get: { mine.wrappedValue }, set: { value in
+            if value == other.wrappedValue { other.wrappedValue = mine.wrappedValue }
+            mine.wrappedValue = value
+            error = nil
+        })
+    }
+
+    /// 只列开通了的语言；以前选过、现在没开通的那一种还留着，不会凭空变掉。
+    private func offered(_ selected: String) -> [DialLanguage] {
+        DialLanguage.all.filter { $0.isEnabled(in: supported.enabledCodes) || $0.id == selected }
     }
 
     private func languageRow(_ title: String, selection: Binding<String>, _ u: CGFloat, id: String) -> some View {
         Menu {
             Picker(title, selection: selection) {
-                ForEach(DialLanguage.all) { language in
+                ForEach(offered(selection.wrappedValue)) { language in
                     Text(language.displayName).tag(language.id)
                 }
             }

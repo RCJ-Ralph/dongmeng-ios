@@ -171,7 +171,7 @@ struct AccountSettingsPage: View {
             }
             // 管理员看不到删除。
             if model.user.value?.isAdmin != true {
-                SettingsSection(footer: error ?? "删除后将撤销登录状态和账户数据，且无法恢复。") {
+                SettingsSection(footer: error ?? "删除后会退出登录，账户数据也会删除，无法恢复。") {
                     if let reason = model.deletionBlockedReason {
                         SettingsNote(text: reason)
                     } else {
@@ -179,7 +179,7 @@ struct AccountSettingsPage: View {
                             typed = ""
                             confirming = true
                         } label: {
-                            SettingsRow(title: "删除账户", titleColor: LT.Color.danger, chevron: false)
+                            SettingsRow(title: model.isDeleting ? "正在删除…" : "删除账户", titleColor: LT.Color.danger, chevron: false)
                         }
                         .buttonStyle(.plain)
                         .disabled(model.confirmationUsername == nil || model.isDeleting)
@@ -257,7 +257,7 @@ struct AccountDevicesPage: View {
             case .loaded(let devices):
                 let sorted = sort(devices)
                 let others = sorted.contains { $0.installId != model.installId }
-                SettingsSection(footer: "移除后，该设备需要重新登录") {
+                SettingsSection(footer: model.devicesOutdated ? "没能更新，这是上次的列表，下拉可重试" : "移除后，该设备需要重新登录") {
                     ForEach(Array(sorted.enumerated()), id: \.element.id) { index, device in
                         if index > 0 { SettingsDivider(leading: DeviceRow.dividerX) }
                         DeviceRow(device: device, isCurrent: device.installId == model.installId, now: model.today,

@@ -65,6 +65,27 @@ final class TurnAudioBufferTests: XCTestCase {
         XCTAssertTrue(buffer.isDrained)
     }
 
+    func testRewindSendsTheWholeTurnAgainInOrder() throws {
+        var buffer = TurnAudioBuffer()
+        let limit = 20 * AudioFormat.sampleRate
+        for index in 0..<4 { try buffer.append(Array(repeating: Int16(index), count: frame)) }
+        for _ in 0..<3 { _ = buffer.nextPacket() }
+        buffer.rewind()
+        XCTAssertEqual(buffer.pendingCount, 4)
+        // 重发的 3 包不占位置：没发出去的仍能存满 20 秒。
+        try buffer.append(Array(repeating: 9, count: limit - frame))
+        XCTAssertThrowsError(try buffer.append([9]))
+        buffer.seal()
+        let order = (0..<5).compactMap { _ in buffer.nextPacket().flatMap { PCMPacketizer.decode($0).first } }
+        XCTAssertEqual(order, [0, 1, 2, 3, 9])
+        while buffer.nextPacket() != nil {}
+        XCTAssertTrue(buffer.isDrained)
+        // 说完、发完之后才断线，也能整句重发。
+        buffer.rewind()
+        XCTAssertFalse(buffer.isDrained)
+        XCTAssertEqual(PCMPacketizer.decode(try XCTUnwrap(buffer.nextPacket())).first, 0)
+    }
+
     func testEmptyTurnDoesNotGenerateSilence() throws {
         var buffer = TurnAudioBuffer()
         try buffer.append([])

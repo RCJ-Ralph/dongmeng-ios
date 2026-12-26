@@ -156,18 +156,6 @@ struct DialLanguage: Identifiable, Hashable {
         return nil
     }
 
-    /// 面对面刻度尺不绕环：在 0...last 范围里朝 `direction` 找下一个已开通的语言，找不到返回 nil。
-    static func enabledIndexClamped(after index: Int, direction: Int, enabled: Set<String>) -> Int? {
-        let step = direction < 0 ? -1 : 1
-        let order = dialOrder
-        var candidate = index + step
-        while candidate >= 0 && candidate < order.count {
-            if order[candidate].isEnabled(in: enabled) { return candidate }
-            candidate += step
-        }
-        return nil
-    }
-
     /// 字母环上离 `target` 最近、且有语言的字母。距离相同取后面的一个。
     /// 字母环两头不接（设计稿：A、Z 拖过头回弹），所以按直线距离算，Y、Z 不会绕到 A。
     static func nearestLetterIndex(to target: Int, among present: Set<Int>) -> Int {

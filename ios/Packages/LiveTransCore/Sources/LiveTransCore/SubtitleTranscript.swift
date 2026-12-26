@@ -7,7 +7,7 @@ public struct SubtitleTranscript: Sendable {
     }
 
     public struct Line: Identifiable, Equatable, Sendable {
-        public let id = UUID()
+        public let id: UUID
         public let side: Side
         public let segmentId: Int64?
         public fileprivate(set) var source: String
@@ -15,9 +15,12 @@ public struct SubtitleTranscript: Sendable {
         public fileprivate(set) var isSourceFinal: Bool
         /// Time the translation was finalized, if it has finished.
         public fileprivate(set) var completedAt: Date?
+        /// 这一轮还没结束，空着的原文或译文可能还会来。只在 `ConversationTimeline.shown` 里为真。
+        public internal(set) var isOpen = false
 
-        public init(side: Side = .near, segmentId: Int64? = nil, source: String = "", translation: String = "",
+        public init(id: UUID = UUID(), side: Side = .near, segmentId: Int64? = nil, source: String = "", translation: String = "",
                     completedAt: Date? = nil) {
+            self.id = id
             self.side = side
             self.segmentId = segmentId
             self.source = source
@@ -36,11 +39,20 @@ public struct SubtitleTranscript: Sendable {
     private var numberedLines: [Int64: Int] = [:]
     private var sourceIndex: Int
     private var translationIndex: Int
+    private var sessionStart: Int
+    /// 第一句用这个编号，和等待时先占位的那一句是同一句，文字来了不会换一行。
+    private var firstLineID: UUID?
 
     public init(lines: [Line] = []) {
         self.lines = lines
         sourceIndex = lines.count
         translationIndex = lines.count
+        sessionStart = lines.count
+    }
+
+    init(firstLineID: UUID) {
+        self.init()
+        self.firstLineID = firstLineID
     }
 
     /// A new socket can reuse segment numbers, including when the speaker switches.
@@ -48,6 +60,13 @@ public struct SubtitleTranscript: Sendable {
         numberedLines.removeAll()
         sourceIndex = lines.count
         translationIndex = lines.count
+        sessionStart = lines.count
+    }
+
+    /// 断线后换了一条新连接，没译完的句子会重新来一遍：先撤掉这次会话里还没定稿的。
+    public mutating func restartSession() {
+        lines = lines.enumerated().filter { $0.offset < sessionStart || $0.element.completedAt != nil }.map(\.element)
+        beginSession()
     }
 
     @discardableResult
@@ -60,7 +79,7 @@ public struct SubtitleTranscript: Sendable {
             index = unnumberedLine(isSource: kind.isSource)
         }
 
-        let previous = index.map { lines[$0] } ?? Line(side: side, segmentId: segmentId)
+        let previous = index.map { lines[$0] } ?? Line(id: (lines.isEmpty ? firstLineID : nil) ?? UUID(), side: side, segmentId: segmentId)
         var line = previous
         var characterDelta = 0
         if kind.isSource {

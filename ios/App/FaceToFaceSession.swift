@@ -5,11 +5,21 @@ import LiveTransCore
 @MainActor
 final class FaceToFaceSession {
     typealias Side = SubtitleTranscript.Side
+    private struct Languages: Equatable {
+        var near: String
+        var far: String
+    }
+
     private final class Authorization {
         let grant: TranslationSessionGrant
+        /// 按语言统计用量用的，我方在前。
+        let languages: Languages
         var samples = 0
         var characters = 0
-        init(_ grant: TranslationSessionGrant) { self.grant = grant }
+        init(_ grant: TranslationSessionGrant, languages: Languages) {
+            self.grant = grant
+            self.languages = languages
+        }
     }
 
     private final class Turn {
@@ -17,11 +27,20 @@ final class FaceToFaceSession {
         let side: Side
         let source: String
         let target: String
-        let socket: ConversationSocket
+        var socket: ConversationSocket
+        /// 断过线，已经用录下的声音重连过一次。
+        var retried = false
+        /// 有一句翻完了，或者开始念了：再从头来会重复，断线就不重连。
+        var hasResult = false
+        var characters = 0
         var authorization: Authorization?
+        /// 说这句时录音开着，就跟着存进那一段录音。
+        var archive: Archive?
         var waitingForTail = false
         var sealed = false
         var samples = 0
+        /// 锁住以后一直没人说话，自己结束的：这一段不用翻。
+        var isIdle = false
 
         init(id: UUID, side: Side, source: String, target: String, socket: ConversationSocket) {
             self.id = id
@@ -32,35 +51,77 @@ final class FaceToFaceSession {
         }
     }
 
+    /// 存档里的一条：一段录音一条。
+    struct Archive: Equatable {
+        var id = UUID().uuidString.lowercased()
+        var startedAt = Date()
+    }
+
     private let api: CloudAPIClient
     private let installId: String
     private let history: HistoryStore?
-    private let microphone = ConversationMicrophone()
+    private let recorder: AudioRecorder
+    private let microphone: ConversationMicrophone
     private let player: TTSPlayer
-    private let historyId = UUID().uuidString.lowercased()
-    private let startedAt = Date()
+    /// 没录音、最后点「结束并保存」时，这些句子存进这一条。
+    private let whole = Archive()
+    /// 翻完但没跟着录音存的句子，按说的先后。
+    private var unsaved: [HistoryTurnRecord] = []
+    /// 正在录的那一段。按着话筒时开始录，正在说的这句也算进去。
+    var archive: Archive? {
+        didSet {
+            if let archive, let recording, recording.archive == nil { recording.archive = archive }
+            // 安静一分钟后麦克风会关掉，开始录音时重新打开。
+            if archive != nil, enabled, inputVisible { startInput() }
+            restIfQuiet()
+            if archive == nil, !inputVisible { microphone.suspend() }
+        }
+    }
     private var timeline = ConversationTimeline()
     private var turns: [UUID: Turn] = [:]
     private var recording: Turn?
     private var held: Side?
+    /// 锁住了：松手也接着收。
+    private var isLocked = false
+    private var pace = TalkPace()
+    private var isEnding = false
     private var enabled = false
     private(set) var stopped = false
     private var inputVisible = true
     private var authorization: Authorization?
+    private var languages: Languages?
+    private var changing: Task<Void, Never>?
     private var opening: Task<Void, Never>?
-    private var limit: Task<Void, Never>?
+    private var rest: Task<Void, Never>?
     var onCapture: ((Side?) -> Void)?
+    /// 锁住以后太久没人说话，快要自己结束了；又有人说话就取消。
+    var onEnding: ((Bool) -> Void)?
     var onLines: (([SubtitleTranscript.Line]) -> Void)?
     var onError: ((String) -> Void)?
+    /// 话已经说了、还没连上翻译服务，过了 0.8 秒才报，免得每次一闪。
+    var onWaiting: ((Bool) -> Void)?
+    private var waiting: Task<Void, Never>?
+    var hasUnsaved: Bool { !unsaved.isEmpty }
+    /// 还有话没翻完。
+    var hasPending: Bool { !turns.isEmpty }
+    /// 点了「结束并保存」，在等最后一句翻完；不再出声，也不再更新屏幕。
+    private var isClosing = false
+    private var isMuted = false
+    private var closed: (() -> Void)?
+    /// 收尾时定好放进哪个项目。
+    private var project: HistoryStore.ReservedProject?
 
-    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer) {
+    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder) {
         self.api = api
         self.installId = installId
         self.history = history
         self.player = player
+        self.recorder = recorder
+        microphone = ConversationMicrophone(recorder: recorder)
     }
 
     func prepare(source: String, target: String) {
+        languages = Languages(near: source, far: target)
         Task { [weak self] in
             let granted = await AudioSessionSetup.requestMicrophone()
             guard let self, !stopped else { return }
@@ -70,12 +131,33 @@ final class FaceToFaceSession {
                 return
             }
             enabled = true
-            if inputVisible { startInput() }
+            if inputVisible || recorder.isOn { startInput() }
+            restIfQuiet()
             guard !stopped else { return }
             // 在进入面对面时预取授权。按下话筒时不等这个请求。
             requestAuthorization()
             if let held { record(held, source: source, target: target) }
         }
+    }
+
+    /// 转盘拨动时会连着变，停下半秒再换授权。
+    /// 还有话没翻完就先不换，等下次按话筒：账号最多同时两个会话，多开会挤掉正在用的那个。
+    func setLanguages(source: String, target: String) {
+        guard !stopped, !isClosing else { return }
+        languages = Languages(near: source, far: target)
+        changing?.cancel()
+        changing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled, let self, !stopped, !isClosing, enabled, turns.isEmpty,
+                  usableAuthorization == nil else { return }
+            requestAuthorization()
+        }
+    }
+
+    /// 时间够说完一句、语言也对得上的授权；没有就要先申请。
+    private var usableAuthorization: Authorization? {
+        guard let authorization, authorization.languages == languages, authorization.grant.canStartNextTurn(at: Date()) else { return nil }
+        return authorization
     }
 
     private func startInput() {
@@ -84,10 +166,18 @@ final class FaceToFaceSession {
             if !samples.isEmpty {
                 turn.samples += samples.count
                 turn.socket.append(samples)
+                follow(turn, samples)
             }
             if isLast { seal(turn) }
         }, onFailure: { [weak self] error in
             guard let self, !stopped else { return }
+            // 电话、闹钟占着麦克风：对话和录音都留着，等它结束再接着收。
+            if microphone.isInterrupted {
+                guard let recording else { return }
+                complete(recording.id)
+                onError?("麦克风正被占用，通话或闹钟结束后再说一次")
+                return
+            }
             stop()
             onError?(AppModel.describe(error))
         })
@@ -99,37 +189,129 @@ final class FaceToFaceSession {
         if !visible, let held { release(held) }
         guard enabled else { return }
         if visible { startInput() }
-        else { microphone.suspend() }
+        // 录音开着时，切到别的 App、锁屏都接着录。
+        else if !recorder.isOn { microphone.suspend() }
+        restIfQuiet()
+    }
+
+    /// 一分钟没人说话、也没在录音，就把麦克风关掉，手机顶上的橙点跟着灭；再按话筒时重新打开。
+    private func restIfQuiet() {
+        rest?.cancel()
+        rest = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, let self, !stopped, held == nil, archive == nil else { return }
+            microphone.suspend()
+        }
     }
 
     func press(_ side: Side, source: String, target: String) {
         guard !stopped, inputVisible, held == nil else { return }
         held = side
+        isLocked = false
         if enabled { record(side, source: source, target: target) }
     }
 
     private func record(_ side: Side, source: String, target: String) {
-        let id = UUID()
-        let socket = ConversationSocket(
-            onEvent: { [weak self] event in self?.handle(event, id: id) },
-            onAudio: { [weak self] data in self?.audio(data, id: id) },
-            onFailure: { [weak self] error in self?.failTurn(id, error: error) })
-        let turn = Turn(id: id, side: side, source: side == .near ? source : target,
-                        target: side == .near ? target : source, socket: socket)
+        rest?.cancel()
+        // 正在念的译文马上停，不然会被话筒一起收进去（2026-12-26 Ralph 定）。
+        timeline.silence()
+        if player.isPlaying { player.stop() }
+        languages = Languages(near: source, far: target)
+        startInput()
+        let turn = makeTurn(side, source: side == .near ? source : target, target: side == .near ? target : source)
+        let id = turn.id
+        pace = TalkPace()
+        pace.isLocked = isLocked
         microphone.begin(id)
         recording = turn
+        onCapture?(side)
+        // 按住够久才先占一句的位置（两边显示三个点）；一碰就松开的不算。
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(TalkTurn.minimum))
+            guard let self, recording?.id == id else { return }
+            timeline.reveal(id)
+            onLines?(timeline.shown)
+        }
+        link(turn)
+    }
+
+    private func makeTurn(_ side: Side, source: String, target: String) -> Turn {
+        let id = UUID()
+        let turn = Turn(id: id, side: side, source: source, target: target, socket: makeSocket(id))
+        turn.archive = archive
         turns[id] = turn
         timeline.begin(id, side: side)
-        onCapture?(side)
-        limit = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(25))
-            guard let self, recording?.id == id else { return }
-            release(side)
-        }
-        if let authorization, authorization.grant.canStartNextTurn(at: Date()) {
+        return turn
+    }
+
+    private func link(_ turn: Turn) {
+        if let authorization = usableAuthorization {
             connect(turn, using: authorization)
         } else {
             requestAuthorization()
+        }
+        reportWaiting()
+    }
+
+    /// 按住、锁住都不限时（2026-12-26 Ralph 定）。说得很久就在停顿的地方换一条连接；锁住以后太久没人说话就结束。
+    private func follow(_ turn: Turn, _ samples: [Int16]) {
+        guard recording === turn else { return }
+        let left = turn.authorization?.grant.expiresAt?.timeIntervalSinceNow
+        let next = pace.feed(samples, timeLeft: left)
+        reportEnding(pace.isEnding)
+        switch next {
+        case .keep: break
+        case .split: carryOn(from: turn)
+        case .end:
+            turn.isIdle = !pace.hasSpeech
+            release(turn.side)
+        }
+    }
+
+    private func reportEnding(_ ending: Bool) {
+        guard isEnding != ending else { return }
+        isEnding = ending
+        onEnding?(ending)
+    }
+
+    /// 换一条连接接着收，话筒不断；前一段在后面翻完。屏幕上不先占位置，有了文字才多出一句。
+    private func carryOn(from turn: Turn) {
+        guard recording === turn else { return }
+        let next = makeTurn(turn.side, source: turn.source, target: turn.target)
+        microphone.hand(turn.id, to: next.id)
+        recording = next
+        pace.beginSegment()
+        finishInput(turn)
+        link(next)
+    }
+
+    /// 手指往锁那边滑到头：松手也接着收，再点一下才结束。
+    func lock(_ side: Side) {
+        guard held == side else { return }
+        isLocked = true
+        pace.isLocked = true
+    }
+
+    private func makeSocket(_ id: UUID, buffer: TurnAudioBuffer = TurnAudioBuffer()) -> ConversationSocket {
+        ConversationSocket(
+            buffer: buffer,
+            onEvent: { [weak self] event in self?.handle(event, id: id) },
+            onAudio: { [weak self] data in self?.audio(data, id: id) },
+            onFailure: { [weak self] error in self?.failTurn(id, error: error) })
+    }
+
+    private func reportWaiting() {
+        guard !stopped, turns.values.contains(where: { $0.authorization == nil }) else {
+            waiting?.cancel()
+            waiting = nil
+            onWaiting?(false)
+            return
+        }
+        guard waiting == nil else { return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            guard !Task.isCancelled else { return }
+            self?.onWaiting?(true)
         }
     }
 
@@ -137,9 +319,14 @@ final class FaceToFaceSession {
         guard held == side else { return }
         held = nil
         guard let turn = recording else { return }
-        turn.waitingForTail = true
         microphone.end(turn.id)
         clearRecording()
+        finishInput(turn)
+    }
+
+    /// 等最后一帧到了再收尾。
+    private func finishInput(_ turn: Turn) {
+        turn.waitingForTail = true
         // 切后台或系统音频中断时可能不再收到下一帧。只给这一轮兜底，不阻塞下一次按下。
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak self, weak turn] in
             guard let self, let turn, turn.waitingForTail else { return }
@@ -152,34 +339,38 @@ final class FaceToFaceSession {
         guard turn.waitingForTail, turns[turn.id] === turn else { return }
         turn.waitingForTail = false
         turn.sealed = true
-        if turn.samples == 0 { complete(turn.id) }
+        // 误碰：收到的声音太短，不送去翻译。
+        if turn.isIdle || turn.samples < Int(TalkTurn.minimum * Double(AudioFormat.sampleRate)) { complete(turn.id) }
         else { turn.socket.seal() }
     }
 
     private func clearRecording() {
-        limit?.cancel()
-        limit = nil
         recording = nil
+        isLocked = false
+        reportEnding(false)
+        restIfQuiet()
         onCapture?(nil)
     }
 
     private func requestAuthorization() {
-        guard opening == nil else { return }
+        guard opening == nil, let languages else { return }
         opening = Task { [weak self, api, installId] in
             do {
-                let grant = try await api.createTranslationSession(installId: installId)
+                let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: languages.near,
+                                                                   targetLanguage: languages.far)
                 guard let self, !stopped else {
                     try? await api.endTranslationSession(grant.sessionId)
                     return
                 }
                 opening = nil
                 let previous = authorization
-                let current = Authorization(grant)
+                let current = Authorization(grant, languages: languages)
                 authorization = current
                 if let previous { retireIfUnused(previous) }
                 for turn in turns.values where turn.authorization == nil {
                     connect(turn, using: current)
                 }
+                reportWaiting()
             } catch {
                 guard let self, !stopped else { return }
                 opening = nil
@@ -204,42 +395,170 @@ final class FaceToFaceSession {
         case .subtitle(let kind, let text, let segmentId, _):
             guard let update = timeline.apply(id, kind: kind, text: text, segmentId: segmentId) else { return }
             turn.authorization?.characters += update.characterDelta
-            onLines?(timeline.lines)
+            turn.characters += update.characterDelta
+            onLines?(timeline.shown)
+            // 声音很轻、没听出来时，出了字也算有人在说。
+            if recording === turn, kind.isSource {
+                pace.heard()
+                reportEnding(false)
+            }
             let line = update.line
+            if line.completedAt != nil { turn.hasResult = true }
             if line.isSourceFinal, let date = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty {
                 let record = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: turn.source,
                                                targetLanguage: turn.target, sourceText: line.source,
                                                translatedText: line.translation, completedAt: date)
-                history?.record(record, sessionId: historyId, kind: .faceToFace, startedAt: startedAt)
+                if let archive = turn.archive {
+                    save(record, in: archive)
+                } else if let index = unsaved.firstIndex(where: { $0.id == record.id }) {
+                    unsaved[index] = record
+                } else {
+                    unsaved.append(record)
+                }
             }
         case .finished:
+            continueIfTalking(turn)
             complete(id)
         case .error(let code, let message):
+            let continues = continueIfTalking(turn)
             complete(id)
-            onError?(AgentProtocol.errorText(code: code, message: message))
+            if !continues { onError?(AgentProtocol.errorText(code: code, message: message)) }
+        case .sessionTerminated(.ended) where turn.authorization?.grant.hasExpired(at: Date()) == true:
+            // 说得太久，这份授权到点了：不是在别处被结束的，换一份接着收。
+            if authorization === turn.authorization { authorization = nil }
+            let isTalking = recording === turn
+            carryOn(from: turn)
+            complete(id)
+            if !isTalking, !turn.hasResult { onError?("翻译连接超时，请重新说一次") }
         case .sessionTerminated(let reason):
-            stop()
-            onError?(reason == .replaced ? "已在另一台设备开始翻译" : "翻译已结束")
+            // 录音和翻译各管各的：正在录就只断开翻译，下次按话筒重新连。
+            if archive == nil { stop() } else { disconnect() }
+            onError?(reason.userMessage)
         case .ready, .ttsSegment, .detectedLanguage:
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break
         }
     }
 
+    /// 还在说，翻译服务先断了：已经翻出过句子，就换一条连接接着收，不打断说话的人。
+    /// 一句都没翻出来的照常报错，不会一直换。
+    @discardableResult
+    private func continueIfTalking(_ turn: Turn) -> Bool {
+        guard recording === turn, turn.hasResult else { return false }
+        carryOn(from: turn)
+        return true
+    }
+
+    private func disconnect() {
+        opening?.cancel()
+        opening = nil
+        for id in Array(turns.keys) { complete(id) }
+        guard let current = authorization else { return }
+        authorization = nil
+        retireIfUnused(current)
+    }
+
+    /// 「结束并保存」：马上停止收音和播报，正在翻的那句最多再等 5 秒，一起存好再断开。
+    func close(project: HistoryStore.ReservedProject?, _ done: @escaping () -> Void) {
+        guard !stopped, !isClosing else { return }
+        self.project = project
+        if let held { release(held) }
+        onCapture = nil
+        onEnding = nil
+        onLines = nil
+        onError = nil
+        onWaiting = nil
+        rest?.cancel()
+        microphone.stop()
+        player.stop()
+        isMuted = true
+        isClosing = true
+        closed = done
+        guard hasPending else { return finishClosing() }
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            finishClosing()
+        }
+    }
+
+    private func finishClosing() {
+        guard isClosing else { return }
+        isClosing = false
+        stop()
+        saveUnsaved()
+        closed?()
+        closed = nil
+    }
+
+    /// 换了账户：没存的都不要了。
+    func discard() {
+        isClosing = false
+        closed = nil
+        unsaved = []
+        for turn in turns.values { turn.archive = nil }
+        stop()
+        unsaved = []
+    }
+
+    private func save(_ record: HistoryTurnRecord, in archive: Archive) {
+        history?.record(record, sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt, project: project)
+    }
+
+    /// 「结束并保存」：没跟着录音存的句子也存下来。正在录就并进这段录音，没录就单独一条。
+    func saveUnsaved() {
+        for record in unsaved { save(record, in: archive ?? whole) }
+        unsaved = []
+    }
+
     private func audio(_ data: Data, id: UUID) {
+        turns[id]?.hasResult = true
+        guard !isMuted else { return }
         for item in timeline.audio(id, data: data) {
             player.enqueue(item.data, speaker: item.side)
         }
     }
 
     private func failTurn(_ id: UUID, error: Error) {
-        guard turns[id] != nil else { return }
+        guard let turn = turns[id] else { return }
+        if reconnect(turn, after: error) { return }
+        if continueIfTalking(turn) { return complete(id) }
         complete(id)
         if error is TurnAudioBuffer.BufferError || (error as? URLError)?.code == .timedOut {
             onError?("翻译连接超时，请重新说一次")
         } else {
             onError?(AppModel.describe(error))
         }
+    }
+
+    /// 一句话中途断线（换了网络、信号闪断）：声音都还在，换一条连接从头再翻一次，不用请人重说。
+    /// 只试一次；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
+    private func reconnect(_ turn: Turn, after error: Error) -> Bool {
+        guard !stopped, !turn.retried, !turn.hasResult, let old = turn.authorization,
+              !(error is TurnAudioBuffer.BufferError) else { return false }
+        let code = (error as? URLError)?.code
+        guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
+        turn.retried = true
+        turn.socket = makeSocket(turn.id, buffer: turn.socket.recording())
+        turn.authorization = nil
+        old.characters -= turn.characters
+        turn.characters = 0
+        timeline.restart(turn.id)
+        onLines?(timeline.shown)
+        // 握手就被拒绝：多半是这份授权用不了了，换一份。
+        if code == .badServerResponse, authorization === old { authorization = nil }
+        retireIfUnused(old)
+        reportWaiting()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.4))
+            guard let self, turns[turn.id] === turn, turn.authorization == nil else { return }
+            if let authorization = usableAuthorization {
+                connect(turn, using: authorization)
+                reportWaiting()
+            } else {
+                requestAuthorization()
+            }
+        }
+        return true
     }
 
     private func complete(_ id: UUID) {
@@ -250,13 +569,17 @@ final class FaceToFaceSession {
             clearRecording()
         }
         turn.socket.cancel()
+        reportWaiting()
         if let owner = turn.authorization {
             owner.samples += turn.samples
             retireIfUnused(owner)
         }
-        for item in timeline.finish(id) where !stopped {
+        for item in timeline.finish(id) where !stopped && !isMuted {
             player.enqueue(item.data, speaker: item.side)
         }
+        // 没等到文字的占位句在这里消失。
+        onLines?(timeline.shown)
+        if isClosing, !stopped, turns.isEmpty { finishClosing() }
     }
 
     /// 一份授权只能上报一次。等使用它的最后一轮结束后再结算。
@@ -266,8 +589,7 @@ final class FaceToFaceSession {
         let seconds = owner.samples / AudioFormat.sampleRate
         let characters = owner.characters
         Task { [api] in
-            try? await api.recordUsage(sessionId: id, audioSeconds: seconds, characters: characters)
-            try? await api.endTranslationSession(id)
+            await api.closeSession(id, audioSeconds: seconds, characters: characters)
         }
     }
 
@@ -275,6 +597,7 @@ final class FaceToFaceSession {
         guard !stopped else { return }
         stopped = true
         held = nil
+        rest?.cancel()
         opening?.cancel()
         opening = nil
         for id in Array(turns.keys) { complete(id) }
@@ -282,7 +605,9 @@ final class FaceToFaceSession {
             authorization = nil
             retireIfUnused(current)
         }
-        player.stop()
+        // 收尾时已经停过，这时播放的可能是下一段对话。
+        if !isMuted { player.stop() }
         microphone.stop()
+        if isClosing { finishClosing() }
     }
 }

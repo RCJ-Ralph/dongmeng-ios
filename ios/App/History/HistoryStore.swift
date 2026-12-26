@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import LiveTransCore
 
 /// 本机翻译记录 + 云端同步。数据和合并规则在 `HistoryLibrary`（LiveTransCore），这里管存盘和联网。
@@ -17,6 +18,17 @@ final class HistoryStore: ObservableObject {
         case failed(String)
     }
 
+    struct ReservedProject: Equatable {
+        /// nil 是不放进项目。
+        var id: String?
+    }
+
+    /// 取走「在此项目新建翻译」定的项目，交给正在收尾的那段对话。
+    func reservePendingProject() -> ReservedProject {
+        defer { pendingProject = nil }
+        return ReservedProject(id: pendingProject)
+    }
+
     @Published private(set) var library: HistoryLibrary
     @Published private(set) var syncState: SyncState = .idle
     /// 有一轮没存进本机（写盘失败或云端满了）。翻译界面顶部提示「部分文字未能保存到本机」。
@@ -25,25 +37,82 @@ final class HistoryStore: ObservableObject {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
+    /// 存档里的「今天」。示例数据固定在 2026-12-05，和示例记录同一天。
+    var now: Date { previewNow ?? Date() }
+    private var previewNow: Date?
+
+    /// 录音文件，只在这台手机上；文件夹建不出来时是 nil。
+    let recordings: RecordingFiles?
+    /// 正在压缩的录音（会话编号），压好才能播。
+    @Published private(set) var processing: Set<String> = []
+    private let encoder = DispatchQueue(label: "com.livetrans.ios.recording-encoder", qos: .utility)
+
     private let api: CloudAPIClient?
-    private let fileURL: URL?
+    private let file: HistoryFile?
+    /// 手机重启后还没解锁过，存档文件暂时读不了：先不写、不同步，能读了再读进来。
+    private var isLocked = false
     private var syncTask: Task<Void, Never>?
+    /// 换账户清空本机记录时加一；还没回来的那次同步看到变了就作废，不会把上一个人的记录写回来。
+    private var epoch = 0
+    /// 同步到一半又有新内容要推：这次完了再跑一次。
+    private var needsSync = false
+    /// 本机的记录是谁的，`AppModel` 写。
+    static let ownerKey = "lt.historyOwner"
     /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
 
-    init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL) {
+    init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL,
+         recordingsFolder: URL? = RecordingFiles.defaultFolder) {
         self.api = api
-        self.fileURL = fileURL
-        library = fileURL.flatMap(Self.load) ?? HistoryLibrary()
+        let file = fileURL.map(HistoryFile.init)
+        self.file = file
+        recordings = RecordingFiles(folder: recordingsFolder)
+        switch file?.load() ?? .empty {
+        case .library(let saved): library = saved
+        case .empty: library = HistoryLibrary()
+        case .locked:
+            library = HistoryLibrary()
+            isLocked = true
+        }
+        guard file != nil else {
+            recoverRecordings()
+            return
+        }
+        let center = NotificationCenter.default
+        for name in [UIApplication.protectedDataDidBecomeAvailableNotification, UIApplication.didBecomeActiveNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.unlock() }
+            }
+        }
+        // 退到后台后系统随时会关掉 App，排着的先写完。
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.file?.flush() }
+        }
+        if !isLocked { recoverRecordings() }
+    }
+
+    private func unlock() {
+        guard isLocked, let file else { return }
+        switch file.load() {
+        case .locked: return
+        case .library(let saved): library = saved
+        case .empty: break
+        }
+        isLocked = false
+        recoverRecordings()
     }
 
     /// 截图和预览用：内存里的示例记录，不存盘、不联网。
     static func preview() -> HistoryStore {
-        let store = HistoryStore(api: nil, fileURL: nil)
+        // 示例录音放临时文件夹，每次打开都重来，碰不到真的录音。
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("preview-recordings", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        let store = HistoryStore(api: nil, fileURL: nil, recordingsFolder: folder)
         // 本地时间 2026-12-05，存档月历和单日时间轴照设计稿那天（20:1445 / 21:17104）摆。
         let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 5)) ?? Date(timeIntervalSince1970: 1_796_428_800)
         func at(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600 + minute * 60)) }
+        store.previewNow = at(22, 0)
         func add(_ id: String, _ kind: HistorySessionRecord.Kind, start: Date, _ turns: [(String, String, String, String, Date)], title: String?) {
             for turn in turns {
                 store.library.record(HistoryTurnRecord(sourceLanguage: turn.0, targetLanguage: turn.1, sourceText: turn.2,
@@ -81,6 +150,14 @@ final class HistoryStore: ObservableObject {
             for id in ["preview-solo", "preview-port", "preview-customs"] { store.library.move(id, to: port.id) }
             for id in ["preview-sample", "preview-quote"] { store.library.move(id, to: sample.id) }
         }
+        // 「港口到货时间确认」带一段 12 秒的示例录音。
+        let sample = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(9, 5))
+        if let files = store.recordings {
+            let tone = RecordingFiles.sampleTone(seconds: 12)
+            if (try? tone.withUnsafeBytes { Data($0) }.write(to: files.raw(sample))) != nil {
+                store.saveRecording(sample, seconds: 12)
+            }
+        }
         return store
     }
 
@@ -93,17 +170,74 @@ final class HistoryStore: ObservableObject {
     // MARK: - 写
 
     /// 翻译会话里一轮定稿了。
-    func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date) {
+    /// `project`：这段对话结束时就定好的项目，迟到的句子用它，不占下一段对话的 `pendingProject`。
+    func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
+                project: ReservedProject? = nil) {
         let isNew = library.session(sessionId) == nil
+        let target = project == nil ? pendingProject : project?.id
         guard library.record(turn, sessionId: sessionId, kind: kind, startedAt: startedAt,
-                             projectId: isNew ? pendingProject : nil) else {
+                             projectId: isNew ? target : nil) else {
             saveFailed = true
             return
         }
-        if isNew { pendingProject = nil }
+        if isNew, project == nil { pendingProject = nil }
         saveFailed = false
         persist()
         scheduleSync()
+    }
+
+    /// 云端满了：新的不再写，删掉一些旧记录后恢复。
+    var isCloudFull: Bool { library.quotaExceeded }
+
+    // MARK: - 录音
+
+    /// 录音停了：记进存档，再在后台压小。
+    func saveRecording(_ name: RecordingName, seconds: Double) {
+        let isNew = library.session(name.sessionId) == nil
+        guard library.addRecording(sessionId: name.sessionId, kind: name.kind, startedAt: name.startedAt, seconds: seconds,
+                                   projectId: isNew ? pendingProject : nil) else {
+            // 录的时候这条已经被删掉了。
+            recordings?.delete(name.sessionId)
+            return
+        }
+        if isNew { pendingProject = nil }
+        persist()
+        encode(name)
+    }
+
+    /// 能播的声音文件；没有录音、还没压好时是 nil。
+    func audio(_ sessionId: String) -> URL? {
+        guard let recordings, recordings.hasAudio(sessionId) else { return nil }
+        return recordings.audio(sessionId)
+    }
+
+    /// 上次没压成的，打开这条记录时再试一次。
+    func prepareAudio(_ sessionId: String) {
+        guard let recordings, !recordings.hasAudio(sessionId),
+              let name = recordings.unfinished().first(where: { $0.sessionId == sessionId }) else { return }
+        encode(name)
+    }
+
+    /// 上次录到一半、压到一半 App 就关了：放回存档，接着压。
+    private func recoverRecordings() {
+        guard let recordings else { return }
+        for name in recordings.unfinished() {
+            let seconds = recordings.seconds(ofRaw: name)
+            if seconds < 1 { recordings.discard(name) } else { saveRecording(name, seconds: seconds) }
+        }
+    }
+
+    private func encode(_ name: RecordingName) {
+        guard let recordings, processing.insert(name.sessionId).inserted else { return }
+        encoder.async {
+            try? recordings.encode(name)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                processing.remove(name.sessionId)
+                // 压的时候这条被删了，把刚压好的也清掉。
+                if library.session(name.sessionId) == nil { recordings.delete(name.sessionId) }
+            }
+        }
     }
 
     func rename(_ sessionId: String, to title: String) {
@@ -114,6 +248,7 @@ final class HistoryStore: ObservableObject {
 
     func delete(_ sessionId: String) {
         library.delete(sessionId)
+        recordings?.delete(sessionId)
         persist()
         scheduleSync()
     }
@@ -150,6 +285,7 @@ final class HistoryStore: ObservableObject {
 
     func deleteAll() {
         library.deleteAll()
+        recordings?.deleteAll()
         persist()
         scheduleSync()
     }
@@ -157,47 +293,86 @@ final class HistoryStore: ObservableObject {
     /// 退出登录、注销账户：本机记录全部清掉（安卓端 `discardUser`），不往云端推删除。
     func discardLocal() {
         syncTask?.cancel()
+        epoch += 1
+        needsSync = false
+        pendingProject = nil
         library = HistoryLibrary()
         syncState = .idle
         saveFailed = false
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+        recordings?.deleteAll()
+        file?.remove()
+        isLocked = false
     }
 
     // MARK: - 同步
 
     /// 先推再拉，拉到没有更多为止。打开历史页、写入新记录后各触发一次。
     func sync() async {
-        guard let api, syncState != .syncing else { return }
+        guard let api, !isLocked else { return }
+        guard syncState != .syncing else {
+            needsSync = true
+            return
+        }
+        // 刚换人登录、上一个人的记录还没清完：不能用新令牌推旧记录。
+        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), let user = api.signedInUserID,
+           owner.lowercased() != user { return }
+        let epoch = self.epoch
         syncState = .syncing
+        let state = await exchange(api, epoch: epoch)
+        guard epoch == self.epoch else { return }
+        syncState = state
+        if needsSync {
+            needsSync = false
+            scheduleSync()
+        }
+    }
+
+    private func check(_ epoch: Int) throws {
+        guard epoch == self.epoch else { throw CancellationError() }
+    }
+
+    private func exchange(_ api: CloudAPIClient, epoch: Int) async -> SyncState {
         do {
-            try await push(api)
-            try await pull(api)
+            library.dropDeleted()
+            do {
+                try await push(api, epoch: epoch)
+            } catch let error as CloudAPIError where error.statusCode == 409 {
+                // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。
+                try await pull(api, epoch: epoch)
+                try await push(api, epoch: epoch)
+            }
+            try await pull(api, epoch: epoch)
             // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
             if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
-                try await push(api)
-                try await pull(api)
+                try await push(api, epoch: epoch)
+                try await pull(api, epoch: epoch)
             }
-            syncState = .synced
+            return .synced
         } catch let error as CloudAPIError where error.statusCode == 404 {
-            syncState = .unavailable
+            return .unavailable
         } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-            syncState = .failed("云端历史已满，请删除一些记录后再继续翻译")
+            return .failed("云端历史已满，请删除一些记录后再继续翻译")
         } catch {
-            syncState = .failed(Self.syncMessage(error))
+            return .failed(Self.syncMessage(error))
         }
     }
 
     /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
-    private func push(_ api: CloudAPIClient) async throws {
+    private func push(_ api: CloudAPIClient, epoch: Int) async throws {
+        try check(epoch)
         let sendsProjects = projectsSupported == true
         while true {
             let pending = library.outbox.filter { sendsProjects || !$0.kind.isProject }
             guard !pending.isEmpty else { return }
-            let batch = Array(pending.prefix(100))
+            // 删除先推：云端满了的时候，删掉的要先腾出地方，后面的新内容才推得上去。
+            let deletions = pending.filter { $0.kind == .sessionDelete }
+            let batch = Array((deletions.isEmpty ? pending : deletions).prefix(100))
             do {
                 try await api.pushHistory(batch)
+                try check(epoch)
             } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-                // 满了：这批里的新内容推不上去。标记满，不再写新记录；删除操作照常留着下次推。
+                // 满了：这批里的新内容推不上去。标记满，不再写新记录。
+                try check(epoch)
                 library.quotaExceeded = true
                 persist()
                 throw error
@@ -208,18 +383,23 @@ final class HistoryStore: ObservableObject {
     }
 
     /// 拉到没有更多为止。先带 projects=1；老服务器回 400 就记下不支持，这次和以后都不带。
-    private func pull(_ api: CloudAPIClient) async throws {
+    private func pull(_ api: CloudAPIClient, epoch: Int) async throws {
+        try check(epoch)
         while true {
             let withProjects = projectsSupported != false
             let page: HistoryPage
             do {
                 page = try await api.pullHistory(after: library.cursor, includeProjects: withProjects)
+                try check(epoch)
                 if withProjects { projectsSupported = true }
             } catch let error as CloudAPIError where error.statusCode == 400 && withProjects && projectsSupported == nil {
                 projectsSupported = false
                 continue
             }
             library.apply(page, includesProjects: withProjects)
+            // 在别的设备上删掉的，这里的录音也删。
+            let deleted = library.tombstones
+            if !deleted.isEmpty { recordings?.delete { deleted.contains($0) } }
             persist()
             if !page.hasMore { return }
         }
@@ -244,18 +424,14 @@ final class HistoryStore: ObservableObject {
 
     // MARK: - 存盘
 
-    private static func load(from url: URL) -> HistoryLibrary? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(HistoryLibrary.self, from: data)
-    }
-
     private func persist() {
-        guard let fileURL else { return }
-        do {
-            let data = try JSONEncoder().encode(library)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch {
+        guard let file else { return }
+        guard !isLocked else {
             saveFailed = true
+            return
+        }
+        file.save(library) {
+            Task { @MainActor [weak self] in self?.saveFailed = true }
         }
     }
 }
@@ -286,10 +462,27 @@ enum HistoryFormat {
         DialLanguage.all.first { $0.id == code }?.displayName ?? code
     }
 
+    /// 列表里写的名字：起过名用名字；没起名写对方的语言（「法语」），模式由前面的图标说。
+    /// 只有录音、看不出语言的，还是「面对面翻译」「同传翻译」。
+    static func listTitle(_ session: HistorySessionRecord) -> String {
+        if let title = session.title, !title.isEmpty { return title }
+        let others = session.otherLanguages(home: DialLanguage.prefersEnglish ? "en" : "zh")
+        return others.isEmpty ? session.displayTitle : others.map(language).joined(separator: "、")
+    }
+
+    /// 旁白读的模式。以前同步下来、不知道模式的记录是 nil，也不放图标。
+    static func mode(_ kind: HistorySessionRecord.Kind) -> String? {
+        switch kind {
+        case .faceToFace: return "面对面"
+        case .solo: return "单向播报"
+        case .synced: return nil
+        }
+    }
+
     /// 「中文 → English、中文 → Français」；没有时「语言待识别」。
     static func pairs(_ session: HistorySessionRecord) -> String {
         let pairs = session.languagePairs
-        guard !pairs.isEmpty else { return "语言待识别" }
+        guard !pairs.isEmpty else { return session.turns.isEmpty && session.audioSeconds != nil ? "只有录音" : "语言待识别" }
         return pairs.map { "\(language($0.source)) → \(language($0.target))" }.joined(separator: "、")
     }
 }

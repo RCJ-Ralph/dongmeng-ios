@@ -96,9 +96,12 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
     public var turns: [HistoryTurnRecord]
     /// 所在项目（`HistoryProject.id`）；nil 是不在项目里。
     public var projectId: String?
+    /// 这台手机上存着的录音有多长（秒）；nil 是没有录音。只在本机，不上传。
+    public var audioSeconds: Double?
 
     public init(id: String = UUID().uuidString.lowercased(), kind: Kind, createdAt: Date, title: String? = nil,
-                titleUpdatedAt: Date? = nil, turns: [HistoryTurnRecord] = [], projectId: String? = nil) {
+                titleUpdatedAt: Date? = nil, turns: [HistoryTurnRecord] = [], projectId: String? = nil,
+                audioSeconds: Double? = nil) {
         self.id = id
         self.kind = kind
         self.createdAt = createdAt
@@ -106,7 +109,14 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         self.titleUpdatedAt = titleUpdatedAt
         self.turns = turns
         self.projectId = projectId
+        self.audioSeconds = audioSeconds
     }
+
+    /// 有一句翻译，或者有录音，才在存档里显示。
+    public var hasContent: Bool { !turns.isEmpty || audioSeconds != nil }
+
+    /// 只有录音、还没有一句翻译的会话，服务器上没有（会话由第一轮建出来），改名、移动、删除都不用推。
+    var isLocalOnly: Bool { turns.isEmpty && audioSeconds != nil && kind != .synced }
 
     /// 没起标题时：面对面「面对面翻译」，其他「同传翻译」。
     public var displayTitle: String {
@@ -124,9 +134,68 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         return seen
     }
 
+    /// 除了 `home`（用户自己的语言）以外出现过的语言，按出现顺序。全是 `home` 或没有译文时是空的。
+    public func otherLanguages(home: String) -> [String] {
+        var seen: [String] = []
+        for pair in languagePairs {
+            for id in [pair.source, pair.target] where !id.isEmpty && id != home && !seen.contains(id) { seen.append(id) }
+        }
+        return seen
+    }
+
     public struct LanguagePair: Equatable, Sendable {
         public var source: String
         public var target: String
+    }
+
+    /// 对话里第一处写着 `query` 的那句（先看原文，再看译文）。对话里没有就是 nil：可能是标题或语言搜到的。
+    public func searchHit(_ query: String) -> HistorySearchHit? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        for turn in turns {
+            for text in [turn.sourceText, turn.translatedText] {
+                if let hit = HistorySearchHit(text, matching: needle) { return hit }
+            }
+        }
+        return nil
+    }
+}
+
+/// 搜索结果里带出来的那一句，拆成搜的词和它前后的字。只有一行：搜的词前面太长就从中间截起，保证看得到搜的词。
+public struct HistorySearchHit: Equatable, Sendable {
+    public var before: String
+    /// 句子里原来的写法（大小写可能和搜的不一样）。
+    public var match: String
+    public var after: String
+
+    public var text: String { before + match + after }
+
+    init?(_ text: String, matching needle: String) {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        guard let range = line.range(of: needle, options: .caseInsensitive, locale: .current) else { return nil }
+        before = Self.shortened(String(line[..<range.lowerBound]))
+        match = String(line[range])
+        after = String(line[range.upperBound...])
+    }
+
+    /// 按半个汉字宽算：一行约 54。前面超过 32 就只留最后 20，前面加「…」；不从一个外文单词中间截开。
+    private static func shortened(_ before: String) -> String {
+        func width(_ character: Character) -> Int { character.isASCII ? 1 : 2 }
+        guard before.reduce(0, { $0 + width($1) }) > 32 else { return before }
+        var used = 0
+        var start = before.endIndex
+        while start > before.startIndex {
+            let previous = before.index(before: start)
+            used += width(before[previous])
+            if used > 20 { break }
+            start = previous
+        }
+        var tail = before[start...]
+        if start > before.startIndex, before[before.index(before: start)].isCased, tail.first?.isCased == true,
+           let space = tail.firstIndex(where: \.isWhitespace) {
+            tail = tail[space...]
+        }
+        return "…" + tail.drop { $0.isWhitespace || $0.isPunctuation }
     }
 }
 
@@ -186,7 +255,13 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                                 projectId: String? = nil) -> Bool {
         guard !quotaExceeded, !tombstones.contains(sessionId) else { return false }
         var createdInProject: String?
+        var earlierTitle: String?
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
+            if sessions[index].isLocalOnly {
+                // 先有录音、后有第一句：之前没推的项目和标题跟在这一轮后面补上。
+                createdInProject = sessions[index].projectId
+                earlierTitle = sessions[index].title
+            }
             if let existing = sessions[index].turns.firstIndex(where: { $0.id == turn.id }) {
                 sessions[index].turns[existing] = turn
             } else {
@@ -202,6 +277,22 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                                   plaintext: turn.payload(sessionKind: sessionKind, sessionStartedAt: session?.createdAt ?? startedAt)))
         // 移入要排在第一轮后面：服务器上会话由第一轮建出来。
         if let createdInProject { outbox.append(.moveSession(sessionId, to: createdInProject)) }
+        if let earlierTitle { outbox.append(.patchTitle(sessionId: sessionId, title: earlierTitle)) }
+        return true
+    }
+
+    /// 记下这次会话在本机有一段录音。一句翻译都没有时也建会话，否则录音没地方听。删掉的会话返回 false。
+    @discardableResult
+    public mutating func addRecording(sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date, seconds: Double,
+                                      projectId: String? = nil) -> Bool {
+        guard !tombstones.contains(sessionId) else { return false }
+        if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
+            sessions[index].audioSeconds = seconds
+        } else {
+            insert(HistorySessionRecord(id: sessionId, kind: kind, createdAt: startedAt,
+                                        projectId: projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil },
+                                        audioSeconds: seconds))
+        }
         return true
     }
 
@@ -210,15 +301,16 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         sessions[index].title = trimmed
         sessions[index].titleUpdatedAt = date
-        outbox.append(.patchTitle(sessionId: sessionId, title: trimmed))
+        if !sessions[index].isLocalOnly { outbox.append(.patchTitle(sessionId: sessionId, title: trimmed)) }
     }
 
     public mutating func delete(_ sessionId: String) {
+        let isLocalOnly = session(sessionId)?.isLocalOnly == true
         sessions.removeAll { $0.id == sessionId }
         tombstones.insert(sessionId)
         // 这个会话还没推上去的内容不用再推了，只推删除。
         outbox.removeAll { $0.sessionId == sessionId }
-        outbox.append(.deleteSession(sessionId: sessionId))
+        if !isLocalOnly { outbox.append(.deleteSession(sessionId: sessionId)) }
         // 删掉一些之后可以再试着写（真满不满由下次推送的结果决定）。
         quotaExceeded = false
     }
@@ -237,7 +329,17 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     /// `includesProjects`：这一页是带 `projects=1` 拉的（会话的 `project_id` 可信）；不带时不动本机的项目归属。
     public mutating func apply(_ page: HistoryPage, includesProjects: Bool = false) {
         for change in page.changes { apply(change, includesProjects: includesProjects) }
+        dropDeleted()
         cursor = page.nextCursor
+    }
+
+    /// 已经删掉的会话和项目，还没推上去的修改都不要了：服务器会拒绝，整个队列跟着卡住。
+    public mutating func dropDeleted() {
+        outbox.removeAll { operation in
+            if operation.kind != .sessionDelete, let id = operation.sessionId, tombstones.contains(id) { return true }
+            if operation.kind != .projectDelete, let id = operation.projectId, projectTombstones.contains(id) { return true }
+            return false
+        }
     }
 
     private mutating func apply(_ change: HistoryChange, includesProjects: Bool) {
@@ -319,7 +421,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
 
     /// 项目里有内容的记录，新的在前。
     public func sessions(inProject projectId: String) -> [HistorySessionRecord] {
-        sessions.filter { $0.projectId == projectId && !$0.turns.isEmpty }
+        sessions.filter { $0.projectId == projectId && $0.hasContent }
     }
 
     /// 建一个项目。名称不合规或满了返回 nil。
@@ -365,7 +467,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
               sessions[index].projectId != projectId else { return }
         sessions[index].projectId = projectId
         outbox.removeAll { $0.kind == .sessionProject && $0.sessionId == sessionId }
-        outbox.append(.moveSession(sessionId, to: projectId))
+        if !sessions[index].isLocalOnly { outbox.append(.moveSession(sessionId, to: projectId)) }
     }
 
     private mutating func removeProject(_ projectId: String) {
@@ -383,10 +485,10 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
 
     /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，忽略大小写）。
     public func visibleSessions(matching query: String = "") -> [HistorySessionRecord] {
-        let withTurns = sessions.filter { !$0.turns.isEmpty }
+        let withContent = sessions.filter(\.hasContent)
         let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return withTurns }
-        return withTurns.filter { session in
+        guard !needle.isEmpty else { return withContent }
+        return withContent.filter { session in
             if session.displayTitle.localizedCaseInsensitiveContains(needle) { return true }
             return session.turns.contains { turn in
                 turn.sourceText.localizedCaseInsensitiveContains(needle)

@@ -45,6 +45,65 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertTrue(timeline.audio(a, data: Data([99])).isEmpty)
     }
 
+    func testWaitingLineKeepsItsIdentityWhenTextArrives() throws {
+        var timeline = ConversationTimeline()
+        let a = UUID()
+        timeline.begin(a, side: .near)
+        XCTAssertTrue(timeline.shown.isEmpty, "误碰不能多出一句")
+        timeline.reveal(a)
+        let waiting = try XCTUnwrap(timeline.shown.first)
+        XCTAssertTrue(waiting.isOpen)
+        XCTAssertEqual(waiting.source, "")
+        XCTAssertEqual(waiting.side, .near)
+        XCTAssertTrue(timeline.lines.isEmpty)
+
+        timeline.apply(a, kind: .sourceFinal, text: "你好", segmentId: 1)
+        XCTAssertEqual(timeline.shown.map(\.id), [waiting.id])
+        XCTAssertEqual(timeline.shown.first?.isOpen, true)
+        timeline.apply(a, kind: .translationFinal, text: "Hello", segmentId: 1)
+        timeline.apply(a, kind: .sourceFinal, text: "再见", segmentId: 2)
+        XCTAssertEqual(Set(timeline.shown.map(\.id)).count, 2)
+        _ = timeline.finish(a)
+        XCTAssertEqual(timeline.shown.map(\.source), ["你好", "再见"])
+        XCTAssertEqual(timeline.shown.first?.id, waiting.id)
+        XCTAssertFalse(timeline.shown.contains { $0.isOpen })
+    }
+
+    func testRestartKeepsThePlaceAndDropsHalfAnswers() throws {
+        var timeline = ConversationTimeline()
+        let a = UUID(), b = UUID()
+        timeline.begin(a, side: .near)
+        timeline.reveal(a)
+        timeline.begin(b, side: .far)
+        timeline.apply(a, kind: .sourcePartial, text: "提单和", segmentId: 7)
+        timeline.apply(b, kind: .sourceFinal, text: "Hello", segmentId: 1)
+        XCTAssertTrue(timeline.audio(b, data: Data([1])).isEmpty)
+
+        timeline.restart(a)
+        XCTAssertEqual(timeline.shown.map(\.source), ["", "Hello"])
+        XCTAssertEqual(timeline.shown.first?.id, a, "还是原来那一句，不跳")
+
+        timeline.apply(a, kind: .sourceFinal, text: "提单和装箱单", segmentId: 1)
+        timeline.apply(a, kind: .translationFinal, text: "The bill", segmentId: 1)
+        XCTAssertEqual(timeline.shown.map(\.source), ["提单和装箱单", "Hello"])
+        XCTAssertEqual(timeline.shown.first?.id, a)
+        XCTAssertEqual(timeline.finish(a).map(\.data), [Data([1])], "后面那句的声音不能丢")
+        timeline.restart(a)
+        XCTAssertEqual(timeline.lines.map(\.source), ["提单和装箱单", "Hello"])
+    }
+
+    func testWaitingLineDisappearsWhenNothingWasSaid() {
+        var timeline = ConversationTimeline()
+        let a = UUID()
+        timeline.begin(a, side: .far)
+        timeline.reveal(a)
+        XCTAssertEqual(timeline.shown.count, 1)
+        _ = timeline.finish(a)
+        XCTAssertTrue(timeline.shown.isEmpty)
+        timeline.reveal(a)
+        XCTAssertTrue(timeline.shown.isEmpty)
+    }
+
     func testEmptyTurnReleasesNextTurnWithoutCreatingBlankLines() {
         var timeline = ConversationTimeline()
         let a = UUID(), b = UUID()
@@ -57,5 +116,29 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.finish(a).first?.side, .far)
         XCTAssertTrue(timeline.finish(b).isEmpty)
         XCTAssertEqual(timeline.lines.map(\.source), ["Hello"])
+    }
+
+    /// 按下话筒：正在念的那句停掉，后面传来的声音也不要；文字还在，后面的句子照常念。
+    func testSilenceDropsOnlyTheSentenceBeingSpoken() {
+        var timeline = ConversationTimeline()
+        let first = UUID(), second = UUID()
+        timeline.begin(first, side: .near)
+        XCTAssertEqual(timeline.audio(first, data: Data([1])).map(\.data), [Data([1])])
+        timeline.silence()
+        timeline.begin(second, side: .far)
+        XCTAssertTrue(timeline.audio(first, data: Data([2])).isEmpty)
+        timeline.apply(first, kind: .translationFinal, text: "Hello", segmentId: 1)
+        XCTAssertTrue(timeline.audio(second, data: Data([3])).isEmpty, "还没轮到它")
+        XCTAssertEqual(timeline.finish(first).map(\.data), [Data([3])])
+        XCTAssertEqual(timeline.lines.first?.translation, "Hello")
+        XCTAssertEqual(timeline.audio(second, data: Data([4])).map(\.data), [Data([4])])
+    }
+
+    func testSilenceBeforeAnySoundKeepsTheSentence() {
+        var timeline = ConversationTimeline()
+        let id = UUID()
+        timeline.begin(id, side: .near)
+        timeline.silence()
+        XCTAssertEqual(timeline.audio(id, data: Data([1])).map(\.data), [Data([1])])
     }
 }

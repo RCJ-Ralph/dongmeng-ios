@@ -18,6 +18,12 @@ enum LT {
         static let text = SwiftUI.Color(hex: 0xF9F9F7)
         static let icon = SwiftUI.Color(hex: 0xC3C2B7)
         static let archiveSecondary = SwiftUI.Color(hex: 0xB6B5AB)
+        /// 面对面分屏的字：正在看的一句是白色（`current` 1），历史句（0）对方说的亮一点，自己说的暗一点。
+        static func subtitle(isMine: Bool, current: Double) -> SwiftUI.Color {
+            let past: (Double, Double, Double) = isMine ? (168, 167, 157) : (204, 203, 193)
+            func mix(_ value: Double) -> Double { (value + (255 - value) * current) / 255 }
+            return SwiftUI.Color(.sRGB, red: mix(past.0), green: mix(past.1), blue: mix(past.2))
+        }
         static let value = SwiftUI.Color(hex: 0x99999F)
         static let secondary = SwiftUI.Color(hex: 0x97958D)
         static let chevron = SwiftUI.Color(hex: 0x898781)
@@ -27,7 +33,11 @@ enum LT {
 
         static let accent = SwiftUI.Color(hex: 0xF9804F)
         static let accentLight = SwiftUI.Color(hex: 0xFFA27D)
-        static let danger = SwiftUI.Color(hex: 0xEB544D)
+        /// 按住说话时的边框，深色模式的系统蓝；橙色只留给录音（2026-12-25 Ralph 定）。
+        static let talk = SwiftUI.Color(hex: 0x0A84FF)
+        /// 红、黄、绿都用深色模式的系统色（2026-12-25 Ralph 定，红原来是 #EB544D）。
+        static let danger = SwiftUI.Color(hex: 0xFF453A)
+        static let warning = SwiftUI.Color(hex: 0xFFD60A)
         static let success = SwiftUI.Color(hex: 0x30D158)
 
         /// 浅色芯片上的字（选中字母、选中的语言名）。
@@ -47,12 +57,32 @@ enum LT {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.4)
         }
 
+        /// 对话中底栏鼓成转盘、再压回一条。弹簧：半路改主意，也从当下的位置和速度接着走。
+        static func panel(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.5, dampingFraction: 0.86)
+        }
+
+        /// 按下去缩一点。状态胶囊自己的动作在 `NoticeMotion`。
+        static func noticePress(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.22, dampingFraction: 0.75)
+        }
+
         static func swap(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.45)
         }
 
         static func letter(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.3)
+        }
+
+        /// 展开、收起、换一边时，转盘转到那一侧的语言。
+        static func turn(_ reduceMotion: Bool) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.45)
+        }
+
+        /// 面对面字幕的对齐、放大、刻度归位：同一条曲线，时长看是怎么触发的。
+        static func settle(_ reduceMotion: Bool, _ duration: Double) -> Animation {
+            reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.22, 1, 0.36, 1, duration: duration)
         }
     }
 

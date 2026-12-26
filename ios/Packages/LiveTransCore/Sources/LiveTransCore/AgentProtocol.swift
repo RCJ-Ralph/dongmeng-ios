@@ -40,6 +40,10 @@ public enum TranslationSessionEndReason: Equatable, Sendable {
     case replaced
     /// 服务端结束了本次会话。
     case ended
+    /// 说到一半用量用完。预留：后端还没有这个码，现在一律是 `ended`。
+    case quotaExhausted
+    /// 说到一半账户被停用。预留：后端还没有这个码，现在一律是 `ended`。
+    case accountDisabled
 }
 
 public enum SubtitleKind: Equatable, Sendable {
@@ -68,15 +72,26 @@ public struct AgentProtocolError: Error, Equatable, CustomStringConvertible {
 public enum AgentProtocol {
     public static let finishMessage = #"{"type":"finish"}"#
 
-    /// 网关启动上游失败时总是返回同一句英文，具体原因只在 code 里。
+    /// 翻译服务报错时给用户看的一句话。服务端的说明都是英文，不直接显示；具体原因看 code。
     public static func errorText(code: String, message: String) -> String {
-        guard message == "translation service is unavailable" else { return message }
-        let title = "翻译服务启动失败"
-        guard code != "UNKNOWN", (1...64).contains(code.utf8.count),
-              code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
-        else { return title }
-        return "\(title)\n\(code)"
+        let isCode = code != "UNKNOWN" && (1...64).contains(code.utf8.count)
+            && code.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
+        func text(_ title: String) -> String { isCode ? "\(title)\n\(code)" : title }
+        switch message {
+        // 没连上上游的翻译引擎，总是这一句。
+        case "translation service is unavailable": return text("翻译服务启动失败")
+        // 已经在翻了，上游的翻译引擎中途出错。上游自己的码不固定，认这两句。
+        case "translation session failed", "Qwen translation service error": return text("服务暂时不可用")
+        default: break
+        }
+        // 翻译服务连不上 Cloud API，没法确认会话还有没有效。
+        if code == "TRANSLATION_AUTH_UNAVAILABLE" { return text("服务暂时不可用") }
+        if message != unexplained, message.contains(where: { !$0.isASCII }) { return message }
+        return text("出错了，请重试")
     }
+
+    /// 服务端没给说明时用的。
+    static let unexplained = "翻译服务错误。"
 
     /// WebSocket 子协议：版本 + 会话令牌。令牌只出现在握手里。
     public static func subprotocols(token: String) -> [String] {
@@ -111,8 +126,10 @@ public enum AgentProtocol {
             switch code {
             case "TRANSLATION_SESSION_REPLACED": return .sessionTerminated(.replaced)
             case "TRANSLATION_SESSION_ENDED": return .sessionTerminated(.ended)
+            case "QUOTA_EXHAUSTED": return .sessionTerminated(.quotaExhausted)
+            case "ACCOUNT_DISABLED": return .sessionTerminated(.accountDisabled)
             default:
-                let message = (json["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "翻译服务错误。"
+                let message = (json["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unexplained
                 return .error(code: code, message: message)
             }
         default:

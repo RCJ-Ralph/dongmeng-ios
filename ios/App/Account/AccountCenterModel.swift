@@ -7,22 +7,14 @@ import LiveTransCore
 /// 外观先用系统原生列表，等设计稿出了再换。
 @MainActor
 final class AccountCenterModel: ObservableObject, Identifiable {
-    enum Load<Value: Equatable>: Equatable {
-        case idle
-        case loading
-        case loaded(Value)
-        case failed(String)
-
-        var value: Value? {
-            if case .loaded(let value) = self { return value }
-            return nil
-        }
-    }
+    typealias Load<Value: Equatable> = LoadState<Value>
 
     @Published private(set) var user: Load<CloudUser> = .idle
     @Published private(set) var overview: Load<AccountOverview> = .idle
     @Published private(set) var identity: Load<AccountIdentity> = .idle
     @Published private(set) var devices: Load<[CloudDevice]> = .idle
+    /// 最近一次没拉到设备列表，页面上还是之前那份。
+    @Published private(set) var devicesOutdated = false
     @Published private(set) var usage: Load<[AccountUsageItem]> = .idle
     @Published private(set) var isDeleting = false
 
@@ -51,20 +43,27 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         guard let api else { return }
         if user.value == nil { user = .loading }
         if overview.value == nil { overview = .loading }
-        user = await Self.capture { try await api.me() }
-        overview = await Self.capture { try await api.accountOverview() }
+        user = await Self.capture(keeping: user) { try await api.me() }
+        overview = await Self.capture(keeping: overview) { try await api.accountOverview() }
     }
 
     func loadIdentity() async {
         guard let api else { return }
         if identity.value == nil { identity = .loading }
-        identity = await Self.capture { try await api.accountIdentity() }
+        identity = await Self.capture(keeping: identity) { try await api.accountIdentity() }
     }
 
     func loadDevices() async {
         guard let api else { return }
         if devices.value == nil { devices = .loading }
-        devices = await Self.capture { try await api.devices() }
+        var failed = false
+        devices = await Self.capture(keeping: devices) {
+            do { return try await api.devices() } catch {
+                failed = true
+                throw error
+            }
+        }
+        devicesOutdated = failed
     }
 
     /// 用量页热力图要最近 `UsageHeatmap.weeks` 周的会话。
@@ -76,7 +75,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         guard let api else { return }
         if usage.value == nil { usage = .loading }
         let windowStart = UsageHeatmap.windowStart(now: Date())
-        usage = await Self.capture {
+        usage = await Self.capture(keeping: usage) {
             var items: [AccountUsageItem] = []
             for page in 0..<Self.usagePageLimit {
                 let batch = try await api.accountUsage(limit: 50, offset: page * 50)
@@ -147,8 +146,10 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         return nil
     }
 
-    private static func capture<Value>(_ work: () async throws -> Value) async -> Load<Value> {
-        do { return .loaded(try await work()) } catch { return .failed(AppModel.describe(error)) }
+    private static func capture<Value: Equatable>(keeping shown: Load<Value>, _ work: () async throws -> Value) async -> Load<Value> {
+        do { return .loaded(try await work()) } catch {
+            return shown.afterFailure(error, message: AppModel.describe(error))
+        }
     }
 
     private func fillPreview() {

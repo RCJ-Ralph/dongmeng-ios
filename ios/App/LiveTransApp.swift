@@ -19,6 +19,7 @@ struct LiveTransApp: App {
 /// 和状态胶囊 `main-capsule-recording|main-capsule-paused|main-capsule-translating`（空闲主屏右上角固定一枚胶囊，
 /// 计时取 Figma 的 03:12 / 12:48 / 05:21，不开会话）。
 /// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
+/// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`；`main-f2f-arc` 是刚切进面对面的弧形底。
 /// 截图模式的可用语言固定为内置四种（中、英、法、越），不联网。
 /// 师兄安卓端结构的原生界面（DECISIONS 2026-12-06）：`account`（设置首页 466:35768）、`side-menu`（侧边菜单 80:6848）、`account-security`、`account-settings`、`account-usage`、
 /// `history`（历史列表）、`f2f-conversation`（面对面对话视图）、`f2f-split`（面对面视图）。都用示例数据，不联网。
@@ -38,6 +39,38 @@ struct RootView: View {
     @StateObject private var screenshotTranslator = TranslationController(api: nil, installId: "preview")
 
     private var forcedScreen: String? { LaunchScreen.name }
+    /// 状态胶囊的 18 种（2026-12-25 Ralph 定稿）里，截图入口要单独摆出来的几种。
+    static func notice(_ screen: String?) -> CapsuleNotice? {
+        guard let screen, screen.hasPrefix("main-notice-") else { return nil }
+        switch screen.dropFirst("main-notice-".count) {
+        case "linking": return .connecting
+        case "failed": return .failure("翻译服务启动失败\nQWEN_SESSION_REJECTED")
+        case "saved": return .saved
+        case "cut": return .recordingCut
+        case "text": return .textCut
+        case "offline": return .failure("网络不可用")
+        case "timeout": return .failure("翻译连接超时，请重新说一次")
+        case "unavailable": return .failure("服务暂时不可用（internal_error）")
+        case "busy": return .failure("尝试太频繁，请稍后再试")
+        case "unknown": return .failure("出错了，请重试")
+        case "device": return .failure("已在另一台设备开始翻译")
+        case "ended": return .failure("翻译已结束")
+        case "denied": return .failure(TranslationController.microphoneDenied)
+        case "login": return .failure("登录已过期，请重新登录")
+        case "disabled": return .failure("这个账户已停用")
+        case "usage80": return .usage(percent: 80)
+        case "usage90": return .usage(percent: 90)
+        case "usage100": return .usage(percent: 100)
+        case "expired": return .failure("套餐已到期，续订后可以继续翻译")
+        case "ending":
+            return CapsuleNotice(text: "试用即将到期", icon: .planEnding, tone: .warning, action: .showUsage,
+                                 actionTitle: "查看", explanation: "今天 21:30 到期。")
+        case "cloudfull": return .cloudFull
+        // 停在从菜单键分裂出来、融回去的第几帧（`NoticeStage`）。
+        case let moment where moment.hasPrefix("split-") || moment.hasPrefix("melt-"): return .failure("翻译连接超时，请重新说一次")
+        default: return nil
+        }
+    }
     private static let french = DialLanguage.all.first { $0.id == "fr" }
 
     var body: some View {
@@ -48,6 +81,16 @@ struct RootView: View {
             case "main": MainView(translator: screenshotTranslator)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case "main-f2f": MainView(translator: screenshotTranslator, faceToFace: true)
+            case "main-f2f-arc": MainView(translator: screenshotTranslator, faceToFace: true, arc: true)
+            case let screen where Self.notice(screen) != nil:
+                MainView(translator: screenshotTranslator, faceToFace: true, noticePreview: Self.notice(screen))
+            // 转盘展开着，胶囊跟着弧弯（画板「转盘展开 · 胶囊跟着弧弯」）。
+            case "main-notice-dial":
+                MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true,
+                         noticePreview: Self.notice("main-notice-timeout"))
+            case "main-notice-arc":
+                MainView(translator: screenshotTranslator, faceToFace: true, arc: true,
+                         noticePreview: Self.notice("main-notice-device"))
             case "main-f2f-dial": MainView(translator: screenshotTranslator, opensDial: true, faceToFace: true)
             case "main-dial-disabled":
                 MainView(translator: screenshotTranslator, opensDial: true, initialTarget: Self.french)
@@ -61,6 +104,11 @@ struct RootView: View {
             case "main-notice-error": NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"))
             case "main-notice-f2f":
                 NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"), conversation: true)
+            // 几种状态一起来：没翻成、录音没存全、记录没存上；后一个再加上没有麦克风权限。
+            case "main-notice-queue":
+                NoticeScreenshot(phase: .failed("翻译连接超时，请重新说一次"), conversation: true, cutsBoth: true)
+            case "main-notice-queue-mic":
+                NoticeScreenshot(phase: .failed(TranslationController.microphoneDenied), conversation: true, cutsBoth: true)
             // 底栏录音键固定在录音中（20:3959），光环冻结在 t=0（100%）或 t=1.6（15%）。
             case "main-key-recording": MainView(translator: screenshotTranslator, keyPreview: .full)
             case "main-key-dim": MainView(translator: screenshotTranslator, keyPreview: .dim)
@@ -106,6 +154,9 @@ struct RootView: View {
             // 面对面翻译中（21:15858）：f2f-split 我方在说（和设计稿一样），f2f-split-far 对方在说。
             case "f2f-split": ConversationScreenshot(talking: .near)
             case "f2f-split-far": ConversationScreenshot(talking: .far)
+            // f2f-split-live 没人在说、没在录音，按住话筒会多出一句；录音停下会存进示例存档。
+            case "f2f-split-live": ConversationScreenshot(talking: .near, live: true, history: app.history)
+            case let screen? where screen.hasPrefix("f2f-lines-"): BoardScreenshot(screen: screen)
             default:
                 if app.isLoggedIn {
                     MainView(translator: app.translator)
@@ -121,7 +172,12 @@ struct RootView: View {
             #if DEBUG || PREVIEW_BYPASS
             if app.previewGuest != nil { return }
             #endif
-            if app.isLoggedIn && forcedScreen == nil { await app.subscriptions.start() }
+            if app.isLoggedIn && forcedScreen == nil {
+                await app.rememberOwner()
+                // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
+                Task { await app.history.sync() }
+                await app.subscriptions.start()
+            }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
@@ -132,8 +188,8 @@ struct RootView: View {
 private struct ConversationScreenshot: View {
     @StateObject private var translator: TranslationController
 
-    init(talking: TranslationController.Side) {
-        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking))
+    init(talking: TranslationController.Side, live: Bool = false, history: HistoryStore? = nil) {
+        _translator = StateObject(wrappedValue: TranslationController.conversationPreview(talking: talking, live: live, history: history))
     }
 
     var body: some View {
@@ -141,18 +197,59 @@ private struct ConversationScreenshot: View {
     }
 }
 
+/// 和画板逐屏对照：`f2f-lines-<几句>`，后面可以接 `at<第几句>`（两边都往回看到这一句）、`dial`（转盘展开）、
+/// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
+/// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
+/// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`。
+private struct BoardScreenshot: View {
+    @StateObject private var translator: TranslationController
+    private let opensDial: Bool
+    private let notice: CapsuleNotice?
+    private let lock: TalkLock?
+
+    init(screen: String) {
+        let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        let moment = parts.compactMap(TalkLock.Moment.init(rawValue:)).first
+        let isOver = moment == .touch || moment == .melt
+        _translator = StateObject(wrappedValue: TranslationController.boardPreview(
+            count: parts.first.flatMap { Int($0) } ?? 7,
+            // 结束以后才往回融，那时已经没人在说。
+            talking: isOver ? nil : parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
+            recording: parts.contains("rec"),
+            long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
+            grows: parts.contains("grow")))
+        opensDial = parts.contains("dial")
+        lock = moment.map { TalkLock(showing: parts.contains("far") ? .far : .near, at: $0) }
+        notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
+    }
+
+    var body: some View {
+        MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
+                 lockPreview: lock)
+    }
+}
+
 /// 提示胶囊的截图：会话固定停在连接中或出错。
 private struct NoticeScreenshot: View {
+    @EnvironmentObject private var app: AppModel
     @StateObject private var translator: TranslationController
     private let conversation: Bool
+    /// 录音没存全、记录也没存上。
+    private let cutsBoth: Bool
 
-    init(phase: TranslationController.Phase, conversation: Bool = false) {
-        _translator = StateObject(wrappedValue: TranslationController.preview(phase: phase, conversation: conversation))
+    init(phase: TranslationController.Phase, conversation: Bool = false, cutsBoth: Bool = false) {
+        _translator = StateObject(wrappedValue: {
+            let translator = TranslationController.preview(phase: phase, conversation: conversation)
+            if cutsBoth { translator.recordingOutcome = .cut }
+            return translator
+        }())
         self.conversation = conversation
+        self.cutsBoth = cutsBoth
     }
 
     var body: some View {
         MainView(translator: translator, faceToFace: conversation, conversation: conversation)
+            .onAppear { if cutsBoth { app.history.saveFailed = true } }
     }
 }
 

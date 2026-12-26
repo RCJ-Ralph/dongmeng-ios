@@ -86,4 +86,18 @@ final class SubtitleTranscriptTests: XCTestCase {
         XCTAssertEqual(transcript.lines.map(\.translation), ["Old", "One", "新", "一"])
         XCTAssertEqual(transcript.lines.map(\.side), [.near, .near, .far, .far])
     }
+
+    func testRestartDropsOnlyThisSessionsUnfinishedLines() {
+        var transcript = SubtitleTranscript()
+        transcript.apply(kind: .translationPartial, text: "Old", segmentId: 1, side: .near)
+        transcript.beginSession()
+        transcript.apply(kind: .translationFinal, text: "Done", segmentId: 1, side: .near)
+        transcript.apply(kind: .sourceFinal, text: "Half", segmentId: 2, side: .near)
+
+        transcript.restartSession()
+        XCTAssertEqual(transcript.lines.map(\.translation), ["Old", "Done"])
+
+        transcript.apply(kind: .translationFinal, text: "Again", segmentId: 1, side: .near)
+        XCTAssertEqual(transcript.lines.map(\.translation), ["Old", "Done", "Again"])
+    }
 }

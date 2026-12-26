@@ -37,6 +37,17 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.outbox.map(\.kind), [.turnUpsert, .turnUpsert, .turnUpsert])
     }
 
+    func testOtherLanguagesSkipHomeAndRepeats() {
+        func turn(_ id: String, _ source: String, _ target: String) -> HistoryTurnRecord {
+            HistoryTurnRecord(id: id, sourceLanguage: source, targetLanguage: target, sourceText: "a", translatedText: "b", completedAt: t0)
+        }
+        let session = HistorySessionRecord(kind: .faceToFace, createdAt: t0,
+                                           turns: [turn("1", "fr", "zh"), turn("2", "zh", "fr"), turn("3", "zh", "en")])
+        XCTAssertEqual(session.otherLanguages(home: "zh"), ["fr", "en"])
+        XCTAssertEqual(session.otherLanguages(home: "en"), ["fr", "zh"])
+        XCTAssertEqual(HistorySessionRecord(kind: .solo, createdAt: t0).otherLanguages(home: "zh"), [])
+    }
+
     func testNewestSessionFirst() {
         var library = HistoryLibrary()
         library.record(turn("a", "旧"), sessionId: "old", kind: .solo, startedAt: t0)
@@ -100,6 +111,24 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.session("r")?.createdAt, t0.addingTimeInterval(-300))
     }
 
+    /// 别的设备删掉的会话和项目：本机还没推的修改一起丢掉，不然服务器一直拒绝，后面的都推不上去。
+    func testRemoteDeleteDropsPendingEdits() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.record(turn("k", "留着"), sessionId: "keep", kind: .solo, startedAt: t0)
+        let project = try XCTUnwrap(library.createProject(name: "项目", color: 1, sourceLanguage: nil, targetLanguage: nil))
+        library.move("keep", to: project.id)
+        library.acknowledge(library.outbox)
+        library.rename("s", to: "新标题", at: t0)
+        library.rename("keep", to: "还在", at: t0)
+        library.move("keep", to: nil)
+        library.move("keep", to: project.id)
+        library.apply(try page(#"{"changes":[{"cursor":6,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}},{"cursor":7,"project":{"id":"\#(project.id)","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-07T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}}],"next_cursor":7,"has_more":false}"#), includesProjects: true)
+        XCTAssertNil(library.session("s"))
+        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch])
+        XCTAssertEqual(library.outbox.first?.sessionId, "keep")
+    }
+
     func testOlderRemoteTitleDoesNotOverrideNewerLocalTitle() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
@@ -143,6 +172,32 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.visibleSessions(matching: "EN").count, 1)
         XCTAssertEqual(library.visibleSessions(matching: "面对面").count, 1)
         XCTAssertTrue(library.visibleSessions(matching: "机场").isEmpty)
+    }
+
+    func testSearchHitShowsTheSentence() {
+        func hit(_ texts: [String], _ query: String) -> HistorySearchHit? {
+            let turns = texts.enumerated().map { turn("t\($0.offset)", $0.element) }
+            return HistorySessionRecord(kind: .solo, createdAt: t0, title: "清关", turns: turns).searchHit(query)
+        }
+        let first = hit(["船期确认了吗？", "这批货在海关抽查", "海关放行了"], " 海关 ")
+        XCTAssertEqual(first?.before, "这批货在")
+        XCTAssertEqual(first?.match, "海关")
+        XCTAssertEqual(first?.after, "抽查")
+        // 只有标题、语言对得上时没有这一句。
+        XCTAssertNil(hit(["船期确认了吗？"], "清关"))
+        XCTAssertNil(hit(["船期确认了吗？"], "  "))
+        // 换行并成一行；大小写不一样也算，显示句子里的写法。
+        XCTAssertEqual(hit(["第一行\nABC 仓库"], "abc")?.text, "第一行 ABC 仓库")
+        XCTAssertEqual(hit(["第一行\nABC 仓库"], "abc")?.match, "ABC")
+    }
+
+    func testSearchHitCutsALongLeadIn() {
+        let chinese = HistorySearchHit("我们昨天已经把所有的文件都交给了货代，他们说海关还要再看一遍", matching: "海关")
+        XCTAssertEqual(chinese?.before, "…都交给了货代，他们说")
+        XCTAssertEqual(chinese?.after, "还要再看一遍")
+        let english = HistorySearchHit("Please remember to tell the truck driver that the container is late", matching: "Container")
+        XCTAssertEqual(english?.before, "…driver that the ")
+        XCTAssertEqual(english?.match, "container")
     }
 
     // MARK: 项目

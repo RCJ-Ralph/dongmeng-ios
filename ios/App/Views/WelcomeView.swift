@@ -31,7 +31,7 @@ struct WelcomeView: View {
                     Task { await signInWithApple() }
                 }
                 LoginButton(title: "使用 Google 继续", logo: .google, fill: .white) {
-                    notice = "后端还没有 Google 登录接口，先用邮箱登录"
+                    notice = "Google 登录还没开通，请先用邮箱登录"
                 }
                 LoginButton(title: "使用邮箱继续", logo: nil, fill: LT.Color.pressed, action: onEmail)
             }

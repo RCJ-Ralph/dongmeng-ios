@@ -15,7 +15,12 @@ struct HistoryView: View {
     @State private var confirmClear = false
 
     private var sessions: [HistorySessionRecord] {
-        store.library.visibleSessions(matching: query).filter { $0.id != pendingDeletion?.id }
+        // 和存档搜索页同一套匹配：标题、原文、译文，再加语言名和代号。
+        let all = store.library.visibleSessions()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hits = needle.isEmpty ? nil : Set(ArchiveSearchView.matches(ArchiveData.entries(store.library),
+                                                                        library: store.library, query: needle).map(\.id))
+        return all.filter { $0.id != pendingDeletion?.id && hits?.contains($0.id) != false }
     }
 
     var body: some View {
@@ -79,7 +84,7 @@ struct HistoryView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("所有本机会话都会删除。删除后的同步结果需在联网后核验。")
+            Text("这台手机上的记录和录音都会删除，已同步到云端的也会在联网后删除，无法恢复。")
         }
         .task { await store.sync() }
         .onDisappear { commitPendingDeletion() }
@@ -90,7 +95,7 @@ struct HistoryView: View {
         case .synced: return "记录保存在本机，并已同步到云端。"
         case .syncing: return "正在同步云端历史…"
         case .failed(let message): return "记录保存在本机。\(message)"
-        case .idle, .unavailable: return "记录保存在本机；同步状态需在联网后核验。"
+        case .idle, .unavailable: return "记录保存在本机。"
         }
     }
 

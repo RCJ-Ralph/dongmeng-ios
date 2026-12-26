@@ -7,9 +7,21 @@ public struct ConversationTimeline: Sendable {
     private struct Turn: Sendable {
         let id: UUID
         let side: SubtitleTranscript.Side
-        var transcript = SubtitleTranscript()
+        var transcript: SubtitleTranscript
         var audio: [Data] = []
+        /// 译文已经开始念了。
+        var spoken = false
+        /// 念到一半被打断，后面传来的声音不要了。
+        var silenced = false
         var finished = false
+        /// 按住够久，不是误碰，先占一句的位置。
+        var revealed = false
+
+        init(id: UUID, side: SubtitleTranscript.Side) {
+            self.id = id
+            self.side = side
+            transcript = SubtitleTranscript(firstLineID: id)
+        }
 
         var lines: [SubtitleTranscript.Line] {
             transcript.lines.filter { !$0.source.isEmpty || !$0.translation.isEmpty }
@@ -25,9 +37,32 @@ public struct ConversationTimeline: Sendable {
         history + turns.flatMap(\.lines)
     }
 
+    /// 屏幕上显示的句子：比 `lines` 多一句还没有文字、正在等的（两边先显示三个点）。
+    public var shown: [SubtitleTranscript.Line] {
+        history + turns.flatMap { turn -> [SubtitleTranscript.Line] in
+            var lines = turn.lines
+            guard !turn.finished else { return lines }
+            if lines.isEmpty, turn.revealed { lines = [SubtitleTranscript.Line(id: turn.id, side: turn.side)] }
+            for index in lines.indices { lines[index].isOpen = true }
+            return lines
+        }
+    }
+
+    public mutating func reveal(_ id: UUID) {
+        guard let index = activeIndex(id) else { return }
+        turns[index].revealed = true
+    }
+
     public mutating func begin(_ id: UUID, side: SubtitleTranscript.Side) {
         guard !turns.contains(where: { $0.id == id }) else { return }
         turns.append(Turn(id: id, side: side))
+    }
+
+    /// 这一轮换了连接，从头再翻：之前只出到一半的文字不要了，占的位置和先后不变。
+    public mutating func restart(_ id: UUID) {
+        guard let index = activeIndex(id) else { return }
+        turns[index].transcript = SubtitleTranscript(firstLineID: id)
+        turns[index].audio = []
     }
 
     private func activeIndex(_ id: UUID) -> Int? {
@@ -43,7 +78,11 @@ public struct ConversationTimeline: Sendable {
 
     public mutating func audio(_ id: UUID, data: Data) -> [Playback] {
         guard !data.isEmpty, let index = activeIndex(id) else { return [] }
-        if index == 0 { return [(turns[index].side, data)] }
+        if turns[index].silenced { return [] }
+        if index == 0 {
+            turns[index].spoken = true
+            return [(turns[index].side, data)]
+        }
         turns[index].audio.append(data)
         return []
     }
@@ -57,8 +96,15 @@ public struct ConversationTimeline: Sendable {
             history.append(contentsOf: turns.removeFirst().lines)
             guard let next = turns.first else { break }
             ready.append(contentsOf: next.audio.map { (next.side, $0) })
+            if !next.audio.isEmpty { turns[0].spoken = true }
             turns[0].audio.removeAll()
         }
         return ready
+    }
+
+    /// 有人按下话筒：正在念的那句不再出声，文字照常。还没开始念的句子不受影响。
+    public mutating func silence() {
+        guard turns.first?.spoken == true else { return }
+        turns[0].silenced = true
     }
 }
