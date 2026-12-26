@@ -98,8 +98,10 @@ private struct SplitHalf: View {
         static let textWidth: CGFloat = 328
         static let textTop: CGFloat = 22
         static let lineGap: CGFloat = 12
-        /// 最早一句也要能滚到最前面，底下留出这么高以外的空白。
-        static let lastLine: CGFloat = 34
+        /// 最早一句也要能滚到最前面，底下留出这么高以外的空白。一行大字高 29；留少了就停不到位。
+        static let lastLine: CGFloat = 29
+        /// 高过半页的一句，一行多高。
+        static let longLine: CGFloat = 25
 
         /// 「有新句子」小点的直径，和从中线起多高算点到它。
         static let unseenSize: CGFloat = 5
@@ -277,9 +279,9 @@ private struct SplitHalf: View {
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.26) : nil, value: texts.first?.text)
             // 左边的空白留在滚动区里，圆圈画在那儿才不会被裁掉。
             .padding(.leading, L.textLeading * sx)
-            // 只有一句、又很长时，也要能停在句尾。
-            .padding(.bottom, texts.count > 1 ? height - L.lastLine * sy
-                     : (texts.first.map { SubtitleSize.isLong($0.text) } == true ? fade : 0))
+            // 只有一句、又很长时，也要能停在句尾。句尾凑成整行，最多比渐隐再多滑一行。
+            .padding(.bottom, texts.count > 1 ? height - L.lastLine
+                     : (texts.first.map { SubtitleSize.isLong($0.text) } == true ? fade + L.longLine : 0))
             .background { ScrollViewFinder { roll.scrollView = $0 } }
         }
         // 滚动区一直到中线，正文仍从离中线 22 的地方排起，中间这段用来渐隐。

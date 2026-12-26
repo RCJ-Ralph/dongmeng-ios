@@ -965,6 +965,27 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-position-both.png")
     }
 
+    /// 最早的一句、只有一句长的，底下没有别的句子，也要停在和平时一样的位置。
+    func testLastSentenceRestsInTheSamePlace() {
+        let app = XCUIApplication()
+        let near = app.staticTexts["f2f.near.current"], far = app.staticTexts["f2f.far.current"]
+        func frames(_ screen: String) -> (near: CGRect, far: CGRect) {
+            app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            XCTAssertTrue(near.waitForExistence(timeout: 8))
+            Thread.sleep(forTimeInterval: 1.5)
+            defer { app.terminate() }
+            return (near.frame, far.frame)
+        }
+        // 对方那半是倒过来的，靠中线的一边是 maxY。
+        let newest = frames("f2f-lines-24"), oldest = frames("f2f-lines-24-at23")
+        XCTAssertEqual(oldest.near.minY, newest.near.minY, accuracy: 0.7, "我方最早一句")
+        XCTAssertEqual(oldest.far.maxY, newest.far.maxY, accuracy: 0.7, "对方最早一句")
+        let several = frames("f2f-lines-7-long"), only = frames("f2f-lines-1-long")
+        XCTAssertEqual(only.near.maxY, several.near.maxY, accuracy: 0.7, "我方只有一句长的")
+        XCTAssertEqual(only.far.minY, several.far.minY, accuracy: 0.7, "对方只有一句长的")
+    }
+
     /// 高过半页的一句：最新的停在句尾；在句子里往回看，松手停在哪就是哪，不会被拉回开头。
     func testLongSentenceRestsAtItsEnd() {
         let app = XCUIApplication()
