@@ -31,7 +31,8 @@ import Testing
         run(&flow, 18, to: open)
         check(flow, share: 1.00095, rows: [1, 1, 1, 1.00253], new: 1.00913)
         run(&flow, 9, to: open)
-        #expect(!flow.step(1.0 / 60, to: open))
+        let isMoving = flow.step(1.0 / 60, to: open)
+        #expect(!isMoving)
         #expect(flow.share == 1)
     }
 
