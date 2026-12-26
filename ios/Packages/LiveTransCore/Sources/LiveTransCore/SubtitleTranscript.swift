@@ -42,6 +42,8 @@ public struct SubtitleTranscript: Sendable {
     private var sessionStart: Int
     /// 第一句用这个编号，和等待时先占位的那一句是同一句，文字来了不会换一行。
     private var firstLineID: UUID?
+    /// 下一句新的用这个编号；单向翻译听到有人开口时先占了一行。
+    public var nextLineID: UUID?
 
     public init(lines: [Line] = []) {
         self.lines = lines
@@ -79,7 +81,7 @@ public struct SubtitleTranscript: Sendable {
             index = unnumberedLine(isSource: kind.isSource)
         }
 
-        let previous = index.map { lines[$0] } ?? Line(id: (lines.isEmpty ? firstLineID : nil) ?? UUID(), side: side, segmentId: segmentId)
+        let previous = index.map { lines[$0] } ?? Line(id: (lines.isEmpty ? firstLineID : nil) ?? nextLineID ?? UUID(), side: side, segmentId: segmentId)
         var line = previous
         var characterDelta = 0
         if kind.isSource {
@@ -101,6 +103,7 @@ public struct SubtitleTranscript: Sendable {
         } else {
             if let segmentId { numberedLines[segmentId] = lines.count }
             lines.append(line)
+            nextLineID = nil
         }
         return Update(line: line, characterDelta: characterDelta)
     }

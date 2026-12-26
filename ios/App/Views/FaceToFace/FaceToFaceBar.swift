@@ -2,14 +2,18 @@ import SwiftUI
 import UIKit
 import LiveTransCore
 
-/// 面对面模式的底部面板。平时是一条底栏（`466:32400` 的位置和尺寸），点录音键、话筒、模式键以外的任何地方
+/// 单向翻译和面对面共用的底部面板。平时是一条底栏（`466:32400` 的位置和尺寸），点录音键、话筒、模式键以外的任何地方
 /// 就展开成完整转盘；4 秒没人碰、点外面、按话筒都缩回。没开始翻译和翻译中是同一套（2026-12-25 Ralph 定，
-/// 取代平直刻度尺 `21:15492`）。坐标见 `FaceToFaceLayout`，变形见 `PanelFace`，选语言的规则在 `LanguageDial`。
+/// 取代平直刻度尺 `21:15492`；2026-12-26 单向翻译也用它）。换模式时底下不重建，只有白圈沿着槽滑过去。
+/// 坐标见 `FaceToFaceLayout`，变形见 `PanelFace`，选语言的规则在 `LanguageDial`。
 struct FaceToFaceBar: View {
+    let mode: MainMode
+    /// 换模式的动画走到哪了，白圈跟着它滑。
+    let stage: ModeStage
     @Binding var source: DialLanguage
     @Binding var target: DialLanguage
     @Binding var editing: DialSide?
-    /// 刚切进面对面、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
+    /// 刚打开、还没开始时，底部是弧形、没有语言环；4 秒没动或点了外面就压成一条（2026-12-25 Ralph 定）。
     @Binding var arc: Bool
     var languagesEnabled: Bool
     /// 后端开通的语言代码。没开通的名称画成灰色，点不了，拖动和点字母都跳过。
@@ -19,11 +23,15 @@ struct FaceToFaceBar: View {
     var isBreathing: Bool
     /// 只给截图入口用：呼吸冻结在第几秒。
     var breathFrozenAt: Double?
+    /// 单向翻译只有麦克风开着才能录音，关着时录音键变暗、按不了（2026-12-26 Ralph 定）。
+    var canRecord: Bool
     var onRecord: () -> Void
-    /// 点单向播报键：回到语言转盘（设计稿注释：无动画）。
-    var onBroadcast: () -> Void
+    /// 点了另一枚模式键。
+    var onMode: (MainMode) -> Void
     /// 正在录音、正在说话时不能换模式。
     var modeLocked: Bool
+    /// 换不了模式时，另一枚模式键变暗。
+    var dimsOtherMode: Bool
     /// 我方正在收音。
     var isTalking: Bool
     /// 对方正按着说，我方话筒现在按了没用：变暗。对方锁住了就不算，一按就换我方说。
@@ -36,6 +44,8 @@ struct FaceToFaceBar: View {
     var isEnding: Bool
     var lock: TalkLock
     var onTalk: (MicTouch) -> Void
+    /// 单向翻译的麦克风：点一下开始，再点一下结束，不用按住，也没有锁（2026-12-26 Ralph 定）。
+    var onMic: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
@@ -46,7 +56,9 @@ struct FaceToFaceBar: View {
 
     private typealias L = FaceToFaceLayout
 
-    init(source: Binding<DialLanguage>,
+    init(mode: MainMode,
+         stage: ModeStage,
+         source: Binding<DialLanguage>,
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
          arc: Binding<Bool> = .constant(false),
@@ -55,16 +67,21 @@ struct FaceToFaceBar: View {
          isRecording: Bool,
          isBreathing: Bool = false,
          breathFrozenAt: Double? = nil,
+         canRecord: Bool = true,
          onRecord: @escaping () -> Void,
-         onBroadcast: @escaping () -> Void,
+         onMode: @escaping (MainMode) -> Void,
          modeLocked: Bool = false,
+         dimsOtherMode: Bool = false,
          isTalking: Bool = false,
          isBlocked: Bool = false,
          isMicOff: Bool = false,
          isHeld: Bool = false,
          isEnding: Bool = false,
          lock: TalkLock,
-         onTalk: @escaping (MicTouch) -> Void = { _ in }) {
+         onTalk: @escaping (MicTouch) -> Void = { _ in },
+         onMic: @escaping () -> Void = {}) {
+        self.mode = mode
+        self.stage = stage
         _source = source
         _target = target
         _editing = editing
@@ -76,8 +93,10 @@ struct FaceToFaceBar: View {
         self.isBreathing = isBreathing
         self.breathFrozenAt = breathFrozenAt
         self.onRecord = onRecord
-        self.onBroadcast = onBroadcast
+        self.canRecord = canRecord
+        self.onMode = onMode
         self.modeLocked = modeLocked
+        self.dimsOtherMode = dimsOtherMode
         self.isTalking = isTalking
         self.isBlocked = isBlocked
         self.isMicOff = isMicOff
@@ -85,8 +104,10 @@ struct FaceToFaceBar: View {
         self.isEnding = isEnding
         self.lock = lock
         self.onTalk = onTalk
+        self.onMic = onMic
     }
 
+    private var isFace: Bool { mode == .faceToFace }
     private var isExpanded: Bool { editing != nil }
     private var isRound: Bool { isExpanded || arc }
 
@@ -125,8 +146,8 @@ struct FaceToFaceBar: View {
         if override > 0 { return override }
         // 停在展开状态的截图入口不自动缩回。
         let screen = UserDefaults.standard.string(forKey: "LTScreen") ?? ""
-        if screen.hasPrefix("main-f2f-dial") || screen == "main-f2f-arc" || screen.hasPrefix("main-notice")
-            || screen.hasPrefix("f2f-lines") { return 600 }
+        if ["main-f2f-dial", "main-f2f-arc", "main-dial", "main-arc", "main-switch", "main-notice", "f2f-lines", "solo-"]
+            .contains(where: screen.hasPrefix) { return 600 }
         #endif
         return L.panelIdle
     }
@@ -139,7 +160,7 @@ struct FaceToFaceBar: View {
             content(u)
                 .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("面对面")
+                .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
         }
@@ -174,6 +195,7 @@ struct FaceToFaceBar: View {
         return ZStack(alignment: .topLeading) {
             dial(board: board)
                 .environment(\.modeKeysLock, lock)
+                .environment(\.modeStage, stage)
                 .allowsHitTesting(isRound)
             if !isRound {
                 expandArea(u, board: board)
@@ -204,7 +226,7 @@ struct FaceToFaceBar: View {
     private func expandArea(_ u: CGFloat, board: CGSize) -> some View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
-            .contentShape(PanelTapShape(unit: u, hasLock: lock.near.isOut), eoFill: true)
+            .contentShape(PanelTapShape(unit: u, isFace: isFace, hasLock: lock.near.isOut), eoFill: true)
             .onTapGesture { location in
                 expand(location.x < L.panelSourceWidth * u ? .source : .target)
             }
@@ -213,16 +235,13 @@ struct FaceToFaceBar: View {
             .accessibilityHidden(true)
     }
 
-    /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形；选语言的规则和单向播报同一套。
+    /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
     private func dial(board: CGSize) -> some View {
         LanguageDial(source: $source,
                      target: $target,
                      editing: $editing,
                      languagesEnabled: languagesEnabled,
                      enabledLanguages: enabledLanguages,
-                     isRecording: isRecording,
-                     onRecord: {},
-                     onArchive: {},
                      panel: panelProgress,
                      ring: hidesRing ? 0 : 1,
                      isRound: isRound)
@@ -245,13 +264,19 @@ struct FaceToFaceBar: View {
     }
 
     private func mergedKeys(_ merge: ModeMerge, _ u: CGFloat, board: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
+        let shift = (L.broadcast.x - L.faceToFace.x) * u * merge.progress
+        return ZStack(alignment: .topLeading) {
             broadcastKey(merge, u, board: board)
                 .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
             faceKey(u, board: board)
                 .opacity(merge.opacity)
-                .offset(x: (L.broadcast.x - L.faceToFace.x) * u * merge.progress)
+                .offset(x: shift)
                 .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
+            // 白圈只有一个，换模式时从一枚键滑到另一枚；锁出来时跟着「面对面」键走。
+            ModeRingArt(stage: stage, panel: panelProgress, unit: u)
+                .frame(width: board.width, height: board.height)
+                .opacity(merge.opacity)
+                .offset(x: shift)
         }
     }
 
@@ -263,19 +288,11 @@ struct FaceToFaceBar: View {
                 if lock.near.isOut {
                     art.accessibilityHidden(true).transition(.identity)
                 } else {
-                    Button {
-                        modeTicks += 1
-                        onBroadcast()
-                    } label: {
-                        art.contentShape(Circle())
-                    }
-                    .buttonStyle(LTPressStyle())
-                    // 录音中、说话中不能换模式；样子不变。
-                    .disabled(modeLocked)
-                    .accessibilityIdentifier("f2f.mode.broadcast")
-                    .accessibilityLabel("单向播报")
-                    .accessibilityHint("切换到单向播报")
-                    .transition(.identity)
+                    modeKey(.broadcast) { art }
+                        .accessibilityIdentifier(isFace ? "f2f.mode.broadcast" : "dial.mode.broadcast")
+                        .accessibilityLabel("单向翻译")
+                        .accessibilityHint(isFace ? "切换到单向翻译" : "当前模式")
+                        .transition(.identity)
                 }
             }
             .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * merge.hidden)
@@ -285,18 +302,33 @@ struct FaceToFaceBar: View {
 
     private func faceKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.faceToFace.x * u, y: L.faceToFace.y * u), board: board) {
-            ModeKeyArt.faceSelected
-                .frame(width: L.faceArt * u, height: L.faceArt * u)
-                .allowsHitTesting(false)
-                .accessibilityElement()
-                .accessibilityIdentifier("f2f.mode.facetoface")
+            modeKey(.faceToFace) { ModeKeyArt.face.frame(width: L.broadcastArt * u, height: L.broadcastArt * u) }
+                .accessibilityIdentifier(isFace ? "f2f.mode.facetoface" : "dial.mode.facetoface")
                 .accessibilityLabel("面对面")
-                .accessibilityAddTraits(.isSelected)
-                .accessibilityHint("当前模式")
+                .accessibilityHint(isFace ? "当前模式" : "切换到面对面翻译")
         }
     }
 
-    /// 录音键：随时开始、随时停，停了自动保存；和话筒各管各的（2026-12-25 Ralph 定）。键面见 `RecordKeyFace`（和单向转盘共用）。
+    /// 一枚模式键。正选着的那枚点不到，点它和点底栏别处一样，展开转盘。
+    private func modeKey(_ key: MainMode, @ViewBuilder art: () -> some View) -> some View {
+        let isCurrent = key == mode
+        let art = art()
+        return Button {
+            guard !isCurrent else { return }
+            modeTicks += 1
+            onMode(key)
+        } label: {
+            art.contentShape(Circle())
+        }
+        .buttonStyle(LTPressStyle())
+        .disabled(modeLocked && !isCurrent)
+        .allowsHitTesting(!isCurrent)
+        .opacity(dimsOtherMode && !isCurrent ? 0.38 : 1)
+        .animation(.easeOut(duration: 0.2), value: dimsOtherMode)
+        .accessibilityAddTraits(isCurrent ? AccessibilityTraits.isSelected : AccessibilityTraits())
+    }
+
+    /// 录音键：停了自动保存。面对面随时能录，和话筒各管各的（2026-12-25 Ralph 定）；单向翻译要麦克风开着才能录。键面见 `RecordKeyFace`。
     private func recordKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.record.x * u, y: L.record.y * u), board: board) {
             Button(action: onRecord) {
@@ -307,32 +339,53 @@ struct FaceToFaceBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(LTPressStyle())
-            .accessibilityIdentifier("f2f.record")
+            .disabled(!canRecord)
+            .opacity(canRecord ? 1 : 0.38)
+            .animation(.easeOut(duration: 0.3), value: canRecord)
+            .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
             .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
+            .accessibilityHint(canRecord ? "" : "打开麦克风以后才能录音")
         }
     }
 
-    /// 我方话筒，一直在存档键原来的位置：没开始对话时按住它就开始，并直接说这一句（2026-12-25 Ralph 定）。
-    /// 存档从侧边菜单进。
+    /// 右下角的话筒，一直在存档键原来的位置。面对面是我方话筒：没开始对话时按住它就开始，并直接说这一句（2026-12-25 Ralph 定）；
+    /// 单向翻译点一下开始、再点一下结束（2026-12-26 Ralph 定）。存档从侧边菜单进。
     private func nearMic(_ u: CGFloat, board: CGSize) -> some View {
-        let diameter = L.keyDiameter * u
-        return DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
+        DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
             ZStack {
-                Circle().fill(LT.Color.pressed)
-                    .modifier(HidesUnderGoo(lock: lock, side: .near))
-                FigmaIcon.mic(color: LT.Color.icon)
-                    .frame(width: 19.207 * u, height: 19.207 * u)
-                TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
-                    .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding))
+                if isFace {
+                    micFace(u)
+                        .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
+                                          isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
+                        .transition(.identity)
+                } else {
+                    Button(action: onMic) { micFace(u) }
+                        .buttonStyle(LTPressStyle())
+                        .accessibilityIdentifier("solo.mic")
+                        .accessibilityLabel(isTalking ? "停止翻译" : "开始翻译")
+                        .accessibilityValue(isMicOff ? TranslationController.microphoneDenied : "")
+                        .accessibilityHint(isMicOff ? "到设置里打开麦克风权限后才能用" : "")
+                        .accessibilityAddTraits(isTalking ? AccessibilityTraits.isSelected : AccessibilityTraits())
+                        .transition(.identity)
+                }
             }
-            .frame(width: diameter, height: diameter)
-            .contentShape(Circle())
-            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
-                              isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
             .modifier(DimmedMic(isActive: isBlocked || isMicOff))
             .modifier(LockSwell(lock: lock, side: .near))
             .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut))
         }
+    }
+
+    private func micFace(_ u: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(LT.Color.pressed)
+                .modifier(HidesUnderGoo(lock: lock, side: .near))
+            FigmaIcon.mic(color: LT.Color.icon)
+                .frame(width: 19.207 * u, height: 19.207 * u)
+            TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
+                .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding))
+        }
+        .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
+        .contentShape(Circle())
     }
 
     private func expand(_ side: DialSide) {
@@ -342,16 +395,17 @@ struct FaceToFaceBar: View {
     }
 }
 
-/// 底栏里能点开转盘的地方：整条，挖掉录音键、单向播报键、话筒和出来了的锁。
+/// 底栏里能点开转盘的地方：整条，挖掉录音键、另一枚模式键、话筒和出来了的锁。
 /// 只靠排在它们下面不够：话筒用不了时轻点一下，这里也会收到，提示原因的同时面板弹了出来。
 private struct PanelTapShape: Shape {
     let unit: CGFloat
+    let isFace: Bool
     var hasLock = false
 
     func path(in rect: CGRect) -> Path {
         typealias L = FaceToFaceLayout
         var path = Path(rect)
-        var holes = [(L.record, L.keyDiameter), (L.broadcast, L.broadcastArt), (L.archive, L.keyDiameter)]
+        var holes = [(L.record, L.keyDiameter), (isFace ? L.broadcast : L.faceToFace, L.broadcastArt), (L.archive, L.keyDiameter)]
         if hasLock { holes.append((L.faceToFace, L.keyDiameter)) }
         for (center, size) in holes {
             path.addEllipse(in: CGRect(x: (center.x - size / 2) * unit, y: (center.y - L.barTop - size / 2) * unit,
@@ -452,68 +506,36 @@ struct MicPress: ViewModifier {
     }
 }
 
-/// 面对面底栏里的两个模式键，路径取自 `466:32400` 的导出图，原样画。
+/// 底栏里的两个模式键，都是 59.0977 见方、底圆 r 29.5；选中的白圈另画，见 `ModeRingArt`。
 private enum ModeKeyArt {
-    /// 单向播报键（未选中）：59.0977 见方，底圆 r 29.5。
-    /// 这枚图标的导出路径比画面上的字形大约 1.31 倍（转盘的单向键也是这样）。
-    /// 沿用转盘已验收的画法：字形 18.0×16.3，缩 0.76，中心落在键心下 0.45。
-    static var broadcast: some View {
-        Canvas { context, size in
-            let s = size.width / 59.0977
-            let c: CGFloat = 29.5
-            let r = 29.5 * s
-            let circle = Path(ellipseIn: CGRect(x: c * s - r, y: c * s - r, width: r * 2, height: r * 2))
-            context.fill(circle, with: .color(LT.Color.pressed))
-            let k: CGFloat = 0.76
-            let a = k * s
-            let tx = (c - k * 34.87) * s
-            let ty = (c - k * 35.40) * s + 0.45 * s
-            let transform = CGAffineTransform(scaleX: a, y: a).translatedBy(x: tx / a, y: ty / a)
-            let style = StrokeStyle(lineWidth: 1.47744 * a, lineCap: .round, lineJoin: .round)
-            for d in FigmaIcon.BroadcastButton.icon {
-                context.stroke(SVGPath.parse(d).applying(transform), with: .color(LT.Color.icon), style: style)
-            }
-        }
-        .aspectRatio(1, contentMode: .fit)
-    }
+    private static let size: CGFloat = 59.0977
+    private static let center: CGFloat = 29.5
 
-    /// 面对面键（选中）：63.4323 见方，底圆 r 29.8694，环宽 3.69361。
-    /// 环的颜色按 Figma 原稿用白色 `#F9F9F7`（DECISIONS.md 2026-11-27，Ralph 决定）。
-    /// 只限面对面底栏；单向转盘的选中模式环仍是 `#C3C2B7`，不在这个文件里。
-    /// 图标是两个完整的人，和存档、菜单里记录前面的一样（2026-12-26 Ralph 定）；单向转盘上那枚还是原来的。
+    /// 单向翻译键，路径取自 `466:32400` 的导出图。
+    /// 这枚图标的导出路径比画面上的字形大约 1.31 倍：字形 18.0×16.3，缩 0.76，中心落在键心下 0.45。
+    private static let person: Path = {
+        let k: CGFloat = 0.76
+        var path = Path()
+        for d in FigmaIcon.BroadcastButton.icon { path.addPath(SVGPath.parse(d)) }
+        return path.applying(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: center - k * 34.87, ty: center - k * 35.40 + 0.45))
+    }()
+
+    /// 面对面键：两个完整的人，和存档、菜单里记录前面的一样（2026-12-26 Ralph 定）。
     /// 放大到 1.12 倍，和旁边单向键的图标一样宽；图形中心（9.6, 9.9）落在键心。
     private static let pair: Path = {
-        let k: CGFloat = 1.12, center: CGFloat = 31.7162
+        let k: CGFloat = 1.12
         return ModeIcon.pair.applying(CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: center - 9.6 * k, ty: center - 9.9 * k))
     }()
 
-    static var faceSelected: some View {
-        KeyArt(viewBox: 63.4323, center: 31.7162, radius: 29.8694, ring: 3.69361, ringColor: LT.Color.text, icon: pair)
-    }
-}
+    static var broadcast: some View { key(person, stroke: 1.47744 * 0.76) }
+    static var face: some View { key(pair, stroke: 1.47744) }
 
-private struct KeyArt: View {
-    var viewBox: CGFloat
-    var center: CGFloat
-    var radius: CGFloat
-    var ring: CGFloat?
-    /// 选中环颜色。面对面键用 `#F9F9F7`；默认跟图标同色 `#C3C2B7`。
-    var ringColor: SwiftUI.Color = LT.Color.icon
-    var icon: Path
-
-    var body: some View {
-        Canvas { context, size in
-            let s = size.width / viewBox
-            let c = center * s
-            let r = radius * s
-            let circle = Path(ellipseIn: CGRect(x: c - r, y: c - r, width: r * 2, height: r * 2))
-            context.fill(circle, with: .color(LT.Color.pressed))
-            if let ring {
-                context.stroke(circle, with: .color(ringColor), lineWidth: ring * s)
-            }
-            let transform = CGAffineTransform(scaleX: s, y: s)
-            let style = StrokeStyle(lineWidth: 1.47744 * s, lineCap: .round, lineJoin: .round)
-            context.stroke(icon.applying(transform), with: .color(LT.Color.icon), style: style)
+    private static func key(_ icon: Path, stroke: CGFloat) -> some View {
+        Canvas { context, canvas in
+            let s = canvas.width / size, r = center * s
+            context.fill(Path(ellipseIn: CGRect(x: 0, y: 0, width: r * 2, height: r * 2)), with: .color(LT.Color.pressed))
+            context.stroke(icon.applying(CGAffineTransform(scaleX: s, y: s)), with: .color(LT.Color.icon),
+                           style: StrokeStyle(lineWidth: stroke * s, lineCap: .round, lineJoin: .round))
         }
         .aspectRatio(1, contentMode: .fit)
     }

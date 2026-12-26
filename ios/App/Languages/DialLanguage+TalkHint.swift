@@ -8,6 +8,34 @@ extension DialLanguage {
     /// 高棉语、老挝语、缅甸语、菲律宾语还没有译文，先用英文。除中、英外都待母语者确认。
     var talkHint: String { Self.talkHints[id] ?? "Hold the mic to speak" }
 
+    /// 单向翻译的麦克风开着、还没有句子时，用我方语言提示可以说了。没有译文的先用英文；除中、英外都待母语者确认。
+    var speakHint: String { Self.speakHints[id] ?? "Speak now" }
+
+    private static let speakHints: [String: String] = [
+        "zh": "请说话",
+        "ar": "تحدث الآن",
+        "pl": "Możesz mówić",
+        "de": "Bitte sprechen",
+        "ru": "Говорите",
+        "fr": "Parlez maintenant",
+        "ko": "말씀하세요",
+        "nl": "Spreek maar",
+        "cs": "Mluvte",
+        "ms": "Sila bercakap",
+        "pt": "Pode falar",
+        "ja": "お話しください",
+        "sv": "Tala nu",
+        "th": "พูดได้เลย",
+        "tr": "Konuşabilirsiniz",
+        "uk": "Говоріть",
+        "es": "Puede hablar",
+        "el": "Μιλήστε",
+        "it": "Parli pure",
+        "hi": "बोलिए",
+        "id": "Silakan berbicara",
+        "vi": "Mời nói",
+    ]
+
     private static let talkHints: [String: String] = [
         "zh": "按住话筒说话",
         "ar": "اضغط مطولاً على الميكروفون للتحدث",

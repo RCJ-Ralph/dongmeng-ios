@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import LiveTransCore
 
-/// 面对面的底部面板：一条底栏和完整转盘是同一个画面，按 `progress` 连续变形。
+/// 单向翻译和面对面共用的底部面板：一条底栏和完整转盘是同一个画面，按 `progress` 连续变形。
 /// 每一帧都由五个数算出来，SwiftUI 只插值这五个数，所以圆弧、刻度、文字始终对得上。
 /// 选语言的规则和拖动在 `LanguageDial`，按键在 `FaceToFaceBar`。
 struct PanelFace: View, Animatable {
@@ -14,14 +14,14 @@ struct PanelFace: View, Animatable {
     var letter: CGFloat
     /// 互换图标转过的角度。
     var iconAngle: Double
-    /// 语言环（刻度、指针、语言名）长出来多少。刚切进面对面时只有弧形底，是 0；点开后到 1。
+    /// 语言环（刻度、指针、语言名）长出来多少。刚打开、刚切过来时只有弧形底，是 0；点开后到 1。
     var ring: CGFloat = 1
 
     let unit: CGFloat
     let source: DialLanguage
     let target: DialLanguage
     let editing: DialSide?
-    /// 底是圆的：展开着，或者刚切进来的弧形。
+    /// 底是圆的：展开着，或者刚打开的弧形。
     let isRound: Bool
     let languagesEnabled: Bool
     let enabledLanguages: Set<String>
@@ -30,6 +30,7 @@ struct PanelFace: View, Animatable {
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
     @Environment(\.modeKeysLock) private var modeKeysLock
+    @Environment(\.modeStage) private var modeStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
@@ -327,6 +328,7 @@ struct PanelFace: View, Animatable {
             // 加在按键上：加在外面那层，旁白认到的就是整个屏幕。
             .accessibilityHidden(!isRound)
         }
+        .modifier(ArrowGivesWay(stage: modeStage, panel: progress))
         .opacity(Double(bend.ramp(0.3, 0.95)))
     }
 

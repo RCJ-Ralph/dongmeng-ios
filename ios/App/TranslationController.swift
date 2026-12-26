@@ -16,7 +16,7 @@ final class TranslationController: ObservableObject {
     /// 没给麦克风权限。文案照 Figma `21:17876`；主屏按这句给「去设置」。
     nonisolated static let microphoneDenied = "麦克风权限已关闭"
 
-    /// `near` 是拿手机的人，`far` 是对面的人。单向播报用 `near`。
+    /// `near` 是拿手机的人，`far` 是对面的人。单向翻译用 `near`。
     typealias Side = SubtitleTranscript.Side
     typealias Line = SubtitleTranscript.Line
 
@@ -25,19 +25,21 @@ final class TranslationController: ObservableObject {
     @Published private(set) var side: Side = .near
     @Published private var transcript = SubtitleTranscript()
     var lines: [Line] { transcript.lines }
-    /// 顶栏状态胶囊：录音（存档）标记、暂停、会话总时长。见 `SessionStatus`。
+    /// 单向翻译这一段收了多久音，来电话时停着算。见 `SessionStatus`。
     @Published private(set) var status = SessionStatus()
+    /// 单向翻译听到有人在说、字还没出来：先占一行，等字来了就是同一行。
+    @Published private(set) var waitingID: UUID?
+    /// 单向翻译屏幕上的句子，最后可能是占着位的那一行。
+    var soloLines: [Line] { waitingID.map { lines + [Line(id: $0)] } ?? lines }
+    /// 单向翻译关了麦克风，正在等最后一句翻完。
+    @Published private(set) var isFinishing = false
 
     var isActive: Bool { phase == .connecting || phase == .listening }
-    /// 这段对话要存档：录音中定稿的句子随时写进存档（`recordIfNeeded`）。
-    var isRecording: Bool { status.isRecording }
     /// 麦克风停了，会话还在（没有 finish、没有 /end）。
     var isPaused: Bool { status.isPaused }
-    /// 顶上换成「正在连接」。断线重连时暂停了，照常显示「已暂停」，能结束并保存。
+    /// 顶上换成「正在连接」。断线重连时正好来了电话就不提示。
     var showsConnecting: Bool { phase == .connecting || (isWaitingForService && !status.isPaused) }
-    /// 胶囊该显示哪一态；只有会话已经在收音（`.listening`）时才有。
-    var capsuleState: SessionStatus.Capsule? { phase == .listening ? status.capsule : nil }
-    /// 面对面录音从什么时候开始；nil 是没在录。和有没有人按着话筒无关（2026-12-25 Ralph 定）。
+    /// 录音从什么时候开始；nil 是没在录。面对面和有没有人按着话筒无关（2026-12-25 Ralph 定），单向翻译关了麦克风就停。
     @Published private(set) var recordingSince: Date?
     /// 按了话筒、还没连上翻译服务。
     @Published private(set) var isWaitingForService = false
@@ -51,15 +53,26 @@ final class TranslationController: ObservableObject {
     /// 这一段真正开始录的时间，用来分辨「点了一下就停」和「录了却没声音」。
     private var recorderStarted: Date?
 
-    /// 会话总时长 `mm:ss`（墙钟时间，暂停期间也算）。
-    func elapsedText(at now: Date = Date()) -> String { status.elapsedText(at: now) }
-
     private let api: CloudAPIClient?
     private let installId: String
-    /// 存档。一轮原文、译文都定稿时写进去（见 `recordIfNeeded`）。
     private let history: HistoryStore?
-    /// 这次会话在存档里的编号、开始时间和语言。第一轮定稿时才在存档里建会话。
-    private var historySession: (id: String, startedAt: Date, kind: HistorySessionRecord.Kind, source: String, target: String)?
+    /// 单向翻译这一段的语言，断线重连时还用它。
+    private var soloLanguages: (source: String, target: String)?
+    /// 现在这次会话是按哪两种语言申请的；和上面不一样，就是听着的时候换了语言，要换一次会话。
+    private var linkedLanguages: (source: String, target: String)?
+    /// 屏幕上单向翻译的每一句。
+    private var soloTurns: [UUID: SoloTurn] = [:]
+    /// 单向翻译正在录的那一段，一段录音在存档里一条，和面对面一样。
+    private var soloArchive: FaceToFaceSession.Archive?
+    /// 没录音、最后点「结束并保存」时，这些句子存进这一条。
+    private var soloWhole = FaceToFaceSession.Archive()
+    /// 单向翻译关了麦克风，还在等最后一句的。
+    private var lastSentences: [LastSentence] = [] {
+        didSet { if isFinishing == lastSentences.isEmpty { isFinishing = !lastSentences.isEmpty } }
+    }
+    /// 听有没有人在说，和最近一次听到的时间。
+    private var ear = TalkPace()
+    private var heardAt = Date.distantPast
     private var socket: URLSessionWebSocketTask?
     private var grant: TranslationSessionGrant?
     private let capture = AudioCapture()
@@ -77,9 +90,9 @@ final class TranslationController: ObservableObject {
     /// 截图用：没有真的对话，但主屏要停在对话中。
     private var previewsConversation = false
     var hasConversation: Bool { conversation != nil || previewsConversation }
-    /// 单向播报要发的声音；译文定稿前都留着，断线后重发。
+    /// 单向翻译要发的声音；译文定稿前都留着，断线后重发。
     private var audio = LiveAudioBuffer()
-    /// 单向播报断线以后自己接回来，见 `reconnect()`。
+    /// 单向翻译断线以后自己接回来，见 `reconnect()`。
     /// 这次连上翻译服务的时间；断着时是 nil。
     private var linkedAt: Date?
     /// 正在接的那条新连接。
@@ -125,8 +138,7 @@ final class TranslationController: ObservableObject {
         player.onDrained = { [weak self] in self?.muted = false }
         // 手机空间满了：马上停下并提示，不让录音键空亮着。
         recorder.onFailure = { [weak self] in
-            guard let self else { return }
-            if recordingSince != nil { stopRecording() } else { setRecording(false) }
+            self?.stopRecording()
         }
     }
 
@@ -230,6 +242,43 @@ final class TranslationController: ObservableObject {
         return controller
     }
 
+    /// 单向翻译的截图：`count` 句，句子和画板一样。`grows` 是最新一句慢慢变长到高过一屏，`waits` 是下一句刚开口。
+    static func soloPreview(count: Int, talking: Bool = false, recording: Bool = false, long: Int? = nil,
+                            grows: Bool = false, waits: Bool = false) -> TranslationController {
+        let controller = TranslationController(api: nil, installId: "preview")
+        let now = Date()
+        controller.transcript = SubtitleTranscript(lines: (0..<count).map { index in
+            var (_, near, far) = boardLines[11 - index % 12]
+            if let long, index == count - 1 - long { (near, far) = (longSentence.near, longSentence.far) }
+            return Line(source: near, translation: far, completedAt: now)
+        })
+        if talking { controller.phase = .listening }
+        if recording { controller.startRecording(.solo) }
+        if waits { controller.waitingID = UUID() }
+        if grows { controller.previewGrowth() }
+        return controller
+    }
+
+    /// 预览没有麦克风：打开以后停一会儿就来一句，界面测试用。
+    private func previewListening() {
+        phase = .listening
+        previewTalk = Task { [weak self] in
+            var index = 0
+            while true {
+                guard (try? await Task.sleep(for: .seconds(1.5))) != nil, let self else { return }
+                let id = UUID()
+                waitingID = id
+                guard (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+                let (_, near, far) = Self.boardLines[11 - index % 12]
+                waitingID = nil
+                transcript = SubtitleTranscript(lines: lines + [Line(id: id, source: near, translation: far, completedAt: Date())])
+                index += 1
+            }
+        }
+    }
+
+    private var previewTalk: Task<Void, Never>?
+
     /// 最新一句像真的在翻译那样，每 0.2 秒多几个字。
     private func previewGrowth() {
         let earlier = lines, id = UUID()
@@ -273,6 +322,7 @@ final class TranslationController: ObservableObject {
 
     func beginConversation(source: String, target: String) {
         guard !isActive, conversation == nil, let api else { return }
+        for last in lastSentences { last.end() }
         phase = .idle
         missedError = nil
         let previous = lines
@@ -316,13 +366,14 @@ final class TranslationController: ObservableObject {
     // MARK: - 录音
 
     /// 开始录音：整段麦克风的声音写进手机，这期间说的句子跟着存进存档。随时可以开始、随时可以停。
-    func startRecording() {
-        guard recordingSince == nil, conversation != nil || api == nil else { return }
+    /// 单向翻译只有麦克风开着才能录。
+    func startRecording(_ kind: HistorySessionRecord.Kind = .faceToFace) {
+        guard recordingSince == nil, conversation != nil || phase == .listening || api == nil else { return }
         let archive = FaceToFaceSession.Archive()
         recordingOutcome = nil
         recorderStarted = Date()
-        recorder.start(RecordingName(sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt), in: history?.recordings)
-        conversation?.archive = archive
+        recorder.start(RecordingName(sessionId: archive.id, kind: kind, startedAt: archive.startedAt), in: history?.recordings)
+        if kind == .solo { soloArchive = archive } else { conversation?.archive = archive }
         recordingSince = archive.startedAt
     }
 
@@ -330,6 +381,7 @@ final class TranslationController: ObservableObject {
     func stopRecording() {
         guard recordingSince != nil else { return }
         recordingSince = nil
+        soloArchive = nil
         conversation?.archive = nil
         #if DEBUG || PREVIEW_BYPASS
         // 预览没有麦克风，写一段提示音，走同一条保存的路。
@@ -365,7 +417,7 @@ final class TranslationController: ObservableObject {
     }
 
     /// 面对面「结束并保存」：屏幕马上清空，正在翻的最后一句翻完再存。
-    func closeConversation() {
+    func closeConversation(keepsText: Bool = false) {
         stopRecording()
         for session in ended { session.saveUnsaved() }
         if let session = conversation {
@@ -376,7 +428,19 @@ final class TranslationController: ObservableObject {
         missedError = nil
         isWaitingForService = false
         phase = .idle
-        clearLines()
+        clearLines(keepsText: keepsText)
+    }
+
+    /// 单向翻译「结束并保存」：没跟着录音存的句子存成一条，屏幕清空。
+    func closeSolo(keepsText: Bool = false) {
+        stopListening()
+        let project = history?.reservePendingProject()
+        for line in lines {
+            guard let turn = soloTurns[line.id], turn.isUnsaved(line) else { continue }
+            turn.save(line, in: soloWhole, history: history, project: project)
+        }
+        for last in lastSentences where last.isUnsaved { last.keep(in: soloWhole, project: project) }
+        clearLines(keepsText: keepsText)
     }
 
     /// 换了账户：上一个人的句子不能留在屏幕上，也不能存进下一个人的存档。
@@ -384,21 +448,27 @@ final class TranslationController: ObservableObject {
         stop()
         for session in closing { session.discard() }
         closing = []
+        for last in lastSentences { last.discard() }
         clearLines()
         recordingOutcome = nil
         clearFailure()
     }
 
-    /// 收掉屏幕上的句子，没存的也不再留着。
-    func clearLines() {
+    /// 收掉屏幕上的句子，没存的也不再留着。`keepsText`：存好了，字先留着，等切换动画淡完再收。
+    func clearLines(keepsText: Bool = false) {
         ended = []
-        transcript = SubtitleTranscript()
+        soloTurns = [:]
+        soloWhole = FaceToFaceSession.Archive()
+        waitingID = nil
+        if !keepsText { transcript = SubtitleTranscript() }
     }
 
     /// 有翻好了、却没跟着录音存进存档的句子。
-    var hasUnsaved: Bool { !ended.isEmpty || conversation?.hasUnsaved == true }
+    var hasUnsaved: Bool {
+        !ended.isEmpty || conversation?.hasUnsaved == true || lines.contains { soloTurns[$0.id]?.isUnsaved($0) == true }
+    }
     /// 刚说完、还没翻好的句子。
-    var hasPending: Bool { conversation?.hasPending == true }
+    var hasPending: Bool { conversation?.hasPending == true || lastSentences.contains(where: \.isUnsaved) }
 
     private func retire(_ session: FaceToFaceSession) {
         isTalkEnding = false
@@ -412,9 +482,17 @@ final class TranslationController: ObservableObject {
         conversation?.setInputVisible(visible)
     }
 
-    /// 面对面里换了语言：提前换好授权，按下话筒时不用等。
-    func setConversationLanguages(source: String, target: String) {
-        conversation?.setLanguages(source: source, target: target)
+    /// 换了语言。面对面提前换好授权，按下话筒时不用等；单向翻译正听着，就换一次会话接着听，没翻完的那句用新语言重翻。
+    func setLanguages(source: String, target: String) {
+        if let conversation { return conversation.setLanguages(source: source, target: target) }
+        guard isActive, let current = soloLanguages, current != (source, target) else { return }
+        soloLanguages = (source, target)
+        if phase == .listening { changeLink() }
+    }
+
+    private func changeLink() {
+        guard let linkedLanguages, let soloLanguages, linkedLanguages != soloLanguages else { return }
+        if !reconnect(isForced: true), linkedAt == nil, !status.isPaused { relink() }
     }
 
     func setMicrophone(_ side: Side, pressed: Bool, source: String, target: String) {
@@ -453,16 +531,20 @@ final class TranslationController: ObservableObject {
         return override > 0 ? override : TalkTurn.quiet
     }
 
-    /// 单向听写。面对面的连接和音频由 FaceToFaceSession 独立处理。
+    /// 单向翻译：打开麦克风。面对面的连接和音频由 FaceToFaceSession 独立处理。
     func start(source: String, target: String) async {
-        guard let api, !isActive, conversation == nil else { return }
+        guard !isActive, conversation == nil else { return }
+        guard let api else { return previewListening() }
+        // 上一段的最后一句还没等到：不等了，服务器同一时间只留一次会话。
+        for last in lastSentences { last.end() }
         stageStarted = .now
         attempt += 1
         let attempt = self.attempt
         phase = .connecting
         side = .near
         transcript.beginSession()
-        historySession = (UUID().uuidString.lowercased(), Date(), .solo, source, target)
+        soloLanguages = (source, target)
+        linkedLanguages = soloLanguages
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
@@ -501,25 +583,56 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    /// 单向播报：开始 / 停止录音。翻译不受影响；录音中的声音存进手机，定稿的句子由 `recordIfNeeded` 写进存档（再同步到云端）。
-    func setRecording(_ recording: Bool) {
-        guard phase == .listening else { return }
-        status.setRecording(recording)
-        if recording, let session = historySession {
-            if recorderStarted == nil { recorderStarted = Date() }
-            // 停过再开，接着写同一个文件。
-            recorder.start(RecordingName(sessionId: session.id, kind: session.kind, startedAt: session.startedAt),
-                           in: history?.recordings)
-            // 空间已经满过：不亮灯，结束时提示「录音未完整保存」。
-            if recorder.isBroken { setRecording(false) }
-        } else {
-            recorder.pause()
+    /// 单向翻译：关掉麦克风。录音一起停、存好；正在翻的最后一句最多再等 5 秒（2026-12-26 Ralph 定）。
+    func stopListening() {
+        let archive = soloArchive
+        stopRecording()
+        waitingID = nil
+        previewTalk?.cancel()
+        previewTalk = nil
+        guard api != nil else {
+            if isActive { phase = .idle }
+            return
         }
+        guard isActive else { return }
+        capture.stop()
+        handOverLastSentence(archive)
+        stop()
     }
 
-    /// 暂停：停止收音、不再推音频；会话保留，不发 finish、不调 /end。
+    /// 正在翻的最后一句交给 `LastSentence` 等着，这边照常停下。断着线时没什么可等。
+    private func handOverLastSentence(_ archive: FaceToFaceSession.Archive?) {
+        guard phase == .listening, linkedAt != nil, let socket, let grant, let languages = soloLanguages,
+              let usage = currentUsage() else { return }
+        finishStream()
+        let last = LastSentence(socket: socket, source: languages.source, target: languages.target, transcript: transcript,
+                                turns: soloTurns, archive: archive, history: history)
+        let whole = soloWhole
+        last.onUpdate = { [weak self] last in
+            // 屏幕上还是这一段才更新；已经清掉、或者开始了新的一段就只存不显示。
+            guard let self, !isActive, conversation == nil, soloWhole == whole else { return }
+            transcript = last.transcript
+            soloTurns = last.turns
+        }
+        last.onEnd = { [weak self, weak last] extra in
+            guard let last else { return }
+            guard let self else { return last.release() }
+            let characters = usage.characters + extra
+            lastSentences.removeAll { $0 === last }
+            guard let api else { return last.release() }
+            Task {
+                await api.closeSession(grant.sessionId, audioSeconds: usage.seconds, characters: characters)
+                last.release()
+            }
+        }
+        lastSentences.append(last)
+        self.socket = nil
+        self.grant = nil
+    }
+
+    /// 来电话时先停一下：停止收音、不再推音频；会话保留，不发 finish、不调 /end。
     /// 后端会话不支持暂停 / 恢复，所以只在 App 端停麦克风。正在播的译文照常播完。
-    func pause() {
+    private func pause() {
         guard phase == .listening, status.pause(at: Date()) else { return }
         capture.stop()
         audio.flush()
@@ -527,7 +640,7 @@ final class TranslationController: ObservableObject {
     }
 
     /// 继续：在同一个会话上重新开麦克风。
-    func resume() {
+    private func resume() {
         guard phase == .listening, status.isPaused else { return }
         do {
             // 来过电话的话，音频会话已经被系统关掉，要重新打开。
@@ -544,7 +657,7 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    /// 单向播报时来电话、闹钟响：先暂停（不计用量），结束后自己接着收。插拔耳机会让收音引擎停下，换上新的输入格式重开。
+    /// 单向翻译时来电话、闹钟响：先暂停（不计用量），结束后自己接着收。插拔耳机会让收音引擎停下，换上新的输入格式重开。
     private func watchAudio() {
         stopWatchingAudio()
         let center = NotificationCenter.default
@@ -592,16 +705,6 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    /// 「结束并保存」：这次会话里已经定稿的句子全部存进存档（录音中已经存过的按同一轮覆盖，不会重复），再结束。
-    func endAndSave() {
-        if let start = historySession?.startedAt {
-            for line in lines where line.completedAt.map({ $0 >= start }) == true {
-                recordIfNeeded(line, force: true)
-            }
-        }
-        stop()
-    }
-
     /// 用户看过失败提示，收掉胶囊。
     func clearFailure() {
         if case .failed = phase { phase = .idle }
@@ -636,6 +739,7 @@ final class TranslationController: ObservableObject {
         let attempt = self.attempt
         socket.receive { [weak self] result in
             Task { @MainActor in
+                if let last = self?.lastSentences.first(where: { $0.socket === socket }) { return last.take(result) }
                 guard let self, self.attempt == attempt, self.socket === socket else { return }
                 switch result {
                 case .failure(let error):
@@ -653,13 +757,13 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    // MARK: - 断线重连（单向播报）
+    // MARK: - 断线重连（单向翻译）
 
     /// 听讲座、开会时换了网络、信号断了一下，不用重新开始：收音、录音、计时都不停，断着的这段先存着。
     /// 接上后从还没译完的那句重发。20 秒还接不上才算失败。刚接上不到 10 秒又断的不再试，免得一直来回。
-    /// `noticeAfter`：过多久还没接上才提示「正在连接」。
-    private func reconnect(noticeAfter: Double = 0.8) -> Bool {
-        guard phase == .listening, let linkedAt, Date().timeIntervalSince(linkedAt) > 10 else { return false }
+    /// `noticeAfter`：过多久还没接上才提示「正在连接」。`isForced`：不是断了，是自己要换一次（换了语言）。
+    private func reconnect(noticeAfter: Double = 0.8, isForced: Bool = false) -> Bool {
+        guard phase == .listening, let linkedAt, isForced || Date().timeIntervalSince(linkedAt) > 10 else { return false }
         // 断掉的那次会话算到这里，后面的算在新会话上。取用量要在 `linkedAt` 清掉之前。
         if let grant, let usage = currentUsage() {
             cutSession = (grant, usage)
@@ -749,7 +853,7 @@ final class TranslationController: ObservableObject {
     }
 
     private func openLink(_ ticket: Int) async throws {
-        guard let api, let session = historySession else { return }
+        guard let api, let languages = soloLanguages else { return }
         if let cut = cutSession {
             do {
                 try await api.settleSession(cut.grant.sessionId, audioSeconds: cut.usage.seconds, characters: cut.usage.characters)
@@ -760,14 +864,15 @@ final class TranslationController: ObservableObject {
             guard isLinking(ticket) else { return }
             cutSession = nil
         }
-        let fresh = try await api.createTranslationSession(installId: installId, sourceLanguage: session.source,
-                                                           targetLanguage: session.target)
+        linkedLanguages = languages
+        let fresh = try await api.createTranslationSession(installId: installId, sourceLanguage: languages.source,
+                                                           targetLanguage: languages.target)
         guard isLinking(ticket) else { return endSession(fresh) }
         grant = fresh
         let socket = URLSession.shared.webSocketTask(with: api.translationSocketRequest(token: fresh.token))
         linking = socket
         socket.resume()
-        let start = StartMessage(sessionId: fresh.sessionId, sourceLanguage: session.source, targetLanguage: session.target,
+        let start = StartMessage(sessionId: fresh.sessionId, sourceLanguage: languages.source, targetLanguage: languages.target,
                                  userId: fresh.userId, installId: fresh.installId)
         try await socket.send(.string(start.jsonString()))
         while true {
@@ -837,7 +942,8 @@ final class TranslationController: ObservableObject {
                 } else if update.line.isSourceFinal {
                     audio.heard(update.line.id)
                 }
-                recordIfNeeded(update.line)
+                waitingID = nil
+                keep(update.line)
             }
         case .sessionTerminated(let reason):
             // 服务端每次只给 5 分钟：到期就换一次新的接着翻，和断线一样，用户不用管。
@@ -857,15 +963,28 @@ final class TranslationController: ObservableObject {
         }
     }
 
-    /// 原文和译文都定稿后写进存档。服务端修订有片段号的行时覆盖同一条记录。
-    /// `force`：「结束并保存」时不看录音标记。
-    private func recordIfNeeded(_ line: Line, force: Bool = false) {
-        guard let history, let session = historySession, line.isSourceFinal, let completedAt = line.completedAt,
-              !line.source.isEmpty, !line.translation.isEmpty else { return }
-        guard force || session.kind == .faceToFace || status.isRecording else { return }
-        let turn = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: session.source, targetLanguage: session.target,
-                                     sourceText: line.source, translatedText: line.translation, completedAt: completedAt)
-        history.record(turn, sessionId: session.id, kind: session.kind, startedAt: session.startedAt)
+    /// 正在录音时说的句子，原文和译文都定稿后写进那一段录音的存档。服务端修订有片段号的行时覆盖同一条记录。
+    private func keep(_ line: Line) {
+        guard let languages = soloLanguages else { return }
+        var turn = soloTurns[line.id] ?? SoloTurn(source: languages.source, target: languages.target)
+        turn.follow(line, recording: soloArchive)
+        soloTurns[line.id] = turn
+        if let archive = turn.archive { turn.save(line, in: archive, history: history) }
+    }
+
+    /// 上一句翻完以后又有人开口：先占一行，字来了就写在这一行里。4 秒没再听到、字也没来就撤掉。
+    private func listen(_ samples: [Int16]) {
+        ear.beginSegment()
+        _ = ear.feed(samples, timeLeft: nil)
+        if ear.hasSpeech {
+            heardAt = Date()
+            guard waitingID == nil, lines.last.map({ $0.completedAt != nil }) != false else { return }
+            let id = UUID()
+            transcript.nextLineID = id
+            waitingID = id
+        } else if waitingID != nil, Date().timeIntervalSince(heardAt) > 4 {
+            waitingID = nil
+        }
     }
 
     private func beginCapture() {
@@ -887,6 +1006,8 @@ final class TranslationController: ObservableObject {
             watchAudio()
             markStage("audio")
             phase = .listening
+            // 连着的时候换过语言。
+            changeLink()
         } catch {
             fail(error)
         }
@@ -894,6 +1015,7 @@ final class TranslationController: ObservableObject {
 
     private func push(_ samples: [Int16]) {
         guard phase == .listening, !muted, !status.isPaused else { return }
+        listen(samples)
         do { try audio.append(samples) } catch { return fail(URLError(.timedOut)) }
         sendQueued()
     }
@@ -943,7 +1065,8 @@ final class TranslationController: ObservableObject {
         }
         stopWatchingAudio()
         capture.stop()
-        finishRecording()
+        stopRecording()
+        waitingID = nil
         player.stop()
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil

@@ -13,19 +13,20 @@ xcrun simctl ui "$UDID" appearance dark
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 xcrun simctl install "$UDID" "$APP"
 
-# main：单向空闲主屏。main-dial：语言转盘打开（中文环境，目标语言为英语）。
+# main：单向空闲主屏，底部是一条底栏。main-arc：刚打开 App 的弧形底。main-dial：语言转盘打开（中文环境，目标语言为英语）。
 # main-f2f：面对面空闲（466:32400）。main-f2f-dial：面对面面板展开选目标语言（和单向转盘同一套）。
 # 截图模式的可用语言固定为内置四种（中、英、法、越），不联网；没开通的语言画成 #4A4946。
 # main-dial-disabled / main-f2f-dial-disabled：置灰态，目标语言停在法语，邻居多是灰色。
-# main-capsule-recording / -paused / -translating：空闲主屏右上角的状态胶囊（21:6108 / 21:6237 / 21:5985），计时固定，不开会话。
+# main-switch-N / main-switch-back-N：单向翻译切到面对面、切回来的第 N 帧（每帧 1/60 秒），和画板逐帧对照。
+# solo-lines-N-…：单向翻译的字幕，后面接什么见 App 里的 `SoloScreenshot`。
 # main-notice-connecting / -mic / -error / -f2f：顶栏提示胶囊（连接中、没给麦克风权限 21:17876、启动失败、面对面对话中启动失败）。
 # main-f2f-arc：刚切进面对面，底部是弧形。main-notice 的其余几种：面对面我方这边的状态胶囊（2026-12-25 定稿）。
 # main-notice-split-N / main-notice-melt-N：胶囊从菜单键分裂出来、融回去的第 N 帧（每帧 1/60 秒），和画板逐帧对照。
 # main-key-recording / main-key-dim / main-f2f-key-recording：底栏录音键固定在录音中（20:3959），呼吸光环冻结在 t=0（100%）/ t=1.6（15%）。
 # main-dial / main-f2f-dial 要和 Figma 原稿逐像素对照，原稿里 27 种都是可选的，所以这两屏开 27 种（只在 DEBUG 包里有这个开关）。
-for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-capsule-recording main-capsule-paused main-capsule-translating main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100 main-notice-expired main-notice-ending main-notice-cloudfull main-notice-dial main-notice-arc main-notice-split-10 main-notice-split-16 main-notice-split-22 main-notice-split-30 main-notice-melt-10 main-notice-melt-16; do
+for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-arc main-switch-6 main-switch-14 main-switch-22 main-switch-30 main-switch-40 main-switch-52 main-switch-70 main-switch-back-6 main-switch-back-14 main-switch-back-24 main-switch-back-36 main-switch-back-50 main-switch-back-70 main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100 main-notice-expired main-notice-ending main-notice-cloudfull main-notice-dial main-notice-arc main-notice-split-10 main-notice-split-16 main-notice-split-22 main-notice-split-30 main-notice-melt-10 main-notice-melt-16; do
   extra=()
-  case "$screen" in main-dial|main-f2f-dial|main-notice-dial) extra=(-LTSpeechLanguages all) ;; esac
+  case "$screen" in main-arc|main-dial|main-f2f-dial|main-notice-dial) extra=(-LTSpeechLanguages all) ;; esac
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen "$screen" ${extra[@]+"${extra[@]}"} -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
   sleep 4
@@ -35,10 +36,10 @@ done
 
 # 设计稿还没出、先照师兄安卓端结构用原生控件顶上的几屏（示例数据，不联网）。
 # usage-*：用量统计（画布 C 版），示例数据和画布同一个种子、同一天（2026-12-16），和画布逐屏对照。
-for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-long f2f-lines-7-longpast-at2 f2f-lines-1-long f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-rec f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-near-offer f2f-lines-7-near-lock f2f-lines-7-far-lock f2f-lines-7-far-lock-rec f2f-lines-7-near-slide f2f-lines-7-near-snap f2f-lines-7-near-touch f2f-lines-7-near-melt f2f-lines-7-far-offer f2f-lines-7-far-snap f2f-lines-7-far-melt f2f-lines-7-rec; do
+for screen in side-menu account account-usage usage-stats usage-stats-day usage-lang usage-lang-day account-security account-devices account-settings plans history archive-day archive-record archive-search archive-year archive-move projects project-page project-new solo-lines-0-say solo-lines-1 solo-lines-3 solo-lines-7 solo-lines-7-wait solo-lines-7-rec solo-lines-7-rec-offline solo-lines-7-rec-ending solo-lines-7-dial solo-lines-24 solo-lines-24-at5 solo-lines-24-at23 solo-lines-7-long solo-lines-7-longpast-at2 f2f-split f2f-split-far f2f-lines-1 f2f-lines-3 f2f-lines-7 f2f-lines-24 f2f-lines-24-at5 f2f-lines-24-at11 f2f-lines-24-at23 f2f-lines-7-long f2f-lines-7-longpast-at2 f2f-lines-1-long f2f-lines-7-offline f2f-lines-7-usage90-circle f2f-lines-7-timeout-dial f2f-lines-0 f2f-lines-0-rec f2f-lines-0-linking f2f-lines-0-failed f2f-lines-7-near f2f-lines-7-far f2f-lines-7-near-offer f2f-lines-7-near-lock f2f-lines-7-far-lock f2f-lines-7-far-lock-rec f2f-lines-7-near-slide f2f-lines-7-near-snap f2f-lines-7-near-touch f2f-lines-7-near-melt f2f-lines-7-far-offer f2f-lines-7-far-snap f2f-lines-7-far-melt f2f-lines-7-rec; do
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   extra=()
-  case "$screen" in f2f-lines-*-dial) extra=(-LTSpeechLanguages all) ;; esac
+  case "$screen" in f2f-lines-*-dial|solo-lines-*-dial) extra=(-LTSpeechLanguages all) ;; esac
   xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen "$screen" ${extra[@]+"${extra[@]}"} -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
   sleep 4
   xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$screen.png"
@@ -71,15 +72,6 @@ for screen in f2f-lines-0-rec f2f-lines-7; do
   sleep 4
   xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$screen-ar.png"
   echo "截图：$screen-ar"
-done
-
-# 英文界面的状态胶囊：Recording / Paused / Translating / End & save（英文文案待设计确认）。
-for screen in main-capsule-recording main-capsule-paused main-capsule-translating; do
-  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
-  xcrun simctl launch "$UDID" "$BUNDLE" -LTScreen "$screen" -AppleLanguages "(en)" -AppleLocale en_US
-  sleep 4
-  xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$screen-en.png"
-  echo "截图：$screen-en"
 done
 
 # 不带 -LTScreen，只靠 -skipLogin 进主屏，确认预览访客这条路是通的。

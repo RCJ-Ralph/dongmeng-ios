@@ -1,0 +1,275 @@
+import SwiftUI
+import LiveTransCore
+
+/// 两种模式还没开始时的问候语，和切换时把它们连起来的那根线（画板「单向 ⇄ 面对面」，2026-12-26 Ralph 定）。
+///
+/// 单向翻译只有正中一句，用我方的语言；面对面中间一条线，两边各用自己的语言问好，底下是语言名，点它换这一边的语言，
+/// 上半给对方看，整体旋转 180°。切换时正中那句一个字一个字删掉，剩下的光标弯下去、分成两截跑向两边，再打出两句。
+/// 开始说话就缩小淡出，字幕接上。
+struct GreetingScene: View {
+    let stage: ModeStage
+    let isFace: Bool
+    let near: DialLanguage
+    let far: DialLanguage
+    let soloText: String
+    let nearText: String
+    let farText: String
+    /// 正在改哪一边的语言。
+    let editing: DialSide?
+    /// 底栏鼓成转盘多少、语言环长出来多少：正中那句始终在剩下的地方居中。
+    let progress: CGFloat
+    let ring: CGFloat
+    let sx: CGFloat
+    let sy: CGFloat
+    let onSide: (DialSide) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum L {
+        static let dividerY: CGFloat = 386
+        static let dividerHeight: CGFloat = 1
+        static let leading: CGFloat = 32.5
+        static let width: CGFloat = 328
+        static let top: CGFloat = 30
+        static let lineHeight: CGFloat = 42
+        static let nameHeight: CGFloat = 44
+        static let nameSize: CGFloat = 15
+        static let soloY: CGFloat = 426
+    }
+
+    private func key(_ text: String, _ language: DialLanguage) -> GreetingLayout.Key {
+        .init(text: text, language: language.id, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
+    }
+
+    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中。
+    private var soloY: CGFloat {
+        let open = max(0, progress) * min(1, ring)
+        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open
+    }
+
+    var body: some View {
+        let solo = stage.layout(key(soloText, near), at: .solo)
+        let near = stage.layout(key(nearText, self.near), at: .near)
+        let far = stage.layout(key(farText, self.far), at: .far)
+        ModeMoving(stage: stage) { turn, scene in
+            ZStack(alignment: .topLeading) {
+                LT.Color.hairline
+                    .frame(width: L.width * sx, height: L.dividerHeight * sy)
+                    .offset(x: L.leading * sx, y: L.dividerY * sy)
+                    .opacity(turn.divider(in: scene))
+                    .allowsHitTesting(false)
+                half(.far, layout: far, turn: turn, scene: scene)
+                    .frame(width: FaceToFaceLayout.pageWidth * sx, height: L.dividerY * sy, alignment: .topLeading)
+                    .rotationEffect(.degrees(180))
+                half(.near, layout: near, turn: turn, scene: scene)
+                    .offset(y: (L.dividerY + L.dividerHeight) * sy)
+                center(solo, turn: turn, scene: scene)
+                if turn.showsLine(in: scene) {
+                    SwitchLineArt(line: line(solo: solo, near: near, far: far, turn: turn, scene: scene))
+                }
+            }
+            .frame(width: FaceToFaceLayout.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
+        }
+    }
+
+    // MARK: - 正中那句
+
+    private func center(_ layout: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> some View {
+        let isShown = scene.greetsSolo
+        return GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
+            .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(soloText)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityIdentifier("greeting")
+            .accessibilityHidden(isFace || !isShown)
+            .scaleEffect(isShown || reduceMotion ? 1 : 0.9)
+            .offset(y: isShown || reduceMotion ? 0 : -8 * sy)
+            .animation(LT.Motion.settle(reduceMotion, 0.46), value: isShown)
+            .opacity(isShown ? 1 : 0)
+            .animation(.easeOut(duration: 0.28), value: isShown)
+            .opacity(scene.isCalm ? turn.soloOpacity : 1)
+            .offset(x: L.leading * sx, y: soloY * sy - layout.height / 2)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - 两边
+
+    private func half(_ side: SubtitleTranscript.Side, layout: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> some View {
+        let language = side == .near ? near : far
+        let place: ModeSwitch.Place = side == .near ? .near : .far
+        let name = side == .near ? "near" : "far"
+        let isShown = scene.greetsFace
+        return VStack(alignment: .leading, spacing: 0) {
+            GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
+                .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(side == .near ? nearText : farText)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityIdentifier("f2f.\(name).greeting")
+            languageName(side, language)
+                .opacity(scene.isCalm ? 1 : turn.names(in: scene))
+        }
+        .scaleEffect(isShown || reduceMotion ? 1 : 0.647, anchor: .topLeading)
+        .offset(y: isShown || reduceMotion ? 0 : -8 * sy)
+        .animation(LT.Motion.settle(reduceMotion, 0.46), value: isShown)
+        .opacity(isShown ? 1 : 0)
+        .animation(.easeOut(duration: 0.28), value: isShown)
+        .opacity(scene.isCalm ? turn.faceOpacity : 1)
+        .padding(.leading, L.leading * sx)
+        .padding(.top, L.top * sy)
+        .allowsHitTesting(isFace && isShown)
+        .accessibilityHidden(!isFace || !isShown)
+    }
+
+    private func languageName(_ side: SubtitleTranscript.Side, _ language: DialLanguage) -> some View {
+        let dial: DialSide = side == .near ? .source : .target
+        let isEditing = editing == dial
+        return Button { onSide(dial) } label: {
+            HStack(spacing: 6 * sx) {
+                Text(language.nativeName)
+                    .font(language.nativeNameFont(L.nameSize * sx))
+                    .lineLimit(1)
+                    .fixedSize()
+                    // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
+                    .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
+                Chevron()
+                    .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
+                    .frame(width: 10 * sx, height: 6 * sx)
+                    .rotationEffect(.degrees(isEditing ? 180 : 0))
+                    .animation(LT.Motion.settle(reduceMotion, 0.45), value: isEditing)
+            }
+            .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
+            .animation(.easeOut(duration: 0.25), value: isEditing)
+            .padding(.horizontal, 10 * sx)
+            .frame(height: L.nameHeight * sy)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LTPressStyle())
+        .padding(.leading, -10 * sx)
+        .padding(.top, -4 * sy)
+        .accessibilityLabel((side == .near ? "我方语言，" : "对方语言，") + language.displayName)
+        .accessibilityHint("更换语言")
+        .accessibilityIdentifier(side == .near ? "f2f.near.language" : "f2f.far.language")
+    }
+
+    private struct Chevron: Shape {
+        func path(in rect: CGRect) -> Path {
+            let x = rect.width / 10, y = rect.height / 6
+            var path = Path()
+            path.move(to: CGPoint(x: 1 * x, y: 1 * y))
+            path.addLine(to: CGPoint(x: 5 * x, y: 5 * y))
+            path.addLine(to: CGPoint(x: 9 * x, y: 1 * y))
+            return path
+        }
+    }
+
+    // MARK: - 线
+
+    /// 三处光标换成屏幕上的位置，线从一处接到另一处，严丝合缝。
+    private func line(solo: GreetingLayout, near: GreetingLayout, far: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> SwitchLine {
+        let left = L.leading * sx
+        func moved(_ caret: SwitchLine.Caret, _ x: CGFloat, _ y: CGFloat) -> SwitchLine.Caret {
+            .init(center: CGPoint(x: x + caret.center.x, y: y + caret.center.y), height: caret.height)
+        }
+        let center = moved(solo.caret(letters: turn.letters(.solo, in: scene), isCentered: true), left, soloY * sy - solo.height / 2)
+        let below = moved(near.caret(letters: turn.letters(.near, in: scene), isCentered: false), left,
+                          (L.dividerY + L.dividerHeight + L.top) * sy)
+        var above = moved(far.caret(letters: turn.letters(.far, in: scene), isCentered: false), left, L.top * sy)
+        // 上半整个转了 180°。
+        above.center = CGPoint(x: FaceToFaceLayout.pageWidth * sx - above.center.x, y: L.dividerY * sy - above.center.y)
+        return SwitchLine(progress: turn.line, solo: center, greetsSolo: scene.greetsSolo,
+                          near: scene.greetsFace ? below : nil, far: scene.greetsFace ? above : nil,
+                          track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (L.dividerY + 0.5) * sy),
+                                       reach: L.width / 2 * sx))
+    }
+}
+
+/// 排好的一句，只露出前 `letters` 个字；没露出来的照样占着位置。最后面跟着光标。
+private struct GreetingLines: View {
+    let layout: GreetingLayout
+    let letters: Int
+    let caret: Double
+    let isCentered: Bool
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(layout.rows.enumerated()), id: \.offset) { index, row in
+                let shown = layout.shown(index, letters: letters)
+                if shown > 0 {
+                    text(row, shown: shown)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(height: layout.lineHeight)
+                        .offset(x: layout.leading(index, letters: letters, isCentered: isCentered), y: CGFloat(index) * layout.lineHeight)
+                }
+            }
+            if caret > 0 {
+                let mark = layout.caret(letters: letters, isCentered: isCentered)
+                RoundedRectangle(cornerRadius: SwitchLine.width / 2)
+                    .fill(LT.Color.text)
+                    .frame(width: SwitchLine.width, height: mark.height)
+                    .offset(x: mark.center.x - SwitchLine.width / 2, y: mark.center.y - mark.height / 2)
+                    .opacity(caret)
+            }
+        }
+        // 每一帧露出几个字、排在哪都已经算好，不再叠别处的动画。
+        .transaction { $0.animation = nil }
+    }
+
+    private func text(_ row: GreetingLayout.Row, shown: Int) -> Text {
+        let head = Text(verbatim: String(row.text.prefix(shown))).foregroundColor(LT.Color.text)
+        guard shown < row.count else { return head.font(Font(row.font)) }
+        let tail = Text(verbatim: String(row.text.dropFirst(shown))).foregroundColor(.clear)
+        return (head + tail).font(Font(row.font))
+    }
+}
+
+/// 照着 `SwitchLine` 画：每截两层，里面 1 粗、颜色从头到尾渐暗，外面 2 粗、从头到尾渐透明，像彗星。
+private struct SwitchLineArt: View {
+    let line: SwitchLine
+
+    var body: some View {
+        Canvas { context, _ in
+            if let trail = line.trail {
+                let y = trail.center.y, x = trail.center.x
+                var path = Path()
+                path.move(to: CGPoint(x: x - trail.reach, y: y))
+                path.addLine(to: CGPoint(x: x + trail.reach, y: y))
+                let shading = GraphicsContext.Shading.linearGradient(
+                    Gradient(stops: trail.stops.map { color($0, isGlow: false) }),
+                    startPoint: CGPoint(x: x - trail.gradientReach, y: y), endPoint: CGPoint(x: x + trail.gradientReach, y: y))
+                context.stroke(path, with: shading, style: StrokeStyle(lineWidth: SwitchLine.thin, lineCap: .round))
+            }
+            for strand in line.strands {
+                draw(strand, in: context)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func draw(_ strand: SwitchLine.Strand, in context: GraphicsContext) {
+        var layer = context
+        layer.opacity = strand.opacity
+        var path = Path()
+        path.addLines(strand.points)
+        func style(_ width: CGFloat) -> StrokeStyle { StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
+        guard !strand.stops.isEmpty else {
+            layer.stroke(path, with: .color(LT.Color.text), style: style(SwitchLine.width))
+            return
+        }
+        func shading(isGlow: Bool) -> GraphicsContext.Shading {
+            .linearGradient(Gradient(stops: strand.stops.map { color($0, isGlow: isGlow) }),
+                            startPoint: strand.start, endPoint: strand.end, options: [])
+        }
+        layer.stroke(path, with: shading(isGlow: false), style: style(SwitchLine.thin))
+        layer.stroke(path, with: shading(isGlow: true), style: style(SwitchLine.width))
+    }
+
+    private func color(_ stop: SwitchLine.Stop, isGlow: Bool) -> Gradient.Stop {
+        .init(color: Color(.sRGB, red: stop.gray / 255, green: stop.gray / 255, blue: stop.blue / 255, opacity: isGlow ? stop.glow : 1),
+              location: stop.location)
+    }
+}

@@ -340,18 +340,15 @@ struct SubtitleStyle: ViewModifier {
     private let natural: CGFloat
 
     init(text: String, isLarge: Bool, language: DialLanguage) {
-        let size: CGFloat = isLarge ? (SubtitleSize.isLong(text) ? 18 : 22) : 15
-        lineHeight = Self.lineHeight(text: text, isLarge: isLarge)
-        let name: String
-        if language == .chinese {
-            let weight: LTFont.HanWeight = isLarge ? .bold : .medium
-            font = LTFont.hanFixed(size, weight)
-            name = weight.name
-        } else {
-            let weight: LTFont.SoraWeight = isLarge ? .semibold : .regular
-            font = LTFont.soraFixed(size, weight)
-            name = weight.name
-        }
+        self.init(size: isLarge ? (SubtitleSize.isLong(text) ? 18 : 22) : 15, lineHeight: Self.lineHeight(text: text, isLarge: isLarge),
+                  han: isLarge ? .bold : .medium, sora: isLarge ? .semibold : .regular, language: language)
+    }
+
+    init(size: CGFloat, lineHeight: CGFloat, han: LTFont.HanWeight, sora: LTFont.SoraWeight, language: DialLanguage) {
+        self.lineHeight = lineHeight
+        let isChinese = language == .chinese
+        font = isChinese ? LTFont.hanFixed(size, han) : LTFont.soraFixed(size, sora)
+        let name = isChinese ? han.name : sora.name
         natural = UIFont(name: name, size: size)?.lineHeight ?? lineHeight
     }
 
@@ -386,9 +383,6 @@ struct SplitTicks: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let tickTrailing: CGFloat = 8.9
-    private static let tickHeight: CGFloat = 2
-
     var body: some View {
         let position = Double(base) + roll.fraction
         let anchor = textTop + (roll.lineHeight > 0 ? roll.lineHeight : 29) / 2
@@ -398,12 +392,12 @@ struct SplitTicks: View {
         ZStack(alignment: .topTrailing) {
             Color.clear
             ForEach(ticks) { tick in
-                mark(distance: abs(Double(tick.index) - position))
+                TickMark(distance: abs(Double(tick.index) - position), current: isTalking ? LT.Color.talk : LT.Color.accent, sx: sx, sy: sy)
                     .transition(reduceMotion ? .opacity
                                 : .modifier(active: GrowAcross(scale: 0.01), identity: GrowAcross(scale: 1)).combined(with: .opacity))
-                    .offset(y: anchor + CGFloat((Double(tick.index) - position) * bar.pitch) - Self.tickHeight * sy / 2)
+                    .offset(y: anchor + CGFloat((Double(tick.index) - position) * bar.pitch) - TickMark.height * sy / 2)
             }
-            .padding(.trailing, Self.tickTrailing * sx)
+            .padding(.trailing, TickMark.trailing * sx)
         }
         .animation(roll.glide, value: roll.lineHeight)
         .animation(LT.Motion.settle(reduceMotion, 0.46), value: ids.count)
@@ -413,22 +407,34 @@ struct SplitTicks: View {
         let id: UUID
         let index: Int
     }
+}
 
-    private func mark(distance: Double) -> some View {
+/// 一格刻度：离正在看的那句 `distance` 句远。
+struct TickMark: View {
+    let distance: Double
+    /// 正在看的那一格的颜色。
+    let current: Color
+    let sx: CGFloat
+    let sy: CGFloat
+
+    static let trailing: CGFloat = 8.9
+    static let height: CGFloat = 2
+
+    var body: some View {
         let width = PositionBar.value([14, 11.5, 9.5, 8, 7, 6], at: distance)
         let opacity = PositionBar.value([1, 0.85, 0.7, 0.57, 0.46, 0.38], at: distance)
-        let current = max(0, 1 - distance)
-        return ZStack {
-            Capsule().fill(LT.Color.icon).opacity(opacity * (1 - current))
-            Capsule().fill(isTalking ? LT.Color.talk : LT.Color.accent).opacity(current)
-                .animation(.easeOut(duration: 0.2), value: isTalking)
+        let weight = max(0, 1 - distance)
+        ZStack {
+            Capsule().fill(LT.Color.icon).opacity(opacity * (1 - weight))
+            Capsule().fill(current).opacity(weight)
+                .animation(.easeOut(duration: 0.2), value: current)
         }
-        .frame(width: CGFloat(width) * sx, height: Self.tickHeight * sy)
+        .frame(width: CGFloat(width) * sx, height: Self.height * sy)
     }
 }
 
 /// 新刻度从右往左横着长出来，高低不变。
-private struct GrowAcross: ViewModifier {
+struct GrowAcross: ViewModifier {
     let scale: CGFloat
 
     func body(content: Content) -> some View {
