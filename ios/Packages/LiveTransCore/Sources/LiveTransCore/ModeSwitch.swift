@@ -47,9 +47,6 @@ public struct ModeSwitch: Equatable, Sendable {
     /// 白圈走到哪了，比整体快一点，到头轻轻过一点再回来。
     public private(set) var ring: Double
     public private(set) var ringSpeed = 0.0
-    /// 面对面的商标键走到哪了：出来比整体慢一点，收回去快一点。
-    public private(set) var key: Double
-    private var keySpeed = 0.0
     /// 正中那句打出了多少。
     public private(set) var solo: Double
     /// 那根线走到哪了：0 是正中的光标，1 是两边的光标和分隔线。
@@ -65,7 +62,6 @@ public struct ModeSwitch: Equatable, Sendable {
         self.isFace = isFace
         progress = isFace ? 1 : 0
         ring = progress
-        key = progress
         line = progress
         face = progress
         solo = 1 - progress
@@ -130,8 +126,6 @@ public struct ModeSwitch: Equatable, Sendable {
         if let isFace { self.isFace = isFace }
         progress = goal
         ring = goal
-        key = goal
-        keySpeed = 0
         line = goal
         face = goal
         solo = 1 - goal
@@ -147,22 +141,19 @@ public struct ModeSwitch: Equatable, Sendable {
         if scene.isCalm {
             progress = Self.approach(progress, goal, dt / 0.24)
             ring = goal
-            key = goal
             speed = 0
             ringSpeed = 0
-            keySpeed = 0
         } else {
             var rest = dt
             while rest > 0 {
                 let h = min(rest, Self.tick)
                 Self.pull(&progress, &speed, to: goal, response: 0.5, damping: 1, h)
                 Self.pull(&ring, &ringSpeed, to: goal, response: 0.44, damping: 0.8, h)
-                Self.pull(&key, &keySpeed, to: goal, response: isFace ? 0.9 : 0.55, damping: 1, h)
                 rest -= Self.tick
             }
         }
         write(dt, in: scene)
-        if isStill, abs(progress - goal) < 0.0015, abs(ring - goal) < 0.001, abs(key - goal) < 0.0015, abs(speed) < 0.02, abs(ringSpeed) < 0.02 {
+        if isStill, abs(progress - goal) < 0.0015, abs(ring - goal) < 0.001, abs(speed) < 0.02, abs(ringSpeed) < 0.02 {
             settle()
         }
         for place in Place.allCases { blink(place, dt, in: scene) }
@@ -297,15 +288,15 @@ public struct ModeSwitch: Equatable, Sendable {
         return scene.greetsFace ? Self.soft(face, 0.3, 0.9) : 0
     }
 
-    /// 面对面的商标键：键先在原地长出来，十九个点再从正中旋着散开（`KeyMark`），切回来倒着走。
-    public func keyOpacity(isCalm: Bool) -> Double { Self.soft(isCalm ? progress : key, 0.04, 0.32) }
-    public func keyScale(isCalm: Bool) -> Double { isCalm ? 1 : 0.6 + 0.4 * Self.soft(key, 0.04, 0.5) }
-    /// 点散开到哪了，直接给 `KeyMark`。
-    public func keyBloom(isCalm: Bool) -> Double { isCalm ? 1 : max(0, min(1, key)) }
-
-    /// 单向右上角的缩放键。
-    public var zoomOpacity: Double { 1 - Self.soft(progress, 0, 0.45) }
-    public func zoomScale(isCalm: Bool) -> Double { isCalm ? 1 : 0.6 + 0.4 * zoomOpacity }
+    /// 面对面右下角那枚菜单键：先在原地长出来，三条线再从左往右画开。
+    public var menuOpacity: Double { Self.soft(progress, 0.35, 0.8) }
+    public func menuScale(isCalm: Bool) -> Double { isCalm ? 1 : 0.6 + 0.4 * Self.soft(progress, 0.35, 1) }
+    /// 从上往下第几条线画开了多少，一条接一条。
+    public func menuLine(_ index: Int, isCalm: Bool) -> Double {
+        if isCalm { return 1 }
+        let turn = Double(index) * 0.06
+        return Self.soft(progress, 0.5 + turn, 0.86 + turn)
+    }
 
     static func soft(_ value: Double, _ from: Double, _ to: Double) -> Double {
         let x = max(0, min(1, (value - from) / (to - from)))

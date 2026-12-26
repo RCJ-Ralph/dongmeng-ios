@@ -100,7 +100,6 @@ struct ClockMoving<Content: View>: View {
 /// 录了多久，每秒跳一下。
 struct ClockText: View {
     let clocks: ClockStage
-    var color: Color = LT.Color.icon
 
     static func text(_ seconds: Int) -> String { SessionStatus.format(seconds: seconds) }
 
@@ -110,7 +109,7 @@ struct ClockText: View {
                 .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
                 .monospacedDigit()
                 .tracking(-0.15)
-                .foregroundStyle(color)
+                .foregroundStyle(LT.Color.icon)
                 .lineLimit(1)
                 .fixedSize()
         }
@@ -164,13 +163,10 @@ struct KeyTime: View {
     let reveal: CGFloat
     let leading: CGFloat
     let opacity: CGFloat
-    @Environment(\.isPuffed) private var isPuffed
 
     var body: some View {
         if opacity > 0.002 {
             ClockText(clocks: clocks)
-                .overlay { ClockText(clocks: clocks, color: .white).opacity(isPuffed ? 1 : 0) }
-                .animation(.easeInOut(duration: 0.3), value: isPuffed)
                 .mask(alignment: .leading) {
                     // 露到 `reveal` 为止，最后 10 化开。
                     HStack(spacing: 0) {

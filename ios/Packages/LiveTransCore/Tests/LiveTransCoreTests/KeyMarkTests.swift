@@ -53,23 +53,6 @@ final class KeyMarkTests: XCTestCase {
         assert(back.strokes[1][0], -1.361, -4.409)
     }
 
-    /// 换到面对面时，点从正中旋着散开，外圈慢半拍。
-    func testBloomsFromTheMiddle() {
-        let early = KeyMark(bloom: 0.3)
-        assert(early.dots[0].center, 0, 0)
-        assert(early.dots[4].center, -0.038, 0.0178)
-        XCTAssertEqual(early.dots[9].radius, 0.5807, accuracy: 0.002)
-        let half = KeyMark(bloom: 0.5)
-        assert(half.dots[0].center, -0.8353, 0.2555)
-        assert(half.dots[4].center, -1.7608, -0.3336)
-        assert(half.dots[11].center, 0.1964, -0.8512)
-        XCTAssertEqual(half.dots[0].radius, 0.2329, accuracy: 0.002)
-        let late = KeyMark(bloom: 0.7)
-        assert(late.dots[0].center, -4.3032, -1.6793)
-        assert(late.dots[11].center, 3.6061, -2.887)
-        XCTAssertEqual(KeyMark(bloom: 1), KeyMark())
-    }
-
     func testTurnsLikeAGear() {
         XCTAssertEqual(KeyMark.gear(at: 3), 0)
         XCTAssertEqual(KeyMark.gear(at: 3.5), 30)

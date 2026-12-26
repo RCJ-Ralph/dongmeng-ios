@@ -2493,28 +2493,6 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(quick.buttons["f2f.key.zoom"].waitForNonExistence(timeout: 8), "没人碰就自己收")
     }
 
-    /// 小键开着时点「单向」：小键收起、同时换模式，不用点第二下；再换回来是收好的平时的样子。
-    func testSwitchingWithKeysOpen() {
-        let app = openFace("main-f2f")
-        let more = app.buttons["f2f.more"], zoom = app.buttons["f2f.key.zoom"]
-        let home = more.frame
-        more.tap()
-        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
-        app.buttons["f2f.mode.broadcast"].tap()
-        XCTAssertTrue(app.buttons["solo.menu"].waitForExistence(timeout: 4), "点一下就换")
-        XCTAssertTrue(more.waitForNonExistence(timeout: 4), "单向没有商标键")
-        XCTAssertFalse(zoom.exists)
-        waitFor("单向的缩放键回来") { app.buttons["solo.zoom"].isHittable }
-        XCTAssertEqual(app.buttons["solo.menu"].frame.width, 44, accuracy: 1)
-
-        app.buttons["dial.mode.facetoface"].tap()
-        XCTAssertTrue(more.waitForExistence(timeout: 4))
-        waitFor("商标键长好") { abs(more.frame.midX - home.midX) < 0.5 && abs(more.frame.width - home.width) < 0.5 }
-        XCTAssertEqual(more.label, "更多")
-        XCTAssertFalse(zoom.exists)
-        XCTAssertFalse(app.buttons["solo.zoom"].exists)
-    }
-
     /// 点缩放键进专注：面板、录音键、模式键都不在，商标键到左下角，我方话筒和对方那枚一样大；再点一次回来。
     func testFocusFromZoomKey() {
         let app = openFace("main-f2f")
