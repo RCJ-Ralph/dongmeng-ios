@@ -742,7 +742,7 @@ struct MainView: View {
     private func brandFace(tilt: CGFloat) -> some View {
         keyFace {
             DialGear(spin: spin) { gear in
-                BrandMarkArt().rotationEffect(.degrees(Double(BrandMark.degrees(tilt: tilt, gear: gear))))
+                BrandMarkArt().rotationEffect(.degrees(Double(KeyMark.degrees(tilt: tilt, gear: gear))))
             }
         }
     }

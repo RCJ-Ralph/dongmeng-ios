@@ -4,7 +4,7 @@ import LiveTransCore
 
 /// 商标键上的图标。灰白色，橙色只留给录音和左上角的商标（2026-12-27 Ralph 定）。
 struct BrandMarkArt: View {
-    var mark = BrandMark()
+    var mark = KeyMark()
 
     var body: some View {
         Canvas { context, size in
@@ -20,7 +20,7 @@ struct BrandMarkArt: View {
                 var stroke = Path()
                 stroke.addLines(points)
                 board.stroke(stroke, with: .color(LT.Color.icon),
-                             style: StrokeStyle(lineWidth: BrandMark.strokeWidth, lineCap: .round, lineJoin: .round))
+                             style: StrokeStyle(lineWidth: KeyMark.strokeWidth, lineCap: .round, lineJoin: .round))
             }
         }
         // 比图标大一点，转到斜角时最外面的点不会被裁掉。
@@ -49,6 +49,6 @@ struct DialGear<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Springing(value: spin.index) { content(reduceMotion ? 0 : BrandMark.gear(at: $0)) }
+        Springing(value: spin.index) { content(reduceMotion ? 0 : KeyMark.gear(at: $0)) }
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 ///
 /// 每个点先认领「×」上的一处，展开时各自滑过去，两笔从中心往外长；转得快时外圈慢半拍，甩出弧度，慢下来自己绷直。
 /// 原点是键心，单位 pt。
-public struct BrandMark: Equatable, Sendable {
+public struct KeyMark: Equatable, Sendable {
     public struct Dot: Equatable, Sendable {
         public var center: CGPoint
         public var radius: CGFloat
