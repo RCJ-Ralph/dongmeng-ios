@@ -781,33 +781,36 @@ private struct MenuNewKey: View {
     var body: some View {
         MenuMoving(menu: menu) { flow in
             let share = flow.newKey
-            Button(action: action) {
-                HStack(spacing: 6 * unit) {
-                    ProjectSheetIcon.plus24(color: LT.Color.onLight)
-                        .frame(width: 20 * unit, height: 20 * unit)
-                    Text("新建翻译")
-                        .font(LTFont.hanFixed(15 * unit, .bold))
-                        .foregroundStyle(LT.Color.onLight)
-                        .fixedSize()
-                        .offset(x: flow.newTextShift * unit)
-                        .opacity(Double(flow.newText))
+            // 收走以后就不在了，不然旁白还读得到一枚看不见的键。
+            if share > 0.01 {
+                Button(action: action) {
+                    HStack(spacing: 6 * unit) {
+                        ProjectSheetIcon.plus24(color: LT.Color.onLight)
+                            .frame(width: 20 * unit, height: 20 * unit)
+                        Text("新建翻译")
+                            .font(LTFont.hanFixed(15 * unit, .bold))
+                            .foregroundStyle(LT.Color.onLight)
+                            .fixedSize()
+                            .offset(x: flow.newTextShift * unit)
+                            .opacity(Double(flow.newText))
+                    }
+                    .padding(.leading, 12 * unit)
+                    .frame(width: (L.key + L.newGrow * flow.newLength) * unit, height: L.key * unit, alignment: .leading)
+                    .background { Capsule(style: .circular).fill(LT.Color.primaryButton) }
+                    .clipShape(Capsule(style: .circular))
+                    .contentShape(Capsule(style: .circular))
                 }
-                .padding(.leading, 12 * unit)
-                .frame(width: (L.key + L.newGrow * flow.newLength) * unit, height: L.key * unit, alignment: .leading)
-                .background { Capsule(style: .circular).fill(LT.Color.primaryButton) }
-                .clipShape(Capsule(style: .circular))
-                .contentShape(Capsule(style: .circular))
+                .buttonStyle(PuffStyle(length: (L.key + L.newGrow * flow.newLength) * unit))
+                .shadow(color: .black.opacity(0.4), radius: 7, y: 4)
+                .accessibilityLabel("新建翻译")
+                .accessibilityIdentifier("menu.new")
+                .allowsHitTesting(share > 0.5)
+                .scaleEffect(flow.isCalm ? 1 : MenuFlow.keyScale(share))
+                .opacity(Double(share))
+                .padding(.trailing, L.right * unit)
+                .offset(x: flow.isCalm ? 0 : flow.edgeShift * unit)
+                .transaction { $0.animation = nil }
             }
-            .buttonStyle(PuffStyle(length: (L.key + L.newGrow * flow.newLength) * unit))
-            .shadow(color: .black.opacity(0.4), radius: 7, y: 4)
-            .accessibilityLabel("新建翻译")
-            .accessibilityIdentifier("menu.new")
-            .allowsHitTesting(share > 0.5)
-            .scaleEffect(flow.isCalm ? 1 : MenuFlow.keyScale(share))
-            .opacity(Double(share))
-            .padding(.trailing, L.right * unit)
-            .offset(x: flow.isCalm ? 0 : flow.edgeShift * unit)
-            .transaction { $0.animation = nil }
         }
     }
 }

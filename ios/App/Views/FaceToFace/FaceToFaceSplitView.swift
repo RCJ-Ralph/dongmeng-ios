@@ -78,7 +78,6 @@ private struct SplitHalf: View {
     /// 离最前面最近的那一句：正文亮的、定位条最长的都是它。
     @State private var topID: UUID?
     /// 交给滚动视图对齐的那一句。前面插进新句子时，滚动视图靠它停在原来的地方。
-    @State private var scrollID: UUID?
     /// 用大字的那一句。滚动停下后才换成最前面那句，滚动途中不重排；nil 时是最新一句。
     @State private var largeID: UUID?
     /// 拖定位条时从第几句（带小数）开始拖；没在拖是 nil。
@@ -300,7 +299,8 @@ private struct SplitHalf: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        .scrollPosition(id: $scrollID, anchor: .top)
+        // 不用系统的 `scrollPosition(id:)`：没露出来的句子高度是估的，它每帧又去找离顶部最近的一句，
+        // 甩一下松手后两边来回改主意，一帧里算不完，整个 App 卡死（2026-12-27）。
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: inset + height, grow: heightGrow * sy))
@@ -414,7 +414,9 @@ private struct SplitHalf: View {
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrubLead * max(0, 1 - abs(position - start))
-                if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) { scrollID = topID }
+                if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) {
+                    roll.proxy?.scrollTo(texts[index].id, anchor: .top)
+                }
             }
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
@@ -465,11 +467,8 @@ private struct SplitHalf: View {
             roll.fraction = 0
             if toTail {
                 roll.proxy?.scrollTo(SplitTail(id: id), anchor: .top)
-            } else if scrollID == id {
-                // 滚动视图以为已经在这一句了，其实停在它和下一句之间。
-                roll.proxy?.scrollTo(id, anchor: .top)
             } else {
-                scrollID = id
+                roll.proxy?.scrollTo(id, anchor: .top)
             }
         }
     }

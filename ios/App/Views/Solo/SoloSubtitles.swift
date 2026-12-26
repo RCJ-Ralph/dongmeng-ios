@@ -1,7 +1,4 @@
 import SwiftUI
-import os
-
-let ltDiag = Logger(subsystem: "lt.diag", category: "solo")
 import LiveTransCore
 
 /// 单向翻译的字幕（画板「单向翻译 · 新界面」，2026-12-26 Ralph 定）：最新一句在最底下，越往上越早、越淡，滑到顶栏后面渐渐隐去。
@@ -29,7 +26,6 @@ struct SoloSubtitles: View {
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
     @State private var topID: UUID?
-    @State private var scrollID: UUID?
     /// 用大字的那一句，滚动停下后才换；nil 是最新一句。
     @State private var largeID: UUID?
     @State private var scrubStart: Double?
@@ -91,7 +87,7 @@ struct SoloSubtitles: View {
                 list(rows)
                     .onAppear { roll.proxy = proxy }
             }
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             if rows.count > 1 {
                 positionBar(rows)
                     .frame(width: L.pageWidth * sx, alignment: .trailing)
@@ -130,8 +126,7 @@ struct SoloSubtitles: View {
             // 滑完再对准一次，差的那点小数去掉。
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             roll.slid = 0
-            let ok = roll.scroll(to: topID)
-            ltDiag.notice("FIX \(ok)")
+            roll.scroll(to: topID)
         }
         .onChange(of: restTicks) { _, _ in rested() }
         .onChange(of: isScrubbing) { _, scrubbing in
@@ -194,7 +189,8 @@ struct SoloSubtitles: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        .scrollPosition(id: $scrollID, anchor: .top)
+        // 不用系统的 `scrollPosition(id:)`：没露出来的句子高度是估的，它每帧又去找离顶部最近的一句，
+        // 甩一下松手后两边来回改主意，一帧里算不完，整个 App 卡死（2026-12-27）。
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: L.height * sy, grow: L.grow * sy))
@@ -206,9 +202,6 @@ struct SoloSubtitles: View {
     private func rolled(_ spots: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
         roll.rows = spots.sorted { $0.y < $1.y }
-        let near = roll.rows.filter { abs($0.top - L.inset * sy) < 90 }.map { r in "\(rows.firstIndex { $0.id == r.id } ?? -1):y\(String(format: "%.2f", r.y)) t\(String(format: "%.2f", r.top)) h\(String(format: "%.1f", r.height))" }.joined(separator: " ")
-        let off = String(format: "%.2f", roll.scrollView?.contentOffset.y ?? -1), all = String(format: "%.1f", roll.scrollView?.contentSize.height ?? -1)
-        ltDiag.notice("rolled n\(spots.count) off\(off) size\(all) glide\(roll.glide != nil) top\(topIndex) base\(base) f\(roll.fraction) moving\(roll.isMoving) | \(near)")
         if roll.isTouched { roll.cancelGlide() }
         if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
            roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
@@ -225,7 +218,6 @@ struct SoloSubtitles: View {
         let rows = self.rows
         guard scrubStart == nil, roll.glide == nil, !rows.isEmpty else { return }
         let index = topIndex, id = rows[index].id
-        ltDiag.notice("RESTED top\(index) f\(roll.fraction) large\(rows.firstIndex { $0.id == largeID } ?? -1)")
         guard roll.fraction > 0 || (index == 0 ? nil : id) != largeID else { return }
         glide(to: index, duration: 0.32)
     }
@@ -315,7 +307,9 @@ struct SoloSubtitles: View {
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrubLead * max(0, 1 - abs(position - start))
-                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) { scrollID = topID }
+                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) {
+                    roll.proxy?.scrollTo(rows[index].id, anchor: .top)
+                }
             }
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
@@ -356,19 +350,13 @@ struct SoloSubtitles: View {
         let index = min(max(0, index), rows.count - 1), id = rows[index].id
         let animation = LT.Motion.settle(reduceMotion, duration)
         roll.atTail = false
-        ltDiag.notice("GLIDE to\(index) same\(scrollID == id)")
         roll.beginGlide(animation, duration: duration) { glideTicks += 1 }
         withAnimation(animation) {
             largeID = index == 0 ? nil : id
             topID = id
             roll.id = id
             roll.fraction = 0
-            if scrollID == id {
-                // 滚动视图以为已经在这一句了，其实停在它和下一句之间。
-                roll.proxy?.scrollTo(id, anchor: .top)
-            } else {
-                scrollID = id
-            }
+            roll.proxy?.scrollTo(id, anchor: .top)
         }
     }
 }
@@ -393,7 +381,7 @@ struct SoloHint: View {
             .padding(.leading, L.textLeading * sx)
             .padding(.bottom, L.inset * sy)
             .modifier(FocusHeight(keys: keys, base: L.height * sy, grow: L.grow * sy, alignment: .bottomLeading))
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             .allowsHitTesting(false)
             .accessibilityIdentifier("solo.hint")
     }
@@ -404,6 +392,7 @@ private struct SoloWindow: ViewModifier, Animatable {
     var progress: CGFloat
     var ring: CGFloat
     let keys: KeyStage
+    let sx: CGFloat
     let sy: CGFloat
 
     private typealias L = SoloSubtitles.L
@@ -415,12 +404,15 @@ private struct SoloWindow: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let height = L.height + L.grow * keys.focus - L.lift * max(0, progress) * min(1, ring)
+        // 底栏和键跟着屏幕宽度缩放。屏幕矮的机型（iPhone SE）上它们伸得更高，这一块的底边跟着提上去，最新一句才不会被盖住。
+        let short = max(0, sx - sy) * (FaceToFaceLayout.pageHeight - L.top - height)
+        let shown = max(1, height * sy - short)
         content
-            .frame(height: height * sy, alignment: .bottom)
+            .frame(height: shown, alignment: .bottom)
             .mask {
                 LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: L.fade / height),
-                                       .init(color: .black, location: 1 - L.inset / height),
+                                       .init(color: .black, location: L.fade * sy / shown),
+                                       .init(color: .black, location: 1 - L.inset * sy / shown),
                                        .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
             }
             .contentShape(Rectangle())
