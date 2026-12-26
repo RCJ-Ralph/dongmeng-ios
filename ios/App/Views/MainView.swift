@@ -694,14 +694,14 @@ struct MainView: View {
         // 订阅方案页 2026-12-06 撤下（Ralph：先别做），代码留在 App/Subscriptions，入口去掉。
         // 打开侧边菜单（80:6848）；设置、退出登录、删除账户从菜单底部的账户行进。
         Button { toggleMenu(from: y) } label: { label() }
-            .buttonStyle(PuffStyle())
+            .buttonStyle(.plain)
             .accessibilityLabel(menu.isOpen ? "关闭菜单" : "菜单")
             .accessibilityIdentifier("solo.menu")
     }
 
     private func menuFace() -> some View {
         keyFace {
-            PuffInk { MenuBarsArt(menu: menu, color: $0) }
+            MenuBarsArt(menu: menu)
         }
         .overlay { KeyHint(color: hint) }
     }
@@ -709,10 +709,7 @@ struct MainView: View {
     private func keyFace(@ViewBuilder _ icon: () -> some View) -> some View {
         icon()
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
-            .background {
-                MenuKeyFace(stage: noticeStage)
-                PuffGlow()
-            }
+            .background { MenuKeyFace(stage: noticeStage) }
             .modifier(MenuKeySwell(stage: noticeStage))
     }
 
