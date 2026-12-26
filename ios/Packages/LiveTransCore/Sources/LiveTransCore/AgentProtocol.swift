@@ -40,9 +40,9 @@ public enum TranslationSessionEndReason: Equatable, Sendable {
     case replaced
     /// 服务端结束了本次会话。
     case ended
-    /// 说到一半用量用完。预留：后端还没有这个码，现在一律是 `ended`。
+    /// 说到一半用量用完。
     case quotaExhausted
-    /// 说到一半账户被停用。预留：后端还没有这个码，现在一律是 `ended`。
+    /// 说到一半账户被停用。
     case accountDisabled
 }
 
@@ -84,11 +84,29 @@ public enum AgentProtocol {
         case "translation session failed", "Qwen translation service error": return text("服务暂时不可用")
         default: break
         }
+        if isUpstreamDrop(code: code, message: message) { return text("服务暂时不可用") }
         // 翻译服务连不上 Cloud API，没法确认会话还有没有效。
         if code == "TRANSLATION_AUTH_UNAVAILABLE" { return text("服务暂时不可用") }
         if message != unexplained, message.contains(where: { !$0.isASCII }) { return message }
         return text("出错了，请重试")
     }
+
+    /// 上游的翻译引擎中途自己断开、出错：和没网断线一样，换一次会话通常就好。
+    /// 配置、鉴权、额度、参数不对的不算，再接也一样。
+    public static func isUpstreamDrop(code: String, message: String) -> Bool {
+        upstreamDropCodes.contains(code) || upstreamDropMessages.contains(message)
+    }
+
+    private static let upstreamDropCodes: Set<String> = [
+        "QWEN_CONNECTION_CLOSED", "QWEN_RESPONSE_FAILED", "QWEN_INVALID_AUDIO", "QWEN_EVENT_LIMIT",
+        "QWEN_FINISH_TIMEOUT", "QWEN_SESSION_LIMIT", "QWEN_UPSTREAM_ERROR",
+    ]
+    private static let upstreamDropMessages: Set<String> = [
+        "translation session failed", "Qwen translation service error",
+        "translation connection closed before completion", "translation response did not complete",
+        "translation returned invalid audio", "translation returned truncated audio", "translation ended before audio completion",
+        "translation event exceeded safe bounds", "translation session did not finish in time", "translation session reached its time limit",
+    ]
 
     /// 服务端没给说明时用的。
     static let unexplained = "翻译服务错误。"

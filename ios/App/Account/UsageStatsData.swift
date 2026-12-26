@@ -204,7 +204,7 @@ final class UsageStatsStore: ObservableObject {
     static let span = 371
 
     let calendar: Calendar
-    let now: Date
+    private(set) var now: Date
     private let source: UsageStatsSource
 
     @Published private(set) var weeks: [Date: Load<UsageSlice>] = [:]
@@ -215,6 +215,14 @@ final class UsageStatsStore: ObservableObject {
         self.source = source
         self.calendar = calendar
         self.now = now
+    }
+
+    /// 重新进用量页：按现在的时间重取，刚翻的、过了零点的都算进来。
+    func reset(now: Date) {
+        self.now = now
+        weeks = [:]
+        dayHours = [:]
+        sessions = [:]
     }
 
     var today: Date { calendar.startOfDay(for: now) }

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 import LiveTransCore
 
@@ -56,6 +57,9 @@ final class HistoryStore: ObservableObject {
     private var epoch = 0
     /// 同步到一半又有新内容要推：这次完了再跑一次。
     private var needsSync = false
+    private let network = NWPathMonitor()
+    /// 打开 App 时先当作有网，免得一启动就多推一次。
+    private var wasOnline = true
     /// 本机的记录是谁的，`AppModel` 写。
     static let ownerKey = "lt.historyOwner"
     /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
@@ -90,6 +94,21 @@ final class HistoryStore: ObservableObject {
             MainActor.assumeIsolated { self?.file?.flush() }
         }
         if !isLocked { recoverRecordings() }
+        guard api != nil else { return }
+        // 断网时没推上去的，连上了自己再推，「网络不可用」也跟着消失。
+        network.pathUpdateHandler = { [weak self] path in
+            let isOnline = path.status == .satisfied
+            Task { @MainActor in self?.networkChanged(isOnline) }
+        }
+        network.start(queue: .global(qos: .utility))
+    }
+
+    deinit { network.cancel() }
+
+    private func networkChanged(_ isOnline: Bool) {
+        defer { wasOnline = isOnline }
+        guard isOnline, !wasOnline else { return }
+        scheduleSync()
     }
 
     private func unlock() {
@@ -191,18 +210,23 @@ final class HistoryStore: ObservableObject {
 
     // MARK: - 录音
 
-    /// 录音停了：记进存档，再在后台压小。
-    func saveRecording(_ name: RecordingName, seconds: Double) {
+    /// 正在录的那一段（会话编号）：声音还在往文件里写，不能拿去压，清空记录时也不删它。
+    var liveRecording: String?
+
+    /// 录音停了：记进存档，再在后台压小。录的时候这一条被删掉了就不存，返回 false。
+    @discardableResult
+    func saveRecording(_ name: RecordingName, seconds: Double) -> Bool {
         let isNew = library.session(name.sessionId) == nil
         guard library.addRecording(sessionId: name.sessionId, kind: name.kind, startedAt: name.startedAt, seconds: seconds,
                                    projectId: isNew ? pendingProject : nil) else {
             // 录的时候这条已经被删掉了。
             recordings?.delete(name.sessionId)
-            return
+            return false
         }
         if isNew { pendingProject = nil }
         persist()
         encode(name)
+        return true
     }
 
     /// 能播的声音文件；没有录音、还没压好时是 nil。
@@ -213,7 +237,7 @@ final class HistoryStore: ObservableObject {
 
     /// 上次没压成的，打开这条记录时再试一次。
     func prepareAudio(_ sessionId: String) {
-        guard let recordings, !recordings.hasAudio(sessionId),
+        guard let recordings, sessionId != liveRecording, !recordings.hasAudio(sessionId),
               let name = recordings.unfinished().first(where: { $0.sessionId == sessionId }) else { return }
         encode(name)
     }
@@ -285,7 +309,7 @@ final class HistoryStore: ObservableObject {
 
     func deleteAll() {
         library.deleteAll()
-        recordings?.deleteAll()
+        recordings?.delete { $0 != liveRecording }
         persist()
         scheduleSync()
     }
@@ -307,7 +331,12 @@ final class HistoryStore: ObservableObject {
     // MARK: - 同步
 
     /// 先推再拉，拉到没有更多为止。打开历史页、写入新记录后各触发一次。
+    /// 放在自己的任务里跑：离开打开它的那一页，不会把推到一半的打断。
     func sync() async {
+        await Task { await run() }.value
+    }
+
+    private func run() async {
         guard let api, !isLocked else { return }
         guard syncState != .syncing else {
             needsSync = true
@@ -336,15 +365,15 @@ final class HistoryStore: ObservableObject {
             library.dropDeleted()
             do {
                 try await push(api, epoch: epoch)
-            } catch let error as CloudAPIError where error.statusCode == 409 {
-                // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。
+            } catch let error as CloudAPIError where error.statusCode == 409 || error.rejectedOperation != nil {
+                // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。还是不行的那一条跳过，别的照常。
                 try await pull(api, epoch: epoch)
-                try await push(api, epoch: epoch)
+                try await push(api, epoch: epoch, skipsRejected: true)
             }
             try await pull(api, epoch: epoch)
             // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
             if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
-                try await push(api, epoch: epoch)
+                try await push(api, epoch: epoch, skipsRejected: true)
                 try await pull(api, epoch: epoch)
             }
             return .synced
@@ -358,7 +387,7 @@ final class HistoryStore: ObservableObject {
     }
 
     /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
-    private func push(_ api: CloudAPIClient, epoch: Int) async throws {
+    private func push(_ api: CloudAPIClient, epoch: Int, skipsRejected: Bool = false) async throws {
         try check(epoch)
         let sendsProjects = projectsSupported == true
         while true {
@@ -376,6 +405,11 @@ final class HistoryStore: ObservableObject {
                 library.quotaExceeded = true
                 persist()
                 throw error
+            } catch let error as CloudAPIError where skipsRejected && error.rejectedOperation != nil {
+                try check(epoch)
+                guard let id = error.rejectedOperation, library.skip(id) else { throw error }
+                persist()
+                continue
             }
             library.acknowledge(batch)
             persist()
@@ -412,6 +446,8 @@ final class HistoryStore: ObservableObject {
             // 连续几轮写入时合成一次推送。
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
+            // 只能取消等着的，已经在推的让它推完；这期间的新内容由 `needsSync` 接着推。
+            self?.syncTask = nil
             await self?.sync()
         }
     }

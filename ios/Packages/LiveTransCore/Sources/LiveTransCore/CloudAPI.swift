@@ -100,7 +100,14 @@ public struct PurchaseSubmission: Decodable, Equatable, Sendable {
 public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
     public var statusCode: Int
     public var code: String
+    /// 推历史时服务器说是哪一条不行；旧服务器不说。
+    public var operationId: String?
     public var description: String { "\(statusCode) \(code)" }
+
+    /// 这一条本身有问题，再推多少次都会被拒绝。云端满了、服务器出错不算。
+    public var rejectedOperation: String? {
+        [400, 409].contains(statusCode) && code != "history_limit_exceeded" ? operationId : nil
+    }
 
     /// 需要重新登录（refresh token 也失效了）。
     public var requiresLogin: Bool { statusCode == 401 }
@@ -251,11 +258,27 @@ public actor CloudAPIClient {
     }
 
     public func logout() async {
-        if let current = tokens.read() {
-            struct Body: Encodable { let refreshToken: String }
-            _ = try? await sendNoContent("auth/logout", method: "POST", body: Body(refreshToken: current.refreshToken))
-        }
-        tokens.clear()
+        if let old = forgetTokens() { await revoke(old) }
+    }
+
+    /// 本机先退出，不等服务器；拿到的旧令牌交给 `revoke`。
+    public func forgetTokens() -> AuthTokens? {
+        defer { tokens.clear() }
+        return tokens.read()
+    }
+
+    /// 告诉服务器这组令牌作废。只用传进来的这一组，这时可能已经有新的人登录了，不碰本机存着的。
+    public func revoke(_ old: AuthTokens) async {
+        struct Body: Encodable { let refreshToken: String }
+        do {
+            _ = try await raw("auth/logout", method: "POST", body: Body(refreshToken: old.refreshToken), token: old.accessToken, authorized: true)
+        } catch let error as CloudAPIError where error.statusCode == 401 {
+            // 访问令牌过期了：换一次再退，不然服务器那边还留着这次登录。
+            guard let data = try? await raw("auth/refresh", method: "POST", body: Body(refreshToken: old.refreshToken), token: nil,
+                                            authorized: false, headers: device?.headers ?? [:]),
+                  let fresh = try? decoder.decode(AuthTokens.self, from: data) else { return }
+            _ = try? await raw("auth/logout", method: "POST", body: Body(refreshToken: fresh.refreshToken), token: fresh.accessToken, authorized: true)
+        } catch {}
     }
 
     public func me() async throws -> CloudUser {
@@ -397,7 +420,7 @@ public actor CloudAPIClient {
             }
             tokens.write(fresh)
         } catch let error as CloudAPIError where error.code == "account_disabled" {
-            // 账户停用了，重新登录也没用：照实说，不当成登录过期。预留：后端现在回 401 unauthorized。
+            // 账户停用了，重新登录也没用：照实说，不当成登录过期。
             throw error
         } catch let error as CloudAPIError where Self.rejectsRefresh(error.statusCode) {
             if tokens.read()?.refreshToken == current.refreshToken { tokens.clear() }
@@ -429,8 +452,9 @@ public actor CloudAPIClient {
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await transport.send(request)
         guard (200..<300).contains(response.statusCode) else {
-            let code = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? "http_\(response.statusCode)"
-            throw CloudAPIError(statusCode: response.statusCode, code: code)
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            throw CloudAPIError(statusCode: response.statusCode, code: body?["error"] as? String ?? "http_\(response.statusCode)",
+                                operationId: body?["operation_id"] as? String)
         }
         return data
     }
