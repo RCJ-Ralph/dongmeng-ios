@@ -25,6 +25,8 @@ import LiveTransCore
     private(set) var isSunk: Bool
     /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
     private(set) var isRoomy: Bool
+    /// 手指正把面板往下划，和松手以后还没停稳：单向的胶囊只在这时候等着，点缩放键不用等。
+    private(set) var isSinking = false
     /// 小键长出来、断开，各轻轻震一下。
     private(set) var growTicks = 0
     private(set) var splitTicks = 0
@@ -257,6 +259,7 @@ import LiveTransCore
         if !fan.isDragging {
             guard !isFocused, !isStill else { return }
             close()
+            isSinking = true
             sinkFrom = fan.focus
             sinkSpeed = 0
             sinkLast = (distance, now)
@@ -279,6 +282,8 @@ import LiveTransCore
         apply(next)
         isFocused = goes && !isCancelled
         run()
+        // 松手时就停在位上的，没有动画要等。
+        if ticker == nil { isSinking = false }
     }
 
     // MARK: - 一帧一帧走
@@ -321,6 +326,7 @@ import LiveTransCore
             let waits = isLockOut && !yields
             let clear = fan.isClear(for: goal) && !yields && !isLockOut
             if isClear != clear { isClear = clear }
+            if isSinking, !fan.isDragging, abs(fan.focus - (isFocused ? 1 : 0)) < 0.04 { isSinking = false }
             if !moves, !waits { ticker = nil }
             return moves || waits
         }

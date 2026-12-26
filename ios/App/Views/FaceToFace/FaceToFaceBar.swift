@@ -214,9 +214,18 @@ struct FaceToFaceBar: View {
             }
             modeKeys(u, board: board)
                 .modifier(FocusSink(keys: keys, unit: u))
-            recordKey(u, board: board)
-                .offset(slide(from: L.record, to: DialLayout.record, u))
-                .modifier(FocusSink(keys: keys, unit: u))
+            // 单向的录音键专注时留在左下角，面对面的收进商标键里。
+            if isFace {
+                recordKey(u, board: board)
+                    .offset(slide(from: L.record, to: DialLayout.record, u))
+                    .modifier(FocusSink(keys: keys, unit: u))
+                    .transition(.identity)
+            } else {
+                recordKey(u, board: board)
+                    .offset(slide(from: L.record, to: DialLayout.record, u))
+                    .modifier(FocusShift(keys: keys, shift: Self.recordShift(u)))
+                    .transition(.identity)
+            }
             // 锁从话筒里分裂出来：话筒的键面和锁是同一团，画在话筒图标底下。
             DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
                 TalkLockKey(side: .near, lock: lock, unit: u, isTalking: isTalking, isEnding: isEnding,
@@ -234,6 +243,11 @@ struct FaceToFaceBar: View {
             // 正常松手时等 `onEnded` 先走。
             if !sinking { DispatchQueue.main.async { keys.endSink(isCancelled: true) } }
         }
+    }
+
+    /// 单向进专注时，录音键的中心挪到左边距 16、和话筒同一行。
+    private static func recordShift(_ u: CGFloat) -> CGSize {
+        CGSize(width: ArchiveTopBarMetrics.inset * u + ArchiveTopBarMetrics.key / 2 - L.record.x * u, height: (L.archive.y - L.record.y) * u)
     }
 
     private func slide(from: CGPoint, to: CGPoint, _ u: CGFloat) -> CGSize {
@@ -262,7 +276,7 @@ struct FaceToFaceBar: View {
             .updating($isSinking) { _, sinking, _ in sinking = true }
             .onChanged { value in
                 let move = value.translation
-                guard isFace, keys.fan.isDragging || (move.height > 0 && move.height > abs(move.width)) else { return }
+                guard keys.fan.isDragging || (move.height > 0 && move.height > abs(move.width)) else { return }
                 keys.sink(by: (move.height - Self.sinkSlop) / u)
             }
             .onEnded { _ in keys.endSink(isCancelled: false) }
@@ -368,11 +382,14 @@ struct FaceToFaceBar: View {
     private func recordKey(_ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.record.x * u, y: L.record.y * u), board: board) {
             Button(action: onRecord) {
-                RecordKeyFace(isLit: isBreathing,
-                              frozenAt: breathFrozenAt,
-                              unit: u)
-                    .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
-                    .contentShape(Circle())
+                FocusMoving(keys: keys) { focus in
+                    RecordKeyFace(isLit: isBreathing,
+                                  frozenAt: breathFrozenAt,
+                                  unit: u,
+                                  focus: isFace ? 0 : focus)
+                        .contentShape(RecordReach(share: isFace ? 0 : focus))
+                }
+                .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
             }
             .buttonStyle(LTPressStyle())
             .disabled(!canRecord)
@@ -471,6 +488,18 @@ private struct MicShift: ViewModifier {
 
     func body(content: Content) -> some View {
         content.offset(x: lock.micShift(unit: unit) * unit)
+    }
+}
+
+/// 录音键点得到的地方：平时就是那个圆，专注时缩小了，点按范围一直到屏幕边。
+private struct RecordReach: Shape {
+    let share: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard share > 0.5 else { return Path(ellipseIn: rect) }
+        let key = ArchiveTopBarMetrics.key
+        let spot = CGRect(x: rect.midX - key / 2, y: rect.midY - key / 2, width: key, height: key)
+        return ReachShape(top: 14, right: 14, bottom: 28, left: 16).path(in: spot)
     }
 }
 

@@ -455,8 +455,8 @@ struct MainView: View {
                 }
                 if isFace {
                     KeyShade(keys: keys) { faceRow(0, 0, size: CGSize(width: w, height: h), sx: sx, focus: $0) }
-                    FocusGlow(keys: keys, spots: focusSpots(w, sx: sx, sy: sy))
                 }
+                FocusGlow(keys: keys, spots: focusSpots(w, sx: sx, sy: sy))
                 bar
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时菜单键在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
@@ -506,6 +506,16 @@ struct MainView: View {
                 } else {
                     menuButton { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle()) }
                         .position(x: Self.menuX * sx, y: Self.topRowY * sy)
+                }
+                if !isFace || modeStage.isTurning {
+                    ZoomKey(keys: keys, stage: noticeStage) {
+                        collapsePanel()
+                        keys.zoom()
+                    }
+                    .modifier(ModeFade(stage: modeStage) { $0.soloOpacity })
+                    .allowsHitTesting(!isFace)
+                    .accessibilityHidden(isFace)
+                    .position(x: w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2, y: Self.topRowY * sy)
                 }
             }
             .frame(width: w, height: h)
@@ -571,7 +581,7 @@ struct MainView: View {
             }
         }
         .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
-        .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, keys: keys))
+        .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen))
         .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
         .task(id: tapHint) {
             guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
@@ -619,9 +629,9 @@ struct MainView: View {
         .onChange(of: translator.recordingOutcome) { _, outcome in
             if outcome == .saved { AccessibilityNotification.Announcement(CapsuleNotice.saved.text).post() }
         }
-        .task(id: SavedTimer(outcome: translator.recordingOutcome, isShown: keys.isClear)) {
+        .task(id: SavedTimer(outcome: translator.recordingOutcome, isShown: !noticesWait)) {
             // 存好了只说一声，自己消失；小键开着时先等着，出来以后才开始算（2026-12-27 Ralph 定）。
-            guard translator.recordingOutcome == .saved, keys.isClear else { return }
+            guard translator.recordingOutcome == .saved, !noticesWait else { return }
             try? await Task.sleep(for: .seconds(NoticeTiming.saved))
             guard !Task.isCancelled else { return }
             translator.recordingOutcome = nil
@@ -724,7 +734,7 @@ struct MainView: View {
         let menu = Self.menuX * sx + ArchiveTopBarMetrics.key / 2
         guard motion.notice != nil else { return (0, 1) }
         let length = max(NoticeRow.height, NoticeRow.height + (motion.length - NoticeRow.height) * motion.open)
-        let capsule = width - ArchiveTopBarMetrics.inset * sx - length
+        let capsule = width - ArchiveTopBarMetrics.inset * sx - (NoticeRow.height + NoticeRow.gap) * motion.out - length
         // 胶囊本来就短的，时长留在正中。
         let gives = min(1, max(0, (motion.length - 118) / 58))
         let shift = gives * min(0, (menu + capsule) / 2 - width / 2)
@@ -825,6 +835,9 @@ struct MainView: View {
         keys.close()
     }
 
+    /// 胶囊先等着：面对面是小键开着、正在进出专注；单向只有面板正被往下划的时候。
+    private var noticesWait: Bool { isFace ? !keys.isClear : keys.isSinking }
+
     /// 我方正在说，或者正按着话筒：专注时胶囊把地方让给锁。
     private var isNearTalking: Bool { isFace && (talkingSide == .near || heldMic == .near) }
 
@@ -832,9 +845,8 @@ struct MainView: View {
     private func focusSpots(_ width: CGFloat, sx: CGFloat, sy: CGFloat) -> [CGRect] {
         let key = ArchiveTopBarMetrics.key, inset = ArchiveTopBarMetrics.inset * sx, mic = FaceToFaceLayout.farMicWidth
         let row = faceRow(0, 0, size: CGSize(width: width, height: FaceToFaceLayout.pageHeight * sy), sx: sx, focus: 1).apex.y - key / 2
-        return [CGRect(x: width - inset - mic, y: row, width: mic, height: key),
-                CGRect(x: inset, y: row, width: key, height: key),
-                CGRect(x: inset, y: Self.topRowY * sy - key / 2, width: mic, height: key)]
+        let low = [CGRect(x: width - inset - mic, y: row, width: mic, height: key), CGRect(x: inset, y: row, width: key, height: key)]
+        return isFace ? low + [CGRect(x: inset, y: Self.topRowY * sy - key / 2, width: mic, height: key)] : low
     }
 
     /// 现在还没好的有哪几种，先显示哪个由 `NoticeQueue` 排；两种模式同一套（2026-12-26 Ralph 定）。
@@ -859,11 +871,10 @@ struct MainView: View {
         let key = NoticeRow.height
         let inset = ArchiveTopBarMetrics.inset * sx
         let isFace = modeStage.showsFaceCapsule
-        // 单向翻译离左边菜单键至少 12；面对面左边距也是 16，专注时右边不碰到话筒。
+        // 单向翻译左边离菜单键至少 12、右边离缩放键 12；面对面左边距也是 16，专注时右边不碰到话筒。
         let leading = isFace ? inset : Self.menuX * sx + key / 2 + NoticeRow.gap
-        let trailing = !isFace ? inset
-            : inset + (faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
-        return NoticeCapsule(front: keys.isClear ? notices.front : nil, stage: noticeStage,
+        let trailing = inset + (isFace && faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
+        return NoticeCapsule(front: noticesWait ? nil : notices.front, stage: noticeStage,
                              row: isFace ? faceRow : NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset), size: size,
                              maxLength: max(key, size.width - leading - trailing), slides: isFace, isExplaining: showsNotice,
                              onFold: { notices.fold() }, onOpen: { notices.open() }, onAction: press, onDetails: showDetails)
@@ -991,9 +1002,9 @@ struct MainView: View {
         return ZStack(alignment: .topLeading) {
             SoloSubtitles(lines: lines, source: source, target: target,
                           isBusy: translator.isActive || translator.isFinishing || translator.waitingID != nil,
-                          isPanelOpen: panelIsOpen, hasRing: hasRing, toLatest: listenTicks, sx: sx, sy: sy)
+                          isPanelOpen: panelIsOpen, hasRing: hasRing, keys: keys, toLatest: listenTicks, sx: sx, sy: sy)
             if showsHint {
-                SoloHint(language: source, isPanelOpen: panelIsOpen, hasRing: hasRing, sx: sx, sy: sy)
+                SoloHint(language: source, isPanelOpen: panelIsOpen, hasRing: hasRing, keys: keys, sx: sx, sy: sy)
                     .transition(.opacity)
             }
         }

@@ -103,7 +103,7 @@ public struct CapsuleNotice: Equatable, Sendable {
         case "尝试太频繁": return warning("操作过于频繁", .hourglass)
         case "出错了": return warning("发生未知错误", .alert)
         case "麦克风权限已关闭": return danger("麦克风权限已关闭", .micOff, .openSettings, "去设置")
-        case "已在另一台设备开始翻译": return danger("翻译已转至其他设备", .phone, .restart, "在此继续")
+        case "已在另一台设备开始翻译": return danger("已转至其他设备", .phone, .restart, "在此继续")
         case "翻译已结束": return danger("翻译会话已结束", .stop, .restart, "重新开始")
         // 翻译途中没人在输密码，「账户或密码不对」就是登录凭证失效了。
         case "登录已过期", "账户或密码不对": return danger("登录已过期", .key, .login, "重新登录")

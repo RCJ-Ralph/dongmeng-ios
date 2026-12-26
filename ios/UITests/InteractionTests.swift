@@ -2045,8 +2045,8 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
-    /// 录音时长平时在正中；胶囊拉长会压到它时，让到菜单键和胶囊的正中。
-    func testSoloClockMakesRoomForCapsule() {
+    /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时长在正中，压得到就淡掉。
+    func testSoloCapsuleBesideZoomKey() {
         func open(_ screen: String) -> XCUIApplication {
             let app = XCUIApplication()
             app.launchArguments = ["-LTScreen", screen, "-LTNoticeIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -2062,10 +2062,47 @@ final class InteractionTests: XCTestCase {
         let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
         XCTAssertTrue(capsule.waitForExistence(timeout: 4))
         Thread.sleep(forTimeInterval: 1.5)
-        let clock = app.descendants(matching: .any)["solo.clock"].firstMatch.frame, menu = app.buttons["菜单"].frame
-        XCTAssertEqual(clock.minX - menu.maxX, capsule.frame.minX - clock.maxX, accuracy: 1.5, "离两边一样远")
-        XCTAssertGreaterThan(clock.minX, menu.maxX)
-        save(app, "solo-clock-aside.png")
+        let zoom = app.buttons["solo.zoom"], menu = app.buttons["菜单"].frame
+        XCTAssertEqual(zoom.frame.midX, 355, accuracy: 1)
+        XCTAssertEqual(zoom.frame.midY, menu.midY, accuracy: 0.5)
+        XCTAssertEqual(capsule.frame.maxX, 321, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(capsule.frame.minX - menu.maxX, 11.5)
+        XCTAssertTrue(zoom.isHittable, "胶囊开着，缩放键照样能点")
+        save(app, "solo-capsule-zoom.png")
+    }
+
+    /// 单向的专注：点缩放键，面板沉下去，左边留录音键、右边留话筒；再点一次回来。往下划面板也能进。
+    func testSoloFocus() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-7-say", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let zoom = app.buttons["solo.zoom"], record = app.buttons["dial.record"], mic = app.buttons["solo.mic"]
+        let current = app.descendants(matching: .any)["solo.current"].firstMatch
+        XCTAssertTrue(zoom.waitForExistence(timeout: 8))
+        XCTAssertTrue(current.waitForExistence(timeout: 4))
+        XCTAssertEqual(zoom.label, "专注")
+        let home = mic.frame, line = current.frame
+        zoom.tap()
+        waitFor("话筒变成长条") { abs(mic.frame.width - 96) < 1 }
+        XCTAssertEqual(mic.frame.maxX, 377, accuracy: 1)
+        XCTAssertEqual(mic.frame.height, 44, accuracy: 1)
+        XCTAssertEqual(record.frame.midX, 38, accuracy: 1)
+        XCTAssertEqual(record.frame.midY, mic.frame.midY, accuracy: 1)
+        XCTAssertTrue(record.isHittable)
+        XCTAssertTrue(mic.isHittable)
+        XCTAssertFalse(app.buttons["dial.mode.facetoface"].isHittable, "底栏沉下去了")
+        XCTAssertEqual(zoom.label, "退出专注")
+        XCTAssertEqual(zoom.frame.midX, 355, accuracy: 1)
+        XCTAssertEqual(current.frame.maxY - line.maxY, 76, accuracy: 2, "字幕往下铺 76")
+        save(app, "solo-focus.png")
+        zoom.tap()
+        waitFor("回到平时") { abs(mic.frame.midX - home.midX) < 1 && abs(mic.frame.width - home.width) < 1 }
+        XCTAssertEqual(current.frame.maxY, line.maxY, accuracy: 2)
+        XCTAssertTrue(app.buttons["dial.record"].isHittable)
+
+        let strip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 196, dy: 735))
+        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 105)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitFor("划过一半进专注") { abs(mic.frame.width - 96) < 1 }
     }
 
     /// 换模式的半路又点回去：停在原来那一边，菜单键、话筒、问候语都只有一份。
@@ -2178,7 +2215,7 @@ final class InteractionTests: XCTestCase {
             let menu = app.buttons["菜单"].frame
             XCTAssertEqual(capsule.frame.height, menu.height, accuracy: 0.5, screen)
             XCTAssertEqual(capsule.frame.midY, menu.midY, accuracy: 0.5, screen)
-            XCTAssertEqual(capsule.frame.maxX, 377, accuracy: 0.5, screen)
+            XCTAssertEqual(capsule.frame.maxX, 321, accuracy: 0.5, screen)
             XCTAssertEqual(app.descendants(matching: .any)["capsule.notice.text"].firstMatch.label, text)
             XCTAssertEqual(app.buttons["capsule.notice.action"].label, action)
             if screen == "main-notice-error" {

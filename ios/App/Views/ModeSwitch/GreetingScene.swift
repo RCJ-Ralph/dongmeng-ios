@@ -43,10 +43,10 @@ struct GreetingScene: View {
         .init(text: text, language: language.id, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
     }
 
-    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中。
+    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中；进了专注往下 38。
     private var soloY: CGFloat {
         let open = max(0, progress) * min(1, ring)
-        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open
+        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open + 38 * keys.focus
     }
 
     var body: some View {

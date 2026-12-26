@@ -238,11 +238,12 @@ private struct BoardScreenshot: View {
 
 /// 单向翻译和画板逐屏对照：`solo-lines-<几句>`，后面可以接 `at<第几句>`（往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句很长）、`longpast`（第 3 句很长）、`grow`（最新一句慢慢变长）、`say`（麦克风开着）、
-/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
+/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
 private struct SoloScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
     private let notice: CapsuleNotice?
+    private let isFocused: Bool
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
@@ -254,11 +255,13 @@ private struct SoloScreenshot: View {
             grows: parts.contains("grow"),
             waits: parts.contains("wait")))
         opensDial = parts.contains("dial")
+        isFocused = parts.contains("focus")
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
     }
 
     var body: some View {
-        MainView(translator: translator, opensDial: opensDial, noticePreview: notice, freezesClock: true)
+        MainView(translator: translator, opensDial: opensDial, noticePreview: notice, keysPreview: .init(isFocused: isFocused),
+                 freezesClock: true)
     }
 }
 

@@ -15,6 +15,8 @@ struct SoloSubtitles: View {
     /// 面板开着时字幕往上让。
     let isPanelOpen: Bool
     let hasRing: Bool
+    /// 进了专注，字幕一直铺到话筒上面。
+    let keys: KeyStage
     /// 数字一变就滑回最新一句：开始说话的时候。
     let toLatest: Int
     let sx: CGFloat
@@ -45,6 +47,8 @@ struct SoloSubtitles: View {
         /// 字幕从屏幕上多高开始露出来，和一共多高。
         static let top: CGFloat = 64
         static let height: CGFloat = 637
+        /// 进了专注多铺多少：大约多看到一句半（2026-12-27 做进 App）。
+        static let grow: CGFloat = 76
         /// 转盘整个展开时往上让多少。
         static let lift: CGFloat = 149
         /// 最新一句的底离这一块的底多远，这一段用来渐隐。
@@ -73,7 +77,8 @@ struct SoloSubtitles: View {
     private var rows: [SubtitleTranscript.Line] { lines.reversed() }
 
     private var long: LongSentence {
-        LongSentence(page: Double((L.height - L.inset) * sy), fade: Double(L.fade * sy))
+        // 一开始进、一开始退就按到位以后的大小算。
+        LongSentence(page: Double((L.height + (keys.isFocused ? L.grow : 0) - L.inset) * sy), fade: Double(L.fade * sy))
     }
 
     var body: some View {
@@ -83,7 +88,7 @@ struct SoloSubtitles: View {
                 list(rows)
                     .onAppear { roll.proxy = proxy }
             }
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, sy: sy))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
             if rows.count > 1 {
                 positionBar(rows)
                     .frame(width: L.pageWidth * sx, alignment: .trailing)
@@ -141,7 +146,9 @@ struct SoloSubtitles: View {
 
     private func list(_ rows: [SubtitleTranscript.Line]) -> some View {
         let sy = self.sy, long = self.long
-        let inset = L.inset * sy, height = (L.height - L.inset) * sy
+        let inset = L.inset * sy
+        // 上面的留白在进出的途中一直按高的那个留，停的位置不会被挤掉。
+        let height = (L.height + (keys.isRoomy ? L.grow : 0) - L.inset) * sy
         let large = rows.contains { $0.id == largeID } ? largeID : rows.first?.id
         let largeIndex = rows.firstIndex { $0.id == large } ?? 0
         let top = topIndex, base = self.base
@@ -185,7 +192,7 @@ struct SoloSubtitles: View {
         .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: (L.textLeading + L.textWidth) * sx, height: L.height * sy)
+        .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: L.height * sy, grow: L.grow * sy))
         .coordinateSpace(.named("roll"))
         .scaleEffect(y: -1)
     }
@@ -361,6 +368,7 @@ struct SoloHint: View {
     let language: DialLanguage
     let isPanelOpen: Bool
     let hasRing: Bool
+    let keys: KeyStage
     let sx: CGFloat
     let sy: CGFloat
 
@@ -374,8 +382,8 @@ struct SoloHint: View {
             .frame(width: L.textWidth * sx, alignment: language.isRightToLeft ? .trailing : .leading)
             .padding(.leading, L.textLeading * sx)
             .padding(.bottom, L.inset * sy)
-            .frame(height: L.height * sy, alignment: .bottomLeading)
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, sy: sy))
+            .modifier(FocusHeight(keys: keys, base: L.height * sy, grow: L.grow * sy, alignment: .bottomLeading))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
             .allowsHitTesting(false)
             .accessibilityIdentifier("solo.hint")
     }
@@ -385,6 +393,7 @@ struct SoloHint: View {
 private struct SoloWindow: ViewModifier, Animatable {
     var progress: CGFloat
     var ring: CGFloat
+    let keys: KeyStage
     let sy: CGFloat
 
     private typealias L = SoloSubtitles.L
@@ -395,7 +404,7 @@ private struct SoloWindow: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let height = L.height - L.lift * max(0, progress) * min(1, ring)
+        let height = L.height + L.grow * keys.focus - L.lift * max(0, progress) * min(1, ring)
         content
             .frame(height: height * sy, alignment: .bottom)
             .mask {

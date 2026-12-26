@@ -36,6 +36,8 @@ struct RecordKeyFace: View {
     var frozenAt: Double?
     /// 1pt 画板长度在屏幕上的长度。
     var unit: CGFloat
+    /// 单向进专注走到哪了：缩成和菜单键一样大的玻璃键（2026-12-27 做进 App）。
+    var focus: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 这一轮呼吸的起点。每次亮起都从 100% 开始。
@@ -48,15 +50,25 @@ struct RecordKeyFace: View {
     static let dotStroke: CGFloat = DialLayout.dotStroke
 
     var body: some View {
+        let glass = Double(min(1, max(0, focus)))
+        let size = Self.diameter * unit + (ArchiveTopBarMetrics.key - Self.diameter * unit) * focus
         ZStack {
+            if glass > 0 {
+                Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28 * glass), radius: 7, y: 4)
+            }
             Circle().fill(LT.Color.pressed)
+            if glass > 0 {
+                Circle().fill(LT.Color.glassOnPage.opacity(glass))
+                Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(glass)
+            }
             if isLit { light.transition(.opacity) }
             Circle()
                 .strokeBorder(LT.Color.accent, lineWidth: Self.dotStroke * unit)
                 .background(Circle().fill(LT.Color.accentLight))
                 .frame(width: Self.dot * unit, height: Self.dot * unit)
+                .scaleEffect(1 - 0.3 * focus)
         }
-        .frame(width: Self.diameter * unit, height: Self.diameter * unit)
+        .frame(width: size, height: size)
         .animation(.easeOut(duration: 0.3), value: isLit)
         .onChange(of: isLit) { _, on in
             if on { litSince = .now }

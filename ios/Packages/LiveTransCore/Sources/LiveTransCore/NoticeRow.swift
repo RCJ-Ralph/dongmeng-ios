@@ -51,12 +51,12 @@ public struct NoticeRow: Equatable, Sendable {
         self.focus = focus
     }
 
-    /// 单向播报顶栏那一行：直的，胶囊右端离屏幕右边 `inset`。
+    /// 单向翻译顶栏那一行：直的，缩放键离屏幕右边 `inset`，胶囊从它左边分裂出来（2026-12-27 做进 App）。
     public init(straightAt y: CGFloat, width: CGFloat, inset: CGFloat) {
         apex = CGPoint(x: width / 2, y: y)
         curvature = 0
-        end = width / 2 - inset
-        key = end - Self.height / 2
+        key = width / 2 - inset - Self.height / 2
+        end = key - Self.height / 2 - Self.gap
         reach = key
         focus = 0
     }

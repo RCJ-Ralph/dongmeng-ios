@@ -136,6 +136,66 @@ struct ZoomArt: View {
     }
 }
 
+/// 单向右上角的白色缩放键，一直在；点它进出专注（画板 SoloFocus，2026-12-27 做进 App）。
+/// 胶囊从它左边分裂出来，连着的时候玻璃底由那一团来画，白底跟着收细、化开。
+struct ZoomKey: View {
+    let keys: KeyStage
+    let stage: NoticeStage
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                MenuKeyFace(stage: stage)
+                NoticeMoving(stage: stage) { motion in
+                    let (scale, softness) = motion.zoomKey
+                    Circle().fill(LT.Color.primaryButton)
+                        .mask {
+                            LinearGradient(stops: [.init(color: .black.opacity(Double(1 - softness)), location: 0),
+                                                   .init(color: .black, location: 0.48 * softness),
+                                                   .init(color: .black, location: 1)], startPoint: .leading, endPoint: .trailing)
+                        }
+                        .scaleEffect(scale)
+                        .transaction { $0.animation = nil }
+                }
+                FocusMoving(keys: keys) { focus in
+                    ZoomArrows(turn: focus)
+                        .stroke(LT.Color.onLight, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 20, height: 20)
+                }
+            }
+            .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
+            .contentShape(Circle().inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(keys.isFocused ? "退出专注" : "专注")
+        .accessibilityIdentifier("solo.zoom")
+    }
+}
+
+/// 两个箭头的尖顺着斜线滑到另一头：0 朝外，1 朝里。24 画板。
+private struct ZoomArrows: Shape {
+    let turn: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let z = max(0, min(1, turn)), k = z * z * (3 - 2 * z), unit = rect.width / 24
+        let x = 19.6 - 5.6 * k, y = 24 - x, a = 5.3 * (1 - 2 * k)
+        func at(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: rect.minX + px * unit, y: rect.minY + py * unit) }
+        var path = Path()
+        path.move(to: at(x - a, y))
+        path.addLine(to: at(x, y))
+        path.addLine(to: at(x, y + a))
+        path.move(to: at(19.6, 4.4))
+        path.addLine(to: at(14, 10))
+        path.move(to: at(24 - x + a, 24 - y))
+        path.addLine(to: at(24 - x, 24 - y))
+        path.addLine(to: at(24 - x, 24 - y - a))
+        path.move(to: at(4.4, 19.6))
+        path.addLine(to: at(10, 14))
+        return path
+    }
+}
+
 // MARK: - 商标键自己
 
 private struct BrandKeyFace: View {

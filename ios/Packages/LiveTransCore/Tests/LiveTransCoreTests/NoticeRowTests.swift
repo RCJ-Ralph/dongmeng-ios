@@ -67,7 +67,8 @@ final class NoticeRowTests: XCTestCase {
 
     func testStraightRow() {
         let row = NoticeRow(straightAt: 82, width: 393, inset: 16)
-        XCTAssertEqual(row.spot(row.end).point, CGPoint(x: 377, y: 82))
+        XCTAssertEqual(row.spot(row.key).point, CGPoint(x: 355, y: 82), "缩放键")
+        XCTAssertEqual(row.spot(row.end).point, CGPoint(x: 321, y: 82), "胶囊右端离缩放键 12")
         // 只剩 44 长时是一个圆。
         let box = row.band(from: row.end - 44, to: row.end, thickness: 44).boundingBoxOfPath
         XCTAssertEqual(box.width, 44, accuracy: 0.01)

@@ -158,7 +158,9 @@ struct NoticeFeed: ViewModifier {
     /// 数字一变就把「没权限」重新展开：按了用不了的话筒，要让人看到原因。
     let reminder: Int
     @Binding var queue: NoticeQueue
-    let keys: KeyStage
+    /// 胶囊正等着（小键开着、正在进出专注），和小键是不是开着。
+    let isHeld: Bool
+    let isOpen: Bool
     /// 一打开 App 就有的不震。
     @State private var opened = Date()
 
@@ -175,7 +177,7 @@ struct NoticeFeed: ViewModifier {
             // 按了用不了的话筒，也震一下。
             .sensoryFeedback(.warning, trigger: reminder)
             .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder,
-                                    isHeld: !keys.isClear, isOpen: keys.isOpen))
+                                    isHeld: isHeld, isOpen: isOpen))
     }
 }
 
@@ -193,7 +195,7 @@ struct NoticeCapsule: View {
     let size: CGSize
     /// 最多多长。
     let maxLength: CGFloat
-    /// 从菜单键里分裂出来（面对面）；单向翻译旁边没有键，在原地出现。
+    /// 从商标键里分裂出来（面对面）；单向翻译从右上角的缩放键左边分裂出来。
     let slides: Bool
     /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
     var isExplaining = false
@@ -254,7 +256,7 @@ struct NoticeCapsule: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: goal, initial: true) { _, goal in
-            stage.show(goal, style: reduceMotion ? .calm : slides ? .split : .inPlace)
+            stage.show(goal, style: reduceMotion ? .calm : slides ? .split : .beside)
         }
         .onChange(of: front?.turn) { _, turn in
             // 自己冒出来的才算；点圆展开的，接着就能按。
@@ -450,7 +452,7 @@ private struct NoticeFace {
         keyLength = notice.actionTitle == nil ? 0 : key.width + Self.keyPadding * 2
         let around = icon.inset + icon.open + icon.gap + (keyLength > 0 ? Self.keyGap + keyLength + Self.keyInset : Self.trailing)
         let room = max(0, maxLength - around)
-        // 服务器原话可能很长：先缩到 0.8，再长就截断，全文在点开的弹窗里。
+        // 窄屏（375）放不下最长的几种、服务器原话很长：先缩到 0.8，再长就截断，全文在点开的弹窗里。
         var line = Line(notice.text, weight: .medium, fontSize: 15 * scale)
         if line.width > room {
             let fontSize = 15 * scale * max(0.8, room / line.width)
@@ -506,17 +508,18 @@ private struct NoticeArt: View {
             key(end)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .scaleEffect((1 - 0.03 * motion.press) * motion.zoom, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
+        .scaleEffect(1 - 0.03 * motion.press, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
         .compositingGroup()
         .opacity(motion.opacity)
         // 每一帧的位置都已经算好，不再叠别处的动画。
         .transaction { $0.animation = nil }
     }
 
-    /// 专注时商标键变成的胶囊，或者正要分成商标键和圆的那一团。
+    /// 专注时商标键变成的胶囊，或者正要分成两个的那一团；单向是缩放键和胶囊连着的那一团。
     @ViewBuilder private func whole(_ start: CGFloat, _ end: CGFloat) -> some View {
         let body = paths(pose.merged), y = row.apex.y, half = Self.height / 2
-        let left = min(row.spot(start).point.x, row.spot(row.key - half).point.x), right = row.spot(end).point.x
+        let left = min(row.spot(start).point.x, row.spot(row.key - half).point.x)
+        let right = max(row.spot(end).point.x, row.spot(row.key + half).point.x)
         body.fill(LT.Color.page)
             .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
             .shadow(color: .black.opacity(0.24), radius: 1.5, y: 1)

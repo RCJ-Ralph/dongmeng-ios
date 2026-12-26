@@ -24,7 +24,7 @@ final class CapsuleNoticeTests: XCTestCase {
     func testInterruptionsSayWhatTheKeyDoes() {
         let cases: [(String, String, CapsuleNotice.Action, String)] = [
             ("麦克风权限已关闭", "麦克风权限已关闭", .openSettings, "去设置"),
-            ("已在另一台设备开始翻译", "翻译已转至其他设备", .restart, "在此继续"),
+            ("已在另一台设备开始翻译", "已转至其他设备", .restart, "在此继续"),
             ("翻译已结束", "翻译会话已结束", .restart, "重新开始"),
             ("登录已过期，请重新登录", "登录已过期", .login, "重新登录"),
             ("账户或密码不对", "登录已过期", .login, "重新登录"),

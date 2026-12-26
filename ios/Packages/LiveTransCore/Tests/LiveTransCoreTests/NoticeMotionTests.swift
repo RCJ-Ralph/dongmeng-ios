@@ -209,45 +209,87 @@ final class NoticeMotionTests: XCTestCase {
         XCTAssertEqual(motion.open, 1)
     }
 
-    /// 单向播报原地出现；减弱动态效果时只淡入淡出，都不碰菜单键。
-    func testOtherStylesStayApart() {
-        for style in [NoticeMotion.Style.inPlace, .calm] {
-            var motion = NoticeMotion(settled: .init(), style: style)
-            for stage in Stage.allCases {
-                for _ in 1...90 {
-                    _ = motion.step(1.0 / 60, to: stage.goal, style: style)
-                    let pose = NoticePose(motion, row: row(0))
-                    XCTAssertNil(pose.menu)
-                    XCTAssertEqual(pose.end, row(0).end, accuracy: 0.001)
-                    XCTAssertEqual(motion.swell, 0)
-                }
-                XCTAssertFalse(motion.step(1.0 / 60, to: stage.goal, style: style), "\(style) \(stage) 停稳了")
-                XCTAssertEqual(motion.notice, stage.goal.notice, "\(style) \(stage)")
+    /// 减弱动态效果时只淡入淡出，不碰旁边的键。
+    func testCalmStaysApart() {
+        var motion = NoticeMotion(settled: .init(), style: .calm)
+        for stage in Stage.allCases {
+            for _ in 1...90 {
+                _ = motion.step(1.0 / 60, to: stage.goal, style: .calm)
+                let pose = NoticePose(motion, row: row(0))
+                XCTAssertNil(pose.menu)
+                XCTAssertEqual(pose.end, row(0).end, accuracy: 0.001)
+                XCTAssertEqual(motion.swell, 0)
+                XCTAssertFalse(motion.isJoined)
             }
+            XCTAssertFalse(motion.step(1.0 / 60, to: stage.goal, style: .calm), "\(stage) 停稳了")
+            XCTAssertEqual(motion.notice, stage.goal.notice, "\(stage)")
         }
     }
 
-    /// 单向翻译：圆先成形再拉长；收回时先缩成圆，再变小、消失。
-    func testInPlaceGrowsAsACircleFirst() {
+    // MARK: - 单向：从缩放键左边分裂出来（画板 SoloFocus）
+
+    private let top = NoticeRow(straightAt: 82, width: 393, inset: 16)
+
+    /// 圆先出来再拉长；收回时先缩成圆，再融回缩放键。
+    func testGrowsBesideTheZoomKey() {
         let goal = NoticeMotion.Goal(notice: .saved, isOpen: true, length: 200)
-        var motion = NoticeMotion(settled: .init(), style: .inPlace)
-        var sawCircle = false
-        for _ in 0..<120 {
-            _ = motion.step(1.0 / 60, to: goal, style: .inPlace)
-            if motion.zoom < 0.95 {
-                XCTAssertEqual(motion.open, 0, accuracy: 0.001, "还没成形就拉长了")
-                sawCircle = true
+        var motion = NoticeMotion(settled: .init(), style: .beside)
+        var last: CGFloat = 377, sawJoined = false
+        for _ in 0..<150 {
+            _ = motion.step(1.0 / 60, to: goal, style: .beside)
+            let pose = NoticePose(motion, row: top)
+            if motion.out < 0.55 { XCTAssertEqual(motion.open, 0, accuracy: 0.02, "还没成形就拉长了") }
+            if motion.isJoined {
+                sawJoined = true
+                XCTAssertFalse(pose.merged.isEmpty)
+                let right = pose.merged.joined().map(\.x).max() ?? 0
+                XCTAssertEqual(right, 377, accuracy: 6, "缩放键一直在原位")
             }
+            let x = top.spot(pose.end).point.x
+            XCTAssertLessThan(abs(x - last), 9, "一帧跳太远")
+            last = x
         }
-        XCTAssertTrue(sawCircle)
-        XCTAssertEqual(motion.open, 1, accuracy: 0.01)
-        XCTAssertEqual(motion.zoom, 1, accuracy: 0.01)
-        for _ in 0..<120 {
-            _ = motion.step(1.0 / 60, to: .init(), style: .inPlace)
-            if motion.open > 0.1 { XCTAssertEqual(motion.opacity, 1, accuracy: 0.001, "还没缩成圆就开始消失") }
+        XCTAssertTrue(sawJoined)
+        XCTAssertFalse(motion.isJoined)
+        XCTAssertEqual(motion.zoomKey.scale, 1)
+        let pose = NoticePose(motion, row: top)
+        XCTAssertEqual(top.spot(pose.end).point.x, 321, accuracy: 0.1)
+        XCTAssertEqual(top.spot(pose.start).point.x, 121, accuracy: 0.5)
+        for _ in 0..<150 {
+            let before = motion
+            _ = motion.step(1.0 / 60, to: .init(), style: .beside)
+            if before.open > 0.1 { XCTAssertGreaterThan(motion.out, 0.98, "还没缩成圆就往回走") }
         }
         XCTAssertNil(motion.notice)
-        XCTAssertEqual(motion.opacity, 0, accuracy: 0.01)
+        XCTAssertEqual(motion.out, 0)
+    }
+
+    /// 连着时缩放键跟着收细、朝胶囊那边化开，两头都回到原样。
+    func testZoomKeyThinsWhileJoined() {
+        var motion = NoticeMotion(settled: .init(), style: .beside)
+        var thinnest: CGFloat = 1, softest: CGFloat = 0
+        for _ in 0..<150 {
+            _ = motion.step(1.0 / 60, to: .init(notice: .saved, isOpen: false), style: .beside)
+            thinnest = min(thinnest, motion.zoomKey.scale)
+            softest = max(softest, motion.zoomKey.softness)
+        }
+        XCTAssertGreaterThan(thinnest, 0.45)
+        XCTAssertLessThan(thinnest, 0.95)
+        XCTAssertEqual(softest, 1, accuracy: 0.05)
+        XCTAssertEqual(motion.zoomKey.scale, 1)
+        XCTAssertEqual(motion.zoomKey.softness, 0)
+    }
+
+    /// 换一种提示时不融回去，只换字、变长短。
+    func testChangesWordsInPlace() {
+        var motion = NoticeMotion(settled: .init(notice: .saved, isOpen: true, length: 200), style: .beside)
+        for _ in 0..<60 {
+            _ = motion.step(1.0 / 60, to: .init(notice: .usage(percent: 82), isOpen: true, length: 150), style: .beside)
+            XCTAssertEqual(motion.out, 1, accuracy: 0.001)
+        }
+        XCTAssertEqual(motion.notice, .usage(percent: 82))
+        XCTAssertEqual(motion.length, 150, accuracy: 0.5)
+        XCTAssertEqual(motion.ink, 1)
     }
 
     private static let flat = """
