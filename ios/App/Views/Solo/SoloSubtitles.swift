@@ -88,7 +88,7 @@ struct SoloSubtitles: View {
                 list(rows)
                     .onAppear { roll.proxy = proxy }
             }
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             if rows.count > 1 {
                 positionBar(rows)
                     .frame(width: L.pageWidth * sx, alignment: .trailing)
@@ -384,7 +384,7 @@ struct SoloHint: View {
             .padding(.leading, L.textLeading * sx)
             .padding(.bottom, L.inset * sy)
             .modifier(FocusHeight(keys: keys, base: L.height * sy, grow: L.grow * sy, alignment: .bottomLeading))
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sy: sy))
+            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             .allowsHitTesting(false)
             .accessibilityIdentifier("solo.hint")
     }
@@ -395,6 +395,7 @@ private struct SoloWindow: ViewModifier, Animatable {
     var progress: CGFloat
     var ring: CGFloat
     let keys: KeyStage
+    let sx: CGFloat
     let sy: CGFloat
 
     private typealias L = SoloSubtitles.L
@@ -406,12 +407,15 @@ private struct SoloWindow: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let height = L.height + L.grow * keys.focus - L.lift * max(0, progress) * min(1, ring)
+        // 底栏和键跟着屏幕宽度缩放。屏幕矮的机型（iPhone SE）上它们伸得更高，这一块的底边跟着提上去，最新一句才不会被盖住。
+        let short = max(0, sx - sy) * (FaceToFaceLayout.pageHeight - L.top - height)
+        let shown = max(1, height * sy - short)
         content
-            .frame(height: height * sy, alignment: .bottom)
+            .frame(height: shown, alignment: .bottom)
             .mask {
                 LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: L.fade / height),
-                                       .init(color: .black, location: 1 - L.inset / height),
+                                       .init(color: .black, location: L.fade * sy / shown),
+                                       .init(color: .black, location: 1 - L.inset * sy / shown),
                                        .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
             }
             .contentShape(Rectangle())

@@ -234,6 +234,25 @@ final class ModeSwitchTests: XCTestCase {
         }
     }
 
+    /// 字都到位以后，商标键还要再走一会儿：这段时间另一边那句不能又冒出来。
+    func testOldGreetingStaysAwayUntilTheKeyRests() {
+        for toFace in [true, false] {
+            var value = makeSwitch(isFace: !toFace)
+            value.turn(toFace: toFace, in: scene)
+            let old: [Place] = toFace ? [.solo] : [.near, .far]
+            var seen = old.map { value.letters($0, in: scene) }, frames = 0
+            while value.isTurning, frames < 600 {
+                _ = value.step(1.0 / 60, in: scene)
+                let now = old.map { value.letters($0, in: scene) }
+                for (before, after) in zip(seen, now) { XCTAssertLessThanOrEqual(after, before, "第 \(frames) 帧") }
+                seen = now
+                frames += 1
+            }
+            XCTAssertLessThan(frames, 600)
+            XCTAssertEqual(seen, old.map { _ in 0 })
+        }
+    }
+
     func testCaretBlinksOnceThenRests() {
         var value = makeSwitch()
         value.type(.solo)

@@ -265,25 +265,29 @@ struct FaceToFaceBar: View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
             .contentShape(PanelTapShape(unit: u, isFace: isFace, hasLock: lock.near.isOut), eoFill: true)
-            .onTapGesture { location in
-                expand(location.x < L.panelSourceWidth * u ? .source : .target)
-            }
-            .gesture(sink(u))
+            .gesture(press(u))
             .offset(y: L.barTop * u)
             // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
             .accessibilityHidden(true)
     }
 
-    /// 往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
-    private func sink(_ u: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: Self.sinkSlop, coordinateSpace: .global)
+    /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
+    /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
+    private func press(_ u: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($isSinking) { _, sinking, _ in sinking = true }
             .onChanged { value in
                 let move = value.translation
-                guard keys.fan.isDragging || (move.height > 0 && move.height > abs(move.width)) else { return }
+                guard keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
                 keys.sink(by: (move.height - Self.sinkSlop) / u)
             }
-            .onEnded { _ in keys.endSink(isCancelled: false) }
+            .onEnded { value in
+                if keys.fan.isDragging {
+                    keys.endSink(isCancelled: false)
+                } else if hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
+                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
+                }
+            }
     }
 
     private static let sinkSlop: CGFloat = 8
