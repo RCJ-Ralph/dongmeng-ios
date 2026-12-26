@@ -2,7 +2,7 @@ name: LiveTrans UI tests
 
 on:
   push:
-    branches: [claude/ios-ui-tests, claude/ios-f2f-redesign, claude/ios-solo-switch]
+    branches: [claude/ios-ui-tests, claude/ios-f2f-redesign, claude/ios-solo-switch, 'claude/ios-focus-*']
     paths:
       - 'ios/**'
       - '.github/workflows/ios-ui-tests.yml'
