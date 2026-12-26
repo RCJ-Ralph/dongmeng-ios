@@ -203,6 +203,8 @@ private struct BrandKeyTouch: ViewModifier {
             content
                 // 专注时在屏幕角上，点按范围一直到屏幕边。
                 .contentShape(ReachShape(top: 14, right: 8, bottom: 28, left: 16, share: keys.isFocused ? 1 : 0))
+                // 旁白的框贴着看得见的键。
+                .contentShape(.accessibility, Capsule(style: .circular))
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($isDown) { _, down, _ in down = true }
                     .onChanged { value in

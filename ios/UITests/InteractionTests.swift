@@ -778,9 +778,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         row.swipeLeft()
         app.buttons["删除会话"].tap()
-        XCTAssertFalse(row.waitForExistence(timeout: 1))
+        // 撤销只留 5 秒，先点它；不多查一遍，免得慢机器上来不及。
         let undo = app.buttons["history.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 2))
+        XCTAssertFalse(row.exists)
         undo.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 2))
 
@@ -1123,7 +1124,7 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-long-middle.png")
 
         // 往上翻过头一点，停在句尾；再翻才到下一句。
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: tail - middle - 20)), withVelocity: .slow, thenHoldForDuration: 0.3)
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("先停在句尾")
         page.withOffset(CGVector(dx: 0, dy: 60)).press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -110)),
@@ -2020,6 +2021,28 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
+    /// 来回甩字幕，松手后滑行时不能卡住：甩完还点得动、停得下来。
+    func testFlickingSubtitlesNeverHangs() {
+        for (screen, id) in [("solo-lines-24", "solo.bar"), ("f2f-lines-24", "f2f.near.bar")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let bar = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: screen.hasPrefix("solo") ? 0.6 : 0.72))
+            let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: screen.hasPrefix("solo") ? 0.2 : 0.54))
+            for round in 0..<4 {
+                for (from, to) in [(high, low), (low, high)] {
+                    let began = Date()
+                    from.press(forDuration: 0.05, thenDragTo: to)
+                    // 卡死时测试要等满 60 秒才放弃。
+                    XCTAssertLessThan(Date().timeIntervalSince(began), 30, "\(screen) 第 \(round) 轮卡住了")
+                }
+            }
+            app.terminate()
+        }
+    }
+
     /// 往回看的时候又来了新句子：正在看的不动，定位条说有新的；点小点回到最新。
     func testSoloNewSentenceWhileLookingBack() {
         let app = XCUIApplication()
@@ -2334,7 +2357,10 @@ final class InteractionTests: XCTestCase {
     private func waitFor(_ message: String, timeout: TimeInterval = 6, _ isTrue: @escaping () -> Bool) {
         expectation(for: NSPredicate { _, _ in isTrue() }, evaluatedWith: nil)
         waitForExpectations(timeout: timeout) { error in
-            if error != nil { XCTFail(message) }
+            guard error != nil else { return }
+            // 差多少写进日志：每个键这时候在哪、多大。
+            let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(16).map { "\($0.identifier) \($0.frame)" }
+            XCTFail(message + "\n" + keys.joined(separator: "\n"))
         }
     }
 
@@ -2444,6 +2470,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(capsule.frame.midY, 798.88, accuracy: 1)
         XCTAssertLessThanOrEqual(capsule.frame.maxX, app.buttons["f2f.mic.near"].frame.minX - 11, "不碰到话筒")
         save(app, "f2f-focus-notice.png")
+        waitUntilTappable()
         action.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.buttons["f2f.more"].isHittable, "胶囊收回去又是商标键")
