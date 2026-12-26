@@ -9,17 +9,26 @@ struct TalkLight: View {
     var unit: CGFloat = 1
 
     var body: some View {
-        // 粗细和光晕跟录音键的 `EdgeLight` 一样。
-        let line = TalkArc(gone: isEnding ? 1 : 0, inset: 1.25 * unit)
+        Springing(value: isEnding ? 1 : 0) { gone in
+            // 剩最后一点时淡掉，不留一个小点突然消失。
+            edge(gone: Double(gone)).opacity(min(1, max(0, Double(1 - gone) / 0.06)))
+        }
+        // 减弱动态效果时也收短：这是在报剩余时间，不是装饰。
+        // 慢慢起步，匀速收完；又开口时从当下的长短弹回整圈。
+        .animation(isEnding ? .timingCurve(0.25, 0, 0.75, 0.75, duration: TalkTurn.ending)
+                            : .spring(response: 0.5, dampingFraction: 1), value: isEnding)
+        .allowsHitTesting(false)
+        .sensoryFeedback(trigger: isEnding) { _, ending in ending ? .impact(weight: .light) : nil }
+    }
+
+    /// 粗细和光晕跟录音键的 `EdgeLight` 一样。
+    private func edge(gone: Double) -> some View {
+        let line = TalkArc(gone: gone, inset: 1.25 * unit)
             .stroke(LT.Color.talk, style: StrokeStyle(lineWidth: 2.5 * unit, lineCap: .round))
-        ZStack {
+        return ZStack {
             line.blur(radius: 3.4 * unit).opacity(0.7)
             line
         }
-        // 减弱动态效果时也收短：这是在报剩余时间，不是装饰。
-        .animation(isEnding ? .linear(duration: TalkTurn.ending) : .easeOut(duration: 0.25), value: isEnding)
-        .allowsHitTesting(false)
-        .sensoryFeedback(trigger: isEnding) { _, ending in ending ? .impact(weight: .light) : nil }
     }
 }
 
@@ -35,7 +44,7 @@ struct TalkEdge: View {
                 TalkLight(isEnding: isEnding, unit: unit).transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: isTalking)
+        .animation(.spring(response: 0.24, dampingFraction: 1), value: isTalking)
     }
 }
 
@@ -43,11 +52,6 @@ struct TalkEdge: View {
 private struct TalkArc: Shape {
     var gone: Double
     var inset: CGFloat
-
-    var animatableData: Double {
-        get { gone }
-        set { gone = newValue }
-    }
 
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: inset, dy: inset)

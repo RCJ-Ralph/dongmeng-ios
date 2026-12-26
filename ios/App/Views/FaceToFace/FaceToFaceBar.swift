@@ -173,7 +173,7 @@ struct FaceToFaceBar: View {
         // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
             dial(board: board)
-                .environment(\.hidesTargetName, lock.side == .near)
+                .environment(\.hidesTargetName, lock.near.isOut)
                 .allowsHitTesting(isRound)
             if !isRound {
                 expandArea(u, board: board)
@@ -299,7 +299,7 @@ struct FaceToFaceBar: View {
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
-            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked && lock.side == .near,
+            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
                               isOff: isMicOff, touch: onTalk))
             .modifier(DimmedMic(isActive: isOtherTalking || isMicOff))
             .modifier(HeldScale(isHeld: isHeld && !lock.isLocked))
@@ -370,7 +370,7 @@ struct HeldScale: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scaleEffect(isHeld && !reduceMotion ? 0.96 : 1)
-            .animation(isHeld ? nil : LT.Motion.press(reduceMotion), value: isHeld)
+            .animation(LT.Motion.noticePress(reduceMotion), value: isHeld)
     }
 }
 

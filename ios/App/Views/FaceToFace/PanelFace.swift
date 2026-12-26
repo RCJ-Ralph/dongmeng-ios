@@ -280,7 +280,7 @@ struct PanelFace: View, Animatable {
                         .fixedSize()
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
                         .opacity(hidesTargetName && side == .target ? 0 : 1)
-                        .animation(.easeOut(duration: 0.15), value: hidesTargetName)
+                        .animation(.easeInOut(duration: 0.22), value: hidesTargetName)
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)
                 .contentShape(Capsule())

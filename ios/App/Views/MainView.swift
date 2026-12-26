@@ -645,7 +645,7 @@ struct MainView: View {
         }
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
-                          isLocked: lock.isLocked && lock.side == .far,
+                          isLocked: lock.isLocked(.far),
                           isOff: isMicOff, touch: { touchMic(.far, $0) }))
         .modifier(DimmedMic(isActive: talkingSide == .near || isMicOff))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
