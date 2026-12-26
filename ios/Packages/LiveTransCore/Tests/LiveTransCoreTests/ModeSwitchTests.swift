@@ -48,7 +48,8 @@ final class ModeSwitchTests: XCTestCase {
         for (rhythm, marks) in expected {
             for (left, mark) in marks.enumerated() {
                 XCTAssertEqual(rhythm.progress(left: left), mark, accuracy: 2e-5)
-                XCTAssertEqual(rhythm.left(at: mark), left)
+                // 表里的数四舍五入过，会差在这一刻前后；用没舍的。
+                XCTAssertEqual(rhythm.left(at: rhythm.progress(left: left)), left)
             }
         }
     }

@@ -304,7 +304,9 @@ struct PanelFace: View, Animatable {
                 .rotationEffect(.degrees(Double(turn)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier(side == .source ? "\(prefix).sourceCode" : "\(prefix).targetCode")
-                .accessibilityLabel(isRound ? language.code : language.displayName)
+                .accessibilityLabel(language.displayName)
+                // 弧上只放得下三字母代码；旁白读语言名，不逐个字母念。
+                .accessibilityValue(isRound ? language.code : "")
                 .accessibilityAddTraits(selected ? AccessibilityTraits([.isButton, .isSelected]) : AccessibilityTraits.isButton)
         }
     }
