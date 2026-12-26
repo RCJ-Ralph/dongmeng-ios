@@ -78,11 +78,7 @@ struct GreetingScene: View {
         let isShown = scene.greetsSolo
         return GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
             .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(soloText)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityIdentifier("greeting")
-            .accessibilityHidden(isFace || !isShown)
+            .modifier(Spoken(text: soloText, id: "greeting", isOn: !isFace && isShown))
             .scaleEffect(isShown || reduceMotion ? 1 : 0.9)
             .offset(y: isShown || reduceMotion ? 0 : -8 * sy)
             .animation(LT.Motion.settle(reduceMotion, 0.46), value: isShown)
@@ -104,11 +100,8 @@ struct GreetingScene: View {
             GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
                 .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
                 .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(side == .near ? nearText : farText)
-                .accessibilityAddTraits(.isStaticText)
-                .accessibilityIdentifier("f2f.\(name).greeting")
-            languageName(side, language)
+                .modifier(Spoken(text: side == .near ? nearText : farText, id: "f2f.\(name).greeting", isOn: isFace && isShown))
+            languageName(side, language, isOn: isFace && isShown)
                 .opacity(scene.isCalm ? 1 : turn.names(in: scene))
         }
         .scaleEffect(isShown || reduceMotion ? 1 : 0.647, anchor: .topLeading)
@@ -120,38 +113,44 @@ struct GreetingScene: View {
         .padding(.leading, L.leading * sx)
         .padding(.top, L.top * sy)
         .allowsHitTesting(isFace && isShown)
-        .accessibilityHidden(!isFace || !isShown)
     }
 
-    private func languageName(_ side: SubtitleTranscript.Side, _ language: DialLanguage) -> some View {
+    /// `isOn`：点得到、旁白读得到。不在的时候只剩画面，不能光靠 `accessibilityHidden`，按键照样会被读到。
+    private func languageName(_ side: SubtitleTranscript.Side, _ language: DialLanguage, isOn: Bool) -> some View {
         let dial: DialSide = side == .near ? .source : .target
         let isEditing = editing == dial
-        return Button { onSide(dial) } label: {
-            HStack(spacing: 6 * sx) {
-                Text(language.nativeName)
-                    .font(language.nativeNameFont(L.nameSize * sx))
-                    .lineLimit(1)
-                    .fixedSize()
-                    // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
-                    .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
-                Chevron()
-                    .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
-                    .frame(width: 10 * sx, height: 6 * sx)
-                    .rotationEffect(.degrees(isEditing ? 180 : 0))
-                    .animation(LT.Motion.settle(reduceMotion, 0.45), value: isEditing)
-            }
-            .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
-            .animation(.easeOut(duration: 0.25), value: isEditing)
-            .padding(.horizontal, 10 * sx)
-            .frame(height: L.nameHeight * sy)
-            .contentShape(Rectangle())
+        let label = HStack(spacing: 6 * sx) {
+            Text(language.nativeName)
+                .font(language.nativeNameFont(L.nameSize * sx))
+                .lineLimit(1)
+                .fixedSize()
+                // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
+                .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
+            Chevron()
+                .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
+                .frame(width: 10 * sx, height: 6 * sx)
+                .rotationEffect(.degrees(isEditing ? 180 : 0))
+                .animation(LT.Motion.settle(reduceMotion, 0.45), value: isEditing)
         }
-        .buttonStyle(LTPressStyle())
+        .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
+        .animation(.easeOut(duration: 0.25), value: isEditing)
+        .padding(.horizontal, 10 * sx)
+        .frame(height: L.nameHeight * sy)
+        .contentShape(Rectangle())
+        return ZStack {
+            if isOn {
+                Button { onSide(dial) } label: { label }
+                    .buttonStyle(LTPressStyle())
+                    .accessibilityLabel((side == .near ? "我方语言，" : "对方语言，") + language.displayName)
+                    .accessibilityHint("更换语言")
+                    .accessibilityIdentifier(side == .near ? "f2f.near.language" : "f2f.far.language")
+                    .transition(.identity)
+            } else {
+                label.accessibilityHidden(true).transition(.identity)
+            }
+        }
         .padding(.leading, -10 * sx)
         .padding(.top, -4 * sy)
-        .accessibilityLabel((side == .near ? "我方语言，" : "对方语言，") + language.displayName)
-        .accessibilityHint("更换语言")
-        .accessibilityIdentifier(side == .near ? "f2f.near.language" : "f2f.far.language")
     }
 
     private struct Chevron: Shape {
@@ -183,6 +182,29 @@ struct GreetingScene: View {
                           near: scene.greetsFace ? below : nil, far: scene.greetsFace ? above : nil,
                           track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (L.dividerY + 0.5) * sy),
                                        reach: L.width / 2 * sx))
+    }
+}
+
+/// 画的字拆成了一行一行、还会删删打打，旁白只读整句；`isOn` 为假时整个不在，旁白读不到。
+private struct Spoken: ViewModifier {
+    let text: String
+    let id: String
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHidden(true)
+            .overlay {
+                if isOn {
+                    Color.clear
+                        .accessibilityElement()
+                        .accessibilityLabel(text)
+                        .accessibilityAddTraits(.isStaticText)
+                        .accessibilityIdentifier(id)
+                        .allowsHitTesting(false)
+                        .transition(.identity)
+                }
+            }
     }
 }
 

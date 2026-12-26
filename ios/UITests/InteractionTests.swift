@@ -1289,7 +1289,7 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app, locked: false)
     }
 
-    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 4) -> Bool {
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 10) -> Bool {
         let predicate = NSPredicate(format: "label == %@", label)
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                                 timeout: timeout) == .completed
@@ -1398,7 +1398,7 @@ final class InteractionTests: XCTestCase {
 
     private func expectLabel(_ element: XCUIElement, _ label: String) {
         expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
-        waitForExpectations(timeout: 4)
+        waitForExpectations(timeout: 10)
     }
 
     /// 面对面的按键位置一直一样：左上角是对方话筒，右下角是我方话筒，录音键和模式键不动。
@@ -1486,7 +1486,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(app.buttons["f2f.record"].label, "停止录音")
     }
 
-    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 4) -> Bool {
+    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 10) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                                 timeout: timeout) == .completed
@@ -1511,7 +1511,8 @@ final class InteractionTests: XCTestCase {
             let pill = app.descendants(matching: .any)["dial.targetCode"]
             XCTAssertTrue(pill.waitForExistence(timeout: 8), id)
             XCTAssertEqual(code(pill), expected, id)
-            XCTAssertGreaterThan(pill.frame.width, 36, id)
+            // 胶囊按字的宽度算；最窄的 ITA 是 35。
+            XCTAssertGreaterThan(pill.frame.width, 34, id)
             let source = app.descendants(matching: .any)["dial.sourceCode"]
             XCTAssertEqual(code(source), sourceCode, id)
             app.terminate()

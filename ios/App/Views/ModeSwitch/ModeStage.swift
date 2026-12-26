@@ -7,6 +7,8 @@ import LiveTransCore
     /// 每帧都变，只让真正要重画的小块去读（`ModeMoving`）。
     private(set) var turn: ModeSwitch
     private(set) var scene = ModeSwitch.Scene()
+    /// 停在哪一边，或者正往哪一边切。和 `turn` 不同，切换时只变一次。
+    private(set) var isFace: Bool
     /// 正在切换，还没停稳。
     private(set) var isTurning = false
     /// 菜单键、对方话筒还没变到位。
@@ -22,6 +24,7 @@ import LiveTransCore
     /// `stillFrames`：正切到 `isFace` 这一边，停在第几帧。
     init(isFace: Bool = false, stillFrames: Int? = nil) {
         turn = ModeSwitch(isFace: isFace)
+        self.isFace = isFace
         showsFaceCapsule = isFace
         self.stillFrames = stillFrames
     }
@@ -51,6 +54,7 @@ import LiveTransCore
 
     func turn(toFace isFace: Bool) {
         turn.turn(toFace: isFace, in: scene)
+        self.isFace = isFace
         isTurning = turn.isTurning
         isMoving = true
         run()
@@ -73,6 +77,7 @@ import LiveTransCore
 
     private func apply(_ next: ModeSwitch) {
         if turn != next { turn = next }
+        if isFace != next.isFace { isFace = next.isFace }
         if isTurning != next.isTurning { isTurning = next.isTurning }
         let moves = next.isTurning && abs(next.progress - (next.isFace ? 1 : 0)) > 0.004
         if isMoving != moves { isMoving = moves }

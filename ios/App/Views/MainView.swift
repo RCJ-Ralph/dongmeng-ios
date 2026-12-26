@@ -619,6 +619,8 @@ struct MainView: View {
     private var farMic: some View {
         let isTalking = talkingSide == .far
         let shape = Capsule(style: .circular)
+        // 换模式的途中由 `MenuMicKey` 画，这里只留着能按；一开始说话就换回来，好让蓝边马上亮。
+        let ink: Double = modeStage.isMoving && !isTalking ? 0 : 1
         return ZStack {
             // 图标倒过来，朝向对面的人；蓝边也从对方看到的正上方开始收短。
             FigmaIcon.mic(color: LT.Color.icon)
@@ -627,6 +629,7 @@ struct MainView: View {
                 .modifier(HidesUnderGooEdge(lock: lock, side: .far, isEnding: translator.isTalkEnding))
         }
         .rotationEffect(.degrees(180))
+        .opacity(ink)
         .frame(width: FaceToFaceLayout.farMicWidth, height: ArchiveTopBarMetrics.key)
         // 玻璃亮边在蓝边底下，说话时不会从蓝边外沿露出来。
         .background {
@@ -635,6 +638,7 @@ struct MainView: View {
                 shape.strokeBorder(LT.glassEdge, lineWidth: 0.75)
             }
             .modifier(HidesUnderGoo(lock: lock, side: .far))
+            .opacity(ink)
         }
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
@@ -645,6 +649,7 @@ struct MainView: View {
         .background {
             shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
                 .modifier(HidesUnderGoo(lock: lock, side: .far))
+                .opacity(ink)
         }
         .modifier(LockSwell(lock: lock, side: .far))
         .modifier(HeldScale(isHeld: heldMic == .far && !lock.far.isOut))

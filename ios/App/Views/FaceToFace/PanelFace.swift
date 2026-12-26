@@ -59,7 +59,8 @@ struct PanelFace: View, Animatable {
             Color.clear
                 .frame(width: board.width, height: board.height)
                 .allowsHitTesting(false)
-            scrim
+            // 单向翻译的字幕自己在语言名上方淡掉，不用再压一层。
+            if modeStage?.isFace != false { scrim }
             chrome
             // 弧形上没有语言环：藏着的时候不留在那里，免得看不见却点得到、旁白读得到。
             if progress > 0.02, ringShown > 0.005 {
