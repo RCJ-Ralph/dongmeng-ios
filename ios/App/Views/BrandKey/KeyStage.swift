@@ -122,7 +122,8 @@ import LiveTransCore
     func close() {
         idle?.cancel()
         held = nil
-        guard isOpen else { return }
+        // 截图停着的那一种不收，不然录音时间以为小键已经收起。
+        guard isOpen, !isStill else { return }
         isHolding = false
         isPushed = false
         isOpen = false
