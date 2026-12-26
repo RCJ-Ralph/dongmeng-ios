@@ -69,10 +69,10 @@ private struct SplitHalf: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
+    /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
+    @State private var reach = 0
     /// 离最前面最近的那一句：正文亮的、定位条最长的都是它。
     @State private var topID: UUID?
-    /// 交给滚动视图对齐的那一句。前面插进新句子时，滚动视图靠它停在原来的地方。
-    @State private var scrollID: UUID?
     /// 用大字的那一句。滚动停下后才换成最前面那句，滚动途中不重排；nil 时是最新一句。
     @State private var largeID: UUID?
     /// 拖定位条时从第几句（带小数）开始拖；没在拖是 nil。
@@ -200,6 +200,7 @@ private struct SplitHalf: View {
             roll.aimed = overflow
             roll.slid = roll.atTail ? overflow : 0
             roll.scroll(to: topID, slid: roll.slid, animated: overflow > 0 && !reduceMotion)
+            if topIndex == 0 { reach = 0 }
         }
         .onChange(of: tailTicks) { _, _ in
             if topIndex == 0 { glide(to: 0, duration: 0.26) }
@@ -253,8 +254,8 @@ private struct SplitHalf: View {
         let long = self.long
         let stamp = SplitRoll.stamp(texts.lazy.map { ($0.id, $0.text.count) })
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
-                ForEach(Array(texts.enumerated()), id: \.element.id) { index, line in
+            VStack(alignment: .leading, spacing: L.lineGap * sy) {
+                ForEach(Array(texts.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     SplitRow(line: line, index: index, base: base, roll: roll, isLarge: line.id == large,
                              isCurrent: index == top, language: language, name: name, long: long, inset: inset, sx: sx, sy: sy)
                         .transition(.opacity)
@@ -263,7 +264,7 @@ private struct SplitHalf: View {
                             let frame = proxy.frame(in: .named("roll"))
                             // 上半排到顶栏后面的几句变虚：离中线 250 以内完全清楚。高过半页的一句只看露出来的部分。
                             let middle = frame.minY + min(frame.height, CGFloat(long.clear)) / 2
-                            let depth = blurs ? min(max(0, (middle / sy - 250) / 58), 1) : 0
+                            let depth = blurs ? (middle > 560 * sy ? 0 : min(max(0, (middle / sy - 250) / 58), 1)) : 0
                             // 往中线滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
                             // 高过半页的一句，滑过句尾才开始淡。
                             let overflow = CGFloat(long.overflow(frame.height - gap, line: lineHeight))
@@ -290,7 +291,6 @@ private struct SplitHalf: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: (L.textLeading + L.textWidth) * sx, height: inset + height)
@@ -329,6 +329,8 @@ private struct SplitHalf: View {
         if roll.fraction != fraction { roll.fraction = fraction }
         let index = min(Int((Double(base) + fraction).rounded()), texts.count - 1)
         if topID != texts[index].id { topID = texts[index].id }
+        let needed = SplitRoll.reach(for: index)
+        if reach < needed { reach = needed }
     }
 
     // MARK: - 快速定位条
@@ -401,7 +403,9 @@ private struct SplitHalf: View {
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrubLead * max(0, 1 - abs(position - start))
-                if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) { scrollID = topID }
+                if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) {
+                    roll.proxy?.scrollTo(texts[index].id, anchor: .top)
+                }
             }
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
@@ -452,11 +456,8 @@ private struct SplitHalf: View {
             roll.fraction = 0
             if toTail {
                 roll.proxy?.scrollTo(SplitTail(id: id), anchor: .top)
-            } else if scrollID == id {
-                // 滚动视图以为已经在这一句了，其实停在它和下一句之间。
-                roll.proxy?.scrollTo(id, anchor: .top)
             } else {
-                scrollID = id
+                roll.proxy?.scrollTo(id, anchor: .top)
             }
         }
     }

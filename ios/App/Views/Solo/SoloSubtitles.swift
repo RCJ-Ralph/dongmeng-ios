@@ -23,8 +23,9 @@ struct SoloSubtitles: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
+    /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
+    @State private var reach = 0
     @State private var topID: UUID?
-    @State private var scrollID: UUID?
     /// 用大字的那一句，滚动停下后才换；nil 是最新一句。
     @State private var largeID: UUID?
     @State private var scrubStart: Double?
@@ -123,6 +124,7 @@ struct SoloSubtitles: View {
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             roll.slid = 0
             roll.scroll(to: topID)
+            if topIndex == 0 { reach = 0 }
         }
         .onChange(of: restTicks) { _, _ in rested() }
         .onChange(of: isScrubbing) { _, scrubbing in
@@ -147,8 +149,8 @@ struct SoloSubtitles: View {
         let top = topIndex, base = self.base
         let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.count + $0.translation.count) })
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: L.lineGap * sy) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, line in
+            VStack(alignment: .leading, spacing: L.lineGap * sy) {
+                ForEach(Array(rows.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     let gap = (index == largeIndex ? L.gapAbove : index == largeIndex - 1 ? L.gapBelow : 0) * sy
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
                             isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
@@ -159,7 +161,8 @@ struct SoloSubtitles: View {
                             let shown = min(frame.height - gap, CGFloat(long.clear))
                             // 滑到顶栏后面的几句变虚。高过一屏的一句只看露出来的部分。
                             let middle = proxy.frame(in: .global).maxY - shown / 2
-                            let depth = min(max(0, (136 - middle / sy) / 58), 1)
+                            // 早就滑出屏幕的不用虚。
+                            let depth = middle < -60 * sy ? 0 : min(max(0, (136 - middle / sy) / 58), 1)
                             // 往底下滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
                             let gone = min(max(0, (inset - frame.minY) / max(frame.height, 1)), 1)
                             return content
@@ -183,7 +186,6 @@ struct SoloSubtitles: View {
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
-        .scrollPosition(id: $scrollID, anchor: .top)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: (L.textLeading + L.textWidth) * sx, height: L.height * sy)
@@ -222,6 +224,8 @@ struct SoloSubtitles: View {
         let rows = self.rows
         let index = min(Int((Double(base) + fraction).rounded()), rows.count - 1)
         if topID != rows[index].id { topID = rows[index].id }
+        let needed = SplitRoll.reach(for: index)
+        if reach < needed { reach = needed }
     }
 
     // MARK: - 快速定位条
@@ -300,7 +304,9 @@ struct SoloSubtitles: View {
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrubLead * max(0, 1 - abs(position - start))
-                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) { scrollID = topID }
+                if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) {
+                    roll.proxy?.scrollTo(rows[index].id, anchor: .top)
+                }
             }
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
@@ -347,12 +353,7 @@ struct SoloSubtitles: View {
             topID = id
             roll.id = id
             roll.fraction = 0
-            if scrollID == id {
-                // 滚动视图以为已经在这一句了，其实停在它和下一句之间。
-                roll.proxy?.scrollTo(id, anchor: .top)
-            } else {
-                scrollID = id
-            }
+            roll.proxy?.scrollTo(id, anchor: .top)
         }
     }
 }
