@@ -41,7 +41,8 @@ jobs:
 
       - name: 反复跑
         env:
-          LT_DIAG_TESTS: testMenuKeyClosesMenu testSoloPositionBar
+          LT_DIAG_TESTS: testSoloPositionBar testMenuKeyClosesMenu testFaceToFaceRoundTrip testSoloNewSentenceWhileLookingBack testFaceToFaceNewSentenceWhileLookingBack
           LT_DIAG_TIMES: 1
+          LT_DIAG_SCREENS: 'main'
           LT_DIAG_CORE: ''
         run: scripts/ci-diag.sh
