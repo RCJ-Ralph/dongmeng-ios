@@ -13,6 +13,7 @@ struct HistoryView: View {
     @State private var pendingDeletion: HistorySessionRecord?
     @State private var deletionTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmClear = false
 
     private var sessions: [HistorySessionRecord] {
@@ -117,7 +118,7 @@ struct HistoryView: View {
     @ViewBuilder private var undoBar: some View {
         if let pendingDeletion {
             HStack {
-                Text("已移除“\(pendingDeletion.displayTitle)”，5 秒后删除")
+                Text(undoText(pendingDeletion))
                     .font(.subheadline)
                     .lineLimit(2)
                 Spacer()
@@ -131,8 +132,15 @@ struct HistoryView: View {
             .padding()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    /// 能反悔多久。开着旁白时要先听完、再找到「撤销」，多留一些。
+    private var undoSeconds: Int { UIAccessibility.isVoiceOverRunning ? 20 : 5 }
+
+    private func undoText(_ session: HistorySessionRecord) -> String {
+        "已移除“\(session.displayTitle)”，\(undoSeconds) 秒后删除"
     }
 
     private func startRenaming(_ session: HistorySessionRecord) {
@@ -157,8 +165,9 @@ struct HistoryView: View {
     private func scheduleDeletion(_ session: HistorySessionRecord) {
         commitPendingDeletion()
         withAnimation { pendingDeletion = session }
+        AccessibilityNotification.Announcement(undoText(session) + "，可以撤销").post()
         deletionTask = Task {
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(undoSeconds))
             guard !Task.isCancelled else { return }
             commitPendingDeletion()
         }
@@ -175,12 +184,13 @@ struct HistoryView: View {
 
 private struct HistoryRow: View {
     let session: HistorySessionRecord
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(session.displayTitle)
                 .font(.headline)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             Text(AccountFormat.shortDate(session.createdAt))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -213,7 +223,7 @@ struct HistoryDetailView: View {
                     Section("\(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))") {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("原文").font(.caption).foregroundStyle(.secondary)
-                            Text(turn.sourceText).textSelection(.enabled)
+                            Text(turn.sourceText).textSelection(.enabled).spoken(turn.sourceText, in: turn.sourceLanguage)
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("译文").font(.caption).foregroundStyle(.secondary)
@@ -221,6 +231,7 @@ struct HistoryDetailView: View {
                                 .font(.title3)
                                 .foregroundStyle(LT.Color.accentLight)
                                 .textSelection(.enabled)
+                                .spoken(turn.translatedText, in: turn.targetLanguage)
                         }
                     }
                 }

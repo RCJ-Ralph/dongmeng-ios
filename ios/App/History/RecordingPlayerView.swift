@@ -62,7 +62,7 @@ struct RecordingPlayerView: View {
         .offset(y: 2.5 * u - 22)
         .accessibilityElement()
         .accessibilityLabel("播放进度")
-        .accessibilityValue("\(RecordingName.clock(shown))，共 \(RecordingName.clock(duration))")
+        .accessibilityValue("\(RecordingName.spoken(shown))，共 \(RecordingName.spoken(duration))")
         .accessibilityAdjustableAction { direction in
             guard canPlay else { return }
             playback.skip(direction == .increment ? 15 : -15)
@@ -80,10 +80,11 @@ struct RecordingPlayerView: View {
                 .accessibilityIdentifier("archive.player.elapsed")
             Spacer()
             Text("–" + RecordingName.clock(duration - Double(Int(shown))))
-                .accessibilityLabel("剩余 " + RecordingName.clock(duration - Double(Int(shown))))
+                .accessibilityLabel("剩余 " + RecordingName.spoken(duration - Double(Int(shown))))
                 .accessibilityIdentifier("archive.player.remaining")
         }
-        .font(LTFont.sora(16 * u))
+        // 上下都排着东西，字跟着系统放大会压到进度条和按键。
+        .font(LTFont.soraFixed(16 * u))
         .monospacedDigit()
         .foregroundStyle(LT.Color.secondary)
         .frame(width: 488 * u, height: 20 * u)

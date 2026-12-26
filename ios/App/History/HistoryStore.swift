@@ -515,6 +515,11 @@ enum HistoryFormat {
         }
     }
 
+    /// 旁白读的「中文译成英语」，不念箭头。
+    static func spokenPair(_ turn: HistoryTurnRecord) -> String {
+        "\(language(turn.sourceLanguage))译成\(language(turn.targetLanguage))"
+    }
+
     /// 「中文 → English、中文 → Français」；没有时「语言待识别」。
     static func pairs(_ session: HistorySessionRecord) -> String {
         let pairs = session.languagePairs

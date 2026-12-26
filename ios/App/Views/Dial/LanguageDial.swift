@@ -85,14 +85,6 @@ struct LanguageDial: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("语言转盘")
         .accessibilityValue("\(source.displayName) 译成 \(target.displayName)")
-        .accessibilityAdjustableAction { direction in
-            guard languagesEnabled else { return }
-            switch direction {
-            case .increment: nudge(by: 1)
-            case .decrement: nudge(by: -1)
-            default: break
-            }
-        }
     }
 
     private var anchoredIndex: Int { DialLanguage.index(of: activeLanguage) }
@@ -124,6 +116,7 @@ struct LanguageDial: View {
                   languagesEnabled: languagesEnabled,
                   enabledLanguages: enabledLanguages,
                   onSelect: { select($0) },
+                  onNudge: { if languagesEnabled { nudge(by: $0) } },
                   onLetter: { jump(toLetterIndex: $0) },
                   onSide: { tap($0) },
                   onSwap: { swap() })
