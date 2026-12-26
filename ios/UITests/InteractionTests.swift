@@ -2071,6 +2071,62 @@ final class InteractionTests: XCTestCase {
         }
     }
 
+    /// 几种状态一起来：一次只显示一个，点掉一个下一个再出来，红的先、黄的最后。
+    func testNoticesTakeTurns() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-notice-queue", "-LTNoticeIdle", "60",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch
+        let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
+        let action = app.buttons["capsule.notice.action"]
+        let circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForLabel(text, "录音未完整保存"))
+        // 红的没点掉，点别处只收成圆，后面的不出来。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
+        XCTAssertTrue(circle.waitForExistence(timeout: 4))
+        XCTAssertEqual(circle.label, "录音未完整保存")
+        circle.tap()
+        for (current, next) in [("录音未完整保存", "部分记录未保存"), ("部分记录未保存", "翻译响应超时")] {
+            XCTAssertTrue(waitForLabel(text, current))
+            XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "capsule.notice").count, 1, "一次只有一个")
+            action.tap()
+            XCTAssertTrue(waitForLabel(text, next), "点掉\(current)以后")
+        }
+        XCTAssertEqual(capsule.frame.maxX, app.buttons["菜单"].frame.minX - 8, accuracy: 1)
+        action.tap()
+        XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
+    }
+
+    /// 没权限点不掉，收成圆让后面的先出来；都点掉以后它再变回圆，按话筒重新展开。
+    func testMicrophoneNoticeStepsAside() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-notice-queue-mic", "-LTNoticeIdle", "60",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch
+        let action = app.buttons["capsule.notice.action"]
+        let circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForLabel(text, "麦克风权限已关闭"))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
+        XCTAssertTrue(waitForLabel(text, "录音未完整保存"))
+        XCTAssertEqual(app.buttons["f2f.mic.near"].value as? String, "麦克风权限已关闭", "显示着别的，话筒还是暗的")
+        // 显示着别的时候按话筒，也先把原因说出来。
+        app.buttons["f2f.mic.near"].tap()
+        XCTAssertTrue(waitForLabel(text, "麦克风权限已关闭"))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
+        XCTAssertTrue(waitForLabel(text, "录音未完整保存"), "没点掉的还在")
+        action.tap()
+        XCTAssertTrue(waitForLabel(text, "部分记录未保存"))
+        action.tap()
+        XCTAssertTrue(circle.waitForExistence(timeout: 4))
+        XCTAssertEqual(circle.label, "麦克风权限已关闭")
+        app.buttons["f2f.mic.near"].tap()
+        XCTAssertTrue(waitForLabel(text, "麦克风权限已关闭"))
+    }
+
     /// 转盘展开时胶囊跟着弧弯、菜单键顺着弧往下；弯着也点得到，点胶囊不会把转盘收回去。
     func testNoticeBendsWithDial() {
         let app = XCUIApplication()

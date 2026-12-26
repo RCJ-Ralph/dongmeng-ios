@@ -44,6 +44,8 @@ public struct LockGoo: Equatable, Sendable {
     private let lockRadius: CGFloat
     private let distance: CGFloat
     private let length: CGFloat
+    /// 锁那一端中间直的一段：状态胶囊连着的时候就可以是长的。
+    private let tail: CGFloat
     private let cut: CGFloat
     /// 还没分开，或者已经完全融进去了。
     private let isWhole: Bool
@@ -60,11 +62,13 @@ public struct LockGoo: Equatable, Sendable {
     }
 
     /// `distance`：两个圆心隔多远。`length`：话筒中间直的那一段。`cut`：0 连着，1 刚断，2 尖角收完。`neck`：连着时脖子半高。
-    public init(micRadius r1: CGFloat, lockRadius r2: CGFloat, distance d: CGFloat, length: CGFloat, cut: CGFloat, neck: CGFloat) {
+    public init(micRadius r1: CGFloat, lockRadius r2: CGFloat, distance d: CGFloat, length: CGFloat, cut: CGFloat, neck: CGFloat,
+                tail: CGFloat = 0) {
         micRadius = r1
         lockRadius = r2
         distance = d
         self.length = length
+        self.tail = tail
         self.cut = cut
         let whole = d < max(1, r1 - r2 + 0.5)
         isWhole = whole
@@ -106,6 +110,18 @@ public struct LockGoo: Equatable, Sendable {
             pen.arc(r1, to: CGPoint(x: -length - r1, y: 0))
             pen.arc(r1, to: CGPoint(x: -length, y: -r1))
         }
+        func finishLock(_ pen: inout Pen, to end: CGPoint) {
+            if tail > 0 {
+                pen.arc(r2, to: CGPoint(x: d, y: -r2))
+                pen.move(to: CGPoint(x: d + tail, y: -r2))
+            }
+            pen.arc(r2, to: CGPoint(x: d + tail + r2, y: 0))
+            if tail > 0 {
+                pen.arc(r2, to: CGPoint(x: d + tail, y: r2))
+                pen.move(to: CGPoint(x: d, y: r2))
+            }
+            pen.arc(r2, to: end)
+        }
         guard !isWhole else {
             pen.arc(r1, to: CGPoint(x: r1, y: 0))
             finishMic()
@@ -117,8 +133,7 @@ public struct LockGoo: Equatable, Sendable {
         pen.arc(r1, to: CGPoint(x: p1.x, y: -p1.y))
         if cut < 1, waist > i + 0.05 {
             pen.arc(f1, to: CGPoint(x: p2.x, y: -p2.y), sweeps: false)
-            pen.arc(r2, to: CGPoint(x: d + r2, y: 0))
-            pen.arc(r2, to: p2)
+            finishLock(&pen, to: p2)
             pen.arc(f1, to: p1, sweeps: false)
             finishMic()
             return [pen.arcs]
@@ -130,10 +145,31 @@ public struct LockGoo: Equatable, Sendable {
         finishMic()
         var other = Pen(at: tip2)
         other.arc(f2, to: CGPoint(x: p2.x, y: -p2.y), sweeps: false)
-        other.arc(r2, to: CGPoint(x: d + r2, y: 0))
-        other.arc(r2, to: p2)
+        finishLock(&other, to: p2)
         other.arc(f2, to: tip2, sweeps: false)
         return [pen.arcs, other.arcs]
+    }
+
+    /// 轮廓上密密的一圈点，好让每一点再各自挪到弯线上去。
+    public func points(inset: CGFloat = 0) -> [[CGPoint]] {
+        outline(inset: inset).map { arcs in
+            var points: [CGPoint] = []
+            for arc in arcs {
+                if let last = points.last {
+                    let gap = max(abs(arc.from.x - last.x), abs(arc.from.y - last.y))
+                    for step in 1..<max(2, Int((gap / 6).rounded(.up))) where gap > 6 {
+                        let x = CGFloat(step) / (gap / 6).rounded(.up)
+                        points.append(CGPoint(x: last.x + (arc.from.x - last.x) * x, y: last.y + (arc.from.y - last.y) * x))
+                    }
+                }
+                let count = max(1, Int((abs(arc.turn) / 0.11).rounded(.up)))
+                for step in 0...count {
+                    let angle = arc.start + arc.turn * CGFloat(step) / CGFloat(count)
+                    points.append(CGPoint(x: arc.center.x + arc.radius * cos(angle), y: arc.center.y + arc.radius * sin(angle)))
+                }
+            }
+            return points
+        }
     }
 
     private struct Pen {

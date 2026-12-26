@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Observation
 import UIKit.UIGestureRecognizerSubclass
 import LiveTransCore
 
@@ -18,8 +19,8 @@ enum NoticeTiming {
 
     /// 多久没人碰就收成圆。
     static var idle: Double { override ?? 4 }
-    /// 「录音已保存到本机」多久后消失。
-    static var saved: Double { override ?? 2 }
+    /// 「录音已保存到本机」多久后消失：分裂出来的那一下另算，看得清的有 2 秒。
+    static var saved: Double { override ?? 2.35 }
 }
 
 /// 转盘展开多少（`progress`）、语言名那一圈长出来多少（`ring`），一帧一帧传给里面，好让胶囊、菜单键和转盘一起弯。
@@ -36,140 +37,248 @@ struct Bending<Content: View>: View, Animatable {
     var body: some View { content(progress, ring) }
 }
 
+/// 胶囊这一刻画成什么样，动作由 `NoticeMotion` 一帧一帧走过去。
+/// 菜单键和胶囊共用一份：连着的时候是同一团，菜单键的底也由这一团来画。
+@Observable final class NoticeStage {
+    /// 每帧都变，只让真正要重画的小块去读（`NoticeMoving`）。
+    private(set) var motion = NoticeMotion()
+    /// 正画着的那一种，换的时候才变。
+    private(set) var notice: CapsuleNotice?
+    /// 正画着的那一种收成了圆。
+    private(set) var isCircle = false
+    /// 还和菜单键连着。
+    private(set) var isJoined = false
+    @ObservationIgnored private var goal = NoticeMotion.Goal()
+    @ObservationIgnored private var style = NoticeMotion.Style.split
+    @ObservationIgnored private var ticker: FrameTicker?
+    @ObservationIgnored private var firstShown: CFTimeInterval?
+
+    /// 截图用：停在分裂的第几帧（`main-notice-split-16`），或者收回的第几帧（`main-notice-melt-16`）。
+    @ObservationIgnored private let still: (isBack: Bool, frames: Int)? = {
+        #if DEBUG || PREVIEW_BYPASS
+        for (prefix, isBack) in [("main-notice-split-", false), ("main-notice-melt-", true)] {
+            if let name = LaunchScreen.name, name.hasPrefix(prefix), let frames = Int(name.dropFirst(prefix.count)) {
+                return (isBack, frames)
+            }
+        }
+        #endif
+        return nil
+    }()
+
+    func show(_ goal: NoticeMotion.Goal, style: NoticeMotion.Style) {
+        let isFirst = firstShown == nil
+        guard isFirst || goal != self.goal || style != self.style else { return }
+        let now = CACurrentMediaTime()
+        firstShown = firstShown ?? now
+        let changesPlace = style != self.style
+        self.goal = goal
+        self.style = style
+        if let still {
+            guard goal.notice != nil else { return }
+            var motion = still.isBack ? NoticeMotion(settled: goal, style: style) : NoticeMotion()
+            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: still.isBack ? .init() : goal, style: style) }
+            apply(motion)
+            return
+        }
+        // 一进来就有的、换到另一种模式的，直接在，不演出来的过程。
+        if changesPlace || now - (firstShown ?? now) < 0.4 {
+            apply(NoticeMotion(settled: goal, style: style))
+        } else {
+            apply(motion)
+            start()
+        }
+    }
+
+    private func apply(_ next: NoticeMotion) {
+        if motion != next { motion = next }
+        if notice != next.notice { notice = next.notice }
+        if isJoined != next.isJoined { isJoined = next.isJoined }
+        // 正给下一种让位的，保持当时的样子。
+        if next.isComing, goal.notice?.text == next.notice?.text, isCircle == goal.isOpen { isCircle = !goal.isOpen }
+    }
+
+    /// 只在有东西要动的时候跟着屏幕刷新，停稳就歇。
+    private func start() {
+        guard ticker == nil else { return }
+        ticker = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            var next = motion
+            let moves = next.step(dt, to: goal, style: style)
+            apply(next)
+            if !moves { ticker = nil }
+            return moves
+        }
+    }
+}
+
+/// 胶囊每动一帧，只重画里面这一小块。
+private struct NoticeMoving<Content: View>: View {
+    let stage: NoticeStage
+    @ViewBuilder let content: (NoticeMotion) -> Content
+
+    var body: some View { content(stage.motion) }
+}
+
+/// 菜单键的玻璃底：和胶囊连着的时候由那一团来画，它自己先收起来。
+struct MenuKeyFace: View {
+    let stage: NoticeStage
+
+    var body: some View {
+        ZStack {
+            // 阴影画在底色那层：画在玻璃上会透上来把键压暗，外面那圈又被底色盖住。
+            Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+            Circle().fill(LT.Color.glassTint)
+            // 466:31136 的玻璃边：大约 0.7pt。左上最亮，右下还有一圈淡的反光。
+            // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
+            Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75)
+        }
+        .opacity(stage.isJoined ? 0 : 1)
+        .transaction { $0.animation = nil }
+    }
+}
+
+/// 胶囊断开、融回去的那一下，菜单键跟着轻轻鼓一下。
+struct MenuKeySwell: ViewModifier {
+    let stage: NoticeStage
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(1 + max(-0.02, stage.motion.swell))
+    }
+}
+
+/// 现在有哪几种状态，一变就重新排；弹出来的那一种读给旁白听。
+struct NoticeFeed: ViewModifier {
+    let active: [CapsuleNotice]
+    /// 数字一变就把「没权限」重新展开：按了用不了的话筒，要让人看到原因。
+    let reminder: Int
+    @Binding var queue: NoticeQueue
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: active, initial: true) { _, active in queue.update(active) }
+            .onChange(of: reminder) { _, _ in
+                // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
+                DispatchQueue.main.async { queue.remindMicrophone() }
+            }
+            .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder))
+    }
+}
+
 /// 状态胶囊：左边图标、中间文字、右边白色按键；要点的提示都用这一种（画板「我方状态胶囊 · 状态规范」，2026-12-25 Ralph 定稿）。
 ///
 /// 高 44，和菜单键一样；白键高 36，上、下、右各留 4。整枚沿着 `row` 画：线直它就直，线弯它就弯（2026-12-26 Ralph 定）。
 ///
-/// 出来时先从菜单键后面露出圆、再拉长，收回时倒过来；4 秒没人碰、或者点了别处，就收成圆，点圆再展开。
-/// 手指按着不计时。全是弹簧，半路改主意也从当下的样子接着走。用旁白时不自己收。
+/// 出来时从菜单键里分裂出来，还连着就开始拉长，收回时倒过来融回去（2026-12-26 Ralph 定）；4 秒没人碰、或者点了别处，就收成圆，
+/// 点圆再展开。手指按着不计时。全是弹簧，半路改主意也从当下的样子接着走。用旁白时不自己收。同时有几种时先说哪个见 `NoticeQueue`。
 struct NoticeCapsule: View {
     /// nil 就是现在没有要说的。
-    var notice: CapsuleNotice?
+    var front: NoticeQueue.Front?
+    let stage: NoticeStage
     let row: NoticeRow
     let size: CGSize
     /// 最多多长。
     let maxLength: CGFloat
-    /// 从菜单键后面滑出来（面对面）；单向播报旁边没有键，只淡入。
+    /// 从菜单键里分裂出来（面对面）；单向播报旁边没有键，原地淡入。
     let slides: Bool
-    /// 数字一变就重新展开、重新计时：按了用不了的话筒，要让人看到原因。
-    var reminder = 0
     /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
     var isExplaining = false
-    var onAction: () -> Void
-    /// 点文字看原因和错误代码；没有更多可说时是 nil。
-    var onDetails: (() -> Void)?
+    var onFold: () -> Void
+    var onOpen: () -> Void
+    /// 按了白键。传的是眼睛看到的那一种，它可能正往回收、下一种已经在排着了。
+    var onAction: (CapsuleNotice) -> Void
+    /// 点文字看原因和错误代码。
+    var onDetails: (CapsuleNotice) -> Void
 
-    /// 最新要说的，动画中途回来时看它（闭包里的 `notice` 是当时那一份）。
-    @State private var latest: CapsuleNotice?
-    /// 正画着的那一种；收回的途中 `notice` 已经是 nil，它还在。
-    @State private var shown: CapsuleNotice?
-    @State private var reveal: CGFloat
-    @State private var isCollapsed = false
-    /// 还没拉开，或者正要收走：只剩一个圆。
-    @State private var isShut = false
-    @State private var ink: CGFloat = 1
     @State private var isPressed = false
-    /// 已经弹过一次的用量提醒；让位给别的状态之后回来，直接是圆。
-    @State private var shownUsage: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
 
-    init(notice: CapsuleNotice?, row: NoticeRow, size: CGSize, maxLength: CGFloat, slides: Bool, reminder: Int = 0, isExplaining: Bool = false,
-         onAction: @escaping () -> Void, onDetails: (() -> Void)? = nil) {
-        self.notice = notice
-        self.row = row
-        self.size = size
-        self.maxLength = maxLength
-        self.slides = slides
-        self.reminder = reminder
-        self.isExplaining = isExplaining
-        self.onAction = onAction
-        self.onDetails = onDetails
-        // 一进来就有的直接在，不演出来的过程。
-        _latest = State(initialValue: notice)
-        _shown = State(initialValue: notice)
-        _reveal = State(initialValue: notice == nil ? 0 : 1)
-    }
-
     private struct IdleKey: Equatable {
-        var text: String?
-        var isCollapsed: Bool
+        var turn: Int?
+        var isCircle: Bool?
         var isPressed: Bool
         var isExplaining: Bool
-        var reminder: Int
+    }
+
+    private func layout(_ notice: CapsuleNotice) -> NoticeFace {
+        NoticeFace(notice, scale: fontScale, maxLength: maxLength)
+    }
+
+    private var goal: NoticeMotion.Goal {
+        guard let front else { return .init(isHeld: isPressed) }
+        return .init(notice: front.notice, isOpen: !front.isCircle, isHeld: isPressed, length: layout(front.notice).length)
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let shown {
-                let face = NoticeFace(shown, scale: fontScale, maxLength: maxLength)
-                NoticeArt(open: isCollapsed || isShut ? 0 : 1, reveal: reveal,
-                          length: face.length, ink: ink, press: isPressed ? 1 : 0,
-                          face: face, row: row, size: size, slides: slides && !reduceMotion)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            if let shown = stage.notice {
+                let face = layout(shown)
+                NoticeMoving(stage: stage) { motion in
+                    NoticeArt(motion: motion, face: face, row: row, size: size)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 controls(face)
-                    .allowsHitTesting(notice != nil)
+                    .allowsHitTesting(front != nil)
             }
-            TouchWatch(onDown: touchDown, onUp: { setPressed(false) })
+            TouchWatch(onDown: touchDown, onUp: { isPressed = false })
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .onChange(of: notice) { old, new in change(from: old, to: new) }
-        .onChange(of: reminder) { _, _ in
-            // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
-            DispatchQueue.main.async { setCollapsed(false) }
+        .onChange(of: goal, initial: true) { _, goal in
+            stage.show(goal, style: reduceMotion ? .calm : slides ? .split : .inPlace)
         }
-        .task(id: IdleKey(text: notice?.text, isCollapsed: isCollapsed, isPressed: isPressed,
-                          isExplaining: isExplaining, reminder: reminder)) {
-            guard let notice else { return }
-            if notice.isUsage { shownUsage = notice.text }
-            guard notice.collapses, !isCollapsed, !isPressed, !isExplaining, !UIAccessibility.isVoiceOverRunning else { return }
+        .task(id: IdleKey(turn: front?.turn, isCircle: front?.isCircle, isPressed: isPressed, isExplaining: isExplaining)) {
+            guard let front, front.notice.collapses, !front.isCircle, !isPressed, !isExplaining,
+                  !UIAccessibility.isVoiceOverRunning else { return }
             try? await Task.sleep(for: .seconds(NoticeTiming.idle))
             guard !Task.isCancelled else { return }
-            setCollapsed(true)
+            onFold()
         }
     }
 
     // MARK: - 点按
 
-    /// 看不见的点按区域，形状和画出来的一样；旁白也认这几块。
+    /// 看不见的点按区域，形状和停稳以后的样子一样；旁白也认这几块。
     private func controls(_ face: NoticeFace) -> some View {
-        let start = row.end - (isCollapsed ? NoticeRow.height : face.length)
+        let notice = face.notice
+        let start = row.end - (stage.isCircle ? NoticeRow.height : face.length)
         let whole = row.band(from: start, to: row.end, thickness: NoticeRow.height)
         let box = whole.boundingBoxOfPath
         return ZStack(alignment: .topLeading) {
-            if isCollapsed {
+            if stage.isCircle {
                 area(whole, in: box) { shape in
-                    Button { setCollapsed(false) } label: { Color.clear.contentShape(shape) }
+                    Button {
+                        if front?.notice.text == notice.text { onOpen() }
+                    } label: { Color.clear.contentShape(shape) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(face.notice.text)
+                        .accessibilityLabel(notice.text)
                         .accessibilityHint("展开")
                         .accessibilityIdentifier("capsule.notice.circle")
                 }
             } else {
                 let textEnd = face.keyLength > 0 ? row.end - NoticeFace.keyInset - face.keyLength : row.end
                 area(row.band(from: start, to: textEnd, thickness: NoticeRow.height), in: box) { shape in
-                    if let onDetails {
-                        Button(action: onDetails) { Color.clear.contentShape(shape) }
+                    if notice.explanation != nil {
+                        Button { onDetails(notice) } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(face.notice.text)
+                            .accessibilityLabel(notice.text)
                             .accessibilityHint("查看详情")
                             .accessibilityIdentifier("capsule.notice.text")
                     } else {
                         Color.clear
                             .contentShape(shape)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(face.notice.text)
+                            .accessibilityLabel(notice.text)
                             .accessibilityAddTraits(.isStaticText)
                             .accessibilityIdentifier("capsule.notice.text")
                     }
                 }
-                if let title = face.notice.actionTitle {
+                if let title = notice.actionTitle {
                     // 白键四周 4 的边也算按键。
                     area(row.band(from: textEnd, to: row.end, thickness: NoticeRow.height), in: box) { shape in
-                        Button(action: act) { Color.clear.contentShape(shape) }
+                        Button { onAction(notice) } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(title)
                             .accessibilityIdentifier("capsule.notice.action")
@@ -190,80 +299,14 @@ struct NoticeCapsule: View {
             .offset(x: frame.minX - box.minX, y: frame.minY - box.minY)
     }
 
-    private func act() {
-        guard let notice else { return }
-        // 账户已停用：知道了以后只收成圆，提醒还在。去设置也一样，没改权限回来还看得到。
-        if notice.staysAfterDismiss || notice.action == .openSettings { setCollapsed(true) }
-        if !notice.staysAfterDismiss { onAction() }
-    }
-
     /// 手指落在屏幕上任何地方都会来一下；不影响别的按键和滚动。
     private func touchDown(_ point: CGPoint) {
-        guard let shown, notice != nil, !isExplaining else { return }
-        let length = isCollapsed ? NoticeRow.height : NoticeFace(shown, scale: fontScale, maxLength: maxLength).length
+        guard let front, let shown = stage.notice, !isExplaining else { return }
+        let length = stage.isCircle ? NoticeRow.height : layout(shown).length
         if row.band(from: row.end - length, to: row.end, thickness: NoticeRow.height).contains(point) {
-            setPressed(true)
-        } else if shown.collapses, !UIAccessibility.isVoiceOverRunning {
-            setCollapsed(true)
-        }
-    }
-
-    private func setPressed(_ pressed: Bool) {
-        guard isPressed != pressed else { return }
-        withAnimation(LT.Motion.noticePress(reduceMotion)) { isPressed = pressed }
-    }
-
-    // MARK: - 出来、换一种、收回
-
-    private func setCollapsed(_ collapsed: Bool) {
-        guard isCollapsed != collapsed else { return }
-        withAnimation(LT.Motion.noticeStretch(reduceMotion, opens: !collapsed)) { isCollapsed = collapsed }
-    }
-
-    private func change(from old: CapsuleNotice?, to new: CapsuleNotice?) {
-        latest = new
-        guard let new else {
-            // 先缩成圆，再退到菜单键后面。
-            if !reduceMotion {
-                withAnimation(LT.Motion.noticeStretch(reduceMotion, opens: false)) { isShut = true }
-            }
-            let delay = isCollapsed || !slides || reduceMotion ? 0 : 0.14
-            withAnimation(LT.Motion.noticeReveal(reduceMotion).delay(delay), completionCriteria: .logicallyComplete) {
-                reveal = 0
-            } completion: {
-                guard latest == nil else { return }
-                shown = nil
-            }
-            return
-        }
-        let startsCollapsed = new.isUsage && new.collapses && shownUsage == new.text
-        guard let shown, old != nil else {
-            // 先露出圆，再拉长。画出来以后（下一轮）再动，不然新加进来的直接就是终点的样子。
-            self.shown = new
-            ink = 1
-            isShut = !reduceMotion
-            isCollapsed = startsCollapsed
-            DispatchQueue.main.async {
-                guard latest != nil else { return }
-                withAnimation(LT.Motion.noticeReveal(reduceMotion)) { reveal = 1 }
-                withAnimation(LT.Motion.noticeStretch(reduceMotion, opens: true).delay(slides && !reduceMotion ? 0.1 : 0)) {
-                    isShut = false
-                }
-            }
-            return
-        }
-        guard shown.text != new.text else {
-            self.shown = new
-            return
-        }
-        setCollapsed(startsCollapsed)
-        // 旧字先淡掉，再换字、长短接着变，新字淡入。
-        withAnimation(.easeOut(duration: 0.1)) {
-            ink = 0
-        } completion: {
-            guard let latest else { return }
-            withAnimation(LT.Motion.noticeResize(reduceMotion)) { self.shown = latest }
-            withAnimation(.easeOut(duration: 0.18)) { ink = 1 }
+            isPressed = true
+        } else if front.notice.collapses, !front.isCircle, !UIAccessibility.isVoiceOverRunning {
+            onFold()
         }
     }
 }
@@ -317,8 +360,8 @@ private struct NoticeFace {
     static let keyPadding: CGFloat = 15
     static let keyGap: CGFloat = 12
     static let trailing: CGFloat = 16
-    /// 基线比中线低多少（画板 15 号字 5.04、14 号字 5.1）。
-    static let textDrop: CGFloat = 5.04 / 15
+    /// 基线比中线低多少（画板 15 号字 5.4、14 号字 5.1），标题和白键的字正好在同一条中线上。
+    static let textDrop: CGFloat = 5.4 / 15
     static let keyDrop: CGFloat = 5.1 / 14
 
     let notice: CapsuleNotice
@@ -360,60 +403,96 @@ private struct NoticeFace {
 
 // MARK: - 画
 
-/// 每一帧都由五个数算出来：拉开多少、露出多少、全长、字多浓、按下多少。弯多少在 `row` 里。
-private struct NoticeArt: View, Animatable {
-    /// 0 是 44 的圆，1 全拉开。
-    var open: CGFloat
-    /// 0 藏在菜单键后面，1 完全出来。
-    var reveal: CGFloat
-    var length: CGFloat
-    var ink: CGFloat
-    var press: CGFloat
-
+/// 照着这一帧的动作画。弯多少在 `row` 里。
+private struct NoticeArt: View {
+    let motion: NoticeMotion
     let face: NoticeFace
     let row: NoticeRow
     let size: CGSize
-    let slides: Bool
+    private let pose: NoticePose
 
-    typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
-    var animatableData: Pair {
-        get { Pair(AnimatablePair(open, reveal), AnimatablePair(length, AnimatablePair(ink, press))) }
-        set {
-            open = newValue.first.first
-            reveal = newValue.first.second
-            length = newValue.second.first
-            ink = newValue.second.second.first
-            press = newValue.second.second.second
-        }
+    init(motion: NoticeMotion, face: NoticeFace, row: NoticeRow, size: CGSize) {
+        self.motion = motion
+        self.face = face
+        self.row = row
+        self.size = size
+        pose = NoticePose(motion, row: row)
     }
 
     private static let height = NoticeRow.height
-    /// 滑到菜单键正后面要走多远：键的直径加中间的空。
-    private static let hiding = NoticeRow.height + NoticeRow.gap
 
     private func clamp(_ x: CGFloat) -> CGFloat { min(1, max(0, x)) }
     /// 从圆的数到拉开的数。
-    private func mix(_ shut: CGFloat, _ wide: CGFloat) -> CGFloat { shut + (wide - shut) * max(0, open) }
+    private func mix(_ shut: CGFloat, _ wide: CGFloat) -> CGFloat { shut + (wide - shut) * max(0, motion.open) }
 
     var body: some View {
-        let end = row.end + (slides ? Self.hiding * (1 - reveal) : 0)
-        let start = end - max(Self.height, mix(Self.height, length))
+        let start = pose.start, end = pose.end
         let middle = row.spot((start + end) / 2).point
-        let shownInk = clamp(ink)
         return ZStack(alignment: .topLeading) {
-            glass(start, end)
+            if let menu = pose.menu {
+                goo(menu, pose.drop)
+            } else {
+                glass(start, end)
+            }
             icon(start)
-                .opacity(shownInk)
             line(start, end)
             key(end)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        // 里面每一帧的位置都已经算好，不再各自动一遍。
-        .transaction { $0.animation = nil }
-        .scaleEffect(1 - 0.03 * press, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
+        .scaleEffect(1 - 0.03 * motion.press, anchor: UnitPoint(x: middle.x / size.width, y: middle.y / size.height))
         .compositingGroup()
-        .opacity(clamp(slides ? reveal * 3 : reveal))
+        .opacity(motion.opacity)
+        // 每一帧的位置都已经算好，不再叠别处的动画。
+        .transaction { $0.animation = nil }
     }
+
+    /// 和菜单键连着的一整团，或者刚断开、尖角还没收完的两团。
+    @ViewBuilder private func goo(_ menu: NoticePose.Blob, _ drop: NoticePose.Blob?) -> some View {
+        let body = path(menu.outline), w = pose.blend, m = pose.healed
+        body.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+        if let drop {
+            path(drop.outline).fill(LT.Color.page)
+                .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
+                .shadow(color: .black.opacity(0.24 * m), radius: 1.5, y: 1)
+            tint(drop, 0.22, 0.17)
+        }
+        tint(menu, 0.2 + 0.02 * w, 0.2 - 0.03 * w)
+        // 菜单键自己的亮边慢慢变成整团的亮边，断开以后再变回来。
+        let key = row.spot(row.key).point
+        path(menu.rim).stroke(AngularGradient(stops: LT.glassEdgeStops, center: unit(key.x, key.y),
+                                              startAngle: .degrees(0), endAngle: .degrees(360)), lineWidth: 0.75)
+            .opacity(1 - w)
+        shine(menu).opacity(w)
+        if let drop {
+            // 用量圈收成圆时，圈本身就是边。
+            shine(drop).opacity(face.notice.isUsage ? max(1 - m, clamp(motion.open * 3)) : 1)
+        }
+    }
+
+    private func path(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        path.addLines(points)
+        path.closeSubpath()
+        return path
+    }
+
+    private func tint(_ blob: NoticePose.Blob, _ top: CGFloat, _ bottom: CGFloat) -> some View {
+        path(blob.outline).fill(LinearGradient(colors: [LT.Color.text.opacity(top), LT.Color.text.opacity(bottom)],
+                                               startPoint: unit(blob.fill.from.x, blob.fill.from.y),
+                                               endPoint: unit(blob.fill.to.x, blob.fill.to.y)))
+    }
+
+    private func shine(_ blob: NoticePose.Blob) -> some View {
+        path(blob.rim).stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(blob.shine.from.x, blob.shine.from.y),
+                                             endPoint: unit(blob.shine.to.x, blob.shine.to.y)), lineWidth: 0.75)
+    }
+
+    private static let shineStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.42), location: 0),
+        .init(color: .white.opacity(0.20), location: 0.28),
+        .init(color: .white.opacity(0.10), location: 0.58),
+        .init(color: .white.opacity(0.30), location: 1),
+    ]
 
     /// 玻璃底：底下垫页面底色，字幕滚到后面也不透上来；边从左上亮到右下。
     @ViewBuilder private func glass(_ start: CGFloat, _ end: CGFloat) -> some View {
@@ -427,14 +506,10 @@ private struct NoticeArt: View, Animatable {
         band.fill(LinearGradient(colors: [LT.Color.text.opacity(0.22), LT.Color.text.opacity(0.17)],
                                  startPoint: unit(0, top), endPoint: unit(0, bottom)))
         Path(row.band(from: start + 0.375, to: end - 0.375, thickness: Self.height - 0.75))
-            .stroke(LinearGradient(stops: [
-                .init(color: .white.opacity(0.42), location: 0),
-                .init(color: .white.opacity(0.20), location: 0.28),
-                .init(color: .white.opacity(0.10), location: 0.58),
-                .init(color: .white.opacity(0.30), location: 1),
-            ], startPoint: unit(left.x, top), endPoint: unit(right.x, bottom)), lineWidth: 0.75)
+            .stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(left.x, top), endPoint: unit(right.x, bottom)),
+                    lineWidth: 0.75)
             // 用量圈收成圆时，圈本身就是边。
-            .opacity(face.notice.isUsage ? clamp(open * 3) : 1)
+            .opacity(face.notice.isUsage ? clamp(motion.open * 3) : 1)
     }
 
     private func unit(_ x: CGFloat, _ y: CGFloat) -> UnitPoint {
@@ -451,13 +526,16 @@ private struct NoticeArt: View, Animatable {
             default: CapsuleIcon(icon: face.notice.icon, color: face.notice.tone.color).frame(width: side, height: side)
             }
         }
+        // 从菜单键里挤出来时，图标跟着长出来。
+        .scaleEffect(0.6 + 0.4 * pose.icon)
+        .opacity(pose.icon * clamp(motion.ink))
         .modifier(OnRow(spot: row.spot(start + inset + side / 2)))
     }
 
     private func line(_ start: CGFloat, _ end: CGFloat) -> some View {
         let from = start + face.icon.inset + face.icon.open + face.icon.gap
         let room = end - mix(NoticeFace.keyInset, face.keyLength > 0 ? 16 + face.keyLength : NoticeFace.trailing)
-        let shade = clamp(open * 1.6 - 0.5) * clamp(ink)
+        let shade = clamp(motion.open * 1.6 - 0.5) * clamp(motion.ink)
         let out = face.text.rise - NoticeFace.textDrop * face.text.fontSize
         return ForEach(face.text.glyphs) { glyph in
             let s = from + glyph.middle
@@ -487,7 +565,7 @@ private struct NoticeArt: View, Animatable {
                         .modifier(OnRow(spot: row.spot(left + NoticeFace.keyPadding + glyph.middle, out: out)))
                 }
             }
-            .opacity(clamp(open * 2 - 1) * clamp(ink))
+            .opacity(clamp((motion.open - 0.5) / 0.4) * clamp(motion.ink))
         }
     }
 }

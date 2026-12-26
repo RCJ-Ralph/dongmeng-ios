@@ -153,7 +153,7 @@ import LiveTransCore
 }
 
 /// 跟着屏幕刷新走，一帧一帧报过了多少秒；`onFrame` 返回 false 就停。
-private final class FrameTicker: NSObject {
+final class FrameTicker: NSObject {
     private let onFrame: (Double) -> Bool
     private var link: CADisplayLink?
     private var last: CFTimeInterval?

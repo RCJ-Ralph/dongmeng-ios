@@ -66,6 +66,8 @@ struct RootView: View {
             return CapsuleNotice(text: "试用即将到期", icon: .planEnding, tone: .warning, action: .showUsage,
                                  actionTitle: "查看", explanation: "今天 21:30 到期。")
         case "cloudfull": return .cloudFull
+        // 停在从菜单键分裂出来、融回去的第几帧（`NoticeStage`）。
+        case let moment where moment.hasPrefix("split-") || moment.hasPrefix("melt-"): return .failure("翻译连接超时，请重新说一次")
         default: return nil
         }
     }
@@ -102,6 +104,11 @@ struct RootView: View {
             case "main-notice-error": NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"))
             case "main-notice-f2f":
                 NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"), conversation: true)
+            // 几种状态一起来：没翻成、录音没存全、记录没存上；后一个再加上没有麦克风权限。
+            case "main-notice-queue":
+                NoticeScreenshot(phase: .failed("翻译连接超时，请重新说一次"), conversation: true, cutsBoth: true)
+            case "main-notice-queue-mic":
+                NoticeScreenshot(phase: .failed(TranslationController.microphoneDenied), conversation: true, cutsBoth: true)
             // 底栏录音键固定在录音中（20:3959），光环冻结在 t=0（100%）或 t=1.6（15%）。
             case "main-key-recording": MainView(translator: screenshotTranslator, keyPreview: .full)
             case "main-key-dim": MainView(translator: screenshotTranslator, keyPreview: .dim)
@@ -224,16 +231,25 @@ private struct BoardScreenshot: View {
 
 /// 提示胶囊的截图：会话固定停在连接中或出错。
 private struct NoticeScreenshot: View {
+    @EnvironmentObject private var app: AppModel
     @StateObject private var translator: TranslationController
     private let conversation: Bool
+    /// 录音没存全、记录也没存上。
+    private let cutsBoth: Bool
 
-    init(phase: TranslationController.Phase, conversation: Bool = false) {
-        _translator = StateObject(wrappedValue: TranslationController.preview(phase: phase, conversation: conversation))
+    init(phase: TranslationController.Phase, conversation: Bool = false, cutsBoth: Bool = false) {
+        _translator = StateObject(wrappedValue: {
+            let translator = TranslationController.preview(phase: phase, conversation: conversation)
+            if cutsBoth { translator.recordingOutcome = .cut }
+            return translator
+        }())
         self.conversation = conversation
+        self.cutsBoth = cutsBoth
     }
 
     var body: some View {
         MainView(translator: translator, faceToFace: conversation, conversation: conversation)
+            .onAppear { if cutsBoth { app.history.saveFailed = true } }
     }
 }
 

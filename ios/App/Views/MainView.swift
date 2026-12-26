@@ -77,6 +77,9 @@ struct MainView: View {
     @State private var releaseTicks = 0
     /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
     @State private var openedNotice: CapsuleNotice?
+    /// 同时有几种状态时先说哪个，和胶囊正画成什么样。
+    @State private var notices = NoticeQueue()
+    @State private var noticeStage = NoticeStage()
     @State private var showsNotice = false
     /// `app.history.saveFailed` 的副本：主屏不直接观察存档，变了要自己收。
     @State private var saveFailed = false
@@ -482,7 +485,7 @@ struct MainView: View {
                 }
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
-                // 胶囊在菜单键底下：面对面时它从菜单键后面滑出来。两个都沿着同一条线，跟着转盘一起弯。
+                // 胶囊在菜单键底下：面对面时它从菜单键里分裂出来，连着时菜单键的底也归它画。两个都沿着同一条线，跟着转盘一起弯。
                 Bending(progress: panelIsOpen ? 1 : 0, ring: editing != nil || !arc ? 1 : 0) { progress, ring in
                     let row = noticeRow(progress, ring, w: w, h: h, sx: sx, sy: sy)
                     let key = row.spot(row.key)
@@ -571,7 +574,7 @@ struct MainView: View {
             }
         }
         .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
-        .modifier(NoticeSpeaker(notice: notice, reminder: micReminder))
+        .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices))
         .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
         .task(id: tapHint) {
             guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
@@ -722,14 +725,8 @@ struct MainView: View {
                 .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
                 .rotationEffect(.degrees(Double(tilt)))
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(LT.Color.glassTint))
-                .overlay {
-                    // 466:31136 的玻璃边：大约 0.7pt。左上最亮，右下还有一圈淡的反光。
-                    // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
-                    Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75)
-                }
-                // 阴影画在底色那层：画在玻璃上会透上来把键压暗，外面那圈又被底色盖住。
-                .background(Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
+                .background { MenuKeyFace(stage: noticeStage) }
+                .modifier(MenuKeySwell(stage: noticeStage))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("菜单")
@@ -753,23 +750,22 @@ struct MainView: View {
         }
     }
 
-    /// 这一刻要提示什么，只显示最要紧的一种：出错、没存好、连接中、存好了、套餐快到头。
+    /// 现在还没好的有哪几种，先显示哪个由 `NoticeQueue` 排。
     /// 单向播报收音时这个位置是状态胶囊，存没存好等这一段结束再提示（组件说明：同一屏不要同时出现两条）。
-    private var notice: CapsuleNotice? {
-        if let noticePreview { return noticePreview }
-        if case .failed(let message) = translator.phase { return .failure(message) }
-        if mode == .faceToFace, isMicOff { return .failure(TranslationController.microphoneDenied) }
-        let isFree = mode == .faceToFace || translator.phase == .idle
-        if isFree, translator.recordingOutcome == .cut { return .recordingCut }
-        if isFree, saveFailed { return app.history.isCloudFull ? .cloudFull : .textCut }
+    private var activeNotices: [CapsuleNotice] {
+        if let noticePreview { return [noticePreview] }
+        var active: [CapsuleNotice] = []
+        if case .failed(let message) = translator.phase { active.append(.failure(message)) }
+        if mode == .faceToFace, isMicOff { active.append(.failure(TranslationController.microphoneDenied)) }
         // 单向播报中途断线、正在接回来时，也换成「连接中」。
-        if translator.showsConnecting { return .connecting }
-        if isFree, translator.recordingOutcome == .saved { return .saved }
-        // 套餐快到期、用量快用完会一直在，排最后，不挡别的；红的先。
-        guard isFree else { return nil }
-        let usage = app.usedPercent.flatMap { CapsuleNotice.usage(percent: $0) }
-        if let usage, usage.tone == .danger { return usage }
-        return app.planEnding?.notice(at: Date()) ?? usage
+        if translator.showsConnecting { active.append(.connecting) }
+        guard mode == .faceToFace || translator.phase == .idle else { return active }
+        if translator.recordingOutcome == .cut { active.append(.recordingCut) }
+        if translator.recordingOutcome == .saved { active.append(.saved) }
+        if saveFailed { active.append(app.history.isCloudFull ? .cloudFull : .textCut) }
+        if let plan = app.planEnding?.notice(at: Date()) { active.append(plan) }
+        if let usage = app.usedPercent.flatMap({ CapsuleNotice.usage(percent: $0) }) { active.append(usage) }
+        return active
     }
 
     /// 状态胶囊沿着哪条线走。面对面在我方这边、底栏上面 12，和菜单键同一条，转盘展开时一起弯；
@@ -787,11 +783,9 @@ struct MainView: View {
         // 单向播报离左边菜单键至少 8；面对面左边距也是 16。
         let leading = isFace ? inset : inset + 22 * sx + key / 2 + NoticeRow.gap
         let trailing = isFace ? inset + key + NoticeRow.gap : inset
-        let notice = self.notice
-        return NoticeCapsule(notice: notice, row: row, size: size, maxLength: max(key, size.width - leading - trailing),
-                             slides: isFace, reminder: micReminder, isExplaining: showsNotice,
-                             onAction: { if let notice { act(on: notice) } },
-                             onDetails: notice?.explanation == nil ? nil : { if let notice { showDetails(notice) } })
+        return NoticeCapsule(front: notices.front, stage: noticeStage, row: row, size: size,
+                             maxLength: max(key, size.width - leading - trailing), slides: isFace, isExplaining: showsNotice,
+                             onFold: { notices.fold() }, onOpen: { notices.open() }, onAction: press, onDetails: showDetails)
             // 两种模式里是两枚，切换时不从一处飞到另一处。
             .id(isFace)
     }
@@ -801,7 +795,12 @@ struct MainView: View {
         showsNotice = true
     }
 
-    /// 提示胶囊的白色按键。
+    /// 提示胶囊的白色按键。点不掉的（没权限、账户停用、用量、套餐）只收成圆，提醒还在，让后面的先出来。
+    private func press(_ notice: CapsuleNotice) {
+        if notice.staysAfterAction { notices.acknowledge(notice) }
+        if !notice.staysAfterDismiss { act(on: notice) }
+    }
+
     private func act(on notice: CapsuleNotice) {
         switch notice.action {
         case nil:
@@ -811,7 +810,8 @@ struct MainView: View {
                 translator.recordingOutcome = nil
             } else if notice == .textCut {
                 app.history.saveFailed = false
-            } else {
+            } else if case .failed(let message) = translator.phase, CapsuleNotice.failure(message).text == notice.text {
+                // 点的可能是正往回收的那一种，别把刚来的红色一起收掉。
                 translator.clearFailure()
             }
         case .openSettings:
