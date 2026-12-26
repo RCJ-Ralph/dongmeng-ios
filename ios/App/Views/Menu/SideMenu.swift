@@ -339,13 +339,10 @@ struct SideMenuPanel: View {
                 .font(LTFont.soraFixed(14 * unit, .semibold))
                 .foregroundStyle(LT.Color.text)
                 .frame(width: L.key * unit, height: L.key * unit)
-                .background {
-                    MenuGlass()
-                    PuffGlow()
-                }
+                .background { MenuGlass() }
                 .contentShape(Circle())
         }
-        .buttonStyle(PuffStyle(length: L.key * unit))
+        .buttonStyle(.plain)
         .modifier(MenuRise(menu: menu, part: .avatar, unit: unit))
         .accessibilityLabel("设置，\(name)")
         .accessibilityIdentifier("menu.account")
@@ -709,7 +706,6 @@ private struct MenuSearch: View {
     let menu: MenuStage
     let unit: CGFloat
     @FocusState private var isFocused: Bool
-    @State private var isPressed = false
 
     private typealias L = SideMenuLayout
 
@@ -718,21 +714,19 @@ private struct MenuSearch: View {
             let length = L.key + L.searchGrow * flow.searchLength, share = flow.searchKey
             ZStack(alignment: .leading) {
                 MenuGlass()
-                PuffGlow()
-                PuffInk { FigmaIcon.search(color: $0) }
+                FigmaIcon.search()
                     .frame(width: 20 * unit, height: 20 * unit)
                     .frame(width: L.key * unit, height: L.key * unit)
                 if menu.isSearching {
                     field.opacity(Double(flow.searchText))
                 } else {
                     Button { if !menu.ateTouch { menu.search(true) } } label: { Color.clear.contentShape(Capsule()) }
-                        .buttonStyle(PressReport { isPressed = $0 })
+                        .buttonStyle(.plain)
                         .accessibilityLabel("搜索")
                         .accessibilityIdentifier("menu.search")
                 }
             }
             .frame(width: length * unit, height: L.key * unit)
-            .modifier(Puff(isPressed: isPressed && !menu.isSearching, length: L.key * unit))
             .scaleEffect(flow.isCalm ? 1 : MenuFlow.keyScale(share), anchor: .trailing)
             .opacity(Double(share))
             .padding(.trailing, L.right * unit)
@@ -798,7 +792,7 @@ private struct MenuNewKey: View {
                 .clipShape(Capsule(style: .circular))
                 .contentShape(Capsule(style: .circular))
             }
-            .buttonStyle(PuffStyle(length: (L.key + L.newGrow * flow.newLength) * unit))
+            .buttonStyle(.plain)
             .shadow(color: .black.opacity(0.4), radius: 7, y: 4)
             .accessibilityLabel("新建翻译")
             .accessibilityIdentifier("menu.new")
