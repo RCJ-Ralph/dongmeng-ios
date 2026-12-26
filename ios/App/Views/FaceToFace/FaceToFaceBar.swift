@@ -265,25 +265,29 @@ struct FaceToFaceBar: View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
             .contentShape(PanelTapShape(unit: u, isFace: isFace, hasLock: lock.near.isOut), eoFill: true)
-            .onTapGesture { location in
-                expand(location.x < L.panelSourceWidth * u ? .source : .target)
-            }
-            .gesture(sink(u))
+            .gesture(press(u))
             .offset(y: L.barTop * u)
             // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
             .accessibilityHidden(true)
     }
 
-    /// 往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
-    private func sink(_ u: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: Self.sinkSlop, coordinateSpace: .global)
+    /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
+    /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
+    private func press(_ u: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($isSinking) { _, sinking, _ in sinking = true }
             .onChanged { value in
                 let move = value.translation
-                guard keys.fan.isDragging || (move.height > 0 && move.height > abs(move.width)) else { return }
+                guard keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
                 keys.sink(by: (move.height - Self.sinkSlop) / u)
             }
-            .onEnded { _ in keys.endSink(isCancelled: false) }
+            .onEnded { value in
+                if keys.fan.isDragging {
+                    keys.endSink(isCancelled: false)
+                } else if hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
+                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
+                }
+            }
     }
 
     private static let sinkSlop: CGFloat = 8
@@ -397,6 +401,7 @@ struct FaceToFaceBar: View {
                                       time: key.opacity,
                                       clocks: clocks)
                             .contentShape(RecordReach(share: z, stretch: key.stretch))
+                            .contentShape(.accessibility, RecordReach(share: z, stretch: key.stretch, margin: 0))
                     }
                 }
                 .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
@@ -462,6 +467,7 @@ struct FaceToFaceBar: View {
             .frame(width: mic.width * u, height: mic.radius * 2 * u)
             // 专注时在屏幕角上，点按范围一直到屏幕边。
             .contentShape(MicReach(share: focus))
+            .contentShape(.accessibility, Capsule(style: .circular))
         }
     }
 
@@ -507,12 +513,14 @@ private struct RecordReach: Shape {
     let share: CGFloat
     /// 装着时间，往右拉长了多少。`rect` 的正中一直是最左边那个圆的圆心。
     let stretch: CGFloat
+    /// 比看到的多出来的一圈要不要：手指要，旁白的框不要。
+    var margin: CGFloat = 1
 
     func path(in rect: CGRect) -> Path {
         guard share > 0.5 else { return Path(ellipseIn: rect) }
         let key = ArchiveTopBarMetrics.key
         let spot = CGRect(x: rect.midX - key / 2, y: rect.midY - key / 2, width: key + stretch, height: key)
-        return ReachShape(top: 14, right: 14, bottom: 28, left: 16).path(in: spot)
+        return ReachShape(top: 14, right: 14, bottom: 28, left: 16, share: margin).path(in: spot)
     }
 }
 

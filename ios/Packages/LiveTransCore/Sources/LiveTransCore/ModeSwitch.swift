@@ -208,6 +208,8 @@ public struct ModeSwitch: Equatable, Sendable {
             }
         }
         guard isStill else { return }
+        // 字和线都到位了，切换那一刻留着的字数就不用了；商标键还要再走一会儿才停稳，等它的话另一边那句会闪回来。
+        for place in Place.allCases { self[place].held = nil }
         for place in Place.allCases where self[place].own < 1 {
             self[place].own = min(1, self[place].own + dt / self[place].rhythm.duration)
         }
