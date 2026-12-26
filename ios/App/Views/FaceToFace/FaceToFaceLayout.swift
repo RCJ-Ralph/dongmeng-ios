@@ -76,6 +76,8 @@ enum FaceToFaceLayout {
 
     /// 左上角整枚是对方话筒，这么宽；高仍是 44。和顶栏一样不随屏幕缩放。
     static let farMicWidth: CGFloat = 96
+    /// 对方的锁在话筒右边，隔这么远。
+    static let farLockGap: CGFloat = 8
     /// 顶栏正中的录音时长，字号 15。
     static let clockSize: CGFloat = 15
 }

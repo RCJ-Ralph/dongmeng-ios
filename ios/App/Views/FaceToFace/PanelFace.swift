@@ -29,7 +29,8 @@ struct PanelFace: View, Animatable {
     let onLetter: (Int) -> Void
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
-    @Environment(\.hidesTargetName) private var hidesTargetName
+    @Environment(\.mergesModeKeys) private var mergesModeKeys
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
     var animatableData: Pair {
@@ -94,12 +95,19 @@ struct PanelFace: View, Animatable {
     private static let chromeTop: CGFloat = 560
 
     private var chrome: some View {
+        Springing(value: mergesModeKeys ? 1 : 0) { out in
+            chromeBoard(ModeMerge(out: out, reduceMotion: reduceMotion))
+        }
+        .animation(TalkLockKey.slide(isOut: mergesModeKeys, reduceMotion: reduceMotion), value: mergesModeKeys)
+    }
+
+    private func chromeBoard(_ merge: ModeMerge) -> some View {
         Canvas { context, _ in
             var board = context
             board.scaleBy(x: unit, y: unit)
             board.translateBy(x: 0, y: -Self.chromeTop)
             paintSheet(board)
-            paintSlot(board)
+            paintSlot(board, merge: merge)
             if bend.progress > 0.02, ringShown > 0.005 {
                 paintTicks(board)
                 paintPointer(board)
@@ -145,16 +153,20 @@ struct PanelFace: View, Animatable {
         }
     }
 
-    /// 按键槽：直的胶囊弯成圆头弧。
-    private func paintSlot(_ context: GraphicsContext) {
+    /// 按键槽：直的胶囊弯成圆头弧。两枚模式键合成一枚时，右边那头跟着「面对面」键收过来，只剩一格。
+    private func paintSlot(_ context: GraphicsContext, merge: ModeMerge) {
+        let left = 1.5 * merge.progress
+        let right = 104.92 * merge.progress
+        var faded = context
+        faded.opacity = merge.opacity
         var slot = Path()
         Self.addArch(&slot,
-                     centerX: bend.mix(F.slot.x, D.slotCenter.x),
+                     centerX: bend.mix(F.slot.x, D.slotCenter.x) - (left + right) / 2,
                      top: bend.mix(F.slot.y, 690.9),
-                     half: bend.mix((F.slotWidth - F.slotHeight) / 2, 84.41),
+                     half: max(0.4, bend.mix((F.slotWidth - F.slotHeight) / 2, 84.41) + (left - right) / 2),
                      sag: 30.55 * bend.progress)
-        context.stroke(slot, with: .color(LT.Color.well),
-                       style: StrokeStyle(lineWidth: bend.mix(F.slotHeight, D.slotWidth), lineCap: .round))
+        faded.stroke(slot, with: .color(LT.Color.well),
+                     style: StrokeStyle(lineWidth: bend.mix(F.slotHeight, D.slotWidth), lineCap: .round))
     }
 
     /// 刻度从弧沿长出来，展开后和转盘的刻度重合。
@@ -279,8 +291,6 @@ struct PanelFace: View, Animatable {
                         .lineLimit(1)
                         .fixedSize()
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
-                        .opacity(hidesTargetName && side == .target ? 0 : 1)
-                        .animation(.easeInOut(duration: 0.22), value: hidesTargetName)
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)
                 .contentShape(Capsule())

@@ -173,15 +173,12 @@ struct FaceToFaceBar: View {
         // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
             dial(board: board)
-                .environment(\.hidesTargetName, lock.near.isOut)
+                .environment(\.mergesModeKeys, lock.near.isOut)
                 .allowsHitTesting(isRound)
             if !isRound {
                 expandArea(u, board: board)
             }
-            broadcastKey(u, board: board)
-                .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
-            faceKey(u, board: board)
-                .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
+            modeKeys(u, board: board)
             recordKey(u, board: board)
                 .offset(slide(from: L.record, to: DialLayout.record, u))
             // 锁从话筒后面出来，所以先画。
@@ -205,7 +202,7 @@ struct FaceToFaceBar: View {
     private func expandArea(_ u: CGFloat, board: CGSize) -> some View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
-            .contentShape(PanelTapShape(unit: u), eoFill: true)
+            .contentShape(PanelTapShape(unit: u, hasLock: lock.near.isOut), eoFill: true)
             .onTapGesture { location in
                 expand(location.x < L.panelSourceWidth * u ? .source : .target)
             }
@@ -238,7 +235,26 @@ struct FaceToFaceBar: View {
 
     // MARK: - 按键
 
-    private func broadcastKey(_ u: CGFloat, board: CGSize) -> some View {
+    /// 两枚模式键。我方的锁出来时合成「面对面」一枚，见 `ModeMerge`。
+    private func modeKeys(_ u: CGFloat, board: CGSize) -> some View {
+        Springing(value: lock.near.isOut ? 1 : 0) { out in
+            mergedKeys(ModeMerge(out: out, reduceMotion: reduceMotion), u, board: board)
+        }
+        .animation(TalkLockKey.slide(isOut: lock.near.isOut, reduceMotion: reduceMotion), value: lock.near.isOut)
+    }
+
+    private func mergedKeys(_ merge: ModeMerge, _ u: CGFloat, board: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            broadcastKey(merge, u, board: board)
+                .offset(slide(from: L.broadcast, to: DialLayout.broadcast, u))
+            faceKey(u, board: board)
+                .opacity(merge.opacity)
+                .offset(x: (L.broadcast.x - L.faceToFace.x) * u * merge.progress)
+                .offset(slide(from: L.faceToFace, to: DialLayout.faceToFace, u))
+        }
+    }
+
+    private func broadcastKey(_ merge: ModeMerge, _ u: CGFloat, board: CGSize) -> some View {
         DialSpot(center: CGPoint(x: L.broadcast.x * u, y: L.broadcast.y * u), board: board) {
             Button {
                 modeTicks += 1
@@ -251,9 +267,12 @@ struct FaceToFaceBar: View {
             .buttonStyle(LTPressStyle())
             // 录音中、说话中不能换模式；样子不变。
             .disabled(modeLocked)
+            .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * merge.hidden)
+            .opacity(Double(1 - merge.hidden))
             .accessibilityIdentifier("f2f.mode.broadcast")
             .accessibilityLabel("单向播报")
             .accessibilityHint("切换到单向播报")
+            .accessibilityHidden(lock.near.isOut)
         }
     }
 
@@ -313,15 +332,18 @@ struct FaceToFaceBar: View {
     }
 }
 
-/// 底栏里能点开转盘的地方：整条，挖掉录音键、单向播报键和话筒。
+/// 底栏里能点开转盘的地方：整条，挖掉录音键、单向播报键、话筒和出来了的锁。
 /// 只靠排在它们下面不够：话筒用不了时轻点一下，这里也会收到，提示原因的同时面板弹了出来。
 private struct PanelTapShape: Shape {
     let unit: CGFloat
+    var hasLock = false
 
     func path(in rect: CGRect) -> Path {
         typealias L = FaceToFaceLayout
         var path = Path(rect)
-        for (center, size) in [(L.record, L.keyDiameter), (L.broadcast, L.broadcastArt), (L.archive, L.keyDiameter)] {
+        var holes = [(L.record, L.keyDiameter), (L.broadcast, L.broadcastArt), (L.archive, L.keyDiameter)]
+        if hasLock { holes.append((L.faceToFace, L.keyDiameter)) }
+        for (center, size) in holes {
             path.addEllipse(in: CGRect(x: (center.x - size / 2) * unit, y: (center.y - L.barTop - size / 2) * unit,
                                        width: size * unit, height: size * unit))
         }
@@ -332,7 +354,7 @@ private struct PanelTapShape: Shape {
 /// 手指在话筒上做了什么。
 enum MicTouch {
     case down
-    /// 往屏幕中间走了多远，反方向是负的。
+    /// 往锁那边走了多远，反方向是负的。
     case move(CGFloat)
     case up
     /// 旁白轻点两下、或者点了锁：没在说就开始并锁住，在说就结束。
@@ -387,7 +409,7 @@ struct DimmedMic: ViewModifier {
 
 /// 零距离按下，系统取消手势时 GestureState 也会复位。每个话筒独立跟踪一根手指。
 struct MicPress: ViewModifier {
-    /// 屏幕中间在哪边：我方往上是 -1，对方往下是 1。
+    /// 锁在哪边：我方在左是 -1，对方在右是 1。
     let inward: CGFloat
     let touch: (MicTouch) -> Void
     @GestureState private var pressed = false
@@ -403,7 +425,7 @@ struct MicPress: ViewModifier {
                         sentDown = true
                         touch(.down)
                     }
-                    touch(.move(value.translation.height * inward))
+                    touch(.move(value.translation.width * inward))
                 }
                 .onEnded { _ in release() })
             .onChange(of: pressed) { _, down in

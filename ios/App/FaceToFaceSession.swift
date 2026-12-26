@@ -285,7 +285,7 @@ final class FaceToFaceSession {
         link(next)
     }
 
-    /// 手指往屏幕中间推到头：松手也接着收，再点一下才结束。
+    /// 手指往锁那边滑到头：松手也接着收，再点一下才结束。
     func lock(_ side: Side) {
         guard held == side else { return }
         isLocked = true

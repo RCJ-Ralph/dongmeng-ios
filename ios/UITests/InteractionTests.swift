@@ -1229,7 +1229,8 @@ final class InteractionTests: XCTestCase {
                                 timeout: timeout) == .completed
     }
 
-    /// 按住话筒往屏幕中间推就锁住，松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
+    /// 按住话筒往旁边的锁滑过去就锁住（我方往左，对方往右），松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
+    /// 我方的锁出来时两枚模式键合成一枚，说完再分开。
     func testFaceToFaceLockTalk() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "120",
@@ -1241,23 +1242,37 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertFalse(nearLock.exists)
 
-        // 没推到头就松手，和平时一样结束。
-        push(near, by: -24)
-        XCTAssertTrue(waitForValue(near, "按住说话"))
-        XCTAssertFalse(nearLock.exists)
+        // 没滑到头、上下滑、往反方向滑，松手都和平时一样结束。
+        for (dx, dy) in [(-24, 0), (0, -70), (0, 40)] as [(CGFloat, CGFloat)] {
+            push(near, by: dx, down: dy)
+            XCTAssertTrue(waitForValue(near, "按住说话"))
+            XCTAssertFalse(nearLock.exists)
+        }
         expectLabel(app.staticTexts["f2f.near.current"], "好的，我马上整理。")
+        push(far, by: -40)
+        XCTAssertTrue(waitForValue(far, "按住说话"))
+        XCTAssertFalse(farLock.exists)
 
         push(near, by: -70)
         XCTAssertTrue(waitForValue(near, locked), "松手以后还在收")
         XCTAssertTrue(nearLock.waitForExistence(timeout: 2))
         Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertEqual(nearLock.frame.midX, near.frame.midX, accuracy: 1)
-        XCTAssertEqual(nearLock.frame.midY, near.frame.midY - 63.5 * app.frame.width / 393, accuracy: 1)
-        assertMicrophones(app)
+        let unit = app.frame.width / 393
+        let face = app.descendants(matching: .any)["f2f.mode.facetoface"], broadcast = app.buttons["f2f.mode.broadcast"]
+        XCTAssertEqual(nearLock.frame.midX, near.frame.midX - 92.49 * unit, accuracy: 1)
+        XCTAssertEqual(nearLock.frame.midY, near.frame.midY, accuracy: 1)
+        XCTAssertEqual(nearLock.frame.height, near.frame.height, accuracy: 1)
+        XCTAssertEqual(face.frame.midX, 143.08 * unit, accuracy: 1, "两枚模式键合成白圈那一枚")
+        XCTAssertFalse(broadcast.exists)
         save(app, "f2f-lock-near.png")
         nearLock.tap()
         XCTAssertTrue(waitForValue(near, "按住说话"), "点锁结束")
         XCTAssertTrue(nearLock.waitForNonExistence(timeout: 2))
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "点锁不会弹出转盘")
+        XCTAssertTrue(broadcast.waitForExistence(timeout: 2))
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertEqual(face.frame.midX, 251.02 * unit, accuracy: 1, "说完再分开")
+        assertMicrophones(app, locked: false)
 
         push(near, by: -70)
         XCTAssertTrue(waitForValue(near, locked))
@@ -1267,7 +1282,12 @@ final class InteractionTests: XCTestCase {
         push(far, by: 70)
         XCTAssertTrue(waitForValue(far, locked))
         Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertEqual(farLock.frame.midY, far.frame.midY + 53, accuracy: 1)
+        XCTAssertEqual(farLock.frame.midX, far.frame.midX + 78, accuracy: 1)
+        XCTAssertEqual(farLock.frame.midY, far.frame.midY, accuracy: 1)
+        XCTAssertEqual(farLock.frame.height, far.frame.height, accuracy: 1)
+        // 对方说话时，我方的两枚模式键不动。
+        assertMicrophones(app)
+        XCTAssertEqual(face.frame.midX, 251.02 * unit, accuracy: 1)
         save(app, "f2f-lock-far.png")
         // 另一方开口：锁着的一句结束，这一方接着说。
         push(near, by: -70)
@@ -1296,9 +1316,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.isHittable)
     }
 
-    private func push(_ mic: XCUIElement, by distance: CGFloat) {
+    /// 按住话筒再滑，`distance` 往右为正。
+    private func push(_ mic: XCUIElement, by distance: CGFloat, down: CGFloat = 0) {
         let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: distance, dy: down)))
     }
 
     private func drag(_ bar: XCUIElement, by distance: CGFloat) {

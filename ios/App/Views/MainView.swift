@@ -484,16 +484,17 @@ struct MainView: View {
                     }
                 }
                 if mode == .faceToFace {
+                    TalkLockKey(side: .far, lock: lock) { touchMic(.far, .toggle) }
+                        .position(x: ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2, y: Self.topRowY * sy)
+                    // 排在锁后面画：锁周围淡出的那一圈不会压暗它。
                     ZStack {
                         if let start = translator.recordingSince {
-                            recordingClock(since: start)
+                            recordingClock(since: start, width: w, sx: sx)
                                 .transition(.opacity)
                         }
                     }
                     .animation(LT.Motion.letter(reduceMotion), value: isRecording)
                     .position(x: w / 2, y: Self.topRowY * sy)
-                    TalkLockKey(side: .far, lock: lock) { touchMic(.far, .toggle) }
-                        .position(x: ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2, y: Self.topRowY * sy)
                     farMic
                         .padding(.leading, ArchiveTopBarMetrics.inset * sx)
                         .frame(width: w, alignment: .leading)
@@ -654,10 +655,11 @@ struct MainView: View {
     }
 
     /// 录音时长，顶栏正中，和菜单键、对方话筒同一行；只在录音时有（2026-12-25 Ralph 定）。
-    private func recordingClock(since start: Date) -> some View {
+    private func recordingClock(since start: Date, width: CGFloat, sx: CGFloat) -> some View {
         TimelineView(.periodic(from: start, by: 1)) { context in
             let seconds = clockFrozen ? 192 : max(0, Int(context.date.timeIntervalSince(start)))
-            Text(SessionStatus.format(seconds: seconds))
+            let text = SessionStatus.format(seconds: seconds)
+            Text(text)
                 .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
                 .monospacedDigit()
                 .foregroundStyle(LT.Color.archiveSecondary)
@@ -665,8 +667,22 @@ struct MainView: View {
                 .accessibilityLabel("录音时长")
                 .accessibilityValue(SessionStatus.format(seconds: seconds))
                 .accessibilityIdentifier("f2f.clock")
+                .offset(x: lock.far.isOut ? clockShift(text, width: width, sx: sx) : 0)
         }
+        .animation(TalkLockKey.slide(isOut: lock.far.isOut, reduceMotion: reduceMotion), value: lock.far.isOut)
         .allowsHitTesting(false)
+    }
+
+    /// 时长平时在正中。屏幕窄、或者录满一小时字变长时，对方的锁出来会碰到它，就往右让开一点；放得下就不动。
+    private func clockShift(_ text: String, width: CGFloat, sx: CGFloat) -> CGFloat {
+        let font = UIFont(name: LTFont.SoraWeight.semibold.name, size: FaceToFaceLayout.clockSize)
+            ?? .monospacedDigitSystemFont(ofSize: FaceToFaceLayout.clockSize, weight: .semibold)
+        // 时长用等宽数字，比「0」还窄的数字也占一格。
+        let widest = String(text.map { (digit: Character) -> Character in digit.isNumber ? "0" : digit })
+        let half = (widest as NSString).size(withAttributes: [.font: font]).width / 2
+        let lockEdge = ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2
+            + TalkLockKey.home(.far) + ArchiveTopBarMetrics.key / 2
+        return max(0, lockEdge + 6 - (width / 2 - half))
     }
 
     /// 466:31136 菜单键：44×44（2026-12-16 Ralph 定：原 52 偏大，参照 Claude 改 44，图标 26→20），
@@ -995,7 +1011,7 @@ struct MainView: View {
 
     // MARK: - 翻译
 
-    /// 按下、往屏幕中间推、松开。锁住以后松手不算，再点一下话筒或锁才结束。
+    /// 按下、往锁那边滑、松开。锁住以后松手不算，再点一下话筒或锁才结束。
     private func touchMic(_ side: TranslationController.Side, _ touch: MicTouch) {
         switch touch {
         case .down:
