@@ -1,11 +1,13 @@
 import SwiftUI
+import UIKit
 import Observation
 import LiveTransCore
 
-/// 锁定说话（画板「锁定说话」，2026-12-26 Ralph 定）：按住满 0.35 秒，锁从话筒后面滑到旁边，和话筒一样高；
-/// 手指往锁那边滑到头就锁上（对方往右，我方往左），松手也接着听；再点一下话筒或锁，这一句结束。
+/// 锁定说话（画板「锁定说话」，2026-12-26 Ralph 定）：按住满 0.35 秒，锁从话筒里分裂出来，和话筒一样高，中间还连着一段；
+/// 手指往锁那边滑到头就拉断、锁上（对方往右，我方往左），松手也接着听；再点一下话筒或锁，这一句结束，锁融回话筒里。
+/// 连着的意思是松手就结束，断开的意思是松手也接着听。
 @Observable final class TalkLock {
-    /// 一侧那把锁的样子。退回话筒后面的路上保持当时的样子，不变色，锁扣也不弹开。
+    /// 一侧那把锁要变成什么样。动作由 `LockMotion` 一帧一帧走过去。
     struct Face: Equatable {
         var isOut = false
         var isShut = false
@@ -16,6 +18,12 @@ import LiveTransCore
     private(set) var near = Face()
     private(set) var far = Face()
     private(set) var isLocked = false
+    /// 两把锁这一帧走到哪。每帧都变，只让真正要重画的小块去读（`LockMoving`）。
+    private var nearMotion = LockMotion()
+    private var farMotion = LockMotion()
+    @ObservationIgnored private var lit: [SubtitleTranscript.Side: Bool] = [:]
+    @ObservationIgnored private var ticker: FrameTicker?
+    @ObservationIgnored private var isStill = false
     @ObservationIgnored private var held: SubtitleTranscript.Side?
     @ObservationIgnored private var reveal: Task<Void, Never>?
 
@@ -24,9 +32,33 @@ import LiveTransCore
 
     init() {}
 
-    init(showing side: SubtitleTranscript.Side, isLocked: Bool) {
-        self.isLocked = isLocked
-        self[side] = Face(isOut: true, isShut: isLocked, push: isLocked ? 1 : 0)
+    /// 截图用：停在动作的某一刻。
+    enum Moment: String, CaseIterable {
+        /// 锁出来了、往锁那边滑、刚拉断、锁上了、结束时两边刚碰上、正往回吸。
+        case offer, slide, snap, lock, touch, melt
+    }
+
+    init(showing side: SubtitleTranscript.Side, at moment: Moment) {
+        isStill = true
+        let open = LockMotion.Goal(isOut: true, isLit: true)
+        let slid = LockMotion.Goal(isOut: true, push: 0.8, isLit: true)
+        let shut = LockMotion.Goal(isOut: true, isShut: true, push: 1, isLit: true)
+        var motion = LockMotion()
+        func run(_ goal: LockMotion.Goal, frames: Int) {
+            for _ in 0..<frames { _ = motion.step(1.0 / 60, to: goal) }
+        }
+        switch moment {
+        case .offer: motion = LockMotion(settled: open)
+        case .slide: motion = LockMotion(settled: slid)
+        case .lock: motion = LockMotion(settled: shut)
+        case .snap: motion = LockMotion(settled: slid); run(shut, frames: 5)
+        case .touch: motion = LockMotion(settled: shut); run(.init(), frames: 5)
+        case .melt: motion = LockMotion(settled: shut); run(.init(), frames: 10)
+        }
+        isLocked = moment == .snap || moment == .lock
+        let isBack = moment == .touch || moment == .melt
+        let face = Face(isOut: !isBack, isShut: isLocked, push: isLocked ? 1 : moment == .slide ? 0.8 : 0)
+        if side == .near { near = face; nearMotion = motion } else { far = face; farMotion = motion }
     }
 
     private(set) subscript(side: SubtitleTranscript.Side) -> Face {
@@ -34,6 +66,37 @@ import LiveTransCore
         set {
             guard self[side] != newValue else { return }
             if side == .near { near = newValue } else { far = newValue }
+            start()
+        }
+    }
+
+    func motion(_ side: SubtitleTranscript.Side) -> LockMotion { side == .near ? nearMotion : farMotion }
+
+    /// 这一方正在说，蓝边亮着。
+    func light(_ side: SubtitleTranscript.Side, _ isLit: Bool) {
+        guard lit[side] ?? false != isLit else { return }
+        lit[side] = isLit
+        start()
+    }
+
+    private func goal(_ side: SubtitleTranscript.Side) -> LockMotion.Goal {
+        let face = self[side]
+        return .init(isOut: face.isOut, isShut: face.isShut, push: face.push, isLit: lit[side] ?? false)
+    }
+
+    /// 只在有东西要动的时候跟着屏幕刷新，停稳就歇。
+    private func start() {
+        guard !isStill, ticker == nil else { return }
+        let calm = UIAccessibility.isReduceMotionEnabled
+        ticker = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            var near = nearMotion, far = farMotion
+            let nearMoves = near.step(dt, to: goal(.near), isCalm: calm)
+            let farMoves = far.step(dt, to: goal(.far), isCalm: calm)
+            if near != nearMotion { nearMotion = near }
+            if far != farMotion { farMotion = far }
+            if !nearMoves, !farMoves { ticker = nil }
+            return nearMoves || farMoves
         }
     }
 
@@ -89,128 +152,230 @@ import LiveTransCore
     }
 }
 
-/// 话筒后面出来的那把锁，圆心就是话筒的圆心；出来以后停在话筒旁边，靠屏幕中间的一侧，上下边和话筒对齐。
-/// 每个动作都是弹簧，半路改主意也从当下的位置和速度接着走；数值和画板「锁定说话」一样。
+/// 跟着屏幕刷新走，一帧一帧报过了多少秒；`onFrame` 返回 false 就停。
+private final class FrameTicker: NSObject {
+    private let onFrame: (Double) -> Bool
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval?
+
+    init(onFrame: @escaping (Double) -> Bool) {
+        self.onFrame = onFrame
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        // 卡住很久以后也只走一小步，不会一下跳到头。
+        let dt = min(0.05, max(0.001, link.targetTimestamp - (last ?? link.timestamp)))
+        last = link.targetTimestamp
+        if !onFrame(dt) {
+            link.invalidate()
+            self.link = nil
+        }
+    }
+}
+
+/// 锁每动一帧，只重画里面这一小块。
+struct LockMoving<Content: View>: View {
+    let lock: TalkLock
+    let side: SubtitleTranscript.Side
+    @ViewBuilder let content: (LockMotion) -> Content
+
+    var body: some View { content(lock.motion(side)) }
+}
+
+/// 锁融进话筒、拉断的那一下，话筒跟着轻轻鼓一下。
+struct LockSwell: ViewModifier {
+    let lock: TalkLock
+    let side: SubtitleTranscript.Side
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(1 + max(-0.02, lock.motion(side).swell))
+    }
+}
+
+/// 锁露出来的时候，话筒和锁由同一团来画，话筒自己的键面先收起来。
+struct HidesUnderGoo: ViewModifier {
+    let lock: TalkLock
+    let side: SubtitleTranscript.Side
+
+    func body(content: Content) -> some View {
+        content.opacity(lock.motion(side).isShown ? 0 : 1)
+    }
+}
+
+/// 话筒自己那一圈蓝边：和锁连着的时候蓝边绕着整团走，断开以后、收短的时候才由它来画。
+struct HidesUnderGooEdge: ViewModifier {
+    let lock: TalkLock
+    let side: SubtitleTranscript.Side
+    let isEnding: Bool
+
+    func body(content: Content) -> some View {
+        let motion = lock.motion(side)
+        let isOwn = !motion.isShown || isEnding || LockPose(motion, mic: TalkLockKey.mic(side)).isSettled
+        content.opacity(isOwn ? 1 : 0)
+    }
+}
+
+/// 话筒和从它里面分裂出来的那把锁：按住时锁挤出来，中间连着一段；往锁那边滑，这一段越拉越细；锁上那一下断开，尖角收圆；
+/// 结束时两边先碰上，锁被吸回话筒里。排在话筒底下画，中心就是话筒的中心。形状见 `LockGoo`，动作见 `LockMotion`。
 struct TalkLockKey: View {
     let side: SubtitleTranscript.Side
     let lock: TalkLock
     /// 1pt 画板长度在屏幕上的长度。
     var unit: CGFloat = 1
+    var isTalking = false
+    /// 蓝边正在收短。
+    var isEnding = false
+    /// 话筒变暗时，和它连着的这一团一起变暗。
+    var isDimmed = false
     let onTap: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var isNear: Bool { side == .near }
 
-    private var state: TalkLock.Face { lock[side] }
-    private var isLocked: Bool { lock.isLocked(side) }
+    /// 对方：锁停在话筒右边隔 8。我方：停在「面对面」键让出来的位置。
+    static func mic(_ side: SubtitleTranscript.Side) -> LockPose.Mic {
+        typealias L = FaceToFaceLayout
+        let key = ArchiveTopBarMetrics.key
+        return side == .near
+            ? .init(radius: L.keyDiameter / 2, width: L.keyDiameter, home: L.archive.x - L.faceToFace.x, neck: L.nearLockNeck)
+            : .init(radius: key / 2, width: L.farMicWidth, home: L.farMicWidth / 2 + L.farLockGap + key / 2, neck: L.farLockNeck)
+    }
 
     var body: some View {
-        Springing(value: state.isOut ? 1 : 0) { out in
-            Springing(value: state.isShut ? 1 : 0) { shut in
-                Springing(value: state.push) { push in
-                    key(out: out, shut: shut, push: push)
-                }
-                .animation(spring(0.12, 1), value: state.push)
-            }
-            .animation(spring(0.36, 0.7), value: state.isShut)
-        }
-        .animation(Self.slide(isOut: state.isOut, reduceMotion: reduceMotion), value: state.isOut)
-    }
-
-    /// 锁进出的弹簧。底栏的模式键、底槽和顶上的录音时长跟着它一起动。
-    static func slide(isOut: Bool, reduceMotion: Bool) -> Animation {
-        if reduceMotion { return .easeInOut(duration: 0.3) }
-        return isOut ? .spring(response: 0.4, dampingFraction: 0.8) : .spring(response: 0.32, dampingFraction: 1)
-    }
-
-    /// 锁停在离话筒圆心多远的地方。对方：话筒右边隔 8。我方：「面对面」键让出来的位置。
-    static func home(_ side: SubtitleTranscript.Side, unit: CGFloat = 1) -> CGFloat {
-        typealias L = FaceToFaceLayout
-        return side == .near ? (L.faceToFace.x - L.archive.x) * unit
-            : L.farMicWidth / 2 + L.farLockGap + ArchiveTopBarMetrics.key / 2
-    }
-
-    private func key(out: CGFloat, shut: CGFloat, push: CGFloat) -> some View {
-        face(shut: min(1, max(0, shut)), push: min(1, max(0, push)))
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-            .overlay {
-                // 锁上以后才能点、旁白才读得到；没锁时整层不在。
-                if isLocked {
-                    Button(action: onTap) { Color.clear.contentShape(Circle()) }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(side == .near ? "f2f.lock.near" : "f2f.lock.far")
-                        .accessibilityLabel("已锁定，点一下结束这一句")
+        LockMoving(lock: lock, side: side) { motion in
+            ZStack {
+                if motion.isShown {
+                    face(LockPose(motion, mic: Self.mic(side)))
                         .transition(.identity)
                 }
             }
-            .scaleEffect(scale(out: out, shut: shut))
-            .opacity(shown(out))
-            .offset(x: travel(out: out, shut: shut, push: push))
-    }
-
-    /// 减弱动态效果时我方的锁等模式键淡掉、换好位置再出来。
-    private func shown(_ out: CGFloat) -> Double {
-        let value: CGFloat = reduceMotion && side == .near ? 2 * out - 1 : out * 2.5
-        return Double(min(1, max(0, value)))
-    }
-
-    /// 从话筒圆心走了多远。滑的时候跟着手多走一点，锁上时落回原位。
-    private func travel(out: CGFloat, shut: CGFloat, push: CGFloat) -> CGFloat {
-        let home = Self.home(side, unit: unit)
-        guard !reduceMotion else { return home }
-        let lead: CGFloat = 6 * unit * push * (1 - shut)
-        return home * out + (side == .near ? -lead : lead)
-    }
-
-    /// 出来时从七成大长到原样，锁上那一下轻轻鼓一下。
-    private func scale(out: CGFloat, shut: CGFloat) -> CGFloat {
-        guard !reduceMotion else { return 1 }
-        let grown: CGFloat = 0.7 + 0.3 * min(1.1, out)
-        let bump: CGFloat = 1 + 0.3 * shut * (1 - shut)
-        return grown * bump
-    }
-
-    private func spring(_ response: Double, _ damping: Double) -> Animation {
-        reduceMotion ? .easeOut(duration: 0.2) : .spring(response: response, dampingFraction: damping)
-    }
-
-    private func face(shut: CGFloat, push: CGFloat) -> some View {
-        let isNear = side == .near
-        let size = isNear ? FaceToFaceLayout.keyDiameter * unit : ArchiveTopBarMetrics.key
-        let icon: CGFloat = isNear ? 22 * unit : 20
-        // 滑的时候慢慢亮起来，锁上从那一档接着亮到全白。
-        let dim = 0.22 * push
-        let white = Double(dim + (1 - dim) * shut)
-        return ZStack {
-            // 键面和旁边的话筒一样：我方是底栏的深灰圆键，对方是玻璃。
-            if isNear {
-                Circle().fill(LT.Color.pressed)
-            } else {
-                Circle().fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
-                Circle().fill(LT.Color.glassTint)
+            .modifier(LockSwell(lock: lock, side: side))
+            // 每一帧都算好了位置，不要再叠别处的动画。
+            .transaction { $0.animation = nil }
+        }
+        .frame(width: Self.mic(side).width * unit, height: Self.mic(side).radius * 2 * unit)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .overlay {
+            // 锁上以后才能点、旁白才读得到；没锁时整层不在。
+            if lock.isLocked(side) {
+                Button(action: onTap) { Color.clear.contentShape(Circle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(isNear ? "f2f.lock.near" : "f2f.lock.far")
+                    .accessibilityLabel("已锁定，点一下结束这一句")
+                    .frame(width: Self.mic(side).radius * 2 * unit, height: Self.mic(side).radius * 2 * unit)
+                    .offset(x: (isNear ? -1 : 1) * Self.mic(side).home * unit)
+                    .transition(.identity)
             }
-            Circle().fill(LT.Color.primaryButton).opacity(white)
+        }
+        .onChange(of: isTalking && !isEnding, initial: true) { _, isLit in lock.light(side, isLit) }
+    }
+
+    private func face(_ pose: LockPose) -> some View {
+        ZStack {
             if !isNear {
-                Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(Double(1 - shut))
+                // 对方那半页的字就在锁后面，周围淡出一圈，字不会被切断。
+                Circle().fill(LT.Color.page).padding(-12).blur(radius: 7)
+                    .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
+                    .offset(x: pose.travel)
+                    .opacity(Double(pose.halo))
+                // 垫一层页面底色，字不透上来。
+                blob(pose, isLock: false).fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+                blob(pose, isLock: true).fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+                    .opacity(Double(pose.lockOpacity))
             }
             ZStack {
-                LockGlyph(lift: 3 * (1 - push)).stroke(LT.Color.icon, style: Self.stroke(icon))
-                LockGlyph(lift: 3 * (1 - push)).stroke(LT.Color.onLight, style: Self.stroke(icon)).opacity(Double(shut))
+                blob(pose, isLock: false).fill(isNear ? LT.Color.pressed : LT.Color.glassTint)
+                blob(pose, isLock: true).fill(isNear ? LT.Color.pressed : LT.Color.glassTint)
+                    .opacity(Double(pose.lockOpacity))
+                blob(pose, isLock: pose.isSplit).fill(white(pose)).opacity(Double(pose.white))
+                if !isNear {
+                    blob(pose, isLock: false, inset: 0.375).stroke(LT.glassEdge, lineWidth: 0.75)
+                    blob(pose, isLock: true, inset: 0.375).stroke(LT.glassEdge, lineWidth: 0.75).opacity(Double(pose.rim))
+                }
+                if !pose.isSettled, !isEnding {
+                    edge(pose).opacity(Double(pose.edge))
+                }
+                icon(pose)
             }
-            .frame(width: icon, height: icon)
-            .rotationEffect(.degrees(isNear ? 0 : 180))
+            .modifier(DimmedMic(isActive: isDimmed))
         }
-        .frame(width: size, height: size)
-        // 对方那半页的字就在锁后面，周围淡出一圈，字不会被切断。
-        .background {
-            if !isNear { Circle().fill(LT.Color.page).padding(-12).blur(radius: 7) }
-        }
-        .contentShape(Circle())
     }
 
-    /// 24 见方的图标线宽 2。
-    private static func stroke(_ icon: CGFloat) -> StrokeStyle {
-        StrokeStyle(lineWidth: icon / 12, lineCap: .round, lineJoin: .round)
+    private func blob(_ pose: LockPose, isLock: Bool, inset: CGFloat = 0) -> GooShape {
+        GooShape(goo: pose.goo, isLock: isLock, inset: inset, lead: Self.mic(side).lead, unit: unit, isMirrored: isNear)
+    }
+
+    /// 白色从锁那头漫进来，断开以后整个锁才全白。
+    private func white(_ pose: LockPose) -> LinearGradient {
+        let mic = Self.mic(side)
+        func point(_ x: CGFloat) -> UnitPoint {
+            let fraction = (mic.lead + x) / mic.width
+            return UnitPoint(x: 0.5 + (isNear ? -fraction : fraction), y: 0.5)
+        }
+        return LinearGradient(colors: [LT.Color.primaryButton.opacity(0), LT.Color.primaryButton],
+                              startPoint: point(pose.whiteFrom), endPoint: point(pose.whiteTo))
+    }
+
+    /// 沿着整团走的蓝边，粗细和光晕跟话筒自己那一圈（`TalkLight`）一样。
+    private func edge(_ pose: LockPose) -> some View {
+        let style = StrokeStyle(lineWidth: 2.5 * unit, lineJoin: .round)
+        let lines = ZStack {
+            blob(pose, isLock: false, inset: 1.25).stroke(LT.Color.talk, style: style)
+            blob(pose, isLock: true, inset: 1.25).stroke(LT.Color.talk, style: style).opacity(Double(pose.lockEdge))
+        }
+        return ZStack {
+            lines.blur(radius: 3.4 * unit).opacity(0.7)
+            lines
+        }
+    }
+
+    private func icon(_ pose: LockPose) -> some View {
+        let size: CGFloat = isNear ? 22 * unit : 20
+        // 24 见方的图标线宽 2。
+        let style = StrokeStyle(lineWidth: size / 12, lineCap: .round, lineJoin: .round)
+        let glyph = LockGlyph(turn: pose.bowTurn, lift: pose.bowLift)
+        return ZStack {
+            glyph.stroke(LT.Color.icon, style: style).opacity(Double(1 - pose.iconDark))
+            glyph.stroke(LT.Color.onLight, style: style).opacity(Double(pose.iconDark))
+        }
+        .frame(width: size, height: size)
+        .rotationEffect(.degrees(isNear ? 0 : 180))
+        .scaleEffect(pose.iconScale)
+        .opacity(Double(pose.iconOpacity))
+        .offset(x: (isNear ? -1 : 1) * pose.travel * unit)
+    }
+}
+
+/// `LockGoo` 的一圈轮廓，画在话筒那么大的框里，往锁那边伸出去。
+private struct GooShape: Shape {
+    let goo: LockGoo
+    /// 断开以后的锁那一圈；还连着时是空的。
+    let isLock: Bool
+    let inset: CGFloat
+    /// 话筒中心到靠锁那一端圆心。
+    let lead: CGFloat
+    let unit: CGFloat
+    /// 我方的锁在左边。
+    let isMirrored: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let contours = goo.outline(inset: inset)
+        var path = Path()
+        guard let arcs = isLock ? contours.dropFirst().first : contours.first, let first = arcs.first else { return path }
+        path.move(to: first.from)
+        for arc in arcs where arc.turn != 0 {
+            path.addRelativeArc(center: arc.center, radius: arc.radius,
+                                startAngle: .radians(Double(arc.start)), delta: .radians(Double(arc.turn)))
+        }
+        path.closeSubpath()
+        return path
+            .applying(CGAffineTransform(translationX: lead, y: 0))
+            .applying(CGAffineTransform(scaleX: isMirrored ? -unit : unit, y: unit))
+            .offsetBy(dx: rect.midX, dy: rect.midY)
     }
 }
 
@@ -227,19 +392,27 @@ struct Springing<Content: View>: View, Animatable {
     var body: some View { content(value) }
 }
 
-/// 24 见方的锁。`lift`：锁扣抬起多少，0 是合上。
+/// 24 见方的锁。开着和关着是两个样子：开着时锁扣绕右边那条腿转到锁身外面，关上时转回来扣下去（2026-12-26 Ralph 定）。
 private struct LockGlyph: Shape {
+    /// -1 开在外面，1 在锁身上方。
+    var turn: CGFloat
+    /// 锁扣抬起多少，0 是扣下去。
     var lift: CGFloat
 
     func path(in rect: CGRect) -> Path {
         let s = rect.width / 24
+        // 转到正侧面时锁扣是一条线。
+        let t = abs(turn) < 0.0125 ? 0.0125 : turn
+        let top = 7.5 - lift
         var path = Path(roundedRect: CGRect(x: 5, y: 11, width: 14, height: 10), cornerRadius: 2.4, style: .circular)
-        path.move(to: CGPoint(x: 8, y: 11))
-        path.addLine(to: CGPoint(x: 8, y: 7.5 - lift))
-        path.addArc(center: CGPoint(x: 12, y: 7.5 - lift), radius: 4,
-                    startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-        path.addLine(to: CGPoint(x: 16, y: 11 - lift))
-        return path.applying(CGAffineTransform(scaleX: s, y: s)).offsetBy(dx: rect.minX, dy: rect.minY)
+        path.move(to: CGPoint(x: 16, y: 11))
+        path.addLine(to: CGPoint(x: 16, y: top))
+        path.addRelativeArc(center: .zero, radius: 4, startAngle: .zero, delta: .degrees(-180),
+                            transform: CGAffineTransform(a: t, b: 0, c: 0, d: 1, tx: 16 - 4 * t, ty: top))
+        path.addLine(to: CGPoint(x: 16 - 8 * t, y: 11 - max(0, lift)))
+        // 开着时整个图标更宽，往左让一点，看着还在正中。
+        return path.applying(CGAffineTransform(translationX: -1.25 * (1 - turn), y: 0))
+            .applying(CGAffineTransform(scaleX: s, y: s)).offsetBy(dx: rect.minX, dy: rect.minY)
     }
 }
 
@@ -263,13 +436,13 @@ struct ModeMerge {
 }
 
 extension EnvironmentValues {
-    /// 我方的锁出来了，底栏的两枚模式键正合成一枚。
-    var mergesModeKeys: Bool {
-        get { self[MergesModeKeys.self] }
-        set { self[MergesModeKeys.self] = newValue }
+    /// 我方的锁出来时，底栏的两枚模式键合成一枚，底槽跟着它收。
+    var modeKeysLock: TalkLock? {
+        get { self[ModeKeysLock.self] }
+        set { self[ModeKeysLock.self] = newValue }
     }
 }
 
-private struct MergesModeKeys: EnvironmentKey {
-    static let defaultValue = false
+private struct ModeKeysLock: EnvironmentKey {
+    static let defaultValue: TalkLock? = nil
 }

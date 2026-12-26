@@ -29,7 +29,7 @@ struct PanelFace: View, Animatable {
     let onLetter: (Int) -> Void
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
-    @Environment(\.mergesModeKeys) private var mergesModeKeys
+    @Environment(\.modeKeysLock) private var modeKeysLock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
@@ -95,10 +95,15 @@ struct PanelFace: View, Animatable {
     private static let chromeTop: CGFloat = 560
 
     private var chrome: some View {
-        Springing(value: mergesModeKeys ? 1 : 0) { out in
-            chromeBoard(ModeMerge(out: out, reduceMotion: reduceMotion))
+        ZStack {
+            if let modeKeysLock {
+                LockMoving(lock: modeKeysLock, side: .near) { motion in
+                    chromeBoard(ModeMerge(out: motion.out, reduceMotion: reduceMotion))
+                }
+            } else {
+                chromeBoard(ModeMerge(out: 0, reduceMotion: reduceMotion))
+            }
         }
-        .animation(TalkLockKey.slide(isOut: mergesModeKeys, reduceMotion: reduceMotion), value: mergesModeKeys)
     }
 
     private func chromeBoard(_ merge: ModeMerge) -> some View {

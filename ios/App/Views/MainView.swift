@@ -494,7 +494,9 @@ struct MainView: View {
                     }
                 }
                 if mode == .faceToFace {
-                    TalkLockKey(side: .far, lock: lock) { touchMic(.far, .toggle) }
+                    TalkLockKey(side: .far, lock: lock, isTalking: talkingSide == .far, isEnding: translator.isTalkEnding,
+                                isDimmed: isBlocked(.far) || isMicOff) { touchMic(.far, .toggle) }
+                        .modifier(HeldScale(isHeld: heldMic == .far && !lock.far.isOut))
                         .position(x: ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2, y: Self.topRowY * sy)
                     // 排在锁后面画：锁周围淡出的那一圈不会压暗它。
                     ZStack {
@@ -644,6 +646,7 @@ struct MainView: View {
             FigmaIcon.mic(color: LT.Color.icon)
                 .frame(width: 21, height: 21)
             TalkEdge(isTalking: isTalking, isEnding: translator.isTalkEnding)
+                .modifier(HidesUnderGooEdge(lock: lock, side: .far, isEnding: translator.isTalkEnding))
         }
         .rotationEffect(.degrees(180))
         .frame(width: FaceToFaceLayout.farMicWidth, height: ArchiveTopBarMetrics.key)
@@ -653,6 +656,7 @@ struct MainView: View {
                 shape.fill(LT.Color.glassTint)
                 shape.strokeBorder(LT.glassEdge, lineWidth: 0.75)
             }
+            .modifier(HidesUnderGoo(lock: lock, side: .far))
         }
         .contentShape(shape)
         .modifier(TalkKey(side: .far, isTalking: isTalking, isHeld: heldMic == .far,
@@ -660,8 +664,12 @@ struct MainView: View {
                           isBlocked: isBlocked(.far), isOff: isMicOff, touch: { touchMic(.far, $0) }))
         .modifier(DimmedMic(isActive: isBlocked(.far) || isMicOff))
         // 对方那半页的字会排到顶栏后面，垫一层页面底色，字不透上来。
-        .background(shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4))
-        .modifier(HeldScale(isHeld: heldMic == .far && !lock.isLocked))
+        .background {
+            shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+                .modifier(HidesUnderGoo(lock: lock, side: .far))
+        }
+        .modifier(LockSwell(lock: lock, side: .far))
+        .modifier(HeldScale(isHeld: heldMic == .far && !lock.far.isOut))
     }
 
     /// 录音时长，顶栏正中，和菜单键、对方话筒同一行；只在录音时有（2026-12-25 Ralph 定）。
@@ -669,17 +677,19 @@ struct MainView: View {
         TimelineView(.periodic(from: start, by: 1)) { context in
             let seconds = clockFrozen ? 192 : max(0, Int(context.date.timeIntervalSince(start)))
             let text = SessionStatus.format(seconds: seconds)
-            Text(text)
-                .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
-                .monospacedDigit()
-                .foregroundStyle(LT.Color.archiveSecondary)
-                .fixedSize()
-                .accessibilityLabel("录音时长")
-                .accessibilityValue(SessionStatus.format(seconds: seconds))
-                .accessibilityIdentifier("f2f.clock")
-                .offset(x: lock.far.isOut ? clockShift(text, width: width, sx: sx) : 0)
+            let shift = clockShift(text, width: width, sx: sx)
+            LockMoving(lock: lock, side: .far) { motion in
+                Text(text)
+                    .font(LTFont.soraFixed(FaceToFaceLayout.clockSize, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(LT.Color.archiveSecondary)
+                    .fixedSize()
+                    .accessibilityLabel("录音时长")
+                    .accessibilityValue(SessionStatus.format(seconds: seconds))
+                    .accessibilityIdentifier("f2f.clock")
+                    .offset(x: shift * motion.out)
+            }
         }
-        .animation(TalkLockKey.slide(isOut: lock.far.isOut, reduceMotion: reduceMotion), value: lock.far.isOut)
         .allowsHitTesting(false)
     }
 
@@ -691,7 +701,7 @@ struct MainView: View {
         let widest = String(text.map { (digit: Character) -> Character in digit.isNumber ? "0" : digit })
         let half = (widest as NSString).size(withAttributes: [.font: font]).width / 2
         let lockEdge = ArchiveTopBarMetrics.inset * sx + FaceToFaceLayout.farMicWidth / 2
-            + TalkLockKey.home(.far) + ArchiveTopBarMetrics.key / 2
+            + TalkLockKey.mic(.far).home + ArchiveTopBarMetrics.key / 2
         return max(0, lockEdge + 6 - (width / 2 - half))
     }
 

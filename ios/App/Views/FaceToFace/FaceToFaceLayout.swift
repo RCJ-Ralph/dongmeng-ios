@@ -78,6 +78,9 @@ enum FaceToFaceLayout {
     static let farMicWidth: CGFloat = 96
     /// 对方的锁在话筒右边，隔这么远。
     static let farLockGap: CGFloat = 8
+    /// 锁还和话筒连着时，中间那段半高（画板「锁从话筒里分裂出来」，2026-12-26 Ralph 定）。
+    static let nearLockNeck: CGFloat = 11
+    static let farLockNeck: CGFloat = 9
     /// 顶栏正中的录音时长，字号 15。
     static let clockSize: CGFloat = 15
 }

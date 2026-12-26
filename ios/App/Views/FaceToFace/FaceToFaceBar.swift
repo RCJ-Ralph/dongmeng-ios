@@ -173,7 +173,7 @@ struct FaceToFaceBar: View {
         // 录音键、话筒、模式键一直是同一枚，展开时跟着槽滑过去：按着话筒缩回面板，手势不会断。
         return ZStack(alignment: .topLeading) {
             dial(board: board)
-                .environment(\.mergesModeKeys, lock.near.isOut)
+                .environment(\.modeKeysLock, lock)
                 .allowsHitTesting(isRound)
             if !isRound {
                 expandArea(u, board: board)
@@ -181,9 +181,11 @@ struct FaceToFaceBar: View {
             modeKeys(u, board: board)
             recordKey(u, board: board)
                 .offset(slide(from: L.record, to: DialLayout.record, u))
-            // 锁从话筒后面出来，所以先画。
+            // 锁从话筒里分裂出来：话筒的键面和锁是同一团，画在话筒图标底下。
             DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
-                TalkLockKey(side: .near, lock: lock, unit: u) { onTalk(.toggle) }
+                TalkLockKey(side: .near, lock: lock, unit: u, isTalking: isTalking, isEnding: isEnding,
+                            isDimmed: isBlocked || isMicOff) { onTalk(.toggle) }
+                    .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut))
             }
             .offset(slide(from: L.archive, to: DialLayout.archive, u))
             nearMic(u, board: board)
@@ -237,10 +239,9 @@ struct FaceToFaceBar: View {
 
     /// 两枚模式键。我方的锁出来时合成「面对面」一枚，见 `ModeMerge`。
     private func modeKeys(_ u: CGFloat, board: CGSize) -> some View {
-        Springing(value: lock.near.isOut ? 1 : 0) { out in
-            mergedKeys(ModeMerge(out: out, reduceMotion: reduceMotion), u, board: board)
+        LockMoving(lock: lock, side: .near) { motion in
+            mergedKeys(ModeMerge(out: motion.out, reduceMotion: reduceMotion), u, board: board)
         }
-        .animation(TalkLockKey.slide(isOut: lock.near.isOut, reduceMotion: reduceMotion), value: lock.near.isOut)
     }
 
     private func mergedKeys(_ merge: ModeMerge, _ u: CGFloat, board: CGSize) -> some View {
@@ -318,16 +319,19 @@ struct FaceToFaceBar: View {
         return DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
             ZStack {
                 Circle().fill(LT.Color.pressed)
+                    .modifier(HidesUnderGoo(lock: lock, side: .near))
                 FigmaIcon.mic(color: LT.Color.icon)
                     .frame(width: 19.207 * u, height: 19.207 * u)
                 TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
+                    .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding))
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
             .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
                               isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
             .modifier(DimmedMic(isActive: isBlocked || isMicOff))
-            .modifier(HeldScale(isHeld: isHeld && !lock.isLocked))
+            .modifier(LockSwell(lock: lock, side: .near))
+            .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut))
         }
     }
 
@@ -392,7 +396,7 @@ struct TalkKey: ViewModifier {
     }
 }
 
-/// 按住说话键时整枚（连键底）缩到 0.96，和其他按键一样。
+/// 按住说话键时整枚（连键底）缩到 0.96，和其他按键一样；锁挤出来时回到原来大小。
 struct HeldScale: ViewModifier {
     let isHeld: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
