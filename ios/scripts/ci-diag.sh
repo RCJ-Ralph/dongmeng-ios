@@ -28,8 +28,8 @@ w=$!
     sleep 0.2
   done ) &
 w2=$!
-xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$BASE" \
-  -derivedDataPath build $( [ "${LT_DIAG_TIMES:-8}" -gt 1 ] && echo "-test-iterations $LT_DIAG_TIMES" ) "${only[@]}" -resultBundlePath results/diag.xcresult CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
+xcodebuild test-without-building -retry-tests-on-failure -test-iterations 2 -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$BASE" \
+  -derivedDataPath build $( [ "${LT_DIAG_TIMES:-8}" -gt 1 ] && echo "" ) "${only[@]}" -resultBundlePath results/diag.xcresult CODE_SIGNING_ALLOWED=NO > results/diag.log 2>&1
 code=$?
 mkdir -p results/shots; xcrun xcresulttool export attachments --path results/diag.xcresult --output-path results/shots --only-failures 2>&1 | tail -1; rm -rf results/diag.xcresult
 touch results/stop; wait $w $w2

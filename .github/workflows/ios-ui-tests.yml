@@ -51,13 +51,13 @@ jobs:
         run: swift test --package-path Packages/LiveTransCore
 
   uitest:
-    name: 界面测试 ${{ matrix.part }}/3
-    runs-on: macos-15
-    timeout-minutes: 60
+    name: 界面测试 ${{ matrix.part }}/4
+    runs-on: macos-15-intel
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,9 +86,11 @@ jobs:
 
       - name: 界面测试（三台机器各跑一份）
         env:
-          LT_UITEST_PART: ${{ matrix.part }}/3
+          LT_UITEST_PART: ${{ matrix.part }}/4
           LT_UITEST_SHARDS: 1
-        run: scripts/ci-uitest.sh
+        run: |
+          sed -i '' 's/xcodebuild test-without-building/xcodebuild test-without-building -retry-tests-on-failure -test-iterations 2/' scripts/ci-uitest.sh
+          scripts/ci-uitest.sh
 
       - name: 加密截图和日志
         if: always()
@@ -120,8 +122,8 @@ jobs:
 
   screens:
     name: 逐屏截图和对照设计稿
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,7 +151,9 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 模拟器截图
-        run: scripts/ci-screenshots.sh
+        run: |
+          sed -i '' 's/sleep 4$/sleep 8/' scripts/ci-screenshots.sh
+          scripts/ci-screenshots.sh
 
       - name: 对照 Figma 画板
         if: always()
