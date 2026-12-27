@@ -81,6 +81,11 @@ jobs:
           ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
           "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
 
+      - name: 没有着色器工具就先装上
+        run: |
+          printf 'kernel void k() {}\n' > "$RUNNER_TEMP/t.metal"
+          xcrun -sdk iphonesimulator metal -c "$RUNNER_TEMP/t.metal" -o "$RUNNER_TEMP/t.air" || xcodebuild -downloadComponent MetalToolchain
+
       - name: 编译 App（模拟器）
         run: scripts/ci-build.sh
 
@@ -150,6 +155,11 @@ jobs:
             "$zip" | shasum -a 256 -c -
           ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
           "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 没有着色器工具就先装上
+        run: |
+          printf 'kernel void k() {}\n' > "$RUNNER_TEMP/t.metal"
+          xcrun -sdk iphonesimulator metal -c "$RUNNER_TEMP/t.metal" -o "$RUNNER_TEMP/t.air" || xcodebuild -downloadComponent MetalToolchain
 
       - name: 编译 App（模拟器）
         run: scripts/ci-build.sh
