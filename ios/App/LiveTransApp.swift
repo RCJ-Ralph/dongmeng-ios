@@ -33,6 +33,23 @@ enum LaunchScreen {
     /// 测试用：一进主屏底部就是弧形。
     static var opensArc: Bool { ProcessInfo.processInfo.arguments.contains("-LTArc") }
 
+    /// 截图用（`-LTScroll 120`）：最上面那一页往上滑这么多，看顶边的玻璃。
+    static func scrollIfAsked() {
+        #if DEBUG
+        let away = UserDefaults.standard.double(forKey: "LTScroll")
+        guard away > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            func all(_ view: UIView) -> [UIScrollView] { (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap(all) }
+            let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            var top = windows.first?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            let views = top.map { all($0.view) } ?? []
+            guard let view = views.filter({ $0.window != nil && $0.bounds.height > 200 }).max(by: { $0.bounds.height < $1.bounds.height }) else { return }
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: view.contentOffset.y + away), animated: false)
+        }
+        #endif
+    }
+
     /// 截图用（`-LTDrawn`）：第一帧画出来以后留个记号，脚本看到了再拍。
     static func markDrawn() {
         #if DEBUG
@@ -92,6 +109,12 @@ struct RootView: View {
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
+            // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
+            case "main-cards": MainView(translator: screenshotTranslator)
+            case "main-f2f-cards": MainView(translator: screenshotTranslator, faceToFace: true)
+            // `custom-swipe-44`：第二张左滑到 44 停住。
+            case let screen? where screen == "custom" || screen.hasPrefix("custom-swipe-"): RealPage { CustomPage(store: app.preferences) }
+            case "custom-add", "custom-full": RealPage { CustomPage(store: app.preferences, isAdding: forcedScreen == "custom-add") }
             case "main-arc": MainView(translator: screenshotTranslator, arc: true)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case let screen? where screen.hasPrefix("main-switch-"):
@@ -127,26 +150,26 @@ struct RootView: View {
             case "main-key-recording": MainView(translator: screenshotTranslator, keyPreview: .full)
             case "main-key-dim": MainView(translator: screenshotTranslator, keyPreview: .dim)
             case "main-f2f-key-recording": MainView(translator: screenshotTranslator, faceToFace: true, keyPreview: .full)
-            case "account": SettingsHomeView(model: app.makeAccountCenter())
+            case "account": RealPage(isPushed: false) { SettingsHomeView(model: app.makeAccountCenter()) }
             case "side-menu": MainView(translator: screenshotTranslator, opensMenu: true)
             case let screen? where screen.hasPrefix("side-menu-"): MenuScreenshot(screen: screen)
-            case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
-            case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
-            case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
+            case "account-security": HeldAccountCenter(app.makeAccountCenter()) { model in RealPage { AccountSecurityPage(model: model) } }
+            case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in RealPage { AccountDevicesPage(model: model) } }
+            case "account-usage": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountUsagePage(model: model).modifier(UsageCloseButton()) } }
             // 用量统计（画布 C 版）：周、日（今天）、语言对详情周 / 日（中文 → 英语）。示例数据和画布同一个种子。
             // HeldAccountCenter 只建一次 model：RootView 重算 body 时换了 store，页面的 .task(id:) 不会重跑，截图会是空的。
-            case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats) } }
-            case "usage-stats-day": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats, mode: .day) } }
+            case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in RealPage(isSheet: false) { UsageStatsPage(store: model.stats) } }
+            case "usage-stats-day": HeldAccountCenter(app.makeAccountCenter()) { model in RealPage(isSheet: false) { UsageStatsPage(store: model.stats, mode: .day) } }
             case "usage-lang", "usage-lang-day":
                 HeldAccountCenter(app.makeAccountCenter()) { model in
-                    NavigationStack {
+                    RealPage(isSheet: false) {
                         UsageLangDetailPage(store: model.stats, pair: LangPair(source: "zh", target: "en"),
                                             mode: forcedScreen == "usage-lang" ? .week : .day,
                                             monday: model.stats.monday(of: model.stats.today), day: model.stats.today)
                     }
                 }
-            case "plans": PlansView(store: .preview(status: CloudSubscription(plan: .pro)))
-            case "account-settings": NavigationStack { AccountSettingsPage(model: app.makeAccountCenter(), onDeleted: {}) }
+            case "plans": RealPage(isPushed: false) { PlansView(store: .preview(status: CloudSubscription(plan: .pro))) }
+            case "account-settings": HeldAccountCenter(app.makeAccountCenter()) { model in RealPage { AccountSettingsPage(model: model, onDeleted: {}) } }
             case "history": ArchiveScreen(store: app.history, onClose: {})
             case "archive-day":
                 ArchiveScreen(store: app.history, initialRoute: .day(app.history.library.visibleSessions().first?.createdAt ?? Date()),
@@ -179,7 +202,10 @@ struct RootView: View {
                 LaunchFlow(isLoggedIn: app.isLoggedIn)
             }
         }
-        .onAppear { LaunchScreen.markDrawn() }
+        .onAppear {
+            LaunchScreen.markDrawn()
+            LaunchScreen.scrollIfAsked()
+        }
         // 登录后取价格和当前订阅，并开始监听续订等外部交易。
         .task(id: app.isLoggedIn) {
             #if DEBUG || PREVIEW_BYPASS
@@ -189,6 +215,7 @@ struct RootView: View {
                 await app.rememberOwner()
                 // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
                 Task { await app.history.sync() }
+                Task { await app.preferences.sync() }
                 await app.subscriptions.start()
             }
         }
@@ -330,6 +357,35 @@ private struct NoticeScreenshot: View {
 }
 
 /// 截图路由用：AccountCenterModel 只在第一次出现时建一次，之后 body 重算也沿用同一个。
+/// 补拍用：按真机的打开方式放，从上一页点进来（有返回键）、装在底下弹出的那一页里。
+private struct RealPage<Page: View>: View {
+    var isSheet = true
+    var isPushed = true
+    @ViewBuilder let page: () -> Page
+    @State private var path = [0]
+
+    var body: some View {
+        if isSheet {
+            LT.Color.page.ignoresSafeArea()
+                .sheet(isPresented: .constant(true)) {
+                    stack.presentationDragIndicator(.visible).presentationBackground(LT.Color.page).preferredColorScheme(.dark)
+                }
+        } else {
+            stack
+        }
+    }
+
+    @ViewBuilder private var stack: some View {
+        if isPushed {
+            NavigationStack(path: $path) {
+                LT.Color.page.ignoresSafeArea().navigationDestination(for: Int.self) { _ in page() }
+            }
+        } else {
+            page()
+        }
+    }
+}
+
 private struct HeldAccountCenter<Content: View>: View {
     @StateObject private var model: AccountCenterModel
     private let content: (AccountCenterModel) -> Content

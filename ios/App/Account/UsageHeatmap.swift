@@ -3,7 +3,7 @@ import LiveTransCore
 
 /// 用量页「累计」卡：GitHub 式周格热力图（Ralph 2026-12-16 在画布上选了 A 版）。
 /// 一列一周（周一在上），最右一列是本周；一格一天，按当天翻译分钟数分 5 档颜色。
-/// 平时不写说明文字，点一格在格子上方冒一个小气泡「12月15日 · 35 分」，再点一下收起。
+/// 只给人看，不能点、不能选；今天那一格描一圈白（2026-12-27 Ralph 定，点格子冒日期气泡拿掉）。
 /// 数据来自 `/account/usage` 的会话列表，在 App 里按本地日期汇总（后端没有按天汇总的接口）。
 struct UsageHeatmap: View {
     static let weeks = 22
@@ -11,8 +11,6 @@ struct UsageHeatmap: View {
     var items: [AccountUsageItem]
     var now: Date
     @Environment(\.settingsUnit) private var u
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selected: Date?
 
     // 设计稿尺寸（393 宽）：格子 11、间距 3、星期列宽 12 + 6。
     private let cell: CGFloat = 11
@@ -177,29 +175,19 @@ struct UsageHeatmap: View {
                 }
             }
         }
-        .overlay(alignment: .topLeading) { tooltip(perDay: perDay) }
-        .sensoryFeedback(.selection, trigger: selected)
     }
 
-    @ViewBuilder
     private func cellView(_ date: Date, perDay: [Date: Int], today: Date) -> some View {
         let future = date > today
         let level = Self.level(perDay[date] ?? 0)
-        RoundedRectangle(cornerRadius: 3.5 * u, style: .continuous)
+        return RoundedRectangle(cornerRadius: 3.5 * u, style: .continuous)
             .fill(future ? Color.clear : Self.colors[level])
             .overlay {
-                if selected == date {
-                    RoundedRectangle(cornerRadius: 3.5 * u, style: .continuous).strokeBorder(LT.Color.text, lineWidth: 1.5 * u)
-                } else if date == today {
+                if date == today {
                     RoundedRectangle(cornerRadius: 3.5 * u, style: .continuous).strokeBorder(LT.Color.text.opacity(0.55), lineWidth: 1 * u)
                 }
             }
             .frame(width: cell * u, height: cell * u)
-            .contentShape(Rectangle().inset(by: -gap / 2 * u))
-            .onTapGesture {
-                guard !future else { return }
-                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.26, bounce: 0.15)) { selected = selected == date ? nil : date }
-            }
     }
 
     /// 旁白点不到一格一格的，把最近用过的五天读出来。
@@ -209,34 +197,6 @@ struct UsageHeatmap: View {
         return "。最近：" + days.map { day, seconds in
             "\(calendar.component(.month, from: day))月\(calendar.component(.day, from: day))日 \(AccountFormat.duration(seconds))"
         }.joined(separator: "，")
-    }
-
-    /// 选中格子上方的小气泡。靠左几列往右偏、靠右几列往左偏，不出卡片。
-    @ViewBuilder
-    private func tooltip(perDay: [Date: Int]) -> some View {
-        if let selected {
-            let offset = calendar.dateComponents([.day], from: start, to: selected).day ?? 0
-            let column = offset / 7, row = offset % 7
-            let centerX = (CGFloat(column) * (cell + gap) + cell / 2) * u
-            let top = CGFloat(row) * (cell + gap) * u
-            let anchor: CGFloat = column < 4 ? 0.2 : column > Self.weeks - 5 ? 0.8 : 0.5
-            let value = perDay[selected] ?? 0
-            Text("\(calendar.component(.month, from: selected))月\(calendar.component(.day, from: selected))日 · \(value > 0 ? AccountFormat.duration(value) : "没用")")
-                .font(LTFont.hanFixed(12 * u, .medium))
-                .foregroundStyle(LT.Color.onLight)
-                .fixedSize()
-                .padding(.horizontal, 8 * u)
-                .padding(.vertical, 4 * u)
-                .background(RoundedRectangle(cornerRadius: 9 * u, style: .continuous).fill(LT.Color.text))
-                .shadow(color: .black.opacity(0.45), radius: 6 * u, y: 4 * u)
-                .alignmentGuide(.leading) { d in d.width * anchor - centerX }
-                .alignmentGuide(.top) { d in d.height + 5 * u - top }
-                .allowsHitTesting(false)
-                // 从格子那里冒出来：淡入 + 由小放大，锚点在气泡底部的箭头位置。
-                .id(selected)
-                .transition(reduceMotion ? AnyTransition.opacity
-                            : AnyTransition.opacity.combined(with: .scale(scale: 0.8, anchor: UnitPoint(x: anchor, y: 1))))
-        }
     }
 
     // MARK: - 颜色
