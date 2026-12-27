@@ -295,8 +295,8 @@ public struct LoginShow: Sendable {
     /// 登录成功。转圈至少转 `least` 秒，不会一闪而过。
     public mutating func succeed(least: Double = 0.8) {
         if signIn == nil || signIn?.failed != nil { beginSignIn() }
-        guard signIn?.done == nil else { return }
-        signIn?.done = max(least, clock - (signIn?.start ?? clock))
+        guard let now = signIn, now.done == nil else { return }
+        signIn?.done = max(least, clock - now.start)
     }
 
     /// 没登录成：退回原来的样子。
