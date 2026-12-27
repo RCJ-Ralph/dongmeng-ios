@@ -56,6 +56,7 @@ struct SettingsHomeView: View {
                         SettingsSection(title: "翻译") {
                             NavigationLink(value: Destination.custom) {
                                 SettingsRow(title: "自定义", value: app.preferences.current.startMode == .faceToFace ? "面对面" : "单向翻译",
+                                            valueIcon: AnyView(ModeIcon(isFaceToFace: app.preferences.current.startMode == .faceToFace, color: LT.Color.secondary, lineWidth: 1.6)),
                                             icon: AnyView(FigmaIcon.sliders()))
                             }
                             .buttonStyle(.plain)

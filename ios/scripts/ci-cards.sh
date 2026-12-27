@@ -10,7 +10,7 @@ xcrun simctl status_bar "$U" override --time 9:41
 APP=$(find build/Build/Products -name LiveTrans.app -maxdepth 2 | head -1); xcrun simctl install "$U" "$APP"
 L=(-AppleLanguages "(zh-Hans)" -AppleLocale zh_CN)
 if [ "${PART:-}" = frames ]; then
-for v in "main-cards 1" "main-cards 2" "main-cards 4" "main-cards 8" "main-cards 12" "main-f2f-cards 8" "custom 1" "custom 3" "custom 8" "custom 12" "custom-add 3" "custom-swipe-28 3" "custom-swipe-44 3" "custom-swipe-64 3" "custom-add 8" "f2f-lines-7-rec 1" "side-menu 1"; do
+for v in "main-cards 1" "main-cards 2" "main-cards 4" "main-cards 8" "main-cards 12" "main-f2f-cards 8" "custom 1" "custom 3" "custom 8" "custom 12" "custom-add 3" "custom-swipe-28 3" "custom-swipe-44 3" "custom-swipe-64 3" "custom-add 8" "f2f-lines-7-rec 1" "side-menu 1" "account 3" "welcome-at-400 1" "welcome-at-1700 1" "welcome-at-3200 1"; do
   set -- $v
   xcrun simctl terminate "$U" "$B" 2>/dev/null
   xcrun simctl launch "$U" "$B" -LTScreen "$1" -LTCards "$2" "${L[@]}" >/dev/null; sleep 14

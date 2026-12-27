@@ -8,12 +8,6 @@ import LiveTransCore
 /// 打开 App 的开场、登录页、登录成功到主页（画板「打开 App 的三种情况」，2026-12-27 Ralph 定）。
 /// 动作由 `LoginShow` 一帧一帧算，这里跟着屏幕刷新走，把每一帧拆成几小块，哪块变了才重画哪块。
 @MainActor @Observable final class LaunchStage {
-    /// 正中的标志，和它要画在哪一块（屏幕上的点）。
-    struct Mark: Equatable {
-        var pieces: [MarkPiece] = []
-        var zone = CGRect.zero
-    }
-
     /// 飞向话筒的橙点和落下时荡开的圈。
     struct Flight: Equatable {
         var hop: LoginShow.Ball?
@@ -21,7 +15,8 @@ import LiveTransCore
     }
 
     private(set) var word: LoginShow.Word?
-    private(set) var mark = Mark()
+    /// 正中的标志。
+    private(set) var mark: [MarkPiece] = []
     private(set) var flight = Flight()
     private(set) var line = LoginShow.Line.empty
     private(set) var linePull = 0.0
@@ -141,7 +136,7 @@ import LiveTransCore
         }
         let frame = show.frame
         set(\.word, frame.word)
-        set(\.mark, Mark(pieces: frame.pieces, zone: zone(frame.pieces)))
+        set(\.mark, frame.pieces)
         set(\.flight, Flight(hop: frame.hop, ring: frame.ring))
         set(\.line, frame.line)
         set(\.linePull, show.textPull)
@@ -150,17 +145,6 @@ import LiveTransCore
         set(\.isSigningIn, show.isSigningIn)
         set(\.home, show.isOver ? .settled : frame.home)
         set(\.isOver, show.isOver)
-    }
-
-    /// 标志平时只在正中一小块里动，只画那一块；散开、收拢时跑出去了才画整屏。边取整，圆点才不会糊。
-    private func zone(_ pieces: [MarkPiece]) -> CGRect {
-        guard !pieces.isEmpty else { return .zero }
-        let half = 160.0, x = LoginShow.Layout.width / 2, y = layout.mark
-        let isNear = pieces.allSatisfy {
-            abs($0.x - x) + $0.width / 2 < half - 2 && abs($0.y - y) + $0.height / 2 < half - 2
-        }
-        guard isNear else { return CGRect(origin: .zero, size: size) }
-        return CGRect(x: (x - half) * unit, y: (y - half) * unit, width: half * 2 * unit, height: half * 2 * unit).integral
     }
 
     // MARK: 手指、登录

@@ -18,23 +18,54 @@ struct LaunchArt: View {
     }
 }
 
+/// 正中的标志。每个点是一个图层，每帧只挪位置、换颜色，由系统合成；App 不用每帧重画一整块。
 private struct MarkArt: View {
     let stage: LaunchStage
 
-    var body: some View {
-        let mark = stage.mark, unit = stage.unit
-        Canvas { context, _ in
-            var context = context
-            context.translateBy(x: -mark.zone.minX, y: -mark.zone.minY)
-            context.scaleBy(x: unit, y: unit)
-            for piece in mark.pieces where piece.opacity > 0.001 && piece.width > 0.01 && piece.height > 0.01 {
-                let rect = CGRect(x: piece.x - piece.width / 2, y: piece.y - piece.height / 2, width: piece.width, height: piece.height)
-                context.fill(Path(roundedRect: rect, cornerRadius: min(piece.width, piece.height) / 2, style: .circular),
-                             with: .color(Color(.sRGB, red: piece.red / 255, green: piece.green / 255, blue: piece.blue / 255, opacity: piece.opacity)))
-            }
+    var body: some View { MarkLayer(pieces: stage.mark, unit: stage.unit) }
+}
+
+private struct MarkLayer: UIViewRepresentable {
+    let pieces: [MarkPiece]
+    let unit: CGFloat
+
+    func makeUIView(context: Context) -> MarkDots { MarkDots() }
+    func updateUIView(_ view: MarkDots, context: Context) { view.show(pieces, unit: unit) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MarkDots, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+}
+
+private final class MarkDots: UIView {
+    private var dots: [CALayer] = []
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ pieces: [MarkPiece], unit: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        while dots.count < pieces.count {
+            let dot = CALayer()
+            layer.addSublayer(dot)
+            dots.append(dot)
         }
-        .frame(width: mark.zone.width, height: mark.zone.height)
-        .offset(x: mark.zone.minX, y: mark.zone.minY)
+        for (index, dot) in dots.enumerated() {
+            guard index < pieces.count, pieces[index].opacity > 0.001, pieces[index].width > 0.01, pieces[index].height > 0.01 else {
+                dot.isHidden = true
+                continue
+            }
+            let piece = pieces[index], width = piece.width * unit, height = piece.height * unit
+            dot.isHidden = false
+            dot.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            dot.position = CGPoint(x: piece.x * unit, y: piece.y * unit)
+            dot.cornerRadius = min(width, height) / 2
+            dot.backgroundColor = CGColor(srgbRed: piece.red / 255, green: piece.green / 255, blue: piece.blue / 255, alpha: piece.opacity)
+        }
+        CATransaction.commit()
     }
 }
 

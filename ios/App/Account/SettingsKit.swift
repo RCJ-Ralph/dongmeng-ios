@@ -83,6 +83,8 @@ struct SettingsSection<Content: View>: View {
 struct SettingsRow: View {
     var title: String
     var value: String? = nil
+    /// 右边不写字、画一个小图标（17 见方）；旁白仍读 `value`。
+    var valueIcon: AnyView? = nil
     var icon: AnyView? = nil
     var titleColor: Color = LT.Color.text
     var chevron = true
@@ -102,7 +104,13 @@ struct SettingsRow: View {
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
             Spacer(minLength: 8 * u)
-            if let value {
+            if let value, let valueIcon {
+                valueIcon
+                    .frame(width: 17 * u, height: 17 * u)
+                    .accessibilityElement()
+                    .accessibilityLabel(value)
+                    .padding(.trailing, chevron ? M.valueGap * u : 0)
+            } else if let value {
                 Text(value)
                     .font(LTFont.hanFixed(M.value * u))
                     .foregroundStyle(LT.Color.value)
