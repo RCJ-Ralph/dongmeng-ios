@@ -1059,6 +1059,34 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-bar-greeting.png")
     }
 
+    /// 诊断：切到面对面以后，对方话筒每隔一会儿能不能点。
+    func testProbeFarMic() {
+        var described = 0
+        for round in 1...16 {
+            let app = launch(skipLogin: true)
+            let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
+            guard faceKey.waitForExistence(timeout: 20) else { print("PROBE \(round) 没起来"); app.terminate(); continue }
+            faceKey.tap()
+            _ = app.descendants(matching: .any)["f2f.targetCode"].waitForExistence(timeout: 12)
+            let far = app.buttons["f2f.mic.far"], near = app.buttons["f2f.mic.near"]
+            if round % 2 == 0 {
+                Thread.sleep(forTimeInterval: 1)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 197.0 / 393, dy: 799.0 / 852)).tap()
+            }
+            let start = Date()
+            for _ in 0..<10 {
+                let f = far.isHittable, n = near.isHittable
+                print("PROBE \(round) \(String(format: "%.1f", Date().timeIntervalSince(start))) far=\(f) near=\(n) frame=\(far.frame) group=\(app.otherElements["面对面"].firstMatch.frame)")
+                if !f, described < 3 {
+                    described += 1
+                    print("PROBE-TREE \(round)\n" + app.debugDescription + "\nPROBE-END")
+                }
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            app.terminate()
+        }
+    }
+
     /// 还没开始翻译时面板也一样：放着不动 4 秒收成一条，点外面立刻收。
     func testIdleFaceToFacePanelCollapses() {
         let app = launch(skipLogin: true)
