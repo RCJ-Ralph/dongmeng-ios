@@ -97,7 +97,16 @@ public enum AgentProtocol {
         upstreamDropCodes.contains(code) || upstreamDropMessages.contains(message)
     }
 
+    /// 翻译服务正在重启，几秒就好。
+    public static let serviceRestarting = "SERVICE_RESTARTING"
+    /// 翻译服务不认这份授权：换一份新的就好。
+    public static let invalidAuthorization = "TRANSLATION_AUTH_INVALID"
+
+    /// 用的人太多，过几秒多半就有位置。
+    public static func isBusy(code: String) -> Bool { code == "SERVER_BUSY" || code == "QWEN_RATE_LIMITED" }
+
     private static let upstreamDropCodes: Set<String> = [
+        serviceRestarting,
         "QWEN_CONNECTION_CLOSED", "QWEN_RESPONSE_FAILED", "QWEN_INVALID_AUDIO", "QWEN_EVENT_LIMIT",
         "QWEN_FINISH_TIMEOUT", "QWEN_SESSION_LIMIT", "QWEN_UPSTREAM_ERROR",
     ]

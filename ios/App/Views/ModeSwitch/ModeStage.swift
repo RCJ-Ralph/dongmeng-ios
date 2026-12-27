@@ -20,6 +20,7 @@ import LiveTransCore
     @ObservationIgnored private var ticker: FrameTicker?
     /// 截图用：停在切换的第几帧。
     @ObservationIgnored private let stillFrames: Int?
+    var stillTime: Double? { stillFrames.map { Double($0) / 60 } }
 
     /// `stillFrames`：正切到 `isFace` 这一边，停在第几帧。
     init(isFace: Bool = false, stillFrames: Int? = nil) {

@@ -260,7 +260,8 @@ private struct SlotCurve: View {
         var raw = Array(repeating: 0.0, count: buckets)
         for session in sessions {
             let start = calendar.component(.hour, from: session.start) * 60 + calendar.component(.minute, from: session.start)
-            let end = start + Int((Double(session.seconds) / 60).rounded())
+            // 不到半分钟的也算 1 分钟，和「日」的柱状图一样。
+            let end = start + max(1, Int((Double(session.seconds) / 60).rounded()))
             var q = start / 15
             while q < Int((Double(end) / 15).rounded(.up)) {
                 raw[q % buckets] += 1
