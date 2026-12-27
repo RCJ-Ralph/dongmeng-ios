@@ -46,8 +46,10 @@ public struct TranslationSessionGrant: Codable, Equatable, Sendable {
     public var installId: String
     public var token: String
     public var expiresAt: Date? = nil
+    /// 连着的时候由 Cloud 自动延长，`expiresAt` 只管能不能新开连接。旧后端没有这一项，当 false。
+    public var extendsWhileConnected = false
 
-    /// 服务端每次翻译只给 5 分钟，到点就断开，不管话说没说完。
+    /// 服务端每次翻译只给 5 分钟；不会自动延长的到点就断开，不管话说没说完。
     /// 只剩几秒或已经过点：是到期，不是在别处被结束的，可以换一次新的接着翻。
     public func hasExpired(at now: Date) -> Bool {
         guard let expiresAt else { return false }
@@ -58,6 +60,13 @@ public struct TranslationSessionGrant: Codable, Equatable, Sendable {
     public func canStartNextTurn(at now: Date) -> Bool {
         guard let expiresAt else { return false }
         return expiresAt.timeIntervalSince(now) > 45
+    }
+
+    /// 单向翻译接上以后，过多久开始挑没人说话的时候换一次新的。nil：不用换。
+    /// 自动延长的：一条连接最长 1 小时，满 55 分钟再换。不延长的：到期前 45 秒；手机时间不准时也不会一直换，每次至少用 2 分钟。
+    public func renewalDelay(at now: Date) -> TimeInterval? {
+        if extendsWhileConnected { return 55 * 60 }
+        return expiresAt.map { max(120, $0.timeIntervalSince(now) - 45) }
     }
 }
 
@@ -70,6 +79,7 @@ extension TranslationSessionGrant {
         token = try fields.decode(String.self, forKey: .token)
         // 老接口可能缺少有效的时间戳，首次连接仍可使用本次授权。
         expiresAt = try? fields.decode(Date.self, forKey: .expiresAt)
+        extendsWhileConnected = (try? fields.decode(Bool.self, forKey: .extendsWhileConnected)) ?? false
     }
 }
 

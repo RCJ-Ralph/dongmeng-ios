@@ -240,6 +240,36 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertFalse(legacy.hasExpired(at: expiry.addingTimeInterval(1)))
     }
 
+    /// 后端说连着时自动延长：不再每 5 分钟换一次，满 55 分钟再换。说不延长、或者没说：照旧在到期前 45 秒。
+    func testRenewalFollowsWhetherTheServerExtendsTheSession() async throws {
+        let expires = #""expires_at":"2026-12-22T01:00:00Z""#
+        let transport = FakeTransport([
+            (201, #"{"session_id":"s1","user_id":"u","install_id":"i","token":"t","extends_while_connected":true,\#(expires)}"#),
+            (201, #"{"session_id":"s2","user_id":"u","install_id":"i","token":"t","extends_while_connected":false,\#(expires)}"#),
+            (201, #"{"session_id":"s3","user_id":"u","install_id":"i","token":"t",\#(expires)}"#),
+            (201, #"{"session_id":"s4","user_id":"u","install_id":"i","token":"t","extends_while_connected":null,\#(expires)}"#),
+            (201, #"{"session_id":"s5","user_id":"u","install_id":"i","token":"t"}"#),
+        ])
+        let client = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r")), transport: transport)
+        let expiry = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-22T01:00:00Z"))
+        let start = expiry.addingTimeInterval(-300)
+        let extended = try await client.createTranslationSession(installId: "i")
+        XCTAssertTrue(extended.extendsWhileConnected)
+        XCTAssertEqual(extended.renewalDelay(at: start), 3_300)
+        // 连着的不管 expires_at；新开连接还要看它。
+        XCTAssertEqual(extended.renewalDelay(at: expiry.addingTimeInterval(60)), 3_300)
+        XCTAssertFalse(extended.canStartNextTurn(at: expiry))
+        for _ in 0..<3 {
+            let fixed = try await client.createTranslationSession(installId: "i")
+            XCTAssertFalse(fixed.extendsWhileConnected)
+            XCTAssertEqual(fixed.renewalDelay(at: start), 255)
+            XCTAssertEqual(fixed.renewalDelay(at: expiry.addingTimeInterval(-60)), 120)
+        }
+        let legacy = try await client.createTranslationSession(installId: "i")
+        XCTAssertFalse(legacy.extendsWhileConnected)
+        XCTAssertNil(legacy.renewalDelay(at: start))
+    }
+
     func testSessionRetriesWithoutLanguagesWhenLegacyServerRejectsThePair() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let transport = FakeTransport([

@@ -794,12 +794,10 @@ final class TranslationController: ObservableObject {
         return true
     }
 
-    /// 服务端每次翻译只给 5 分钟。最后 45 秒里趁没人说话、译文也念完了，换一次新的，听的人察觉不到。
-    /// 一直没有停顿就等到期，由 `handle` 接着换。
+    /// 快到期、或者连接快用满 1 小时：趁没人说话、译文也念完了，换一次新的，听的人察觉不到。
+    /// 一直没有停顿就等服务端断开，由 `handle` 接着换。
     private func renewBeforeExpiry() {
-        guard let expiresAt = grant?.expiresAt, let socket else { return }
-        // 手机时间不准时也不会一直换：每次至少用 2 分钟。
-        let wait = max(120, expiresAt.timeIntervalSinceNow - 45)
+        guard let wait = grant?.renewalDelay(at: Date()), let socket else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             while let self, self.socket === socket, linkedAt != nil {
@@ -960,7 +958,7 @@ final class TranslationController: ObservableObject {
                 keep(update.line)
             }
         case .sessionTerminated(let reason):
-            // 服务端每次只给 5 分钟：到期就换一次新的接着翻，和断线一样，用户不用管。
+            // 到期了：换一次新的接着翻，和断线一样，用户不用管。方案真的到期时，申请新的会被拒绝，照那时的提示。
             if reason == .ended, let grant, grant.hasExpired(at: Date()), reconnect(noticeAfter: 3) { return }
             // 服务端结束了会话（暂停中也可能收到）：照样上报已收音的时长，并 /end 一次。
             // 用量要在 teardown() 清掉计时和字数之前取。
