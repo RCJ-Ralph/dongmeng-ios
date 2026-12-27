@@ -115,13 +115,16 @@ struct SideMenuPanel: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let u = unit, h = proxy.size.height
+            let u = unit, h = proxy.size.height, edge = EdgeLine(y: titleY + L.key / 2 * u, unit: u)
             ZStack(alignment: .topLeading) {
                 LT.Color.page
+                // 列表一直到屏幕顶：滑到字标和搜索键后面越来越虚、越来越暗（画板的那层玻璃）。
                 list
-                    .frame(width: L.panelWidth * u, height: h - L.listTop * u)
+                    .frame(width: L.panelWidth * u, height: h)
                     .mask { ListFade(unit: u) }
-                    .offset(y: L.listTop * u)
+                    .environment(\.edgeLine, edge)
+                EdgeShade(line: edge)
+                    .frame(width: L.panelWidth * u)
                 MenuTitle(menu: menu, y: titleY, unit: u)
                     .position(x: (L.left + 90) * u, y: titleY)
                 MenuSearch(menu: menu, unit: u)
@@ -146,6 +149,7 @@ struct SideMenuPanel: View {
                 }
             }
             .frame(width: L.panelWidth * u, height: h, alignment: .topLeading)
+            .coordinateSpace(.named(EdgeLine.space))
         }
         // 先声明成容器，不然 menu.panel 会盖掉滚动区外子元素自己的标识（menu.account 曾因此找不到）。
         .accessibilityElement(children: .contain)
@@ -170,7 +174,7 @@ struct SideMenuPanel: View {
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 4 * unit).id("top")
+                    Color.clear.frame(height: (L.listTop + 4) * unit).id("top")
                     if sifted.isAll {
                         fixedRows.transition(.opacity)
                     }
@@ -181,6 +185,17 @@ struct SideMenuPanel: View {
                         }
                     }
                     recents(listing, sifted)
+                    if sifted.isAll, ongoing == nil, let note = history.cloudNote {
+                        Text(note)
+                            .font(LTFont.hanFixed(14.5 * unit))
+                            .foregroundStyle(LT.Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, L.left * unit)
+                            .padding(.vertical, 12 * unit)
+                            .edgeBlurred()
+                            .transition(.opacity)
+                            .accessibilityIdentifier("menu.cloudNote")
+                    }
                     if sifted.isEmpty {
                         Text("没有找到「\(menu.query.trimmingCharacters(in: .whitespacesAndNewlines))」")
                             .font(LTFont.hanFixed(15 * unit, .medium))
@@ -248,6 +263,7 @@ struct SideMenuPanel: View {
                     }
                     .buttonStyle(FoldPress(unit: unit))
                     .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
+                    .edgeBlurred()
                     .padding(.trailing, 5 * unit)
                     .accessibilityLabel((isOpen ? "收起" : "展开") + project.name)
                     .accessibilityIdentifier("menu.fold")
@@ -283,6 +299,7 @@ struct SideMenuPanel: View {
                 .foregroundStyle(LT.Color.chevron)
                 .frame(height: 18 * unit)
                 .modifier(MenuRise(menu: menu, part: .row, unit: unit))
+                .edgeBlurred()
                 .padding(.leading, L.left * unit)
                 .padding(.top, 22 * unit)
                 .padding(.bottom, 6 * unit)
@@ -295,7 +312,16 @@ struct SideMenuPanel: View {
             } name: {
                 line(ongoing.language, ongoing.sentence)
             } trailing: {
+                Color.clear.frame(width: 8 * unit, height: 8 * unit)
+            }
+            // 会呼吸的点是系统画的，着色器画不出来：单独放在外面，自己虚。
+            .overlay(alignment: .trailing) {
                 OngoingDot(unit: unit)
+                    .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
+                    .modifier(MenuRise(menu: menu, part: .row, id: Self.ongoingID, unit: unit))
+                    .edgeBlurred()
+                    .padding(.trailing, L.right * unit)
+                    .allowsHitTesting(false)
             }
             .transition(.opacity)
             .accessibilityLabel(ongoing.language)
@@ -324,7 +350,7 @@ struct SideMenuPanel: View {
         Text(string)
             .font(LTFont.hanFixed(size * unit, .medium))
             .foregroundStyle(LT.Color.text)
-            .fixedSize()
+            .modifier(MenuLine(isRightToLeft: string.startsRightToLeft, unit: unit))
     }
 
     /// 语言（或者起过的名字）和第一句话。
@@ -334,8 +360,7 @@ struct SideMenuPanel: View {
             Text(sentence.prefix(60))
                 .font(LTFont.hanFixed(14.5 * unit))
                 .foregroundStyle(LT.Color.secondary)
-                .lineLimit(1)
-                .fixedSize()
+                .modifier(MenuLine(isRightToLeft: sentence.startsRightToLeft, unit: unit))
         }
     }
 
@@ -459,8 +484,31 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
             .frame(width: (L.panelWidth - left - right + L.glowOut * 2) * unit, height: height * unit)
         }
         .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
+        .edgeBlurred()
         .padding(.leading, (left - L.glowOut) * unit)
         .padding(.trailing, max(0, right - L.glowOut) * unit)
+    }
+}
+
+/// 一行放不下时往右化开。阿拉伯语的开头在右边，化开会把开头化掉：改成在末尾省略，右边让出化开的那一截。
+private struct MenuLine: ViewModifier {
+    let isRightToLeft: Bool
+    let unit: CGFloat
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isRightToLeft {
+            content.lineLimit(1).truncationMode(.tail).padding(.trailing, SideMenuLayout.nameFade * unit)
+        } else {
+            content.lineLimit(1).fixedSize()
+        }
+    }
+}
+
+private extension String {
+    /// 第一个字母是不是从右往左写的文字（阿拉伯、希伯来）。
+    var startsRightToLeft: Bool {
+        guard let first = unicodeScalars.first(where: \.properties.isAlphabetic)?.value else { return false }
+        return (0x0590...0x08FF).contains(first) || (0xFB1D...0xFDFF).contains(first) || (0xFE70...0xFEFF).contains(first)
     }
 }
 
@@ -602,33 +650,31 @@ private struct OngoingDot: View {
     let unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 2.4 秒一轮，`value` 收到的是这一刻张开多少：0…1…0。
+    private static func loop(_ path: Loop.Path, _ value: (Double) -> Double) -> Loop {
+        Loop(path: path, values: Loop.samples(40) { value((1 - cos(2 * Double.pi * $0)) / 2) }, period: 2.4)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            let beat = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let swing = reduceMotion ? 0 : (1 - cos(2 * Double.pi * beat)) / 2
-            ZStack {
-                Circle().fill(LT.Color.accent.opacity(0.25 * (1 - swing)))
-                    .frame(width: (8 + 10 * swing) * unit, height: (8 + 10 * swing) * unit)
-                Circle().fill(LT.Color.accent)
-                    .opacity(1 - 0.55 * swing)
-                    .frame(width: 8 * unit, height: 8 * unit)
-            }
+        ZStack {
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 0.25 * (1 - $0) }, Self.loop(.scale) { 1 + 1.25 * $0 }])
+                .opacity(reduceMotion ? 0.25 : 1)
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 1 - 0.55 * $0 }])
         }
         .frame(width: 8 * unit, height: 8 * unit)
-        .padding(.trailing, 4 * unit)
         .accessibilityHidden(true)
+        .preference(key: HoldsSystemView.self, value: true)
     }
 }
 
 // MARK: - 滑动
 
-/// 列表上下两头渐隐。
+/// 列表底下渐隐。
 private struct ListFade: View {
     let unit: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14 * unit)
             Color.black
             LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.3), location: 0.5),
                                    .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
@@ -765,7 +811,7 @@ private struct MenuSearch: View {
                 .accessibilityIdentifier("menu.search.field")
                 .padding(.leading, 42 * unit)
             Button { menu.search(false) } label: {
-                FigmaIcon.Stroke(draws: ["M6 6L18 18", "M18 6L6 18"], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: LT.Color.icon)
+                FigmaIcon.Stroke(draws: ["M4.8 4.8L15.2 15.2", "M4.8 15.2L15.2 4.8"], viewBox: CGSize(width: 20, height: 20), stroke: 2.2, color: LT.Color.icon)
                     .frame(width: 16 * unit, height: 16 * unit)
                     .frame(width: L.key * unit, height: L.key * unit)
                     .contentShape(Rectangle())

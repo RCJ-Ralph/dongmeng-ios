@@ -8,6 +8,8 @@ import LiveTransCore
     /// 每帧都变，只让真正要重画的小块去读（`MenuMoving`）。
     private(set) var flow = MenuFlow()
     private(set) var isOpen = false
+    /// 手指正按住或拖着它。单独存一份，看它的不用每帧跟着 `flow` 重算。
+    private var isGrabbed = false
     /// 露出来一点就算，关严了才收走。
     private(set) var isShown = false
     /// 关上了，页面也差不多到位了：胶囊可以出来。
@@ -46,7 +48,18 @@ import LiveTransCore
         var query = ""
     }
 
-    init(still: Still? = nil) {
+    @ObservationIgnored private var isStill = false
+
+    init(still: Still? = nil, motion: MotionStill? = nil) {
+        if let motion, motion.showsMenu {
+            flow = motion.flow
+            isOpen = motion.motion == .menu
+            isShown = true
+            isAway = !isOpen && flow.share < 0.04
+            origin = motion.isFace ? (motion.isFocused ? 799 : 667) : 82
+            isStill = true
+            return
+        }
         guard let still else { return }
         isOpen = true
         isSearching = still.isSearching
@@ -59,7 +72,7 @@ import LiveTransCore
     private var goal: MenuFlow.Goal { .init(isOpen: isOpen, isSearching: isSearching, isSlim: isSlim) }
 
     /// 菜单说了算：小键和胶囊赶紧收。
-    var isLeading: Bool { isOpen || flow.isDragging }
+    var isLeading: Bool { isOpen || isGrabbed }
     /// 商标收成「×」多少。
     var fold: CGFloat { isOpen && !flow.isDragging ? 1 : max(0, min(1, flow.share)) }
 
@@ -170,6 +183,7 @@ import LiveTransCore
 
     private func apply(_ next: MenuFlow) {
         if flow != next { flow = next }
+        if isGrabbed != next.isDragging { isGrabbed = next.isDragging }
         let shown = isLeading || next.share > 0
         if isShown != shown {
             isShown = shown
@@ -190,6 +204,7 @@ import LiveTransCore
     }
 
     private func run() {
+        guard !isStill else { return }
         apply(flow)
         guard ticker == nil else { return }
         let isCalm = UIAccessibility.isReduceMotionEnabled

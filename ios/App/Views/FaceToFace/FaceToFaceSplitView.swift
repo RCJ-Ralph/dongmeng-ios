@@ -109,6 +109,8 @@ private struct SplitHalf: View {
         static let lastLine: CGFloat = 29
         /// 高过半页的一句，一行多高。
         static let longLine: CGFloat = 25
+        /// 上半最上边、下半最下边各化开多高：字一直清楚，只把最边上那一刀化开。
+        static let farEdge: CGFloat = 12, nearEdge: CGFloat = 24
 
         /// 「有新句子」小点的直径，和从中线起多高算点到它。
         static let unseenSize: CGFloat = 5
@@ -281,8 +283,9 @@ private struct SplitHalf: View {
                              isCurrent: index == top, language: language, name: name, long: long, inset: inset, sx: sx, sy: sy)
                         // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .transition(.opacity)
-                        .modifier(SplitRowFade(keys: side == .far ? keys : nil, long: long,
+                        // 往回看着的时候清空，也是淡出去，不是一下没了。
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.42))))
+                        .modifier(SplitRowFade(hasGlass: side == .far, long: long,
                                                lineHeight: SubtitleStyle.lineHeight(text: line.text, isLarge: line.id == large),
                                                gap: line.id == large ? SplitRow.currentGap * sy : 0, inset: inset, sy: sy))
                 }
@@ -309,7 +312,8 @@ private struct SplitHalf: View {
         .coordinateSpace(.named("roll"))
         .mask {
             FocusMoving(keys: keys) { focus in
-                let whole = inset + height + heightGrow * sy * focus, end = fade + fadeGrow * sy * focus
+                // 上半越靠上越虚，不再另外淡掉，只把最边上那一刀化开；下半排到底栏上方为止。
+                let whole = inset + height + heightGrow * sy * focus, end = (side == .far ? L.farEdge : L.nearEdge) * sy
                 LinearGradient(stops: [.init(color: .clear, location: 0),
                                        .init(color: .black.opacity(0.4), location: inset / 2 / whole),
                                        .init(color: .black, location: inset / whole),
@@ -389,11 +393,8 @@ private struct SplitHalf: View {
 
     /// 往回看时又来了新句子。点它回到最新。
     private var unseenDot: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            Circle().fill(LT.Color.title)
-                .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
-                .opacity(reduceMotion ? 1 : Breathing.opacity(at: context.date.timeIntervalSinceReferenceDate))
-        }
+        LoopDot(color: LT.Color.title, loops: reduceMotion ? [] : [.breathing()])
+            .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
         .padding(.top, 5 * sy)
         .padding(.trailing, 9.4 * sx)
         .accessibilityHidden(true)
@@ -480,8 +481,8 @@ private struct SplitHalf: View {
 
 /// 一句滑到边上时怎么淡掉。
 private struct SplitRowFade: ViewModifier {
-    /// 上半（给对方看的）才有：排到顶栏后面的几句变虚，进了专注就都清楚。
-    let keys: KeyStage?
+    /// 上半（给对方看的）才有：排到顶栏后面的几句，越靠屏幕顶越虚。专注里也一样（2026-12-27 Ralph）。
+    let hasGlass: Bool
     let long: LongSentence
     let lineHeight: CGFloat
     let gap: CGFloat
@@ -489,21 +490,21 @@ private struct SplitRowFade: ViewModifier {
     let sy: CGFloat
 
     func body(content: Content) -> some View {
-        let veil: CGFloat = keys.map { min(1, max(0, 1 - $0.focus)) } ?? 0
-        content.visualEffect { [long, lineHeight, gap, inset, sy] content, proxy in
-            let frame = proxy.frame(in: .named("roll"))
-            // 离中线 250 以内完全清楚。高过半页的一句只看露出来的部分。
-            let middle = frame.minY + min(frame.height, CGFloat(long.clear)) / 2
-            // 早就滑出屏幕的不用虚。
-            let depth = middle > 560 * sy ? 0 : min(max(0, (middle / sy - 250) / 58), 1) * veil
+        content.padding(EdgeRoom.out).visualEffect { [hasGlass, long, lineHeight, gap, inset, sy] content, proxy in
+            let frame = proxy.frame(in: .named("roll")).insetBy(dx: EdgeRoom.side, dy: EdgeRoom.height)
+            // 上半整个倒着放：这一块的头在屏幕上是底边。早就滑出屏幕的不用虚。
+            let glass = proxy.frame(in: .global), veil = EdgeVeil.subtitles
+            let isOn = hasGlass && glass.minY + EdgeRoom.height < veil.end * sy && glass.maxY > 0
             // 往中线滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
             // 高过半页的一句，滑过句尾才开始淡。
             let overflow = CGFloat(long.overflow(frame.height - gap, line: lineHeight))
             let gone = min(max(0, (inset - frame.minY - overflow) / max(frame.height - overflow, 1)), 1)
             return content
-                .blur(radius: max(3.5 * depth, gone > 0.03 ? 3 * gone : 0))
+                .edgeBlur(veil, start: glass.maxY, isFlipped: true, unit: sy, isOn: isOn)
+                .blur(radius: gone > 0.03 ? 3 * gone : 0)
                 .opacity(gone > 0.03 ? 1 - gone : 1)
         }
+        .padding(EdgeRoom.back)
     }
 }
 

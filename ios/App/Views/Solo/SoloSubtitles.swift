@@ -89,7 +89,7 @@ struct SoloSubtitles: View {
                 list(rows)
                     .onAppear { roll.proxy = proxy }
             }
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
+            .modifier(SoloWindow(progress: MotionStill.bend(isPanelOpen), ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             if rows.count > 1 {
                 positionBar(rows)
                     .frame(width: L.pageWidth * sx, alignment: .trailing)
@@ -159,25 +159,28 @@ struct SoloSubtitles: View {
             VStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(rows.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     let gap = (index == largeIndex ? L.gapAbove : index == largeIndex - 1 ? L.gapBelow : 0) * sy
+                    // 等译文的三个点是系统画的，着色器画不出来，这一句先不虚（它总在最底下）。
+                    let hasDots = index == 0 && isBusy && line.translation.isEmpty
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
                             isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
                         .padding(.bottom, gap)
                         // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.42)))
+                        .padding(EdgeRoom.out)
                         .visualEffect { content, proxy in
-                            let frame = proxy.frame(in: .named("roll"))
-                            let shown = min(frame.height - gap, CGFloat(long.clear))
-                            // 滑到顶栏后面的几句变虚。高过一屏的一句只看露出来的部分。
-                            let middle = proxy.frame(in: .global).maxY - shown / 2
-                            // 早就滑出屏幕的不用虚。
-                            let depth = middle < -60 * sy ? 0 : min(max(0, (136 - middle / sy) / 58), 1)
+                            let frame = proxy.frame(in: .named("roll")).insetBy(dx: EdgeRoom.side, dy: EdgeRoom.height)
+                            // 滑到顶栏后面的字，越靠上越虚。滚动区是倒着的：这一块的头在屏幕上是底边。早就滑出屏幕的不用虚。
+                            let glass = proxy.frame(in: .global), veil = EdgeVeil.subtitles
+                            let isOn = !hasDots && glass.minY + EdgeRoom.height < veil.end * sy && glass.maxY > 0
                             // 往底下滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
                             let gone = min(max(0, (inset - frame.minY) / max(frame.height, 1)), 1)
                             return content
-                                .blur(radius: max(3.5 * depth, gone > 0.03 ? 3 * gone : 0))
+                                .edgeBlur(veil, start: glass.maxY, isFlipped: true, unit: sy, isOn: isOn)
+                                .blur(radius: gone > 0.03 ? 3 * gone : 0)
                                 .opacity(gone > 0.03 ? 1 - gone : 1)
                         }
+                        .padding(EdgeRoom.back)
                 }
             }
             .scrollTargetLayout()
@@ -283,11 +286,8 @@ struct SoloSubtitles: View {
 
     /// 往回看时又来了新句子。点它回到最新。
     private func unseenDot(_ bar: PositionBar) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            Circle().fill(LT.Color.title)
-                .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
-                .opacity(reduceMotion ? 1 : Breathing.opacity(at: context.date.timeIntervalSinceReferenceDate))
-        }
+        LoopDot(color: LT.Color.title, loops: reduceMotion ? [] : [.breathing()])
+            .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
         .padding(.trailing, 9.4 * sx)
         .offset(y: dotY(bar) - L.unseenSize * sx / 2)
         .accessibilityHidden(true)
@@ -385,9 +385,9 @@ struct SoloHint: View {
             .foregroundStyle(LT.Color.archiveSecondary)
             .frame(width: L.textWidth * sx, alignment: language.isRightToLeft ? .trailing : .leading)
             .padding(.leading, L.textLeading * sx)
-            .padding(.bottom, L.inset * sy)
+            .padding(.bottom, (L.inset + 2) * sy)
             .modifier(FocusHeight(keys: keys, base: L.height * sy, grow: L.grow * sy, alignment: .bottomLeading))
-            .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
+            .modifier(SoloWindow(progress: MotionStill.bend(isPanelOpen), ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             .allowsHitTesting(false)
             .accessibilityIdentifier("solo.hint")
     }

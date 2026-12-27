@@ -176,13 +176,25 @@ final class FrameTicker: NSObject {
     private let onFrame: (Double) -> Bool
     private var link: CADisplayLink?
     private var last: CFTimeInterval?
+    /// 屏幕能多快就多快；60 帧的机型还是 60。
+    private static let quick = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    private static let relaxed = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private static let slow = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+
+    /// 没人碰、只是自己慢慢动的时候走 60 帧；放了好一会儿没人碰，或者手机正在省电、发热，走 30 帧。
+    enum Pace { case quick, relaxed, slow }
+    var pace = Pace.quick {
+        didSet {
+            guard pace != oldValue else { return }
+            link?.preferredFrameRateRange = pace == .quick ? Self.quick : pace == .relaxed ? Self.relaxed : Self.slow
+        }
+    }
 
     init(onFrame: @escaping (Double) -> Bool) {
         self.onFrame = onFrame
         super.init()
         let link = CADisplayLink(target: self, selector: #selector(tick))
-        // 屏幕能多快就多快；60 帧的机型还是 60。
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.preferredFrameRateRange = Self.quick
         link.add(to: .main, forMode: .common)
         self.link = link
     }
