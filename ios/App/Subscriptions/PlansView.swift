@@ -10,23 +10,45 @@ struct PlansView: View {
     var onClose: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var period: SubscriptionStore.Period = .monthly
+    /// 自己点过月付、年付：方案晚到时不再替他换。
+    @State private var hasPickedPeriod = false
     @State private var selected: CloudSubscription.Plan?
     @State private var manageSubscriptions = false
+    @Namespace private var pill
 
     private let plans: [CloudSubscription.Plan] = [.free, .pro, .max]
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            carousel
-            pageDots.padding(.top, 14)
-            Spacer(minLength: 12)
-            footer
+        GeometryReader { proxy in
+            // 放得下时撑满一屏，和不能滚时一样；小屏（SE、mini）放不下才能上下滚。
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    header
+                    carousel
+                    pageDots.padding(.top, 14)
+                    Spacer(minLength: 12)
+                    footer
+                }
+                .frame(minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .onAppear { if selected == nil { selected = store.status.plan == .free ? .pro : store.status.plan } }
+        .onAppear {
+            if selected == nil { selected = store.status.plan == .free ? .pro : store.status.plan }
+            showOwnedPeriod()
+        }
+        .onChange(of: store.status.productId) { _, _ in showOwnedPeriod() }
         .task { await store.loadProductsIfNeeded() }
+        .task {
+            await store.refreshStatus()
+            await store.submitUnfinished()
+        }
         .manageSubscriptionsSheet(isPresented: $manageSubscriptions)
+        // 在系统的订阅管理里可能改了方案。
+        .onChange(of: manageSubscriptions) { _, isShown in
+            if !isShown { Task { await store.refreshStatus() } }
+        }
         .alert(store.message ?? "", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
             Button("好", role: .cancel) {}
         }
@@ -39,7 +61,7 @@ struct PlansView: View {
     private var header: some View {
         ZStack {
             HStack {
-                GlassCircleButton(systemImage: "xmark", action: onClose)
+                GlassCircleButton(action: onClose) { FigmaIcon.close() }
                     .accessibilityLabel("关闭")
                     .accessibilityIdentifier("plans.close")
                 Spacer()
@@ -49,13 +71,13 @@ struct PlansView: View {
                 periodButton(.yearly, title: "年付")
             }
             .padding(3)
-            .background(LT.Color.well, in: Capsule())
-            .contentShape(Capsule())
+            .background(LT.Color.well, in: Capsule(style: .circular))
+            .contentShape(Capsule(style: .circular))
             .overlay(alignment: .topTrailing) {
                 ProjectText.mixed("省17%", size: 11, han: .bold, sora: .semibold)
                     .foregroundStyle(LT.Color.page)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(LT.Color.accent, in: Capsule())
+                    .background(LT.Color.accent, in: Capsule(style: .circular))
                     .offset(x: 6, y: -9)
                     .allowsHitTesting(false)
             }
@@ -66,13 +88,20 @@ struct PlansView: View {
     }
 
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {
-        Button { withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) { period = value } } label: {
+        Button {
+            hasPickedPeriod = true
+            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)) { period = value }
+        } label: {
             Text(title)
                 .font(LTFont.hanFixed(16, .medium))
                 .foregroundStyle(period == value ? LT.Color.text : LT.Color.secondary)
                 // 定稿（③ 08）两段各约 82pt 宽、32 高。
                 .frame(width: 82, height: 32)
-                .background(period == value ? LT.Color.pressed : Color.clear, in: Capsule())
+                .background {
+                    if period == value {
+                        Capsule(style: .circular).fill(LT.Color.pressed).matchedGeometryEffect(id: "period", in: pill)
+                    }
+                }
                 // 看着 32 高，上下各多接 6，够 44。
                 .contentShape(Rectangle().inset(by: -6))
         }
@@ -115,13 +144,16 @@ struct PlansView: View {
                 Text(price(plan))
                     .font(LTFont.soraFixed(17, .semibold))
                     .foregroundStyle(LT.Color.secondary)
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
                     .accessibilityIdentifier(plan == current ? "plan.price" : "plan.price.\(plan.rawValue)")
                 Text(period == .monthly ? "/ 月" : "/ 年").font(LTFont.hanFixed(15)).foregroundStyle(LT.Color.secondary)
+                    .contentTransition(.opacity)
             }
             // 数字和「·」用 Sora，和项目页一样。
             ProjectText.mixed(summary(plan), size: 14)
                 .foregroundStyle(LT.Color.secondary)
                 .lineLimit(2).minimumScaleFactor(0.8)
+                .contentTransition(.opacity)
                 .accessibilityIdentifier(plan == current ? "plan.summary" : "plan.summary.\(plan.rawValue)")
             MembershipCard(plan: plan, isCurrent: store.status.plan == plan)
                 .padding(.top, 14)
@@ -131,7 +163,7 @@ struct PlansView: View {
     private var pageDots: some View {
         HStack(spacing: 6) {
             ForEach(plans, id: \.self) { plan in
-                Capsule()
+                Capsule(style: .circular)
                     .fill(plan == current ? LT.Color.icon : LT.Color.disabled)
                     .frame(width: plan == current ? 18 : 6, height: 6)
             }
@@ -174,9 +206,25 @@ struct PlansView: View {
     private enum Action { case current, purchase(Product?), downgrade }
 
     private var action: Action {
-        if current == store.status.plan { return .current }
+        if current == store.status.plan, !isOtherPeriod { return .current }
         if current == .free { return .downgrade }
         return .purchase(store.product(plan: current, period: period))
+    }
+
+    /// 按年买的，打开时停在「年付」，底下才是「当前方案」。
+    private func showOwnedPeriod() {
+        guard !hasPickedPeriod, let owned = store.status.productId,
+              let match = SubscriptionStore.Period.allCases.first(where: {
+                  SubscriptionStore.ProductID.id(plan: store.status.plan, period: $0) == owned
+              }) else { return }
+        period = match
+    }
+
+    /// 买的是同一方案的另一种付费周期（月付、年付）。后端没说买的是哪个商品时不算。
+    private var isOtherPeriod: Bool {
+        guard let owned = store.status.productId, !owned.isEmpty,
+              let shown = SubscriptionStore.ProductID.id(plan: current, period: period) else { return false }
+        return owned != shown
     }
 
     private var footer: some View {
@@ -184,14 +232,16 @@ struct PlansView: View {
             Button(action: perform) {
                 ZStack {
                     if store.busy { ProgressView().tint(LT.Color.text) }
-                    else { ProjectText.mixed(buttonTitle, size: 19, han: .medium, sora: .semibold) }
+                    else { ProjectText.mixed(buttonTitle, size: 19, han: .medium, sora: .semibold).contentTransition(.opacity) }
                 }
                 .foregroundStyle(buttonIsPrimary ? LT.Color.page : (buttonIsDimmed ? LT.Color.secondary : LT.Color.text))
                 .frame(maxWidth: .infinity).frame(height: 52)
                 // 定稿：「当前方案」是描边空心胶囊，其余是实心。
-                .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule())
-                .overlay { if buttonIsCurrent { Capsule().strokeBorder(LT.Color.divider, lineWidth: 1.5) } }
-                .contentShape(Capsule())
+                .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule(style: .circular))
+                .overlay { if buttonIsCurrent { Capsule(style: .circular).strokeBorder(LT.Color.divider, lineWidth: 1.5) } }
+                // 滑到另一张卡，按钮的字和底一起淡着换。
+                .animation(.easeOut(duration: 0.2), value: buttonTitle)
+                .contentShape(Capsule(style: .circular))
             }
             .buttonStyle(.plain)
             .disabled(!buttonEnabled)
@@ -330,7 +380,7 @@ struct MembershipCard: View {
                         .font(LTFont.hanFixed(12, .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.black.opacity(0.45), in: Capsule())
+                        .background(.black.opacity(0.45), in: Capsule(style: .circular))
                         .padding(14)
                 }
             }
