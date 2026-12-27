@@ -573,7 +573,8 @@ struct MainView: View {
                     heldMic = nil
                     lock.end()
                 }
-                if previous != nil { releaseTicks += 1 }
+                // 直接换到另一边时，那边开口已经震过一下，不叠两下。
+                if previous != nil, current == nil { releaseTicks += 1 }
             }
             .onChange(of: inConversation) { _, active in
                 if !active {
@@ -1167,15 +1168,14 @@ struct MainView: View {
 
     /// 单向翻译的麦克风：点一下开始，再点一下结束，录音一起停、存好（2026-12-26 Ralph 定）。
     private func toggleMic() {
-        recordTicks += 1
         collapsePanel()
-        if translator.isActive {
-            translator.stopListening()
-        } else if isMicOff {
+        // 麦克风用不了时只震「不行」那一种，不先震一下「开始了」。
+        if !translator.isActive, isMicOff {
             micReminder += 1
-        } else {
-            startListening()
+            return
         }
+        recordTicks += 1
+        if translator.isActive { translator.stopListening() } else { startListening() }
     }
 
     private func startListening() {
@@ -1188,7 +1188,7 @@ struct MainView: View {
     /// 录音键只管录音，停了自动保存。面对面随时能录，对话接着；一句都没说过就回到没开始的样子。
     /// 单向翻译要麦克风开着才能录。
     private func toggleRecording() {
-        recordTicks += 1
+        if isRecording || !isFace || !isMicOff { recordTicks += 1 }
         if isRecording {
             collapsePanel()
             translator.stopRecording()

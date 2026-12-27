@@ -1,31 +1,74 @@
 import SwiftUI
 import LiveTransCore
 
-/// 字标、正中的标志、飞向话筒的橙点，盖在最上面，点不到。
+/// 字标、正中的标志、飞向话筒的橙点，盖在最上面，点不到。三样分开画，哪样动了才重画哪样。
 struct LaunchArt: View {
     let stage: LaunchStage
 
     var body: some View {
-        let art = stage.art, unit = stage.unit, middle = stage.size.height / 2 / unit, layout = stage.layout
+        ZStack(alignment: .topLeading) {
+            MarkArt(stage: stage)
+            WordArt(stage: stage)
+            FlightArt(stage: stage)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .transaction { $0.animation = nil }
+    }
+}
+
+private struct MarkArt: View {
+    let stage: LaunchStage
+
+    var body: some View {
+        let mark = stage.mark, unit = stage.unit
         Canvas { context, _ in
             var context = context
+            context.translateBy(x: -mark.zone.minX, y: -mark.zone.minY)
             context.scaleBy(x: unit, y: unit)
-            for piece in art.pieces where piece.opacity > 0.001 && piece.width > 0.01 && piece.height > 0.01 {
+            for piece in mark.pieces where piece.opacity > 0.001 && piece.width > 0.01 && piece.height > 0.01 {
                 let rect = CGRect(x: piece.x - piece.width / 2, y: piece.y - piece.height / 2, width: piece.width, height: piece.height)
                 context.fill(Path(roundedRect: rect, cornerRadius: min(piece.width, piece.height) / 2, style: .circular),
                              with: .color(Color(.sRGB, red: piece.red / 255, green: piece.green / 255, blue: piece.blue / 255, opacity: piece.opacity)))
             }
-            if let word = art.word { draw(word, middle: middle, in: context) }
-            if let hop = art.hop { draw(hop, in: context) }
-            if let ring = art.ring {
+        }
+        .frame(width: mark.zone.width, height: mark.zone.height)
+        .offset(x: mark.zone.minX, y: mark.zone.minY)
+    }
+}
+
+private struct FlightArt: View {
+    let stage: LaunchStage
+
+    var body: some View {
+        let flight = stage.flight, unit = stage.unit, layout = stage.layout
+        if flight != LaunchStage.Flight() {
+            Canvas { context, _ in
+                var context = context
+                context.scaleBy(x: unit, y: unit)
+                if let hop = flight.hop { context.fill(hop) }
+                guard let ring = flight.ring else { return }
                 let circle = Path(ellipseIn: CGRect(x: layout.micX - ring.radius, y: layout.micY - ring.radius,
                                                     width: ring.radius * 2, height: ring.radius * 2))
                 context.stroke(circle, with: .color(LT.Color.text.opacity(ring.opacity)), lineWidth: ring.width)
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .transaction { $0.animation = nil }
+    }
+}
+
+private struct WordArt: View {
+    let stage: LaunchStage
+
+    var body: some View {
+        let unit = stage.unit, middle = stage.size.height / 2 / unit
+        if let word = stage.word {
+            Canvas { context, _ in
+                var context = context
+                context.scaleBy(x: unit, y: unit)
+                draw(word, middle: middle, in: context)
+            }
+        }
     }
 
     private func draw(_ word: LoginShow.Word, middle: Double, in context: GraphicsContext) {
@@ -51,12 +94,14 @@ struct LaunchArt: View {
                 layer.fill(letter.applying(place), with: shading)
             }
         }
-        for ball in word.balls { draw(ball, in: layer) }
+        for ball in word.balls { layer.fill(ball) }
     }
+}
 
-    private func draw(_ ball: LoginShow.Ball, in context: GraphicsContext) {
+private extension GraphicsContext {
+    func fill(_ ball: LoginShow.Ball) {
         guard ball.radiusX > 0.01, ball.radiusY > 0.01 else { return }
-        var layer = context
+        var layer = self
         layer.translateBy(x: ball.x, y: ball.y)
         layer.rotate(by: .degrees(ball.angle))
         layer.fill(Path(ellipseIn: CGRect(x: -ball.radiusX, y: -ball.radiusY, width: ball.radiusX * 2, height: ball.radiusY * 2)),
