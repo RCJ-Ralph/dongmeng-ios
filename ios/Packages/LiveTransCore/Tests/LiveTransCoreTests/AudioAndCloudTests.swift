@@ -200,6 +200,27 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(store.read()?.refreshToken, "rb")
     }
 
+    /// 退出时还在翻译：先用旧令牌结掉会话，再让它作废。过期了只换一次，换来的不写回本机。
+    func testLogoutSettlesOpenSessionsWithTheOldTokenFirst() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([(401, "{}"), (200, #"{"access_token":"a2","refresh_token":"r2"}"#), (204, ""), (204, ""),
+                                       (404, "{}"), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let forgotten = await client.forgetTokens()
+        let old = try XCTUnwrap(forgotten)
+        // 第二个没翻译过，只结束；它已经结过了，也不影响退出。
+        await client.revoke(old, settling: [SessionSettlement(sessionId: "s", audioSeconds: 60, characters: 5),
+                                            SessionSettlement(sessionId: "t")])
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.path.replacingOccurrences(of: "/api/v1/", with: "") },
+                       ["usage-records", "auth/refresh", "usage-records", "translation-sessions/s/end",
+                        "translation-sessions/t/end", "auth/logout"])
+        XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer a")
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2")
+        let body = try XCTUnwrap(transport.requests.last?.httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["refresh_token": "r2"])
+        XCTAssertNil(store.read(), "旧令牌不能回来")
+    }
+
     func testClosingAnUnusedSessionReportsNoUsage() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let transport = FakeTransport([(204, "")])

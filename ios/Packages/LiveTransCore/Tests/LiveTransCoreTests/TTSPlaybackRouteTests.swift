@@ -15,6 +15,14 @@ final class TTSPlaybackRouteTests: XCTestCase {
         XCTAssertEqual(samples.map { far.frame($0).right }, silence)
     }
 
+    /// 单向翻译外放时才停下收音；戴耳机、面对面都照常。
+    func testOnlyBroadcastOnASpeakerEchoes() {
+        XCTAssertTrue(TTSPlaybackRoute.echoes(speaker: nil, headphones: false))
+        XCTAssertFalse(TTSPlaybackRoute.echoes(speaker: nil, headphones: true))
+        XCTAssertFalse(TTSPlaybackRoute.echoes(speaker: .near, headphones: false))
+        XCTAssertFalse(TTSPlaybackRoute.echoes(speaker: .far, headphones: true))
+    }
+
     func testBroadcastSpeakerAndMonoPlaybackKeepFullSignal() {
         for route in [
             TTSPlaybackRoute(speaker: nil, headphones: true, outputChannels: 2),
