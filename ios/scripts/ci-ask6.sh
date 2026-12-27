@@ -14,9 +14,14 @@ echo "编译好 $SECONDS"; xcrun simctl boot "$U" 2>/dev/null; xcrun simctl boot
     [ -f results/ui.log ] || continue; size=$(stat -f %z results/ui.log); [ "$size" != "$last" ] && { last=$size; quiet=$SECONDS; continue; }
     [ $((SECONDS - quiet)) -ge 12 ] && [ $n -lt 25 ] || continue
     A=$(ps -Ao pid,comm | grep "LiveTrans.app/LiveTrans$" | awk '{print $1}' | tail -1); [ -n "$A" ] || { quiet=$SECONDS; continue; }
-    n=$((n + 1)); { date +%T; tail -2 results/ui.log; ps -o pid,pcpu,time,state -p "$A"; } > "results/hang-$n.txt"
-    sample "$A" 1 10 -mayDie -file "results/hang-$n.sample" >/dev/null 2>&1 & s=$!
-    for _ in $(seq 1 25); do kill -0 $s 2>/dev/null || break; sleep 1; done; kill -9 $s 2>/dev/null; date +%T >> "results/hang-$n.txt"; quiet=$SECONDS
+    n=$((n + 1)); f=results/hang-$n; { date +%T; tail -2 results/ui.log; } > $f.txt
+    # 隔 5 秒取两次主线程在做什么，前后各记一次累计处理器时间和状态：时间在涨是「忙」，不涨是「等」。
+    for k in a b; do { echo "$k $(date +%T) $(ps -o pcpu=,time=,state= -p "$A")"; } >> $f.txt
+      sample "$A" 1 10 -mayDie -file "$f$k.sample" >/dev/null 2>&1 & s=$!; for _ in $(seq 1 25); do kill -0 $s 2>/dev/null || break; sleep 1; done; kill -9 $s 2>/dev/null
+      echo "$k 完 $(date +%T) $(ps -o pcpu=,time=,state= -p "$A")" >> $f.txt; sleep 5; done
+    # 对照：同一刻模拟器自己答不答话。
+    c=$SECONDS; xcrun simctl spawn "$U" launchctl version >/dev/null 2>&1 & s=$!; for _ in $(seq 1 25); do kill -0 $s 2>/dev/null || break; sleep 1; done; kill -9 $s 2>/dev/null
+    echo "模拟器答话用了 $((SECONDS - c)) 秒" >> $f.txt; quiet=$SECONDS
   done ) & V=$!
 T=-only-testing:LiveTransUITests/InteractionTests
 case "$PART" in q*) ONLY="$T/testCapsulesSurviveRapidChanges $T/testFaceToFacePanelExpandsAndCollapses $T/testMenuKeyTakesTapsJustOutside -test-iterations 2";; *) ONLY="$T/testAsk";; esac
