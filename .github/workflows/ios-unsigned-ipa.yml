@@ -46,6 +46,12 @@ jobs:
           ditto -x -k "$xcodegen_archive" "$RUNNER_TEMP/xcodegen-tool"
           "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
 
+      - name: Install the Metal toolchain when missing
+        shell: bash
+        run: |
+          printf 'kernel void k() {}\n' > "$RUNNER_TEMP/t.metal"
+          xcrun -sdk iphoneos metal -c "$RUNNER_TEMP/t.metal" -o "$RUNNER_TEMP/t.air" || xcodebuild -downloadComponent MetalToolchain
+
       - name: Archive for iPhone
         working-directory: ios
         shell: bash
