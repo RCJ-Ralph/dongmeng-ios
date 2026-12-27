@@ -19,6 +19,12 @@ public enum TTSPlaybackRoute: Sendable {
         self = speaker == .near ? .right : .left
     }
 
+    /// 念译文时话筒会不会把它收回去再翻一遍。只有单向翻译（`speaker` 是 nil）外放时会：
+    /// 戴着耳机话筒听不到，面对面是按住才收。
+    public static func echoes(speaker: SubtitleTranscript.Side?, headphones: Bool) -> Bool {
+        speaker == nil && !headphones
+    }
+
     public func frame(_ sample: Int16) -> (left: Float, right: Float) {
         let value = Float(sample) / 32_768
         switch self {

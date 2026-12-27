@@ -34,6 +34,7 @@ struct AccountUsagePage: View {
                             .padding(.bottom, 15)
                     case .idle, .loading:
                         ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity).padding(.bottom, 19)
+                            .preference(key: HoldsSystemView.self, value: true)
                     }
                     StatsGap(height: 14)
                     LT.Color.divider.frame(height: 0.5)
@@ -251,7 +252,7 @@ struct AccountDevicesPage: View {
     @State private var working = false
 
     var body: some View {
-        SettingsPage(title: "登录设备") {
+        SettingsPage(title: "登录设备", tuck: 9.4) {
             switch model.devices {
             case .loaded(let devices) where devices.isEmpty:
                 SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }
@@ -263,6 +264,15 @@ struct AccountDevicesPage: View {
                         if index > 0 { SettingsDivider(leading: DeviceRow.dividerX) }
                         DeviceRow(device: device, isCurrent: device.installId == model.installId, now: model.today,
                                   working: working) { pendingDevice = device }
+                            // 挂在这台设备的行上，iOS 26 的气泡才指着它。
+                            .confirmationDialog("退出\u{201C}\(DeviceRow.title(for: device))\u{201D}？",
+                                                isPresented: Binding(get: { pendingDevice?.id == device.id }, set: { if !$0 { pendingDevice = nil } }),
+                                                titleVisibility: .visible) {
+                                Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
+                                Button("取消", role: .cancel) {}
+                            } message: {
+                                Text("该设备会退出登录，需要重新登录后才能继续使用")
+                            }
                     }
                 }
                 if others {
@@ -282,22 +292,14 @@ struct AccountDevicesPage: View {
                         }
                     }
                 }
-            case .failed:
-                SettingsSection { SettingsNote(text: "设备列表暂时无法更新，下拉可重试。") }
+            case .failed(let message):
+                SettingsSection { SettingsNote(text: "\(message)\n下拉可重试。") }
             case .idle, .loading:
                 SettingsSection { SettingsNote(text: nil) }
             }
         }
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
-        .confirmationDialog(pendingDevice.map { "退出\u{201C}\(DeviceRow.title(for: $0))\u{201D}？" } ?? "",
-                            isPresented: Binding(get: { pendingDevice != nil }, set: { if !$0 { pendingDevice = nil } }),
-                            titleVisibility: .visible, presenting: pendingDevice) { device in
-            Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("该设备会退出登录，需要重新登录后才能继续使用")
-        }
         .alert("没能退出", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
