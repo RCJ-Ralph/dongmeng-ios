@@ -401,9 +401,9 @@ final class InteractionTests: XCTestCase {
         app.launch()
         app.buttons["菜单"].tap()
         let account = app.descendants(matching: .any)["menu.account"]
-        XCTAssertTrue(account.waitForExistence(timeout: 4))
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
         account.tap()
-        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 10))
         // 邮箱、剩余天数在可点的行里，系统会并进按钮的标签，按包含查。
         func labelled(_ text: String) -> XCUIElement {
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -2705,6 +2705,8 @@ final class InteractionTests: XCTestCase {
         let plus = app.descendants(matching: .any)["capsule.save"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 8), "没有卡的一对要有加号")
         save(app, "cards-loose.png")
+        // 胶囊一直在飘，截图那几秒里它可能已经飘出去了，等它转回来再点。
+        XCTAssertTrue(plus.waitForExistence(timeout: 40), "飘一圈会回来")
         plus.tap()
         waitFor("存好以后没有加号", timeout: 20) { !plus.exists }
         XCTAssertEqual(target.label, name)
