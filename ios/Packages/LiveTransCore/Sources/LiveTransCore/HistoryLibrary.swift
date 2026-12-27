@@ -164,7 +164,7 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
 /// 搜索结果里带出来的那一句，拆成搜的词和它前后的字。只有一行：搜的词前面太长就从中间截起，保证看得到搜的词。
 public struct HistorySearchHit: Equatable, Sendable {
     public var before: String
-    /// 句子里原来的写法（大小写可能和搜的不一样）。
+    /// 句子里原来的写法（大小写、重音、全角半角可能和搜的不一样）。
     public var match: String
     public var after: String
 
@@ -172,7 +172,7 @@ public struct HistorySearchHit: Equatable, Sendable {
 
     init?(_ text: String, matching needle: String) {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        guard let range = line.range(of: needle, options: .caseInsensitive, locale: .current) else { return nil }
+        guard let range = SearchText.range(of: needle, in: line) else { return nil }
         before = Self.shortened(String(line[..<range.lowerBound]))
         match = String(line[range])
         after = String(line[range.upperBound...])
@@ -326,8 +326,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         settleFull()
     }
 
-    public mutating func deleteAll() {
-        for session in sessions { delete(session.id) }
+    /// `kept`：正在录音的那一条留着。
+    public mutating func deleteAll(except kept: String? = nil) {
+        for session in sessions where session.id != kept { delete(session.id) }
     }
 
     /// 推送成功后，把推上去的这几条从队列里拿掉。
@@ -450,8 +451,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         if includesProjects, !outbox.contains(where: { $0.kind == .sessionProject && $0.sessionId == sessionId }) {
             sessions[index].projectId = remote.projectId.flatMap { projectTombstones.contains($0) ? nil : $0 }
         }
+        // 标题也一样。不比两边的时间：手机的钟快几分钟，别处刚改的就一直不显示。
         if let title = remote.title, let updated = remote.titleUpdatedAt,
-           sessions[index].titleUpdatedAt.map({ updated > $0 }) ?? true {
+           !outbox.contains(where: { $0.kind == .titlePatch && $0.sessionId == sessionId }) {
             sessions[index].title = title
             sessions[index].titleUpdatedAt = updated
         }
@@ -574,18 +576,15 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         sessions.insert(session, at: index)
     }
 
-    /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，忽略大小写）。
+    /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，规则见 `SearchText`）。
     public func visibleSessions(matching query: String = "") -> [HistorySessionRecord] {
         let withContent = sessions.filter(\.hasContent)
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return withContent }
         return withContent.filter { session in
-            if session.displayTitle.localizedCaseInsensitiveContains(needle) { return true }
+            if SearchText.contains(session.displayTitle, needle) { return true }
             return session.turns.contains { turn in
-                turn.sourceText.localizedCaseInsensitiveContains(needle)
-                    || turn.translatedText.localizedCaseInsensitiveContains(needle)
-                    || turn.sourceLanguage.localizedCaseInsensitiveContains(needle)
-                    || turn.targetLanguage.localizedCaseInsensitiveContains(needle)
+                [turn.sourceText, turn.translatedText, turn.sourceLanguage, turn.targetLanguage].contains { SearchText.contains($0, needle) }
             }
         }
     }

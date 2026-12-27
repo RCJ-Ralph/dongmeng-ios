@@ -227,6 +227,33 @@ final class LoginShowTests: XCTestCase {
     }
 
     /// 矮屏（iPhone SE）上从上到下不叠在一起。
+    /// 没人碰时才走 60 帧；开场、摸着标志、拖着那句话、登录时要跟得上手指和屏幕。
+    func testRestsOnlyWhenNobodyTouches() {
+        var show = LoginShow(.welcome, phrases: LoginPhrase.order(phone: "zh"))
+        func run(_ seconds: Double) { for _ in 0..<Int(seconds * 60) { show.step(1.0 / 60) } }
+        run(1)
+        XCTAssertFalse(show.isResting, "开场")
+        run(3)
+        XCTAssertTrue(show.isResting)
+        show.rub(x: 196, y: show.frame.pieces[18].y)
+        run(0.2)
+        XCTAssertFalse(show.isResting, "摸着")
+        show.lift()
+        run(2)
+        XCTAssertTrue(show.isResting, "松开以后")
+        show.drag(40)
+        XCTAssertFalse(show.isResting, "拖着")
+        show.swipe(0)
+        run(2)
+        XCTAssertTrue(show.isResting)
+        show.beginSignIn()
+        XCTAssertFalse(show.isResting, "登录中")
+
+        var home = LoginShow(.home, phrases: [])
+        for _ in 0..<30 { home.step(1.0 / 60) }
+        XCTAssertFalse(home.isResting)
+    }
+
     func testFitsShortScreens() {
         for (width, height) in [(375.0, 667.0), (375, 812), (393, 852), (402, 874), (430, 932), (440, 956)] {
             let layout = LoginShow.Layout(width: width, height: height), place = "\(width)×\(height)"
