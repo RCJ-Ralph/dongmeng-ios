@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import LiveTransCore
 
 /// 一个话筒收音，多轮独立连接。松开只结束本轮输入，结果与播报可以晚于下一次按下。
@@ -32,6 +32,8 @@ final class FaceToFaceSession {
         var retried = false
         /// 有一句翻完了，或者开始念了：再从头来会重复，断线就不重连。
         var hasResult = false
+        /// 上一次为什么没成；重连以后还是不行，就按这句提示。
+        var refusal: String?
         var characters = 0
         var authorization: Authorization?
         /// 说这句时录音开着，就跟着存进那一段录音。
@@ -61,6 +63,9 @@ final class FaceToFaceSession {
     private let installId: String
     private let history: HistoryStore?
     private let recorder: AudioRecorder
+    /// 结算一次会话，由 `TranslationController` 统一记着：退出登录时要用旧令牌结掉。
+    private let settle: (SessionSettlement) -> Task<Void, Never>?
+    private var settling: Task<Void, Never>?
     private let microphone: ConversationMicrophone
     private let player: TTSPlayer
     /// 没录音、最后点「结束并保存」时，这些句子存进这一条。
@@ -108,16 +113,33 @@ final class FaceToFaceSession {
     private var isClosing = false
     private var isMuted = false
     private var closed: (() -> Void)?
+    /// 收尾时锁屏、切走，也要把这几秒走完。
+    private var hold: BackgroundHold?
+    private var backgrounding: NSObjectProtocol?
     /// 收尾时定好放进哪个项目。
     private var project: HistoryStore.ReservedProject?
 
-    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder) {
+    init(api: CloudAPIClient, installId: String, history: HistoryStore?, player: TTSPlayer, recorder: AudioRecorder,
+         settle: @escaping (SessionSettlement) -> Task<Void, Never>?) {
         self.api = api
         self.installId = installId
         self.history = history
         self.player = player
         self.recorder = recorder
+        self.settle = settle
         microphone = ConversationMicrophone(recorder: recorder)
+        player.onRest = { [weak self] in self?.releaseAudio() }
+        backgrounding = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseAudio() }
+        }
+    }
+
+    /// 在后台，没在录音、没有话在翻、也念完了：不占着手机的声音。回来时 `startInput` 会重新打开。
+    private func releaseAudio() {
+        guard !stopped, !recorder.isOn, turns.isEmpty, !player.isPlaying, player.isResting,
+              UIApplication.shared.applicationState == .background else { return }
+        microphone.rest()
     }
 
     func prepare(source: String, target: String) {
@@ -354,12 +376,13 @@ final class FaceToFaceSession {
 
     private func requestAuthorization() {
         guard opening == nil, let languages else { return }
-        opening = Task { [weak self, api, installId] in
+        opening = Task { [weak self, api, installId, settle] in
             do {
                 let grant = try await api.createTranslationSession(installId: installId, sourceLanguage: languages.near,
                                                                    targetLanguage: languages.far)
-                guard let self, !stopped else {
-                    try? await api.endTranslationSession(grant.sessionId)
+                // 等的时候已经取消了：结掉它，不动后来的那次申请。
+                guard let self, !stopped, !Task.isCancelled else {
+                    _ = settle(SessionSettlement(sessionId: grant.sessionId))
                     return
                 }
                 opening = nil
@@ -372,7 +395,8 @@ final class FaceToFaceSession {
                 }
                 reportWaiting()
             } catch {
-                guard let self, !stopped else { return }
+                // 已经取消的不算失败：不盖掉真正的原因，也不动后来的那次申请。
+                guard let self, !stopped, !Task.isCancelled else { return }
                 opening = nil
                 let pending = turns.values.filter { $0.authorization == nil }
                 for turn in pending { complete(turn.id) }
@@ -420,6 +444,14 @@ final class FaceToFaceSession {
             continueIfTalking(turn)
             complete(id)
         case .error(let code, let message):
+            // 不认这份授权：以后也不用它了。
+            let isRefused = code == AgentProtocol.invalidAuthorization
+            if isRefused, let used = turn.authorization, authorization === used { authorization = nil }
+            // 上游自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。
+            if isRefused || AgentProtocol.isUpstreamDrop(code: code, message: message) {
+                turn.refusal = AgentProtocol.errorText(code: code, message: message)
+                if reconnect(turn, after: AgentProtocolError(code)) { return }
+            }
             let continues = continueIfTalking(turn)
             complete(id)
             if !continues { onError?(AgentProtocol.errorText(code: code, message: message)) }
@@ -462,6 +494,8 @@ final class FaceToFaceSession {
     func close(project: HistoryStore.ReservedProject?, _ done: @escaping () -> Void) {
         guard !stopped, !isClosing else { return }
         self.project = project
+        // 已经翻好的马上存，不等最后一句：这几秒里 App 被关掉也不丢。
+        saveUnsaved()
         if let held { release(held) }
         onCapture = nil
         onEnding = nil
@@ -475,6 +509,7 @@ final class FaceToFaceSession {
         isClosing = true
         closed = done
         guard hasPending else { return finishClosing() }
+        hold = BackgroundHold { [weak self] in self?.finishClosing() }
         Task {
             try? await Task.sleep(for: .seconds(5))
             finishClosing()
@@ -485,9 +520,16 @@ final class FaceToFaceSession {
         guard isClosing else { return }
         isClosing = false
         stop()
+        // 只剩等到的最后一句。
         saveUnsaved()
         closed?()
         closed = nil
+        guard let hold else { return }
+        self.hold = nil
+        Task { [settling] in
+            await settling?.value
+            hold.release()
+        }
     }
 
     /// 换了账户：没存的都不要了。
@@ -498,6 +540,8 @@ final class FaceToFaceSession {
         for turn in turns.values { turn.archive = nil }
         stop()
         unsaved = []
+        hold?.release()
+        hold = nil
     }
 
     private func save(_ record: HistoryTurnRecord, in archive: Archive) {
@@ -526,12 +570,12 @@ final class FaceToFaceSession {
         if error is TurnAudioBuffer.BufferError || (error as? URLError)?.code == .timedOut {
             onError?("翻译连接超时，请重新说一次")
         } else {
-            onError?(AppModel.describe(error))
+            onError?(turn.refusal ?? AppModel.describe(error))
         }
     }
 
     /// 一句话中途断线（换了网络、信号闪断）：声音都还在，换一条连接从头再翻一次，不用请人重说。
-    /// 只试一次；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
+    /// 上游自己断开也一样。只试一次；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
     private func reconnect(_ turn: Turn, after error: Error) -> Bool {
         guard !stopped, !turn.retried, !turn.hasResult, let old = turn.authorization,
               !(error is TurnAudioBuffer.BufferError) else { return false }
@@ -548,8 +592,10 @@ final class FaceToFaceSession {
         if code == .badServerResponse, authorization === old { authorization = nil }
         retireIfUnused(old)
         reportWaiting()
+        // 服务正在重启，马上再连多半还没好。
+        let isRestarting = (error as? AgentProtocolError)?.description == AgentProtocol.serviceRestarting
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.4))
+            try? await Task.sleep(for: .seconds(isRestarting ? 2 : 0.4))
             guard let self, turns[turn.id] === turn, turn.authorization == nil else { return }
             if let authorization = usableAuthorization {
                 connect(turn, using: authorization)
@@ -580,17 +626,14 @@ final class FaceToFaceSession {
         // 没等到文字的占位句在这里消失。
         onLines?(timeline.shown)
         if isClosing, !stopped, turns.isEmpty { finishClosing() }
+        releaseAudio()
     }
 
     /// 一份授权只能上报一次。等使用它的最后一轮结束后再结算。
     private func retireIfUnused(_ owner: Authorization) {
         guard authorization !== owner, !turns.values.contains(where: { $0.authorization === owner }) else { return }
-        let id = owner.grant.sessionId
-        let seconds = owner.samples / AudioFormat.sampleRate
-        let characters = owner.characters
-        Task { [api] in
-            await api.closeSession(id, audioSeconds: seconds, characters: characters)
-        }
+        settling = settle(SessionSettlement(sessionId: owner.grant.sessionId, audioSeconds: owner.samples / AudioFormat.sampleRate,
+                                            characters: owner.characters))
     }
 
     func stop() {
@@ -608,6 +651,8 @@ final class FaceToFaceSession {
         // 收尾时已经停过，这时播放的可能是下一段对话。
         if !isMuted { player.stop() }
         microphone.stop()
+        if let backgrounding { NotificationCenter.default.removeObserver(backgrounding) }
+        backgrounding = nil
         if isClosing { finishClosing() }
     }
 }
