@@ -13,8 +13,13 @@ struct ArchiveSearchView: View {
     var onClose: () -> Void
     var open: (ArchiveRoute) -> Void
 
+    /// 时间轴里最后看的那天：看完回来，月历选它。
+    var viewedDay: Date?
+
     @State private var query: String
     private let startsWithQuery: Bool
+    /// 只在第一次进来时弹键盘，看完一条回来不再弹。
+    @State private var hasShown = false
     @FocusState private var focused: Bool
     @State private var pickedDay: Date?
     @StateObject private var dictation = SearchDictation()
@@ -22,8 +27,10 @@ struct ArchiveSearchView: View {
     @Environment(\.archiveMicBusy) private var micBusy
     @Environment(\.openURL) private var openURL
 
-    init(store: HistoryStore, initialQuery: String, onClose: @escaping () -> Void, open: @escaping (ArchiveRoute) -> Void) {
+    init(store: HistoryStore, initialQuery: String, viewedDay: Date? = nil, onClose: @escaping () -> Void,
+         open: @escaping (ArchiveRoute) -> Void) {
         self.store = store
+        self.viewedDay = viewedDay
         self.onClose = onClose
         self.open = open
         _query = State(initialValue: initialQuery)
@@ -34,14 +41,14 @@ struct ArchiveSearchView: View {
     private var needle: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let entries = ArchiveData.entries(store.library)
+        let entries = store.archive
         VStack(spacing: 0) {
             header
             ScrollView {
                 if needle.isEmpty {
                     recentMonth(entries)
                 } else {
-                    results(Self.matches(entries, library: store.library, query: needle))
+                    results(Self.matches(entries.entries, library: store.library, query: needle))
                 }
             }
             .scrollIndicators(.hidden)
@@ -50,7 +57,11 @@ struct ArchiveSearchView: View {
         }
         .background(LT.Color.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { if !startsWithQuery { focused = true } }
+        .onAppear {
+            if !hasShown, !startsWithQuery { focused = true }
+            hasShown = true
+        }
+        .onChange(of: viewedDay) { _, day in pickedDay = day }
         .onDisappear { dictation.stop() }
         // 自己打字了就不再听，免得识别结果盖掉刚打的字。
         .onChange(of: focused) { _, typing in if typing { dictation.cancel() } }
@@ -77,7 +88,7 @@ struct ArchiveSearchView: View {
             HStack(spacing: 12 * u) {
                 FigmaIcon.search().frame(width: 24 * u, height: 24 * u)
                 TextField("", text: $query, prompt: Text("搜索主题、语言或代号").foregroundStyle(LT.Color.placeholder))
-                    .font(LTFont.hanFixed(17 * u))
+                    .font(LTFont.hanFixed(17 * u, .medium))
                     .foregroundStyle(LT.Color.text)
                     .tint(LT.Color.accent)
                     .focused($focused)
@@ -104,9 +115,9 @@ struct ArchiveSearchView: View {
             }
             .padding(.leading, 16 * u)
             .frame(height: ArchiveTopBarMetrics.key)
-            .background(Capsule().fill(LT.Color.sheet))
-            .overlay(Capsule().strokeBorder(LT.Color.pressed, lineWidth: 1))
-            .contentShape(Capsule())
+            .background(Capsule(style: .circular).fill(LT.Color.sheet))
+            .overlay(Capsule(style: .circular).strokeBorder(LT.Color.pressed, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
             .onTapGesture { focused = true }
 
             Button(action: onClose) {
@@ -122,19 +133,18 @@ struct ArchiveSearchView: View {
         }
         .padding(.horizontal, ArchiveTopBarMetrics.inset)
         .padding(.top, ArchiveTopBarMetrics.topPadding)
-        .padding(.bottom, 9 * u)
+        // 和存档顶栏一样高（75），下面的内容从同一条线开始。
+        .padding(.bottom, max(75 * u - ArchiveTopBarMetrics.key - ArchiveTopBarMetrics.topPadding, 0))
     }
 
     // MARK: 没输入：最近一个月（21:12478）
 
-    private func recentMonth(_ entries: [ArchiveEntry]) -> some View {
-        let month = ArchiveData.monthStart(entries.first?.start ?? store.now)
-        let day = pickedDay ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries)
+    private func recentMonth(_ entries: ArchiveIndex) -> some View {
+        let month = ArchiveData.monthStart(entries.entries.first?.start ?? store.now)
+        let picked = pickedDay.flatMap { ArchiveData.monthStart($0) == month ? $0 : nil }
+        let day = picked ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries.entries)
         return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "\(calendar.component(.month, from: month))月")
-                .font(LTFont.soraFixed(34 * u, .semibold))
-                .foregroundStyle(LT.Color.text)
-                .padding(.top, 38 * u)
+            ArchiveMonthTitle(month: calendar.component(.month, from: month), top: 38)
                 .padding(.leading, 26 * u)
                 .padding(.bottom, 21 * u)
                 .accessibilityAddTraits(.isHeader)
@@ -143,7 +153,7 @@ struct ArchiveSearchView: View {
                 focused = false
                 pickedDay = picked
             }
-            DayRecordList(day: day, entries: entries, open: open)
+            DayRecordList(day: day, entries: entries, note: store.cloudNote, open: open)
                 .padding(.top, 11 * u)
                 .padding(.bottom, 120 * u)
         }
@@ -212,11 +222,11 @@ struct ArchiveSearchView: View {
 
     /// 标题里没有搜的词、是对话里的一句搜到的，带出那一句（画板 SearchLine）。标题里看得到的不用再带。
     static func hit(_ entry: ArchiveEntry, library: HistoryLibrary, query: String) -> HistorySearchHit? {
-        guard !entry.listTitle.localizedCaseInsensitiveContains(query) else { return nil }
+        guard !SearchText.contains(entry.listTitle, query) else { return nil }
         return library.session(entry.id)?.searchHit(query)
     }
 
-    /// 标题、原文、译文、语言 id 用记录库自己的搜索；再加上语言代号（CHN）和语言名（中文、英语）。
+    /// 标题、原文、译文、语言 id 用记录库自己的搜索；再加上语言代号（CHN）和语言名（中文、英语、English）。
     static func matches(_ entries: [ArchiveEntry], library: HistoryLibrary, query: String) -> [ArchiveEntry] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
@@ -224,9 +234,7 @@ struct ArchiveSearchView: View {
         return entries.filter { entry in
             if textHits.contains(entry.id) { return true }
             return entry.codes.contains { code in
-                if code.localizedCaseInsensitiveContains(needle) { return true }
-                let name = DialLanguage.all.first { $0.code == code }?.name
-                return name?.localizedCaseInsensitiveContains(needle) == true
+                DialLanguage.all.first { $0.code == code }?.matches(needle) ?? SearchText.contains(code, needle)
             }
         }
     }

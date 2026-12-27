@@ -23,7 +23,7 @@ struct ArchiveYearView: View {
 
     var body: some View {
         let year = shownYear ?? initialYear
-        let recordDays = Set(ArchiveData.entries(store.library).map { calendar.startOfDay(for: $0.start) })
+        let recordDays = store.archive.days
         VStack(spacing: 0) {
             ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.year.back", onBack: onBack) {
                 ArchiveListKeys(open: open)
@@ -32,6 +32,7 @@ struct ArchiveYearView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header(year)
                     YearGrid(year: year, today: store.now, recordDays: recordDays, onPick: onPick)
+                        .equatable()
                         .id(year)
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
                         .padding(.top, 29 * u)
@@ -88,12 +89,17 @@ struct ArchiveYearView: View {
 }
 
 /// 12 个月：三列（147 宽，间隔 20），每季度一行（行距 198）。
-private struct YearGrid: View {
+private struct YearGrid: View, Equatable {
     let year: Int
     let today: Date
     let recordDays: Set<Date>
     var onPick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
+
+    /// 左右滑时整块只是挪位置，三百多个日期不用重画。
+    nonisolated static func == (a: YearGrid, b: YearGrid) -> Bool {
+        a.year == b.year && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.recordDays == b.recordDays
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,7 +142,7 @@ private struct MiniMonth: View {
 
         Button { onPick(start) } label: {
             VStack(alignment: .leading, spacing: 7 * u) {
-                HStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(verbatim: "\(month)").font(LTFont.soraFixed(22 * u, .semibold))
                     Text("月").font(LTFont.hanFixed(22 * u, .bold))
                 }

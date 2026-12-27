@@ -92,6 +92,12 @@ struct RootView: View {
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
+            // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
+            case "main-cards": MainView(translator: screenshotTranslator)
+            case "main-f2f-cards": MainView(translator: screenshotTranslator, faceToFace: true)
+            // `custom-swipe-44`：第二张左滑到 44 停住。
+            case let screen? where screen == "custom" || screen.hasPrefix("custom-swipe-"): NavigationStack { CustomPage(store: app.preferences) }
+            case "custom-add", "custom-full": NavigationStack { CustomPage(store: app.preferences, isAdding: forcedScreen == "custom-add") }
             case "main-arc": MainView(translator: screenshotTranslator, arc: true)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case let screen? where screen.hasPrefix("main-switch-"):
@@ -189,6 +195,7 @@ struct RootView: View {
                 await app.rememberOwner()
                 // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
                 Task { await app.history.sync() }
+                Task { await app.preferences.sync() }
                 await app.subscriptions.start()
             }
         }
