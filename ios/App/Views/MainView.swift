@@ -83,6 +83,8 @@ struct MainView: View {
     @State private var showsNotice = false
     /// `app.history.saveFailed` 的副本：主屏不直接观察存档，变了要自己收。
     @State private var saveFailed = false
+    /// 云端历史满了、还没点过「去清理」，也是副本。
+    @State private var showsCloudFull = false
     /// 只给截图入口用：底栏录音键固定在「录音中」，呼吸冻结在某一刻。
     private let keyPreview: RecordKeyPreview?
     /// 用量已用完时点「查看」打开用量页。
@@ -616,6 +618,7 @@ struct MainView: View {
                 SettingsHomeView(model: model)
             }
             .onReceive(app.history.$saveFailed) { saveFailed = $0 }
+            .onReceive(app.history.$showsCloudFull) { showsCloudFull = $0 }
             .fullScreenCover(item: $usageAccount) { model in
                 NavigationStack {
                     AccountUsagePage(model: model)
@@ -814,7 +817,8 @@ struct MainView: View {
         if translator.showsConnecting { active.append(.connecting) }
         if translator.recordingOutcome == .cut { active.append(.recordingCut) }
         if translator.recordingOutcome == .saved { active.append(.saved) }
-        if saveFailed { active.append(app.history.isCloudFull ? .cloudFull : .textCut) }
+        if saveFailed { active.append(.textCut) }
+        if showsCloudFull { active.append(.cloudFull) }
         if let plan = app.planEnding?.notice(at: Date()) { active.append(plan) }
         if let usage = app.usedPercent.flatMap({ CapsuleNotice.usage(percent: $0) }) { active.append(usage) }
         return active
@@ -872,7 +876,7 @@ struct MainView: View {
         case .login:
             app.relogin()
         case .openArchive:
-            app.history.saveFailed = false
+            app.history.dismissCloudFull()
             showArchive = true
         case .showUsage:
             usageAccount = app.makeAccountCenter()

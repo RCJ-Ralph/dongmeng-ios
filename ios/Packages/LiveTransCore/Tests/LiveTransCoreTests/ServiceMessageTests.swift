@@ -101,5 +101,6 @@ final class ServiceMessageTests: XCTestCase {
         XCTAssertEqual(notice.explanation, "续订后可以继续翻译")
         XCTAssertFalse(notice.collapses)
         XCTAssertEqual(CapsuleNotice.cloudFull.action, .openArchive)
+        XCTAssertEqual(CapsuleNotice.cloudFull.tone, .warning)
     }
 }

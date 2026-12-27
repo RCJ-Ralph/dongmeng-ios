@@ -98,6 +98,7 @@ struct HistoryView: View {
         switch store.syncState {
         case .synced: return "记录保存在本机，并已同步到云端。"
         case .syncing: return "正在同步云端历史…"
+        case .full: return "记录保存在本机。云端历史已满，新的还没同步，删除一些旧记录后会自动补上。"
         case .failed(let message): return "记录保存在本机。\(message)"
         case .idle, .unavailable: return "记录保存在本机。"
         }

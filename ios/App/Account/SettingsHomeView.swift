@@ -12,6 +12,9 @@ struct SettingsHomeView: View {
     @ObservedObject var model: AccountCenterModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmLogout = false
+    /// 退出会丢掉的没同步的文字；有才换成「还有文字没同步」。
+    @State private var unsynced: HistoryStore.Unsynced?
+    @State private var confirmLosing = false
     @State private var showPlans = false
     /// 用量全屏打开（2026-12-16 Ralph：用量几页图表多，弹窗里太挤）。
     @State private var showUsage = false
@@ -64,7 +67,7 @@ struct SettingsHomeView: View {
                             .accessibilityIdentifier("settings.about")
                         }
                         SettingsSection {
-                            Button { confirmLogout = true } label: {
+                            Button { askToLogout() } label: {
                                 SettingsRow(title: "退出登录", icon: AnyView(FigmaIcon.logOut(color: LT.Color.danger)),
                                             titleColor: LT.Color.danger, chevron: false)
                             }
@@ -101,15 +104,36 @@ struct SettingsHomeView: View {
         .sheet(isPresented: $showPlans) {
             PlansView(store: app.subscriptions, onClose: { showPlans = false })
         }
-        .alert("确认退出登录", isPresented: $confirmLogout) {
-            Button("退出登录", role: .destructive) {
-                dismiss()
-                Task { await app.logout() }
+        .modifier(ProbeTint())
+        .alert("还有文字没同步", isPresented: $confirmLosing, presenting: unsynced) { _ in
+            // 默认键是「取消」：画板第 25 条，白底黑字。
+            if ProbeAlert.variant == 3 {
+                Button("取消", role: .cancel) {}
+            } else {
+                Button("取消") {}.keyboardShortcut(.defaultAction)
             }
+            Button("仍然退出", role: .destructive) { logout() }
+        } message: { unsynced in
+            Text("有 \(unsynced.turns) 句还没同步到云端，退出后找不回来。" + (unsynced.hasRecordings ? "\n录音只存在这台手机里，也会一起删除。" : ""))
+        }
+        .modifier(ProbeTint())
+        .alert("确认退出登录", isPresented: $confirmLogout) {
+            Button("退出登录", role: .destructive) { logout() }
             Button("取消", role: .cancel) {}
         } message: {
             Text("退出后会清除这台手机上的记录和录音。已同步的文字记录，重新登录后会回来；录音只存在这台手机里，删除后无法恢复。")
         }
+    }
+
+    private func askToLogout() {
+        unsynced = app.history.unsynced
+        if unsynced != nil, ProbeAlert.variant == 2 { ProbeAlert.show(); return }
+        if unsynced == nil { confirmLogout = true } else { confirmLosing = true }
+    }
+
+    private func logout() {
+        dismiss()
+        Task { await app.logout() }
     }
 
     // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）
@@ -232,5 +256,25 @@ struct UsageCloseButton: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+enum ProbeAlert {
+    static var variant: Int { UserDefaults.standard.integer(forKey: "LTAL") }
+    @MainActor static func show() {
+        let alert = UIAlertController(title: "还有文字没同步", message: "有 126 句还没同步到云端，退出后找不回来。\n录音只存在这台手机里，也会一起删除。", preferredStyle: .alert)
+        let cancel = UIAlertAction(title: "取消", style: .cancel)
+        alert.addAction(cancel)
+        alert.addAction(UIAlertAction(title: "仍然退出", style: .destructive))
+        alert.preferredAction = cancel
+        alert.view.tintColor = UIColor(red: 249 / 255, green: 249 / 255, blue: 247 / 255, alpha: 1)
+        var top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        top?.present(alert, animated: true)
+    }
+}
+private struct ProbeTint: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if ProbeAlert.variant == 1 { content.tint(LT.Color.text) } else { content }
     }
 }

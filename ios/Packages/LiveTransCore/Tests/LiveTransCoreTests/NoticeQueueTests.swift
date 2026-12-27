@@ -55,6 +55,18 @@ final class NoticeQueueTests: XCTestCase {
         check(queue, timeout, circle: true)
     }
 
+    /// 云端历史已满是黄色：排在红的后面、别的黄色前面，和「部分记录未保存」各算各的。
+    func testCloudFullQueuesAsYellow() {
+        var queue = NoticeQueue([timeout, .cloudFull, .textCut])
+        check(queue, .textCut)
+        queue.update([timeout, .cloudFull])
+        check(queue, .cloudFull)
+        queue.fold()
+        check(queue, timeout)
+        queue.update([.cloudFull])
+        check(queue, .cloudFull, circle: true)
+    }
+
     func testYellowWaitsForRed() {
         var queue = NoticeQueue([.textCut])
         queue.update([.textCut, timeout])

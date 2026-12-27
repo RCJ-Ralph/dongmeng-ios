@@ -141,6 +141,8 @@ struct RootView: View {
             case "archive-record": ArchiveScreen(store: app.history, initialRoute: .record("preview-port"), onClose: {})
             // 搜索结果（21:13456），预填「港口」。
             case "archive-search": ArchiveScreen(store: app.history, initialRoute: .search("港口"), onClose: {})
+            // 历史列表，底下写着同步的情况。
+            case "archive-list": ArchiveScreen(store: app.history, initialRoute: .list, onClose: {})
             case "archive-year": ArchiveScreen(store: app.history, initialRoute: .year(2026), onClose: {})
             // 项目（44:14714）：列表 21:14478、项目页 21:14655、新建 21:14534、移到项目 21:8862。
             case "projects": ProjectsScreen(store: app.history, onNewTranslation: { _ in }, onClose: {})

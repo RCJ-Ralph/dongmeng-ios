@@ -3,7 +3,7 @@ import Foundation
 /// 状态胶囊显示的内容：文字、图标、颜色、按键和点开后的说明（画板「我方状态胶囊 · 状态规范」18 种，2026-12-25 Ralph 定稿）。
 /// 2026-12-26 按后端已有的情况补了三种：套餐已到期、套餐即将到期、云端历史已满。
 ///
-/// 绿：成功。黄：这一句没翻成，还能继续。红：会话中断，或者有东西没存好。灰：进行中。橙色只留给录音。
+/// 绿：成功。黄：还能继续，比如这一句没翻成、云端历史满了。红：会话中断，或者有东西没存好。灰：进行中。橙色只留给录音。
 public struct CapsuleNotice: Equatable, Sendable {
     public enum Icon: Equatable, Sendable {
         case check, spinner
@@ -71,8 +71,8 @@ public struct CapsuleNotice: Equatable, Sendable {
         text: "部分记录未保存", icon: .textCut, tone: .danger, action: .dismiss, actionTitle: "知道了",
         explanation: "本机写入失败，存储空间可能不足。翻译不受影响。")
     public static let cloudFull = CapsuleNotice(
-        text: "云端历史已满", icon: .cloudFull, tone: .danger, action: .openArchive, actionTitle: "去清理",
-        explanation: "新的内容暂时不会写入存档，删除一些旧记录后恢复。翻译不受影响。")
+        text: "云端历史已满", icon: .cloudFull, tone: .warning, action: .openArchive, actionTitle: "去清理",
+        explanation: "新的文字照常保存在这台手机里，只是还没同步到云端。删除一些旧记录后，会自动补上。")
 
     /// 用量到 80% 才提醒；90% 起变红；用完后一直展开。
     public static func usage(percent: Int) -> CapsuleNotice? {
