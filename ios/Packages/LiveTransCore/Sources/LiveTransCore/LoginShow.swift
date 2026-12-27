@@ -84,6 +84,9 @@ public struct LoginShow: Sendable {
         /// 两行各往旁边挪多少，新字出来时整行滑着重新居中。
         public var shifts: [Double] = [0, 0]
         public var opacity = 1.0
+
+        /// 一个字都还没打。
+        public static let empty = Line()
     }
 
     /// 主页跟着出来：底栏还差多少到位、话筒图标、问候语露出多少、顶上的键。
@@ -109,6 +112,9 @@ public struct LoginShow: Sendable {
         public var buttons = [Button](repeating: Button(opacity: 0, drop: 0), count: 3)
         /// nil 是主页还不该出现。
         public var home: Home?
+
+        /// 什么都还没出来。
+        public static let empty = Frame()
     }
 
     /// 手机震一下。

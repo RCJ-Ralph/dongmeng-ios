@@ -17,9 +17,9 @@ import LiveTransCore
     }
 
     private(set) var art = Art()
-    private(set) var line = LoginShow.Line()
+    private(set) var line = LoginShow.Line.empty
     private(set) var linePull = 0.0
-    private(set) var buttons = LoginShow.Frame().buttons
+    private(set) var buttons = LoginShow.Frame.empty.buttons
     /// nil 是主页还不该出现。
     private(set) var home: LoginShow.Home?
     /// 登录页能点了。
