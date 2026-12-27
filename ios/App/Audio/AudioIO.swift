@@ -117,6 +117,9 @@ final class ConversationMicrophone {
     private var interruption: NSObjectProtocol?
     private var restart: (() -> Void)?
     private var isStopped = false
+    /// 这一段对话里开成过：后来再开不成，多半是暂时的。
+    private(set) var hasOpened = false
+    var onOpen: (() -> Void)?
 
     init(recorder: AudioRecorder) {
         self.recorder = recorder
@@ -149,8 +152,13 @@ final class ConversationMicrophone {
         }
         let start = DispatchWorkItem { @Sendable [weak self] in
             do {
-                try AudioSessionSetup.configure(forConversation: true)
+                try AudioSessionSetup.configure()
                 try capture.start(turns: turns, recorder: recorder, onAudio: receive)
+                DispatchQueue.main.async {
+                    guard let self, self.capture === capture else { return }
+                    self.hasOpened = true
+                    self.onOpen?()
+                }
             } catch {
                 capture.stop()
                 DispatchQueue.main.async {
@@ -185,6 +193,9 @@ final class ConversationMicrophone {
         }
     }
 
+    /// 上次没开成，再开一次。已经关掉不用了就什么都不做。
+    func retry() { restart?() }
+
     func begin(_ id: UUID) { turns.begin(id, at: AudioCapture.now) }
     func end(_ id: UUID) { turns.end(id, at: AudioCapture.now) }
     func cancel(_ id: UUID) { turns.cancel(id) }
@@ -205,6 +216,18 @@ final class ConversationMicrophone {
         capture = nil
     }
 
+    /// 在后台又没有声音了：把音频会话还给系统，别的 App 可以接着放。再 `start` 时会重新打开。
+    func rest() {
+        // 电话占着时系统已经关掉了。
+        guard !isStopped, !isInterrupted else { return }
+        suspend()
+        AudioSessionSetup.queue.async {
+            // 存档正在放录音的话，这个会话是它的。
+            guard AVAudioSession.sharedInstance().category == .playAndRecord else { return }
+            AudioSessionSetup.deactivateOnQueue()
+        }
+    }
+
     /// 只停一次：下一段对话可能已经在用同一个音频会话。
     func stop() {
         guard !isStopped else { return }
@@ -223,8 +246,15 @@ final class TTSPlayer {
     private let format = AVAudioFormat(standardFormatWithSampleRate: Double(AudioFormat.sampleRate), channels: 2)!
     private var pending = 0
     private var generation = 0
-    /// 播放队列清空时回调（主线程），用来恢复收音，避免把自己的播报录回去。
-    var onDrained: (() -> Void)?
+    /// 单向翻译的译文正在出声，念完最后一块还多算一小会儿。
+    private var isSounding = false
+    /// 现在戴着耳机、能出几个声道。译音一秒来好几包，不每包都问系统：开播放引擎时看一次，插拔时再看。
+    private var headphones = false
+    private var outputChannels = 1
+    /// 最后一块交出去以后的收尾；又有新的来就作废。
+    private var tail: DispatchWorkItem?
+    /// 面对面念完、播放引擎停下以后回调（主线程）。
+    var onRest: (() -> Void)?
 
     init() {
         engine.attach(node)
@@ -233,22 +263,37 @@ final class TTSPlayer {
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.pending > 0, !self.engine.isRunning else { return }
             self.stop()
-            self.onDrained?()
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.readRoute()
         }
     }
 
     var isPlaying: Bool { pending > 0 }
+    /// 最后一点尾巴也放完了，引擎停着。
+    var isResting: Bool { !engine.isRunning }
+    /// 正在外放，话筒会把译文收回去：这时的声音不送去翻译（2026-12-27 Ralph 定）。
+    var echoes: Bool { isSounding && TTSPlaybackRoute.echoes(speaker: nil, headphones: headphones) }
+
+    /// 声音只进耳机。蓝牙音箱和蓝牙耳机在系统里是同一种，分不出来，都算耳机。
+    private static var usesHeadphones: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.count == 1 && [AVAudioSession.Port.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+            .contains(outputs[0].portType)
+    }
+
+    private func readRoute() {
+        headphones = Self.usesHeadphones
+        outputChannels = AVAudioSession.sharedInstance().outputNumberOfChannels
+    }
 
     func enqueue(_ data: Data, speaker: SubtitleTranscript.Side?) {
         let samples = PCMPacketizer.decode(data)
         guard !samples.isEmpty,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let channel = buffer.floatChannelData else { return }
-        let session = AVAudioSession.sharedInstance()
-        let outputs = session.currentRoute.outputs
-        let headphones = outputs.count == 1 && [AVAudioSession.Port.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-            .contains(outputs[0].portType)
-        let route = TTSPlaybackRoute(speaker: speaker, headphones: headphones, outputChannels: session.outputNumberOfChannels)
+        if !engine.isRunning { readRoute() }
+        let route = TTSPlaybackRoute(speaker: speaker, headphones: headphones, outputChannels: outputChannels)
         buffer.frameLength = AVAudioFrameCount(samples.count)
         for (index, sample) in samples.enumerated() {
             let frame = route.frame(sample)
@@ -257,22 +302,47 @@ final class TTSPlayer {
         }
         if !engine.isRunning {
             do { try engine.start() } catch {
-                if pending == 0 { onDrained?() }
+                // 排着的也放不出来了，不能一直算在播报。
+                stop()
                 return
             }
         }
+        tail?.cancel()
+        tail = nil
+        isSounding = speaker == nil
         pending += 1
         node.scheduleBuffer(buffer) { [weak self, generation] in
             DispatchQueue.main.async {
                 guard let self, self.generation == generation else { return }
                 self.pending -= 1
-                if self.pending == 0 { self.onDrained?() }
+                if self.pending == 0 { self.finishTail(isSolo: speaker == nil) }
             }
         }
         if !node.isPlaying { node.play() }
     }
 
+    /// 回调时最后一块只是交出去了，还没放完。单向翻译等声音真的停了再接着收音，引擎留着；
+    /// 面对面等一秒把引擎停掉，下一句来了再开。
+    private func finishTail(isSolo: Bool) {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.pending == 0 else { return }
+            if isSolo {
+                self.isSounding = false
+            } else {
+                self.stop()
+                self.onRest?()
+            }
+        }
+        tail?.cancel()
+        tail = item
+        let wait = (isSolo ? 0.3 : 1) + AVAudioSession.sharedInstance().outputLatency
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+    }
+
     func stop() {
+        tail?.cancel()
+        tail = nil
+        isSounding = false
         // stop 也会触发旧缓冲区的完成回调，不能让它扣掉下一轮的待播数量。
         generation &+= 1
         node.stop()
@@ -286,13 +356,14 @@ enum AudioSessionSetup {
 
     /// 收音 + 播报同时进行；允许蓝牙耳机播报（A2DP），默认用手机麦克风收音。
     static func activate() throws {
-        try queue.sync { try configure(forConversation: false) }
+        try queue.sync { try configure() }
     }
 
-    static func configure(forConversation: Bool) throws {
+    static func configure() throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
-        try? session.setAllowHapticsAndSystemSoundsDuringRecording(forConversation)
+        // 不开的话，收音时系统把所有震动都关掉：翻译途中按停止、录音、菜单都没手感，出错也不震。
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
     }
 
@@ -308,8 +379,15 @@ enum AudioSessionSetup {
         }
     }
 
+    /// 打不开是因为电话、Siri 这类更优先的正占着。
+    static func isTaken(_ error: Error) -> Bool {
+        let taken: [AVAudioSession.ErrorCode] = [.insufficientPriority, .cannotInterruptOthers, .siriIsRecording]
+        return taken.contains { $0.rawValue == (error as NSError).code }
+    }
+
+    /// 关掉要几十毫秒，不在主线程上等；和打开排在同一条队列上，先后不会乱。
     static func deactivate() {
-        queue.sync { deactivateOnQueue() }
+        queue.async { deactivateOnQueue() }
     }
 
     static func deactivateOnQueue() {
