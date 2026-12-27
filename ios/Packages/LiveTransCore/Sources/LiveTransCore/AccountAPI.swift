@@ -93,7 +93,7 @@ public struct AccountOverview: Decodable, Equatable, Sendable {
     }
 }
 
-/// GET /account/quota：这一期套餐用了多少。预留：后端还没有这个接口，字段见 docs/handoff/STATUS-BACKEND-CONTRACT.md。
+/// GET /account/quota：这一期套餐用了多少。旧服务器没有这个接口，会回 404；字段见 docs/handoff/STATUS-BACKEND-CONTRACT.md。
 /// 没有上限的那一项不给（或给 0）。
 public struct AccountQuota: Decodable, Equatable, Sendable {
     public var plan: String?
