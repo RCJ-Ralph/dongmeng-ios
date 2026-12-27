@@ -1059,6 +1059,24 @@ final class InteractionTests: XCTestCase {
         save(app, "f2f-bar-greeting.png")
     }
 
+    func testProbeFocusFrames() {
+        for round in 1...4 {
+            for variant in 0...2 {
+                for screen in ["f2f-lines-7-focus-timeout", "f2f-lines-7-focus", "f2f-lines-7"] {
+                    let app = openFace(screen, ["-LTAX", "\(variant)"])
+                    let far = app.buttons["f2f.mic.far"], near = app.buttons["f2f.mic.near"]
+                    let start = Date()
+                    for _ in 0..<5 {
+                        print("PROBE \(round) v\(variant) \(screen) \(String(format: "%.1f", Date().timeIntervalSince(start))) near=\(near.frame) nearHit=\(near.isHittable) farHit=\(far.isHittable) far=\(far.frame) group=\(app.otherElements["面对面"].firstMatch.frame)")
+                        Thread.sleep(forTimeInterval: 0.6)
+                    }
+                    if round == 1 { print("PROBE-TREE v\(variant) \(screen)\n" + app.debugDescription + "\nPROBE-END") }
+                    app.terminate()
+                }
+            }
+        }
+    }
+
     /// 还没开始翻译时面板也一样：放着不动 4 秒收成一条，点外面立刻收。
     func testIdleFaceToFacePanelCollapses() {
         let app = launch(skipLogin: true)

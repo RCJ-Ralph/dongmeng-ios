@@ -174,8 +174,7 @@ struct FaceToFaceBar: View {
             content(u)
                 .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
                 // 转盘是个大圆，比面板高出许多；不定住的话分组会盖到左上角，旁白有时摸不到对方话筒。
-                .contentShape(.accessibility, Rectangle())
-                .accessibilityElement(children: .contain)
+                .modifier(ProbeAX())
                 .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
@@ -659,5 +658,16 @@ private enum ModeKeyArt {
                            style: StrokeStyle(lineWidth: stroke * s, lineCap: .round, lineJoin: .round))
         }
         .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+private struct ProbeAX: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch UserDefaults.standard.integer(forKey: "LTAX") {
+        case 1: content.contentShape(.accessibility, Rectangle()).accessibilityElement(children: .contain)
+        case 2: content.accessibilityElement(children: .contain).contentShape(.accessibility, Rectangle())
+        default: content.accessibilityElement(children: .contain)
+        }
     }
 }
