@@ -136,7 +136,7 @@ private struct MiniMonth: View {
 
         Button { onPick(start) } label: {
             VStack(alignment: .leading, spacing: 7 * u) {
-                HStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(verbatim: "\(month)").font(LTFont.soraFixed(22 * u, .semibold))
                     Text("月").font(LTFont.hanFixed(22 * u, .bold))
                 }

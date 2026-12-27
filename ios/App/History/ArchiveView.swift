@@ -231,9 +231,24 @@ struct ArchiveScreen: View {
 // MARK: - 共用部件
 
 extension View {
-    /// 存档顶部栏按键的底：glass/tint + 投影（0 4 14 #00000047）。
-    func archiveKeyBackground<S: Shape>(_ shape: S) -> some View {
+    /// 存档顶部栏按键的底：glass/tint + 投影（0 4 14 #00000047）+ 玻璃亮边。
+    func archiveKeyBackground<S: InsettableShape>(_ shape: S) -> some View {
         background(shape.fill(LT.Color.glassTint).shadow(color: .black.opacity(0.28), radius: 7, x: 0, y: 4))
+            .overlay(shape.strokeBorder(LT.glassEdge, lineWidth: 0.75).allowsHitTesting(false))
+    }
+}
+
+/// 月历上的大标题「12月」：数字 Sora，「月」思源。
+struct ArchiveMonthTitle: View {
+    let month: Int
+    /// 原稿按 Sora 的行高（1.26）量的上边距；思源行高 1.448，基线低 0.19 倍字号，从上边距里扣掉，字还在原处。
+    let top: CGFloat
+    @Environment(\.archiveUnit) private var u
+
+    var body: some View {
+        ProjectText.mixed("\(month)月", size: 34 * u, han: .bold, sora: .semibold)
+            .foregroundStyle(LT.Color.text)
+            .padding(.top, (top - 0.19 * 34) * u)
     }
 }
 
@@ -274,16 +289,15 @@ struct ArchiveTopBar<Trailing: View>: View {
                 HStack(spacing: 4 * u) {
                     FigmaIcon.chevronLeft().frame(width: 26 * u, height: 26 * u)
                     if let backLabel {
-                        Text(backLabel)
-                            .font(LTFont.hanFixed(21 * u, .medium))
-                            .foregroundStyle(LT.Color.text)
+                        ProjectText.mixed(backLabel, size: 21 * u, han: .medium)
+                            .foregroundStyle(LT.Color.archiveSecondary)
                     }
                 }
                 .padding(.leading, backLabel == nil ? 0 : 14 * u)
                 .padding(.trailing, backLabel == nil ? 0 : 20 * u)
                 .frame(minWidth: ArchiveTopBarMetrics.key, minHeight: ArchiveTopBarMetrics.key)
-                .archiveKeyBackground(Capsule())
-                .contentShape(Capsule())
+                .archiveKeyBackground(Capsule(style: .circular))
+                .contentShape(Capsule(style: .circular))
             }
             .buttonStyle(LTPressStyle())
             .accessibilityLabel(backAccessibility)
@@ -319,14 +333,15 @@ struct ArchivePeriodCapsule: View {
 
     var body: some View {
         Button(action: action) {
-            Text(text)
-                .font(LTFont.soraFixed(22 * u))
+            ProjectText.mixed(text, size: 22 * u)
+                // 带「月」时行高按思源算，基线低 0.095 倍字号，挪回来和只有数字的年份对齐。
+                .offset(y: text.hasSuffix("月") ? -0.095 * 22 * u : 0)
                 .foregroundStyle(LT.Color.archiveSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(width: 92 * u, height: ArchiveTopBarMetrics.key)
-                .archiveKeyBackground(Capsule())
-                .contentShape(Capsule())
+                .archiveKeyBackground(Capsule(style: .circular))
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .accessibilityLabel(Text(verbatim: accessibility))
@@ -357,8 +372,8 @@ struct ArchiveTodayKey: View {
                 .font(LTFont.hanFixed(16 * u))
                 .foregroundStyle(LT.Color.text)
                 .frame(width: 82 * u, height: ArchiveTopBarMetrics.key)
-                .archiveKeyBackground(Capsule())
-                .contentShape(Capsule())
+                .archiveKeyBackground(Capsule(style: .circular))
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .padding(.leading, 36 * u)
@@ -398,7 +413,7 @@ struct ArchiveLanguageTag: View {
             .tracking(0.5)
             .foregroundStyle(LT.Color.archiveSecondary)
             .padding(.horizontal, 8 * u)
-            .background(Capsule().fill(LT.Color.hairline))
+            .background(Capsule(style: .circular).fill(LT.Color.hairline))
             // 三字母代码旁白会逐个字母念。
             .accessibilityLabel(DialLanguage.all.first { $0.code == code }?.displayName ?? code)
     }
@@ -440,10 +455,7 @@ struct ArchiveMonthView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("\(calendar.component(.month, from: month))月")
-                            .font(LTFont.soraFixed(34 * u, .semibold))
-                            .foregroundStyle(LT.Color.text)
-                            .padding(.top, 56 * u)
+                        ArchiveMonthTitle(month: calendar.component(.month, from: month), top: 56)
                             .padding(.leading, 26 * u)
                             .padding(.bottom, 22 * u)
                             .accessibilityIdentifier("archive.month")
@@ -576,7 +588,7 @@ private struct DayCell: View {
                         }
                     }
                     .frame(width: 54 * u, height: 5 * u)
-                    .clipShape(Capsule())
+                    .clipShape(Capsule(style: .circular))
                 }
             }
             .padding(.top, 8 * u)
@@ -637,7 +649,7 @@ struct ArchiveRecordRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14 * u) {
-            Capsule().fill(entry.color).frame(width: 4 * u, height: (hit == nil ? 60 : 89) * u)
+            Capsule(style: .circular).fill(entry.color).frame(width: 4 * u, height: (hit == nil ? 60 : 89) * u)
             VStack(alignment: .leading, spacing: 16 * u) {
                 VStack(alignment: .leading, spacing: 4 * u) {
                     HStack(spacing: 9 * u) {
@@ -714,8 +726,7 @@ struct ArchiveDayView: View {
                                      id: "archive.day.month", action: { onBack(day) })
             }
             WeekStrip(day: day, today: store.now, turn: weekTurn) { picked in go(to: picked, from: day) }
-            Text(ArchiveData.fullDate(day))
-                .font(LTFont.hanFixed(19 * u, .medium))
+            ProjectText.mixed(ArchiveData.fullDate(day), size: 19 * u, han: .medium)
                 .tracking(-0.1)
                 .foregroundStyle(LT.Color.title)
                 .padding(.top, 15 * u)
@@ -737,11 +748,11 @@ struct ArchiveDayView: View {
                 }
                 .padding(.leading, 12 * u)
                 .frame(height: 26 * u)
-                .background(Capsule().fill(LT.Color.accent.opacity(0.15)))
+                .background(Capsule(style: .circular).fill(LT.Color.accent.opacity(0.15)))
             }
             .padding(.trailing, 10.5 * u)
             .padding(.bottom, 10 * u)
-            Rectangle().fill(LT.Color.pressed).frame(height: 1)
+            Rectangle().fill(LT.Color.hairline).frame(height: 1)
             // 日程区左右滑换日（2026-12-16 Ralph 要求，参照系统日历）；动效和用量页一样。
             ArchiveDayPage(day: day, entries: entries, open: open, dragOffset: $dragOffset) { step($0, from: day) }
                 .id(day)
@@ -840,7 +851,7 @@ private struct WeekStrip: View {
                 ForEach(Array(["一", "二", "三", "四", "五", "六", "日"].enumerated()), id: \.offset) { index, name in
                     Text(name)
                         .font(LTFont.hanFixed(13 * u, .bold))
-                        .foregroundStyle(index >= 5 ? LT.Color.secondary : LT.Color.title)
+                        .foregroundStyle(index >= 5 ? LT.Color.chevron : LT.Color.title)
                         .frame(maxWidth: .infinity)
                         .frame(height: 20 * u)
                 }
@@ -853,7 +864,7 @@ private struct WeekStrip: View {
                         Text("\(calendar.component(.day, from: date))")
                             .font(LTFont.soraFixed(22 * u))
                             .foregroundStyle(selected ? LT.Color.onLight
-                                             : (ArchiveData.isWeekend(date) ? LT.Color.secondary : LT.Color.title))
+                                             : (ArchiveData.isWeekend(date) ? LT.Color.chevron : LT.Color.title))
                             .frame(width: 44 * u, height: 44 * u)
                             .background(Circle().fill(selected ? LT.Color.accent : .clear))
                             .frame(maxWidth: .infinity)
@@ -868,7 +879,7 @@ private struct WeekStrip: View {
             // 只在换周时滑（同一周里点别的日子，日期行不动）。
             .id(monday)
             .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-            Rectangle().fill(LT.Color.pressed).frame(height: 1)
+            Rectangle().fill(LT.Color.hairline).frame(height: 1)
         }
         .padding(.top, 22 * u)
         .padding(.bottom, 14 * u)
@@ -894,6 +905,8 @@ struct ArchiveTimeline: View {
     let entries: [ArchiveEntry]
     let hours: ClosedRange<Int>
     let width: CGFloat
+    /// 刻度线右端离边多远（532 画板的单位）。
+    var ruleInset: CGFloat = 0
     var showsNow = false
     var onOpen: ((String) -> Void)? = nil
     @Environment(\.archiveUnit) private var u
@@ -903,7 +916,7 @@ struct ArchiveTimeline: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(hours), id: \.self) { hour in
-                HourRow(hour: hour)
+                HourRow(hour: hour, trailing: ruleInset * u)
                     .frame(height: hour == hours.upperBound ? 20 * u : hourHeight, alignment: .top)
                     .id("hour-\(hour)")
             }
@@ -983,7 +996,7 @@ struct ArchiveTimeline: View {
                     .tracking(0.5)
                     .foregroundStyle(LT.Color.onLight)
                     .frame(width: 55.5 * u, height: 22 * u)
-                    .background(Capsule().fill(LT.Color.accent))
+                    .background(Capsule(style: .circular).fill(LT.Color.accent))
                     .offset(x: 12.5 * u, y: lineY - 11 * u)
             }
             .allowsHitTesting(false)
@@ -995,6 +1008,8 @@ struct ArchiveTimeline: View {
 /// 时刻行（21:16481）：右对齐的「9 时」，后面一条刻度线；12 点写「中午」。
 private struct HourRow: View {
     let hour: Int
+    /// 刻度线右端离边多远：记录详情的卡片里和日程块右边对齐，整页的一直画到头。
+    var trailing: CGFloat = 0
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
@@ -1003,15 +1018,15 @@ private struct HourRow: View {
                 if hour == 12 {
                     Text("中午").font(LTFont.hanFixed(17 * u))
                 } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 2 * u) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4 * u) {
                         Text("\(hour)").font(LTFont.soraFixed(15 * u, .semibold))
                         Text("时").font(LTFont.hanFixed(13 * u, .medium))
                     }
                 }
             }
-            .foregroundStyle(LT.Color.secondary)
+            .foregroundStyle(LT.Color.chevron)
             .frame(width: 61 * u, height: 20 * u, alignment: .trailing)
-            Rectangle().fill(LT.Color.pressed).frame(height: 1)
+            Rectangle().fill(LT.Color.hairline).frame(height: 1).padding(.trailing, trailing)
         }
         .frame(height: 20 * u)
         .accessibilityHidden(true)
@@ -1040,7 +1055,7 @@ private struct EventBlock: View {
         ZStack(alignment: .topLeading) {
             entry.color.opacity(0.4)
             entry.color.frame(width: 4 * u).frame(maxHeight: .infinity)
-            VStack(alignment: .leading, spacing: 2 * u) {
+            VStack(alignment: .leading, spacing: 1 * u) {
                 HStack(spacing: 7 * u) {
                     if entry.kind != .synced {
                         ModeIcon(isFaceToFace: entry.kind == .faceToFace, color: LT.Color.title, lineWidth: 1.7)
@@ -1050,6 +1065,7 @@ private struct EventBlock: View {
                         .font(LTFont.hanFixed(15 * u, .bold))
                         .foregroundStyle(LT.Color.title)
                 }
+                .frame(height: 20 * u)
                 Text(ArchiveData.range(entry))
                     .font(LTFont.soraFixed(13 * u, .semibold))
                     .tracking(0.5)
@@ -1058,7 +1074,7 @@ private struct EventBlock: View {
             .lineLimit(1)
             .padding(.leading, 14 * u)
             .padding(.trailing, 6 * u)
-            .padding(.top, 8 * u)
+            .padding(.top, 7 * u)
         }
         .clipShape(RoundedRectangle(cornerRadius: 6 * u, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 6 * u, style: .continuous))
@@ -1169,28 +1185,27 @@ struct ArchiveRecordView: View {
         let last = calendar.isDate(entry.end, inSameDayAs: entry.start) ? calendar.component(.hour, from: entry.end) : 23
         return VStack(alignment: .leading, spacing: 0) {
             Text(entry.title)
-                .font(LTFont.han(34 * u, .medium))
+                .font(LTFont.han(34 * u, .bold))
                 .foregroundStyle(LT.Color.title)
                 // 系统字体开到最大几档时两行放不下几个字，这一页要看得全。
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .padding(.top, 24 * u)
                 .accessibilityAddTraits(.isHeader)
-            Text("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.weekday(entry.start)) · \(ArchiveData.range(entry))")
-                .font(LTFont.han(17 * u))
-                .foregroundStyle(LT.Color.archiveSecondary)
-                .padding(.top, 10 * u)
+            ProjectText.mixed("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.weekday(entry.start)) · \(ArchiveData.range(entry))",
+                              size: 17 * u, scales: true)
+                .foregroundStyle(LT.Color.secondary)
+                .padding(.top, 4.6 * u)
             if let project {
                 // 项目标签（21:8964）：文件夹 + 项目名，胶囊底。
                 HStack(spacing: 6 * u) {
                     ProjectFolderIcon(color: project.tint, size: 16 * u)
-                    Text(project.name)
-                        .font(LTFont.han(13 * u, .medium))
+                    ProjectText.mixed(project.name, size: 13 * u, han: .medium, scales: true)
                         .foregroundStyle(LT.Color.archiveSecondary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 10 * u)
                 .frame(minHeight: 29 * u)
-                .background(Capsule().fill(LT.Color.pressed))
+                .background(Capsule(style: .circular).fill(LT.Color.pressed))
                 .padding(.top, 10 * u)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("项目：\(project.name)")
@@ -1198,8 +1213,7 @@ struct ArchiveRecordView: View {
             }
             HStack(spacing: 6 * u) {
                 ForEach(entry.codes, id: \.self) { ArchiveLanguageTag(code: $0) }
-                Text("\(session.turns.count) 条记录")
-                    .font(LTFont.han(13 * u, .medium))
+                ProjectText.mixed("\(session.turns.count) 条记录", size: 13 * u, han: .medium, scales: true)
                     .foregroundStyle(LT.Color.secondary)
             }
             .padding(.top, 12 * u)
@@ -1214,7 +1228,7 @@ struct ArchiveRecordView: View {
             }
 
             ArchiveTimeline(day: calendar.startOfDay(for: entry.start), entries: [entry],
-                            hours: max(first - 1, 0)...min(last + 1, 23), width: 488 * u)
+                            hours: max(first - 1, 0)...min(last + 1, 23), width: 488 * u, ruleInset: 22)
                 .padding(.vertical, 18 * u)
                 .background(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous).fill(LT.Color.card))
                 .padding(.top, (session.audioSeconds == nil ? 28 : 35) * u)
@@ -1230,8 +1244,8 @@ struct ArchiveRecordView: View {
             }
             ForEach(session.turns) { turn in
                 VStack(alignment: .leading, spacing: 6 * u) {
-                    Text("\(ArchiveData.time(turn.completedAt)) · \(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))")
-                        .font(LTFont.han(13 * u, .medium))
+                    ProjectText.mixed("\(ArchiveData.time(turn.completedAt)) · \(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))",
+                                      size: 13 * u, han: .medium, scales: true)
                         .foregroundStyle(LT.Color.secondary)
                         .accessibilityLabel("\(ArchiveData.time(turn.completedAt))，\(HistoryFormat.spokenPair(turn))")
                     Text(turn.sourceText)

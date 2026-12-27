@@ -30,12 +30,14 @@ struct NameBelt: View {
     private typealias D = DialLayout
     private typealias Track = LanguageDial.NameTrack
 
-    private static let pillHeight: CGFloat = 22.97
-    private static let pillPadding: CGFloat = 8.19
+    static let pillHeight: CGFloat = 22.97
+    static let pillPadding: CGFloat = 8.19
+    /// 圆牌中心多高。
+    static func pillY(_ bend: PanelBend) -> CGFloat { bend.top - bend.mix(13, 29.7) + 0.13 }
 
     private var board: CGSize { CGSize(width: D.pageWidth * unit, height: D.pageHeight * unit) }
     private var apex: CGPoint { CGPoint(x: D.nameCenter.x, y: bend.top - bend.mix(13, 29.7)) }
-    private var pillCenter: CGPoint { CGPoint(x: D.namePill.x, y: apex.y + 0.13) }
+    private var pillCenter: CGPoint { CGPoint(x: D.namePill.x, y: Self.pillY(bend)) }
 
     private struct Placed {
         let point: CGPoint
@@ -146,6 +148,7 @@ struct NameBelt: View {
             .clipShape(Capsule())
             .contentShape(Capsule())
             .scaleEffect(bend.mix(0.8, 1))
+            .modifier(PillGivesWay())
             .onTapGesture { onPill?() }
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("dial.selectedLanguage")

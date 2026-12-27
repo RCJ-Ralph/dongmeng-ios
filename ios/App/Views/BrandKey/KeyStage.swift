@@ -25,8 +25,6 @@ import LiveTransCore
     private(set) var isSunk: Bool
     /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
     private(set) var isRoomy: Bool
-    /// 手指正把面板往下划，和松手以后还没停稳：单向的胶囊只在这时候等着，点缩放键不用等。
-    private(set) var isSinking = false
     /// 小键长出来、断开，各轻轻震一下。
     private(set) var growTicks = 0
     private(set) var splitTicks = 0
@@ -263,47 +261,6 @@ import LiveTransCore
         return nil
     }
 
-    // MARK: - 面板往下划
-
-    @ObservationIgnored private var sinkFrom: CGFloat = 0
-    @ObservationIgnored private var sinkSpeed: CGFloat = 0
-    @ObservationIgnored private var sinkLast: (y: CGFloat, at: CFTimeInterval) = (0, 0)
-    /// 手指走这么远（393 画板），界面走完一整程。
-    private static let sinkTravel: CGFloat = 151
-
-    /// `distance`：手指往下走了多远，393 画板坐标。
-    func sink(by distance: CGFloat) {
-        let now = CACurrentMediaTime()
-        if !fan.isDragging {
-            guard !isFocused, !isStill else { return }
-            close()
-            isSinking = true
-            sinkFrom = fan.focus
-            sinkSpeed = 0
-            sinkLast = (distance, now)
-        }
-        if now - sinkLast.at > 0.004 {
-            sinkSpeed = sinkSpeed * 0.4 + 0.6 * (distance - sinkLast.y) / CGFloat(now - sinkLast.at)
-            sinkLast = (distance, now)
-        }
-        var next = fan
-        next.drag(to: sinkFrom + distance / Self.sinkTravel)
-        apply(next)
-        run()
-    }
-
-    func endSink(isCancelled: Bool) {
-        guard fan.isDragging else { return }
-        let rests = CACurrentMediaTime() - sinkLast.at > 0.09
-        var next = fan
-        let goes = next.drop(velocity: rests ? 0 : sinkSpeed / Self.sinkTravel)
-        apply(next)
-        isFocused = goes && !isCancelled
-        run()
-        // 松手时就停在位上的，没有动画要等。
-        if ticker == nil { isSinking = false }
-    }
-
     // MARK: - 一帧一帧走
 
     /// 专注时我方正在说、或者锁还没收完：胶囊等着，把地方让给锁。
@@ -344,7 +301,6 @@ import LiveTransCore
             let waits = isLockOut && !yields
             let clear = fan.isClear(for: goal) && !yields && !isLockOut
             if isClear != clear { isClear = clear }
-            if isSinking, !fan.isDragging, abs(fan.focus - (isFocused ? 1 : 0)) < 0.04 { isSinking = false }
             if !moves, !waits { ticker = nil }
             return moves || waits
         }

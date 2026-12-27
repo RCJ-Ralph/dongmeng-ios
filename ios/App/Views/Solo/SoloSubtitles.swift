@@ -283,11 +283,8 @@ struct SoloSubtitles: View {
 
     /// 往回看时又来了新句子。点它回到最新。
     private func unseenDot(_ bar: PositionBar) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            Circle().fill(LT.Color.title)
-                .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
-                .opacity(reduceMotion ? 1 : Breathing.opacity(at: context.date.timeIntervalSinceReferenceDate))
-        }
+        LoopDot(color: LT.Color.title, loops: reduceMotion ? [] : [.breathing()])
+            .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
         .padding(.trailing, 9.4 * sx)
         .offset(y: dotY(bar) - L.unseenSize * sx / 2)
         .accessibilityHidden(true)
@@ -385,7 +382,7 @@ struct SoloHint: View {
             .foregroundStyle(LT.Color.archiveSecondary)
             .frame(width: L.textWidth * sx, alignment: language.isRightToLeft ? .trailing : .leading)
             .padding(.leading, L.textLeading * sx)
-            .padding(.bottom, L.inset * sy)
+            .padding(.bottom, (L.inset + 2) * sy)
             .modifier(FocusHeight(keys: keys, base: L.height * sy, grow: L.grow * sy, alignment: .bottomLeading))
             .modifier(SoloWindow(progress: isPanelOpen ? 1 : 0, ring: hasRing ? 1 : 0, keys: keys, sx: sx, sy: sy))
             .allowsHitTesting(false)
