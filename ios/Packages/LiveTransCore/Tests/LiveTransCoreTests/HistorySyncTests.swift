@@ -15,6 +15,8 @@ private actor FakeCloud: HistoryCloud {
     private var maxTurns: Int
     private let namesOperation: Bool
     private var isOffline = false
+    /// 这几句的内容服务器不收（400）；nil 是什么都不收。
+    private var refusedTexts: Set<String>? = []
 
     init(maxTurns: Int, namesOperation: Bool = false) {
         self.maxTurns = maxTurns
@@ -23,6 +25,7 @@ private actor FakeCloud: HistoryCloud {
 
     func setOffline(_ value: Bool) { isOffline = value }
     func setMaxTurns(_ value: Int) { maxTurns = value }
+    func setRefusedTexts(_ value: Set<String>?) { refusedTexts = value }
     func texts() -> [String] {
         turns.compactMap { HistoryTurnRecord(id: $0.id, payload: Data(base64Encoded: $0.payload) ?? Data())?.sourceText }
     }
@@ -45,8 +48,11 @@ private actor FakeCloud: HistoryCloud {
     private func apply(_ operation: HistoryOperation) throws {
         guard !seen.contains(operation.operationId) else { return }
         let session = operation.sessionId ?? ""
+        guard let refusedTexts else { throw CloudAPIError(statusCode: 400, code: "invalid_request") }
         switch operation.kind {
         case .turnUpsert:
+            let text = HistoryTurnRecord(id: operation.turnId ?? "", payload: Data(base64Encoded: operation.payload ?? "") ?? Data())?.sourceText
+            if let text, refusedTexts.contains(text) { throw CloudAPIError(statusCode: 400, code: "invalid_request") }
             if sessions[session]?.isDeleted == true { throw CloudAPIError(statusCode: 409, code: "conflict") }
             if !turns.contains(where: { $0.id == operation.turnId }) {
                 guard turns.count < maxTurns else { throw CloudAPIError(statusCode: 409, code: "history_limit_exceeded") }
@@ -337,6 +343,49 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertLessThanOrEqual(pushes - before, total / 100 + 2)
         XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
         XCTAssertEqual(phone.library.sessions.reduce(0) { $0 + $1.turns.count }, total)
+    }
+
+    /// 旧服务器回 400 不说是哪一句：对半分着找出来，只跳过那一句，别的都上去，顺序不变。
+    func testUnnamedRejectionSkipsOnlyThatSentence() async throws {
+        for bad in [0, 137, 249] {
+            let phone = newPhone(), cloud = FakeCloud(maxTurns: 1000)
+            await cloud.setRefusedTexts(["\(bad)"])
+            phone.update { library in
+                for index in 0..<250 {
+                    library.record(HistoryTurnRecord(id: "b\(index)", sourceLanguage: "zh", targetLanguage: "en", sourceText: "\(index)",
+                                                     translatedText: "T", completedAt: phone.clock.addingTimeInterval(Double(index))),
+                                   sessionId: "s", kind: .solo, startedAt: phone.clock)
+                }
+            }
+            try await phone.exchange(cloud)
+            let texts = await cloud.texts(), pushes = await cloud.pushes.count
+            XCTAssertEqual(texts, (0..<250).filter { $0 != bad }.map(String.init), "\(bad)")
+            XCTAssertLessThanOrEqual(pushes, 40, "\(bad)")
+            XCTAssertTrue(phone.library.outbox.isEmpty)
+            XCTAssertEqual(phone.library.unsyncedTurnCount, 1)
+            XCTAssertEqual(phone.library.session("s")?.turns.count, 250, "本机内容不动")
+        }
+    }
+
+    /// 什么都不收是服务器的问题：试几次就停，一句都不丢，好了以后全部补上。
+    func testRejectingEverythingKeepsTheQueue() async throws {
+        for count in [1, 10] {
+            let phone = newPhone(), cloud = FakeCloud(maxTurns: 100)
+            for index in 0..<count { phone.say("\(index)", in: "s") }
+            await cloud.setRefusedTexts(nil)
+            do {
+                try await phone.exchange(cloud)
+                XCTFail("什么都不收")
+            } catch { XCTAssertEqual((error as? CloudAPIError)?.statusCode, 400) }
+            let pushes = await cloud.pushes.count
+            XCTAssertLessThanOrEqual(pushes, 10)
+            XCTAssertEqual(phone.library.outbox.count, count)
+            await cloud.setRefusedTexts([])
+            try await phone.exchange(cloud)
+            let texts = await cloud.texts()
+            XCTAssertEqual(texts, (0..<count).map(String.init))
+            XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
+        }
     }
 
     /// 断网没推上去的也算没同步。

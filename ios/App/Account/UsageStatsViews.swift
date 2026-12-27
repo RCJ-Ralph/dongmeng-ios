@@ -85,6 +85,7 @@ struct StatsHeader: View {
             .padding(.bottom, 8 * u)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+            .edgeBlurred()
     }
 }
 
@@ -114,6 +115,7 @@ struct StatsCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: CardRadius.settings(u), style: .continuous).fill(LT.Color.card))
             .padding(.horizontal, 16 * u)
+            .edgeBlurred()
     }
 }
 
@@ -569,6 +571,8 @@ struct StatsSwipe {
 /// 页面外壳：系统导航栏，内容按 393 宽缩放。
 struct StatsPage<Content: View>: View {
     var title: String
+    /// 有一行会钉在导航栏底下（用量统计的日期）：导航栏照旧铺底，不然滑过去的内容会从那一行上面又露出来。
+    var hasPinnedRow = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -579,11 +583,10 @@ struct StatsPage<Content: View>: View {
                     .padding(.bottom, 40)
             }
             .environment(\.settingsUnit, proxy.size.width / 393)
+            .modifier(EdgeBar(unit: proxy.size.width / 393, isOn: !hasPinnedRow))
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(LT.Color.page, for: .navigationBar)
+        .settingsTitle(title, weight: .medium)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
     }
