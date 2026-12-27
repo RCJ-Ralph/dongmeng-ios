@@ -16,6 +16,8 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    /// 正接着开场或登录进来；从别的路进来是 nil。
+    @Environment(LaunchStage.self) private var launch: LaunchStage?
 
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
@@ -25,7 +27,7 @@ struct MainView: View {
     /// 没开始时的问候语，用那一边的语言；单向翻译正中那句就是我方这一句。
     @State private var nearGreeting = Greeting(language: "zh")
     @State private var farGreeting = Greeting(language: "en")
-    /// 刚打开 App：底部先是弧形，再压成一条。
+    /// 底部是弧形，碰一下别处就压成一条。2026-12-27 起打开 App 直接是一条，弧形只在测试和截图里还用。
     @State private var arc = false
     @State private var mode: MainMode = .broadcast
     /// 换模式的动画走到哪了。
@@ -98,7 +100,7 @@ struct MainView: View {
 
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
          initialTarget: DialLanguage? = nil, keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false,
-         conversation: Bool = false, arc: Bool = LaunchScreen.name == nil, noticePreview: CapsuleNotice? = nil,
+         conversation: Bool = false, arc: Bool = LaunchScreen.opensArc, noticePreview: CapsuleNotice? = nil,
          lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, menuPreview: MenuStage.Still? = nil, switchFrames: Int? = nil, clockSeconds: Int? = nil) {
         self.translator = translator
         self.opensMenu = opensMenu
@@ -133,7 +135,7 @@ struct MainView: View {
 
     private var isFace: Bool { mode == .faceToFace }
 
-    /// 底栏正展开成转盘，或者是刚打开的弧形。
+    /// 底栏正展开成转盘，或者是弧形。
     private var panelIsOpen: Bool { editing != nil || arc }
 
     /// 正在录音。
@@ -430,11 +432,12 @@ struct MainView: View {
                                   nearText: greetingText(.near), farText: greetingText(.far), editing: editing,
                                   progress: progress, ring: ring, keys: keys, sx: sx, sy: sy, onSide: editLanguage)
                 }
+                LaunchCover(unit: sx)
                 if isFace {
                     KeyShade(keys: keys) { faceRow(0, 0, size: CGSize(width: w, height: h), sx: sx, focus: $0) }
                 }
                 FocusGlow(keys: keys, clocks: clocks, spots: focusSpots(w, sx: sx, sy: sy), growing: 1)
-                bar
+                bar.modifier(LaunchRise(unit: sx))
                 // 录音时间在面板里、两种语言正中间；贴着屏幕底边量，和面板一样（2026-12-27 做进 App）。
                 Bending(progress: panelIsOpen ? 1 : 0, ring: 0) { progress, _ in
                     PanelClock(clocks: clocks, keys: keys, dial: progress, unit: sx, isFace: isFace)
@@ -449,10 +452,10 @@ struct MainView: View {
                         noticeLayer(faceRow: faceRow(progress, ring, size: size, sx: sx, focus: focus), size: size, sx: sx, sy: sy)
                     }
                 }
-                topKeys(CGSize(width: w, height: h), sx: sx, sy: sy)
+                Group { topKeys(CGSize(width: w, height: h), sx: sx, sy: sy) }.modifier(LaunchKeys())
                 // 菜单打开时压暗整页，只有开关菜单的那枚键还亮着。
                 MenuVeil(menu: menu)
-                menuKeys(CGSize(width: w, height: h), sx: sx, sy: sy)
+                Group { menuKeys(CGSize(width: w, height: h), sx: sx, sy: sy) }.modifier(LaunchKeys())
                 // 点了别处小键就收起来；这一下照样算数，按话筒就直接开始说。
                 TouchWatch(onDown: { touchedAway($0, size: CGSize(width: w, height: h), sx: sx, sy: sy) }, onMove: { _ in }, onUp: {})
                     .allowsHitTesting(false)
@@ -529,7 +532,7 @@ struct MainView: View {
                 }
             }
             .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene) }
-            .onChange(of: soloGreeting, initial: true) { _, text in modeStage.say(text, at: .solo) }
+            .onChange(of: soloGreeting, initial: true) { _, text in modeStage.say(text, at: .solo, typesFirst: launch == nil) }
             .onChange(of: greetingText(.near), initial: true) { _, text in modeStage.say(text, at: .near) }
             .onChange(of: greetingText(.far), initial: true) { _, text in modeStage.say(text, at: .far) }
             .onChange(of: modeStage.isTurning) { _, isTurning in
