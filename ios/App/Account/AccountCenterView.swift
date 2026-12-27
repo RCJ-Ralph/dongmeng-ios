@@ -34,6 +34,7 @@ struct AccountUsagePage: View {
                             .padding(.bottom, 15)
                     case .idle, .loading:
                         ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity).padding(.bottom, 19)
+                            .preference(key: HoldsSystemView.self, value: true)
                     }
                     StatsGap(height: 14)
                     LT.Color.divider.frame(height: 0.5)
@@ -251,7 +252,7 @@ struct AccountDevicesPage: View {
     @State private var working = false
 
     var body: some View {
-        SettingsPage(title: "登录设备") {
+        SettingsPage(title: "登录设备", tuck: 9.4) {
             switch model.devices {
             case .loaded(let devices) where devices.isEmpty:
                 SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }
@@ -282,8 +283,8 @@ struct AccountDevicesPage: View {
                         }
                     }
                 }
-            case .failed:
-                SettingsSection { SettingsNote(text: "设备列表暂时无法更新，下拉可重试。") }
+            case .failed(let message):
+                SettingsSection { SettingsNote(text: "\(message)\n下拉可重试。") }
             case .idle, .loading:
                 SettingsSection { SettingsNote(text: nil) }
             }
