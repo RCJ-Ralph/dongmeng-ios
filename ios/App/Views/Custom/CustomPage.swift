@@ -61,6 +61,8 @@ struct CustomPage: View {
         .modifier(CustomToolbar(isAdding: isExpanded, canSave: note == nil && wheels != nil, isFull: isFull,
                                 onClose: { show(false) }, onAdd: add, onSave: save))
         .interactiveDismissDisabled(isExpanded || isDragging)
+        .onChange(of: isExpanded, initial: true) { _, isExpanded in SwipeBack.isPaused = isExpanded }
+        .onDisappear { SwipeBack.isPaused = false }
         .sensoryFeedback(.success, trigger: saveTicks)
         .task { await warmUp() }
         .onAppear {
@@ -194,7 +196,8 @@ extension LT.Color {
     static let fullLit = Color(hex: 0xAEACA4)
 }
 
-/// 右上角 ＋；窗口开着时左边换成 ✕、右边换成 ✓。返回键和别的二级页一样。
+/// 右上角 ＋；窗口开着时左边换成 ✕、右边换成 ✓。返回键和别的二级页一样（见 SettingsBackButton）。
+/// 页面本身一直是同一个：只换导航栏上的键，窗口长到一半不会被重建。
 private struct CustomToolbar: ViewModifier {
     let isAdding: Bool
     let canSave: Bool
@@ -203,44 +206,73 @@ private struct CustomToolbar: ViewModifier {
     let onAdd: () -> Void
     let onSave: () -> Void
 
-    func body(content: Content) -> some View {
-        Group {
-            if isAdding {
-                content.navigationBarBackButtonHidden(true)
-            } else {
-                content.settingsBackButton()
-            }
-        }
-        .toolbar {
-            if isAdding {
-                ToolbarItem(placement: .topBarLeading) {
-                    key("关闭", "custom.cancel", action: onClose) { FigmaIcon.close(color: LT.Color.text).frame(width: 20, height: 20) }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    key("存成翻译卡", "custom.save", isBright: true, action: onSave) {
-                        FigmaIcon.Stroke(draws: ["M20 6L9 17L4 12"], viewBox: CGSize(width: 24, height: 24), stroke: 1.9, color: LT.Color.onLight)
-                            .frame(width: 20, height: 20)
-                    }
-                    .disabled(!canSave)
-                    .opacity(canSave ? 1 : 0.35)
-                }
-            } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    key("添加翻译卡", "custom.add", action: onAdd) { FigmaIcon.plus(color: LT.Color.text).frame(width: 20, height: 20) }
-                        .opacity(isFull ? 0.32 : 1)
-                }
-            }
-        }
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+
+    /// iOS 26 的导航栏自己给每个键画圆底，不再画一层。
+    private var isGlass: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
     }
 
-    private func key(_ label: String, _ id: String, isBright: Bool = false, action: @escaping () -> Void,
-                     @ViewBuilder icon: () -> some View) -> some View {
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(isAdding || (isPresented && !isGlass))
+            .toolbar {
+                if isAdding {
+                    ToolbarItem(placement: .topBarLeading) {
+                        key("关闭", "custom.cancel", action: onClose) { FigmaIcon.close(color: LT.Color.text).frame(width: 20, height: 20) }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { saveKey }
+                } else {
+                    if isPresented, !isGlass {
+                        ToolbarItem(placement: .topBarLeading) {
+                            key("返回", "settings.back", action: { dismiss() }) {
+                                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(LT.Color.text)
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        key("添加翻译卡", "custom.add", action: onAdd) { FigmaIcon.plus(color: LT.Color.text).frame(width: 20, height: 20) }
+                            .opacity(isFull ? 0.32 : 1)
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder private var saveKey: some View {
+        let icon = FigmaIcon.Stroke(draws: ["M20 6L9 17L4 12"], viewBox: CGSize(width: 24, height: 24), stroke: 1.9,
+                                    color: canSave || !isGlass ? LT.Color.onLight : LT.Color.secondary)
+            .frame(width: 20, height: 20)
+        Group {
+            if isGlass {
+                Button(action: onSave) { icon }
+                    .buttonStyle(.borderedProminent)
+                    .tint(LT.Color.text)
+            } else {
+                Button(action: onSave) {
+                    icon.frame(width: 44, height: 44).background(Circle().fill(LT.Color.text)).contentShape(Circle())
+                }
+                .buttonStyle(StatsPressStyle())
+                .opacity(canSave ? 1 : 0.35)
+            }
+        }
+        .disabled(!canSave)
+        .accessibilityLabel("存成翻译卡")
+        .accessibilityIdentifier("custom.save")
+    }
+
+    private func key(_ label: String, _ id: String, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
         Button(action: action) {
-            icon()
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(isBright ? LT.Color.text : LT.Color.text.opacity(0.12)))
-                .overlay(Circle().strokeBorder(LT.Color.text.opacity(isBright ? 0 : 0.25), lineWidth: 0.75))
-                .contentShape(Circle())
+            if isGlass {
+                icon()
+            } else {
+                icon()
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(LT.Color.text.opacity(0.12)))
+                    .overlay(Circle().strokeBorder(LT.Color.text.opacity(0.25), lineWidth: 0.75))
+                    .contentShape(Circle())
+            }
         }
         .buttonStyle(StatsPressStyle())
         .accessibilityLabel(label)

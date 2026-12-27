@@ -283,11 +283,8 @@ struct SoloSubtitles: View {
 
     /// 往回看时又来了新句子。点它回到最新。
     private func unseenDot(_ bar: PositionBar) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            Circle().fill(LT.Color.title)
-                .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
-                .opacity(reduceMotion ? 1 : Breathing.opacity(at: context.date.timeIntervalSinceReferenceDate))
-        }
+        LoopDot(color: LT.Color.title, loops: reduceMotion ? [] : [.breathing()])
+            .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
         .padding(.trailing, 9.4 * sx)
         .offset(y: dotY(bar) - L.unseenSize * sx / 2)
         .accessibilityHidden(true)

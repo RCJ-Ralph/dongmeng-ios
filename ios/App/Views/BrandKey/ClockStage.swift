@@ -217,9 +217,7 @@ struct RecordRim: View {
             } else if reduceMotion {
                 rim
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
-                    rim.opacity(Breathing.opacity(at: context.date.timeIntervalSince(litSince)))
-                }
+                SystemLoop(loops: [.breathing(since: litSince)]) { rim }
             }
         }
         .allowsHitTesting(false)

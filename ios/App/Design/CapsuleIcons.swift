@@ -106,14 +106,11 @@ struct CapsuleSpinner: View {
     var body: some View {
         let width = size * 2.6 / 36
         let inset = size * 4 / 36
-        TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
-            let turn = reduceMotion ? 4.0 : 1.1
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: turn) / turn
-            ZStack {
-                Circle().inset(by: inset).stroke(LT.Color.text.opacity(0.16), lineWidth: width)
+        ZStack {
+            Circle().inset(by: inset).stroke(LT.Color.text.opacity(0.16), lineWidth: width)
+            SystemLoop(loops: [Loop(path: .turn, values: [0, 2 * .pi], period: reduceMotion ? 4 : 1.1, rate: 60)]) {
                 Circle().inset(by: inset).trim(from: 0, to: 0.295)
                     .stroke(LT.Color.icon, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                    .rotationEffect(.degrees(phase * 360))
             }
         }
         .frame(width: size, height: size)

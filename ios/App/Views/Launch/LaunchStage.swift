@@ -44,6 +44,8 @@ import LiveTransCore
     @ObservationIgnored private var show: LoginShow
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var lean: LeanSensor?
+    /// 多久没人碰了。
+    @ObservationIgnored private var resting = 0.0
     @ObservationIgnored private let feel = LaunchFeel()
 
     /// 1 是 393 宽的画板上的 1。
@@ -120,9 +122,16 @@ import LiveTransCore
             if let next = texts.firstIndex(where: { $0 == nil }) { measure(next) }
         }
         publish()
-        ticker?.isRelaxed = show.isResting
+        resting = show.isResting ? resting + dt : 0
+        ticker?.pace = !show.isResting ? .quick : resting > 20 || Self.isSaving ? .slow : .relaxed
         if isOver { stop() }
         return !isOver
+    }
+
+    /// 手机正在省电，或者已经热了。
+    private static var isSaving: Bool {
+        let phone = ProcessInfo.processInfo
+        return phone.isLowPowerModeEnabled || phone.thermalState == .serious || phone.thermalState == .critical
     }
 
     /// 只写变了的，没变的那几块不重画。

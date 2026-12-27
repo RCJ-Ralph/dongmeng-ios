@@ -179,11 +179,14 @@ final class FrameTicker: NSObject {
     /// 屏幕能多快就多快；60 帧的机型还是 60。
     private static let quick = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     private static let relaxed = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private static let slow = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
 
-    /// 没人碰、只是自己慢慢动的时候走 60 帧，少一半的活，手机不发热。
-    var isRelaxed = false {
+    /// 没人碰、只是自己慢慢动的时候走 60 帧；放了好一会儿没人碰，或者手机正在省电、发热，走 30 帧。
+    enum Pace { case quick, relaxed, slow }
+    var pace = Pace.quick {
         didSet {
-            if isRelaxed != oldValue { link?.preferredFrameRateRange = isRelaxed ? Self.relaxed : Self.quick }
+            guard pace != oldValue else { return }
+            link?.preferredFrameRateRange = pace == .quick ? Self.quick : pace == .relaxed ? Self.relaxed : Self.slow
         }
     }
 

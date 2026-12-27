@@ -602,17 +602,16 @@ private struct OngoingDot: View {
     let unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 2.4 秒一轮，`value` 收到的是这一刻张开多少：0…1…0。
+    private static func loop(_ path: Loop.Path, _ value: (Double) -> Double) -> Loop {
+        Loop(path: path, values: Loop.samples(40) { value((1 - cos(2 * Double.pi * $0)) / 2) }, period: 2.4)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            let beat = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let swing = reduceMotion ? 0 : (1 - cos(2 * Double.pi * beat)) / 2
-            ZStack {
-                Circle().fill(LT.Color.accent.opacity(0.25 * (1 - swing)))
-                    .frame(width: (8 + 10 * swing) * unit, height: (8 + 10 * swing) * unit)
-                Circle().fill(LT.Color.accent)
-                    .opacity(1 - 0.55 * swing)
-                    .frame(width: 8 * unit, height: 8 * unit)
-            }
+        ZStack {
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 0.25 * (1 - $0) }, Self.loop(.scale) { 1 + 1.25 * $0 }])
+                .opacity(reduceMotion ? 0.25 : 1)
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 1 - 0.55 * $0 }])
         }
         .frame(width: 8 * unit, height: 8 * unit)
         .padding(.trailing, 4 * unit)

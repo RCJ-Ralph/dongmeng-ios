@@ -432,7 +432,7 @@ import LiveTransCore
 
     private func run() {
         guard ticker == nil else {
-            ticker?.isRelaxed = false
+            ticker?.pace = .quick
             return
         }
         ticker = FrameTicker { [weak self] dt in MainActor.assumeIsolated { self?.tick(dt) ?? false } }
@@ -460,7 +460,7 @@ import LiveTransCore
         if ramp(step) { moves = true }
         band?.place()
         if moves {
-            ticker?.isRelaxed = !isBusy
+            ticker?.pace = isBusy ? .quick : .relaxed
         } else {
             ticker = nil
         }
@@ -502,12 +502,12 @@ import LiveTransCore
             }
             drift = .ramp(share: 0, sign: 1)
             run()
-            ticker?.isRelaxed = true
+            ticker?.pace = .relaxed
             guard (try? await Task.sleep(for: .seconds(Self.span))) != nil else { return }
             settleDrift()
             drift = .ramp(share: 1, sign: -1)
             run()
-            ticker?.isRelaxed = true
+            ticker?.pace = .relaxed
         }
     }
 

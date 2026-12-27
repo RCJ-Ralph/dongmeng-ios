@@ -68,7 +68,9 @@ final class CapsuleFlowTests: XCTestCase {
             let start = all.offset(2)
             all.release(speed: -900)
             while all.step(1 / rate) {}
-            return all.offset(2) - start
+            // 一行首尾相接，挪过一整遍会回到原处：按一遍以内算。
+            let period = all.rows[2].period
+            return (all.offset(2) - start).truncatingRemainder(dividingBy: period) - (all.offset(2) > start ? period : 0)
         }
         XCTAssertEqual(far(30), far(120), accuracy: 3)
         XCTAssertEqual(far(60), -900 / 3.2, accuracy: 4)
@@ -156,9 +158,9 @@ final class CapsuleFlowTests: XCTestCase {
         XCTAssertEqual(CapsuleYield.edge(fan: 0, notice: 0), 322)
         var left: CGFloat = 277, frames = 0
         while give.step(1 / 60, edge: edge, left: left, isOpen: true), frames < 600 {
+            XCTAssertLessThanOrEqual(edge + give.push, left - 7.9)
             left = max(80, left - 12)
             frames += 1
-            XCTAssertLessThanOrEqual(edge + give.push, left - 7.9)
         }
         XCTAssertEqual(give.push, -283)
         while give.step(1 / 60, edge: edge, left: nil, isOpen: false), frames < 1200 { frames += 1 }

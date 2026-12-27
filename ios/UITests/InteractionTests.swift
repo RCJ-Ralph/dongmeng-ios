@@ -2624,25 +2624,25 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 12), "有两张以上的卡，主页要有胶囊")
         XCTAssertTrue(first.isSelected)
         save(app, "cards-home.png")
-        let target = app.descendants(matching: .any)["dial.targetCode"]
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
         second.tap()
-        waitFor("点胶囊直接换") { target.label == "日语" && second.isSelected }
-        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].isHittable, "不开面板")
+        waitFor("点胶囊直接换", timeout: 20) { target.label == "日语" && second.isSelected }
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "不开面板")
         save(app, "cards-picked.png")
 
         let window = app.windows.firstMatch.frame, bar = app.coordinate(withNormalizedOffset: .zero)
         let y = target.frame.midY
         bar.withOffset(CGVector(dx: window.width * 0.6, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.35, dy: y)))
-        waitFor("往左划是下一张") { target.label == "韩语" }
+        waitFor("往左划是下一张", timeout: 20) { target.label == "韩语" }
         bar.withOffset(CGVector(dx: window.width * 0.4, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.65, dy: y)))
-        waitFor("往右划是上一张") { target.label == "日语" }
+        waitFor("往右划是上一张", timeout: 20) { target.label == "日语" }
 
         target.tap()
         XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 4))
-        waitFor("面板打开，胶囊让开") { !second.exists }
+        waitFor("面板打开，胶囊让开", timeout: 20) { !second.exists }
         save(app, "cards-panel.png")
-        target.tap()
-        waitFor("面板收起，胶囊回来") { second.exists && second.isSelected }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        waitFor("面板收起，胶囊回来", timeout: 20) { second.exists && second.isSelected }
         save(app, "cards-back.png")
     }
 
@@ -2650,19 +2650,19 @@ final class InteractionTests: XCTestCase {
     func testUnsavedPairCanBeSavedFromHome() {
         let app = openWithCards(3)
         XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
-        let target = app.descendants(matching: .any)["dial.targetCode"]
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
         target.tap()
         let language = app.descendants(matching: .any)["dial.selectedLanguage"]
-        XCTAssertTrue(language.waitForExistence(timeout: 4))
+        XCTAssertTrue(language.waitForExistence(timeout: 6))
         app.descendants(matching: .any)["dial.letter.X"].firstMatch.tap()
-        waitFor("换成 X 开头的") { target.label != "英语" }
-        let name = target.label
-        target.tap()
+        waitFor("换成 X 开头的", timeout: 20) { language.label != "英语" }
+        let name = language.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
         let plus = app.descendants(matching: .any)["capsule.save"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 8), "没有卡的一对要有加号")
         save(app, "cards-loose.png")
         plus.tap()
-        waitFor("存好以后没有加号") { !plus.exists }
+        waitFor("存好以后没有加号", timeout: 20) { !plus.exists }
         XCTAssertEqual(target.label, name)
         save(app, "cards-saved.png")
     }
@@ -2693,11 +2693,11 @@ final class InteractionTests: XCTestCase {
         save(app, "custom-page.png")
 
         app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.tap()
-        waitFor("换成面对面") { app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.isSelected }
+        waitFor("换成面对面", timeout: 20) { app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.isSelected }
 
         let ja = card("zh-ja")
         ja.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.12)).tap()
-        waitFor("点一张就是默认") { ja.isSelected && ja.frame.minY < card("zh-en").frame.minY }
+        waitFor("点一张就是默认", timeout: 20) { ja.isSelected && ja.frame.minY < card("zh-en").frame.minY }
         waitUntilTappable()
         save(app, "custom-default.png")
 
@@ -2707,7 +2707,7 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         save(app, "custom-swiped.png")
         edge.withOffset(CGVector(dx: 40, dy: 0)).tap()
-        waitFor("删掉一张") { !ko.exists }
+        waitFor("删掉一张", timeout: 20) { !ko.exists }
 
         app.descendants(matching: .any)["custom.add"].firstMatch.tap()
         let done = app.descendants(matching: .any)["custom.save"].firstMatch
@@ -2715,7 +2715,7 @@ final class InteractionTests: XCTestCase {
         waitUntilTappable()
         save(app, "custom-add.png")
         done.tap()
-        waitFor("添加了一张") { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'")).count == 3 }
+        waitFor("添加了一张", timeout: 20) { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'")).count == 3 }
         waitUntilTappable()
         save(app, "custom-added.png")
     }

@@ -75,9 +75,11 @@ struct CardDeck: View {
                         if order.count > 1 { Button("删除") { remove(pair.key) } }
                     }
             }
+            // 每张卡有自己的前后：接手指的这一层要排在最前，飞起来的那张也盖不住它。
             DeckTouch(canSwipe: { order.count > 1 && key(at: $0) != nil }, onTap: tap, onLift: lift, onMove: drag, onDrop: drop,
                       onSwipe: swipe(from:), onSwipeMove: swipeMoved, onSwipeEnd: swipeEnded)
                 .accessibilityHidden(true)
+                .zIndex(1000)
         }
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
         .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)

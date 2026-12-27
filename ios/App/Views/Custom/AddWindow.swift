@@ -8,16 +8,22 @@ import LiveTransCore
     private(set) var theirs: Int
     /// 轮子画在哪（可以是小数、可以超出一圈）。
     var turn: [CGFloat]
-    @ObservationIgnored let languages = DialLanguage.dialOrder
+    /// 常用的在前，和画板一样；没列到的排在后面。
+    @ObservationIgnored let languages: [DialLanguage] = {
+        let common = ["zh", "en", "hi", "es", "ar", "fr", "pt", "ru", "id", "de", "ja", "vi", "tr", "ko", "it", "th", "fil", "ms", "pl", "uk",
+                      "my", "nl", "km", "el", "cs", "sv", "lo"]
+        let first = common.compactMap { id in DialLanguage.all.first { $0.id == id || $0.id.hasPrefix(id + "-") } }
+        return first + DialLanguage.all.filter { !first.contains($0) }
+    }()
     @ObservationIgnored let isOpen: (DialLanguage) -> Bool
 
     init(pairs: [CardPair], isOpen: @escaping (DialLanguage) -> Bool) {
         self.isOpen = isOpen
-        let mine = DialLanguage.index(of: .chinese)
+        let mine = languages.firstIndex(of: .chinese) ?? 0
         self.mine = mine
         theirs = mine
         turn = [CGFloat(mine), CGFloat(mine)]
-        theirs = unused(pairs) ?? DialLanguage.index(of: .english)
+        theirs = unused(pairs) ?? (languages.firstIndex(of: .english) ?? 1)
         turn[1] = CGFloat(theirs)
     }
 
@@ -119,18 +125,21 @@ struct AddWindow: View, Animatable {
         let center = Self.mix(137, max(318, fullHeight - 277), e), shape = RoundedRectangle(cornerRadius: Self.mix(26, 47, e) * u, style: .continuous)
         let pose = WheelPose(open: open, center: center, height: height, unit: u)
         ZStack(alignment: .topLeading) {
+            // 里面的按 393 宽摆，比窗口宽：放在 overlay 里，不把窗口撑大。
             shape.fill(LT.Color.card)
-            ZStack(alignment: .topLeading) {
-                WheelView(wheels: wheels, side: 0, pose: pose)
-                WheelView(wheels: wheels, side: 1, pose: pose)
-                marks(center: center)
-                swapKey(center: center)
-            }
-            .frame(width: 393 * u, height: height * u, alignment: .topLeading)
-            .offset(x: -inset * u)
-            .clipShape(shape)
-            .allowsHitTesting(open > 0.5)
-            .accessibilityHidden(open < 0.5)
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        WheelView(wheels: wheels, side: 0, pose: pose)
+                        WheelView(wheels: wheels, side: 1, pose: pose)
+                        marks(center: center)
+                        swapKey(center: center)
+                    }
+                    .frame(width: 393 * u, height: height * u, alignment: .topLeading)
+                    .offset(x: -inset * u)
+                    .allowsHitTesting(open > 0.5)
+                    .accessibilityHidden(open < 0.5)
+                }
+                .clipShape(shape)
             preview(inset: inset)
             if open > 0.5 { handle }
             if open < 0.3 {
