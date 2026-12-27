@@ -25,6 +25,8 @@ struct MainView: View {
     @State private var capsules = CapsuleStage()
     /// 底栏上的名字：左右划、点胶囊换一对时滑过去。
     @State private var names = NameSwipe()
+    /// 手指正把控制面板往上拉、往下推。
+    @State private var pull = PanelPull()
     /// 在转盘上选的、还没有卡的那一对：排在最前面，虚线边，点加号存成卡。换一对就换掉，重开 App 就没了。
     @State private var loose: CardPair?
     /// 刚点过加号：在胶囊下次让开以前，它先留在最前面。
@@ -443,7 +445,7 @@ struct MainView: View {
                         .accessibilityHidden(true)
                 }
                 // 排在上面那层之后：弧形、转盘开着时，语言名照样点得到。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+                PanelBending(pull: pull, isOpen: panelIsOpen, ring: hasRing ? 1 : 0) { progress, ring in
                     GreetingScene(stage: modeStage, isFace: isFace, near: source, far: target, soloText: soloGreeting,
                                   nearText: greetingText(.near), farText: greetingText(.far), editing: editing,
                                   progress: progress, ring: ring, keys: keys, sx: sx, sy: sy, onSide: editLanguage)
@@ -458,20 +460,20 @@ struct MainView: View {
                     .offset(y: Self.barTop(CGSize(width: w, height: h)) - CapsuleStage.bandHeight)
                 FocusGlow(keys: keys, clocks: clocks, spots: focusSpots(w, sx: sx, sy: sy), growing: 1)
                 bar.environment(\.capsuleStage, capsules).environment(\.nameSwipe, names).modifier(LaunchRise(unit: sx))
-                Bending(progress: panelIsOpen ? 1 : 0, ring: 0) { progress, _ in
+                PanelBending(pull: pull, isOpen: panelIsOpen, ring: 0) { progress, _ in
                     CapsuleFlight(stage: capsules, progress: progress, language: pointed, size: CGSize(width: w, height: h), unit: sx)
                 }
                 CapsuleFollower(stage: capsules, keys: keys, notices: noticeStage, spin: spin, isFace: isFace, language: pointed,
                                 width: w, inset: ArchiveTopBarMetrics.inset * sx)
                 // 录音时间在面板里、两种语言正中间；贴着屏幕底边量，和面板一样（2026-12-27 做进 App）。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: 0) { progress, _ in
+                PanelBending(pull: pull, isOpen: panelIsOpen, ring: 0) { progress, _ in
                     PanelClock(clocks: clocks, keys: keys, dial: progress, unit: sx, isFace: isFace)
                 }
                 .frame(width: w, height: h, alignment: .bottomLeading)
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时菜单键在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
                 // 胶囊在菜单键底下：面对面时它从菜单键里分裂出来，连着时菜单键的底也归它画。两个都沿着同一条线，跟着转盘一起弯。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+                PanelBending(pull: pull, isOpen: panelIsOpen, ring: hasRing ? 1 : 0) { progress, ring in
                     let size = CGSize(width: w, height: h)
                     FocusMoving(keys: keys) { focus in
                         noticeLayer(faceRow: faceRow(progress, ring, size: size, sx: sx, focus: focus), size: size, sx: sx, sy: sy)
@@ -536,7 +538,7 @@ struct MainView: View {
     /// 开关菜单的那枚键：面对面是商标键，单向是左上角的菜单键。画在压暗的那层上面。
     @ViewBuilder private func menuKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
         if isFace || modeStage.isTurning {
-            Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+            PanelBending(pull: pull, isOpen: panelIsOpen, ring: hasRing ? 1 : 0) { progress, ring in
                 brandKey(size: size) { faceRow(progress, ring, size: size, sx: sx, focus: $0) }
             }
             .modifier(MenuKeyShift(menu: menu, keys: keys, unit: sx))
@@ -1130,6 +1132,7 @@ struct MainView: View {
                       target: $target,
                       editing: $editing,
                       spin: spin,
+                      pull: pull,
                       keys: keys,
                       clocks: clocks,
                       arc: $arc,

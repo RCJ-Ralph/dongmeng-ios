@@ -70,6 +70,13 @@ enum LT {
             reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.5, dampingFraction: 0.86)
         }
 
+        /// 手指推着面板松手：同一根弹簧，接上手指的速度（每秒走剩下路程的几倍）。
+        static func panel(_ reduceMotion: Bool, speed: CGFloat) -> Animation {
+            guard !reduceMotion else { return panel(true) }
+            let pace = 2 * Double.pi / 0.5
+            return .interpolatingSpring(mass: 1, stiffness: pace * pace, damping: 2 * 0.86 * pace, initialVelocity: Double(speed))
+        }
+
         /// 按下去缩一点。状态胶囊自己的动作在 `NoticeMotion`。
         static func noticePress(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .spring(response: 0.22, dampingFraction: 0.75)

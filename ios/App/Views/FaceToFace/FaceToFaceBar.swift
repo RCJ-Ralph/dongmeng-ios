@@ -15,6 +15,8 @@ struct FaceToFaceBar: View {
     @Binding var editing: DialSide?
     /// 语言转盘停在哪，商标键跟着它转。
     let spin: DialSpin
+    /// 手指正把面板往上拉、往下推。
+    let pull: PanelPull
     /// 进专注时面板往下沉，话筒变成长条留下来；往下划收成一条的面板也能进（2026-12-27 做进 App）。
     let keys: KeyStage
     /// 单向专注时录音键拉长，里面装着录音时间。
@@ -84,6 +86,7 @@ struct FaceToFaceBar: View {
          target: Binding<DialLanguage>,
          editing: Binding<DialSide?>,
          spin: DialSpin,
+         pull: PanelPull,
          keys: KeyStage,
          clocks: ClockStage,
          arc: Binding<Bool> = .constant(false),
@@ -113,6 +116,7 @@ struct FaceToFaceBar: View {
         _target = target
         _editing = editing
         self.spin = spin
+        self.pull = pull
         self.keys = keys
         self.clocks = clocks
         _arc = arc
@@ -148,7 +152,7 @@ struct FaceToFaceBar: View {
         // 截图用：`-LTPanelProgress 0.4` 停在变形的半路。
         if let still = Self.stillProgress { return still }
         #endif
-        return isRound ? 1 : 0
+        return pull.progress(isOpen: isRound)
     }
 
     #if DEBUG || PREVIEW_BYPASS
@@ -168,7 +172,7 @@ struct FaceToFaceBar: View {
 
     /// 碰一下、换一边、换了语言都重新计时。
     private var idleKey: IdleKey {
-        IdleKey(isRound: isRound, isTouching: isTouchingDial, editing: editing, source: source, target: target)
+        IdleKey(isRound: isRound, isTouching: isTouchingDial || isSinking, editing: editing, source: source, target: target)
     }
 
     private static var idleSeconds: Double {
@@ -203,7 +207,7 @@ struct FaceToFaceBar: View {
         .sensoryFeedback(.selection, trigger: swipeTicks)
         .task(id: idleKey) {
             // 用旁白时不自动缩回，免得正在听的控件消失。
-            guard isRound, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
+            guard isRound, !isTouchingDial, !isSinking, !UIAccessibility.isVoiceOverRunning else { return }
             try? await Task.sleep(for: .seconds(Self.idleSeconds))
             guard !Task.isCancelled else { return }
             withAnimation(LT.Motion.panel(reduceMotion)) {
@@ -236,7 +240,8 @@ struct FaceToFaceBar: View {
                 .environment(\.nameSwipe, names)
                 .allowsHitTesting(isRound)
                 .modifier(FocusSink(keys: keys, unit: u))
-            if !isRound, !keys.isFocused {
+            // 正往上拉的时候也留着：拿掉的话手势就断了。
+            if !isRound || way == .open, !keys.isFocused {
                 expandArea(u, board: board)
             }
             modeKeys(u, board: board)
@@ -272,6 +277,8 @@ struct FaceToFaceBar: View {
                 DispatchQueue.main.async {
                     keys.endSink(isCancelled: true)
                     names.back()
+                    // 来电、切后台打断的：停在近的那一边。
+                    if way == .open { release(rise: 0, past: 0.4) }
                     way = nil
                 }
             }
@@ -301,7 +308,7 @@ struct FaceToFaceBar: View {
     }
 
     /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
-    /// 往上划：转盘跟着上来。左右划：换成上一张、下一张翻译卡（2026-12-27 做进 App）。
+    /// 往上划：转盘跟着手指上来，过四成松手就开；开着时往下推跟着下去，过一半收起。左右划：换成上一张、下一张翻译卡（2026-12-27 做进 App）。
     /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
     private func press(_ u: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -310,13 +317,16 @@ struct FaceToFaceBar: View {
                 let move = value.translation
                 if way == nil, !keys.fan.isDragging {
                     if move.height < -Self.openSlop, -move.height > abs(move.width) {
+                        guard languagesEnabled else { return }
                         way = .open
+                        pull.move(from: 0, rise: 0)
                         expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
                     } else if languagesEnabled, abs(move.width) > Self.sinkSlop, abs(move.width) > abs(move.height), neighbour(1) != nil {
                         way = .swipe
                     }
                 }
                 if way == .swipe { return follow(move.width) }
+                if way == .open { return pull.move(from: 0, rise: (-move.height - Self.openSlop) / u) }
                 guard way == nil, keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
                 keys.sink(by: (move.height - Self.sinkSlop) / u)
             }
@@ -325,6 +335,8 @@ struct FaceToFaceBar: View {
                     keys.endSink(isCancelled: false)
                 } else if way == .swipe {
                     turn(value)
+                } else if way == .open {
+                    release(rise: -value.velocity.height / u, past: 0.4)
                 } else if way == nil, hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
                     expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target, isTap: true)
                 }
@@ -332,7 +344,20 @@ struct FaceToFaceBar: View {
     }
 
     private static let sinkSlop: CGFloat = 8
-    private static let openSlop: CGFloat = 20
+    private static let openSlop: CGFloat = 8
+
+    /// 推面板松手：过了 `half` 就开，不到就收，带着手指的速度走完。
+    private func release(rise: CGFloat, past half: CGFloat) {
+        guard pull.share != nil else { return }
+        let opens = pull.opens(rise: rise, past: half) && isRound
+        withAnimation(LT.Motion.panel(reduceMotion, speed: pull.speed(rise: rise, to: opens ? 1 : 0))) {
+            pull.share = nil
+            if !opens {
+                editing = nil
+                arc = false
+            }
+        }
+    }
 
     /// 会变的那边名字跟着手指，另一边只轻轻带一下。
     private func follow(_ distance: CGFloat) {
@@ -360,7 +385,9 @@ struct FaceToFaceBar: View {
                      enabledLanguages: enabledLanguages,
                      panel: panelProgress,
                      ring: hidesRing ? 0 : 1,
-                     isRound: isRound)
+                     isRound: isRound,
+                     onPull: { pull.move(from: 1, rise: -$0) },
+                     onPullEnd: { release(rise: -$0, past: 0.5) })
             .frame(width: board.width, height: board.height)
             .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($isTouchingDial) { _, touching, _ in touching = true })

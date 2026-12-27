@@ -2667,6 +2667,25 @@ final class InteractionTests: XCTestCase {
         save(app, "cards-saved.png")
     }
 
+    /// 面板跟着手指走：往上拉一小段会弹回去，拉过四成就开；开着时往下推过一半就收。
+    func testPanelFollowsFinger() {
+        let app = openWithCards(3)
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 12))
+        let language = app.descendants(matching: .any)["dial.selectedLanguage"]
+        let window = app.windows.firstMatch.frame
+        let bar = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.width / 2, dy: target.frame.midY))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: -40)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitFor("拉一小段会弹回去", timeout: 10) { !language.exists && self.capsule(app, "zh-en").exists }
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(language.waitForExistence(timeout: 6), "拉过四成就开")
+        save(app, "panel-pulled.png")
+        let top = bar.withOffset(CGVector(dx: 0, dy: -30))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        waitFor("往下推过一半就收", timeout: 10) { !language.exists }
+        XCTAssertEqual(target.label, "英语", "推面板不换语言")
+    }
+
     /// 打开方式选了面对面：一打开就是面对面，胶囊只有一行。
     func testStartsFaceToFaceWithCards() {
         let app = openWithCards(5, ["-LTStartMode", "face_to_face"])

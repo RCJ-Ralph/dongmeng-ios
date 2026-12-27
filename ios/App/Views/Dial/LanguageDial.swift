@@ -18,6 +18,9 @@ struct LanguageDial: View {
     var ring: CGFloat
     /// 面板的底是圆的（展开着，或者刚打开的弧形）。
     var isRound: Bool
+    /// 往下推面板：手指往下走了多少（画板单位）；松手时每秒多少。
+    var onPull: (CGFloat) -> Void
+    var onPullEnd: (CGFloat) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 停在哪、手指多拖了多少，见 `DialSpin`。
@@ -42,7 +45,9 @@ struct LanguageDial: View {
          enabledLanguages: Set<String>,
          panel: CGFloat,
          ring: CGFloat = 1,
-         isRound: Bool = true) {
+         isRound: Bool = true,
+         onPull: @escaping (CGFloat) -> Void = { _ in },
+         onPullEnd: @escaping (CGFloat) -> Void = { _ in }) {
         _source = source
         _target = target
         _editing = editing
@@ -51,6 +56,8 @@ struct LanguageDial: View {
         self.panel = panel
         self.ring = ring
         self.isRound = isRound
+        self.onPull = onPull
+        self.onPullEnd = onPullEnd
         self.spin = spin
     }
 
@@ -75,7 +82,14 @@ struct LanguageDial: View {
         .sensoryFeedback(.selection, trigger: selectionTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: swapTicks)
         .onChange(of: isDragging) { _, dragging in
-            if !dragging { endRingDrag() }
+            guard !dragging else { return }
+            endRingDrag()
+            // 正常松手时 `onEnded` 先走；还在推就是被打断了。
+            DispatchQueue.main.async {
+                guard isPulling else { return }
+                isPulling = false
+                onPullEnd(0)
+            }
         }
         .onChange(of: anchoredIndex) { _, newIndex in
             // 点语言、松手时 `position` 已经在路上了；走到这里的是展开、收起、换一边。
@@ -223,6 +237,8 @@ struct LanguageDial: View {
     @State private var ringDrag: RingDrag?
     /// 按下的位置不在任何一个环上：这次手势整个不理。
     @State private var dragRejected = false
+    /// 手指正把面板往下推。
+    @State private var isPulling = false
     /// 拖字母环时字母环的位置（0 = A，25 = Z，可以略超出两头）。
     @State private var letterDrag: CGFloat?
     @State private var lastLetterMarker = Int.min
@@ -240,8 +256,15 @@ struct LanguageDial: View {
         DragGesture(minimumDistance: 3)
             .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
+                if isPulling { return onPull(value.translation.height / layout.unit) }
                 guard languagesEnabled, !dragRejected else { return }
                 if ringDrag == nil {
+                    // 走够 5 再认方向：冲着圆心往下的是收面板，绕着圆的是转环。
+                    guard hypot(value.translation.width, value.translation.height) >= 5 else { return }
+                    if isRound, headsDown(value, layout) {
+                        isPulling = true
+                        return onPull(value.translation.height / layout.unit)
+                    }
                     guard let hit = ringUnder(value.startLocation, layout) else {
                         dragRejected = true
                         return
@@ -250,7 +273,19 @@ struct LanguageDial: View {
                 }
                 trackRingDrag(to: value.location, layout)
             }
-            .onEnded { _ in endRingDrag() }
+            .onEnded { value in
+                if isPulling {
+                    isPulling = false
+                    onPullEnd(value.velocity.height / layout.unit)
+                }
+                endRingDrag()
+            }
+    }
+
+    private func headsDown(_ value: DragGesture.Value, _ layout: DialLayout) -> Bool {
+        let move = value.translation, angle = dialPolar(value.startLocation, layout).angle * .pi / 180
+        let inward = -(move.width * sin(angle) - move.height * cos(angle)), around = abs(move.width * cos(angle) + move.height * sin(angle))
+        return move.height > 0 && inward > around
     }
 
     /// 松手或手势被打断：停在最近的语言、字母上。没有在拖时什么都不做。

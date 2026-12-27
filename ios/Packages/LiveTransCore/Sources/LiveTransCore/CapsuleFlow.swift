@@ -392,7 +392,7 @@ public struct CapsuleYield: Equatable, Sendable {
     /// 消息展开着时整排都得出去。`left`：消息左边缘在哪，nil 是没有消息。返回还动不动。
     public mutating func step(_ dt: CGFloat, edge: CGFloat, left: CGFloat?, isOpen: Bool) -> Bool {
         let goal = isOpen ? -(edge + 14) : 0
-        let parts = max(1, Int((dt / 0.008).rounded(.up))), h = dt / CGFloat(parts)
+        let parts = max(1, Int((dt / 0.008).rounded(.up))), h = dt / CGFloat(parts), before = push
         for _ in 0..<parts {
             speed += ((goal - push) * (isOpen ? 150 : 190) - speed * (isOpen ? 22 : 24)) * h
             push += speed * h
@@ -400,7 +400,8 @@ public struct CapsuleYield: Equatable, Sendable {
         // 一直贴着消息的左边，不会被它压住。
         if let left, push > min(0, left - 8 - edge) {
             push = min(0, left - 8 - edge)
-            speed = min(speed, 0)
+            // 被推着走，就带上消息的速度。
+            speed = min(speed, 0, (push - before) / max(dt, 0.001))
         }
         if abs(goal - push) < 0.3, abs(speed) < 4 {
             push = goal

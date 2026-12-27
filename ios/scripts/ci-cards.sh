@@ -23,7 +23,7 @@ exit 0
 fi
 ( while [ ! -f results/stop ]; do for q in screenshots/.requests-0/*.req; do [ -e "$q" ] || continue; n=$(basename "$q" .req)
   xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$n" >/dev/null 2>&1 && rm -f "$q" && touch "screenshots/.requests-0/$n.done"; done; sleep 0.2; done ) & W=$!
-only=(); for t in testCardCapsulesOnHome testUnsavedPairCanBeSavedFromHome testStartsFaceToFaceWithCards testCustomPage testRecordingTimeMovesIntoKeys; do only+=("-only-testing:LiveTransUITests/InteractionTests/$t"); done
+only=(); for t in testCardCapsulesOnHome testUnsavedPairCanBeSavedFromHome testStartsFaceToFaceWithCards testCustomPage testPanelFollowsFinger testRecordingTimeMovesIntoKeys; do only+=("-only-testing:LiveTransUITests/InteractionTests/$t"); done
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build "${only[@]}" CODE_SIGNING_ALLOWED=NO > results/ui.log 2>&1; code=$?
 touch results/stop; wait $W; grep -E "Test Case.*(passed|failed)|error:" results/ui.log | cut -c1-300
 exit $code
