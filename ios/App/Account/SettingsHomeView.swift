@@ -12,6 +12,10 @@ struct SettingsHomeView: View {
     @ObservedObject var model: AccountCenterModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmLogout = false
+    /// 退出会丢掉的没同步的文字；有才换成「… 句翻译尚未同步」。
+    @State private var unsynced: HistoryStore.Unsynced?
+    /// 点了「仍然退出」：等弹窗收完再退。
+    @State private var leaving = false
     @State private var showPlans = false
     /// 用量全屏打开（2026-12-16 Ralph：用量几页图表多，弹窗里太挤）。
     @State private var showUsage = false
@@ -64,7 +68,7 @@ struct SettingsHomeView: View {
                             .accessibilityIdentifier("settings.about")
                         }
                         SettingsSection {
-                            Button { confirmLogout = true } label: {
+                            Button { askToLogout() } label: {
                                 SettingsRow(title: "退出登录", icon: AnyView(FigmaIcon.logOut(color: LT.Color.danger)),
                                             titleColor: LT.Color.danger, chevron: false)
                             }
@@ -101,15 +105,37 @@ struct SettingsHomeView: View {
         .sheet(isPresented: $showPlans) {
             PlansView(store: app.subscriptions, onClose: { showPlans = false })
         }
-        .alert("确认退出登录", isPresented: $confirmLogout) {
-            Button("退出登录", role: .destructive) {
-                dismiss()
-                Task { await app.logout() }
+        // 数据跟着弹窗一起给：分成「开没开」和「内容」两个状态时，打开的那一下内容还是空的，盖着一层什么都没有。
+        .fullScreenCover(item: $unsynced, onDismiss: { if leaving { logout() } }) { unsynced in
+            UnsyncedWarning(unsynced: unsynced) { leave in
+                leaving = leave
+                showLosing(nil)
             }
+            .presentationBackground(.clear)
+        }
+        .alert("确认退出登录", isPresented: $confirmLogout) {
+            Button("退出登录", role: .destructive) { logout() }
             Button("取消", role: .cancel) {}
         } message: {
             Text("退出后会清除这台手机上的记录和录音。已同步的文字记录，重新登录后会回来；录音只存在这台手机里，删除后无法恢复。")
         }
+    }
+
+    private func askToLogout() {
+        leaving = false
+        if let lost = app.history.unsynced { showLosing(lost) } else { confirmLogout = true }
+    }
+
+    /// 弹窗自己淡入淡出，不要系统那下从底部滑上来。
+    private func showLosing(_ lost: HistoryStore.Unsynced?) {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { unsynced = lost }
+    }
+
+    private func logout() {
+        dismiss()
+        Task { await app.logout() }
     }
 
     // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）

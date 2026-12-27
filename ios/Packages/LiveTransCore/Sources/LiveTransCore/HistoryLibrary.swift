@@ -4,7 +4,7 @@ import Foundation
 // - 一轮原文、译文都定稿才存，半句不存；
 // - 本机先存，再推到云端（`history/sync/push`），然后拉云端变更（`history/sync/pull`）；
 // - 本机删除永远优先（删掉的会话不会被旧的上传或拉取复活）；标题按 `title_updated_at` 新的为准；
-// - 云端历史满了（409 history_limit_exceeded）就不再写新记录。
+// - 云端历史满了（409 history_limit_exceeded），新的照常写进本机、排着队，腾出地方再补传（2026-12-27 Ralph 定，和安卓端不同）。
 // 这里只放纯数据和合并规则，存盘和联网在 App 的 `HistoryStore`。
 
 /// 一轮：一句原文和它的译文。
@@ -208,8 +208,14 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     public private(set) var tombstones: Set<String> = []
     /// 云端拉取游标，原样存。
     public private(set) var cursor: Int64 = 0
-    /// 云端历史满了：不再写新记录，直到删掉一些。
-    public var quotaExceeded = false
+    /// 云端历史满了，还有句子没推上去。排着的都推完（或者删掉）才算过去。
+    public private(set) var quotaExceeded = false
+    /// 满了以后知道云端腾出了地方：可以再推新句子了。
+    private var hasFreedSpace = false
+    /// 这一次满，用户已经点过「去清理」。
+    private var isFullNoticeDismissed = false
+    /// 服务器不收、不再推的句子：只在这台手机上。
+    private var refusedTurns: Set<String> = []
     /// 项目，按建立先后。
     public private(set) var projects: [HistoryProject] = []
     /// 删过的项目。云端再推来的同一项目一律不要。
@@ -219,9 +225,10 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case sessions, outbox, tombstones, cursor, quotaExceeded, projects, projectTombstones
+        case hasFreedSpace, isFullNoticeDismissed, refusedTurns
     }
 
-    /// 老版本存的文件没有项目字段，按空的读。
+    /// 老版本存的文件没有后来加的字段，按空的读。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sessions = try container.decodeIfPresent([HistorySessionRecord].self, forKey: .sessions) ?? []
@@ -231,6 +238,10 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         quotaExceeded = try container.decodeIfPresent(Bool.self, forKey: .quotaExceeded) ?? false
         projects = try container.decodeIfPresent([HistoryProject].self, forKey: .projects) ?? []
         projectTombstones = try container.decodeIfPresent(Set<String>.self, forKey: .projectTombstones) ?? []
+        hasFreedSpace = try container.decodeIfPresent(Bool.self, forKey: .hasFreedSpace) ?? false
+        isFullNoticeDismissed = try container.decodeIfPresent(Bool.self, forKey: .isFullNoticeDismissed) ?? false
+        refusedTurns = try container.decodeIfPresent(Set<String>.self, forKey: .refusedTurns) ?? []
+        settleFull()
     }
 
     public static let maxTitleLength = 80
@@ -248,12 +259,12 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         sessions.first { $0.id == id }
     }
 
-    /// 记下一轮。会话第一次有定稿的一轮时才建（安卓端也是这样）。满了返回 false。
+    /// 记下一轮。会话第一次有定稿的一轮时才建（安卓端也是这样）。删掉的会话返回 false。
     /// `projectId`：「在此项目新建翻译」开的会话，建会话时放进这个项目。
     @discardableResult
     public mutating func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
                                 projectId: String? = nil) -> Bool {
-        guard !quotaExceeded, !tombstones.contains(sessionId) else { return false }
+        guard !tombstones.contains(sessionId) else { return false }
         var createdInProject: String?
         var earlierTitle: String?
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
@@ -310,9 +321,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         tombstones.insert(sessionId)
         // 这个会话还没推上去的内容不用再推了，只推删除。
         outbox.removeAll { $0.sessionId == sessionId }
+        // 从没推上去的也推：正在路上的那一批可能已经收下了。服务器没见过的会话也收删除。
         if !isLocalOnly { outbox.append(.deleteSession(sessionId: sessionId)) }
-        // 删掉一些之后可以再试着写（真满不满由下次推送的结果决定）。
-        quotaExceeded = false
+        settleFull()
     }
 
     public mutating func deleteAll() {
@@ -323,21 +334,89 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     public mutating func acknowledge(_ sent: [HistoryOperation]) {
         let ids = Set(sent.map(\.operationId))
         outbox.removeAll { ids.contains($0.operationId) }
-        // 新内容又收得下了（在别的设备上删掉了一些）：恢复写新记录。
-        if sent.contains(where: { $0.kind == .turnUpsert }) { quotaExceeded = false }
+        if sent.contains(where: { $0.kind == .sessionDelete }) { hasFreedSpace = quotaExceeded }
+        settleFull()
     }
 
     /// 服务器认定这一条不行：只不再推它，本机的内容不动。队列里没有这一条时返回 false。
     public mutating func skip(_ operationId: String) -> Bool {
-        let count = outbox.count
-        outbox.removeAll { $0.operationId == operationId }
-        return outbox.count < count
+        guard let index = outbox.firstIndex(where: { $0.operationId == operationId }) else { return false }
+        let operation = outbox.remove(at: index)
+        if operation.kind == .turnUpsert, let turn = operation.turnId { refusedTurns.insert(turn) }
+        settleFull()
+        return true
+    }
+
+    // MARK: - 云端满了
+
+    /// 推了新句子，云端说放不下。
+    public mutating func markFull() {
+        hasFreedSpace = false
+        quotaExceeded = true
+        settleFull()
+    }
+
+    /// 没有等着推的句子，就不算满着。
+    private mutating func settleFull() {
+        guard quotaExceeded, !outbox.contains(where: { $0.kind == .turnUpsert }) else { return }
+        quotaExceeded = false
+        hasFreedSpace = false
+        isFullNoticeDismissed = false
+    }
+
+    /// 要不要提醒「云端历史已满」。点过「去清理」，同一次满就不再提醒。
+    public var showsFullNotice: Bool { quotaExceeded && !isFullNoticeDismissed }
+
+    public mutating func dismissFullNotice() { isFullNoticeDismissed = quotaExceeded }
+
+    /// 排着没推上去的，和服务器不收的。
+    private var localTurns: Set<String> {
+        refusedTurns.union(outbox.lazy.filter { $0.kind == .turnUpsert }.compactMap(\.turnId))
+    }
+
+    /// 只在这台手机上、还没到云端的句子有多少。
+    public var unsyncedTurnCount: Int {
+        let waiting = localTurns
+        guard !waiting.isEmpty else { return 0 }
+        return sessions.reduce(0) { total, session in total + session.turns.reduce(0) { $0 + (waiting.contains($1.id) ? 1 : 0) } }
+    }
+
+    public var hasRecordings: Bool { sessions.contains { $0.audioSeconds != nil } }
+
+    /// 接下来推哪些，按发生的先后；空的就是没有能推的了。
+    /// `includesProjects`：服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
+    /// `retriesFull`：满着也再试一次新句子。
+    public func nextBatch(includesProjects: Bool, retriesFull: Bool = false, limit: Int = 100) -> [HistoryOperation] {
+        let pending = outbox.lazy.filter { includesProjects || !$0.kind.isProject }
+        // 删除先推：云端满了的时候，删掉的要先腾出地方，后面的新内容才推得上去。
+        let deletions = Array(pending.filter { $0.kind == .sessionDelete }.prefix(limit))
+        guard deletions.isEmpty else { return deletions }
+        guard quotaExceeded, !hasFreedSpace, !retriesFull else { return Array(pending.prefix(limit)) }
+        // 满着：不占地方的才推。会话由第一轮建出来，一句都没推上去的，它的标题和项目跟着一起等。
+        let edits = pending.filter { $0.kind != .turnUpsert }
+        let unseen = unseenSessions(among: Set(edits.compactMap(\.sessionId)))
+        return Array(edits.filter { operation in operation.sessionId.map { !unseen.contains($0) } ?? true }.prefix(limit))
+    }
+
+    /// 这些会话里，云端还一句都没有的。
+    private func unseenSessions(among ids: Set<String>) -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        let waiting = localTurns
+        return Set(sessions.lazy.filter { session in
+            ids.contains(session.id) && session.kind != .synced && !session.turns.contains { !waiting.contains($0.id) }
+        }.map(\.id))
     }
 
     /// 应用一页云端变更，再把游标挪到这一页的 `next_cursor`。
     /// `includesProjects`：这一页是带 `projects=1` 拉的（会话的 `project_id` 可信）；不带时不动本机的项目归属。
     public mutating func apply(_ page: HistoryPage, includesProjects: Bool = false) {
         for change in page.changes { apply(change, includesProjects: includesProjects) }
+        // 拉得到就是已经在云端了：一批推到一半说满了，前面收下的那几句不用再推。
+        let arrived = Set(page.changes.compactMap { $0.turn.flatMap { $0.deletedAt == nil ? $0.id : nil } })
+        if !arrived.isEmpty {
+            outbox.removeAll { $0.kind == .turnUpsert && $0.turnId.map(arrived.contains) == true }
+            refusedTurns.subtract(arrived)
+        }
         dropDeleted()
         cursor = page.nextCursor
     }
@@ -349,6 +428,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
             if operation.kind != .projectDelete, let id = operation.projectId, projectTombstones.contains(id) { return true }
             return false
         }
+        settleFull()
     }
 
     private mutating func apply(_ change: HistoryChange, includesProjects: Bool) {
@@ -357,7 +437,8 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         let sessionId = remote.id
         if remote.deletedAt != nil {
             sessions.removeAll { $0.id == sessionId }
-            tombstones.insert(sessionId)
+            // 别的设备删的，云端腾出了地方。本机删的推上去时已经算过。
+            if tombstones.insert(sessionId).inserted { hasFreedSpace = quotaExceeded }
             return
         }
         if tombstones.contains(sessionId) { return }
@@ -377,6 +458,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         guard let turn = change.turn else { return }
         if turn.deletedAt != nil {
             sessions[index].turns.removeAll { $0.id == turn.id }
+            hasFreedSpace = quotaExceeded
         } else if let plaintext = turn.plaintext, let record = HistoryTurnRecord(id: turn.id, payload: plaintext) {
             if let existing = sessions[index].turns.firstIndex(where: { $0.id == record.id }) {
                 sessions[index].turns[existing] = record

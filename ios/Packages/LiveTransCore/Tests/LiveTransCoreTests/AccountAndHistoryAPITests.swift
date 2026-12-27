@@ -206,6 +206,8 @@ final class AccountAPITests: XCTestCase {
         let cases: [(Int, String, String?)] = [(409, #"{"error":"conflict","operation_id":"o1"}"#, "o1"),
                                                (400, #"{"error":"invalid_input","operation_id":"o2"}"#, "o2"),
                                                (409, #"{"error":"history_limit_exceeded","operation_id":"o3"}"#, nil),
+                                               (404, #"{"error":"not_found","operation_id":"o5"}"#, "o5"),
+                                               (404, #"{"error":"not_found"}"#, nil),
                                                (503, #"{"error":"unavailable","operation_id":"o4"}"#, nil),
                                                (409, #"{"error":"conflict"}"#, nil)]
         for (status, body, expected) in cases {

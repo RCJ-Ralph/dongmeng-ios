@@ -92,6 +92,13 @@ final class AgentProtocolTests: XCTestCase {
         }
     }
 
+    /// 一条连接用满 1 小时：服务端发来的这句认得出是「断了接回来就行」，不当成要停下的错误。
+    func testSessionLimitFromTheServerReconnects() throws {
+        let event = try AgentProtocol.parse(#"{"type":"error","code":"QWEN_SESSION_LIMIT","message":"translation session reached its time limit"}"#)
+        guard case let .error(code, message) = event else { return XCTFail("Expected an error event") }
+        XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: message))
+    }
+
     func testRejectsUnknownAndInvalid() {
         XCTAssertThrowsError(try AgentProtocol.parse("not json"))
         XCTAssertThrowsError(try AgentProtocol.parse(#"{"type":"mystery"}"#))
