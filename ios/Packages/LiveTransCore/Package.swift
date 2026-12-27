@@ -9,6 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "LiveTransCore"),
-        .testTarget(name: "LiveTransCoreTests", dependencies: ["LiveTransCore"]),
+        .testTarget(name: "LiveTransCoreTests", dependencies: ["LiveTransCore"], resources: [.process("Resources")]),
     ]
 )

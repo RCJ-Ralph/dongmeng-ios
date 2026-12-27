@@ -216,6 +216,10 @@ enum SVGPath {
                 let c2 = CGPoint(x: number(), y: number())
                 cx = number(); cy = number()
                 path.addCurve(to: CGPoint(x: cx, y: cy), control1: c1, control2: c2)
+            case "Q":
+                let bend = CGPoint(x: number(), y: number())
+                cx = number(); cy = number()
+                path.addQuadCurve(to: CGPoint(x: cx, y: cy), control: bend)
             case "Z":
                 path.closeSubpath()
             default:
