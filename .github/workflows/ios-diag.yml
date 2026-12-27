@@ -1,0 +1,18 @@
+name: LiveTrans probe
+on:
+  push:
+    branches: ['claude/ios-diag-probe*']
+permissions:
+  contents: read
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: 看看能不能编译着色器
+        shell: bash
+        run: |
+          for x in 26.3 26.2 16.4; do echo "== $x"; ls -d /Applications/Xcode_$x.app 2>/dev/null || continue; export DEVELOPER_DIR=/Applications/Xcode_$x.app/Contents/Developer
+            printf '#include <metal_stdlib>\n#include <SwiftUI/SwiftUI_Metal.h>\nusing namespace metal;\n[[ stitchable ]] half4 t(float2 p, SwiftUI::Layer l) { return l.sample(p); }\n' > t.metal
+            xcrun -sdk iphoneos metal -std=ios-metal3.0 -mios-version-min=17.0 -fmodules -c t.metal -o t.air 2>&1 | head -5; ls -l t.air 2>/dev/null; rm -f t.air; done
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer; time xcodebuild -downloadComponent MetalToolchain 2>&1 | tail -3; xcrun -sdk iphoneos metal -fmodules -c t.metal -o t.air; ls -l t.air
