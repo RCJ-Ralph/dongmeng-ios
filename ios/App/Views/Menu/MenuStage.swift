@@ -8,6 +8,8 @@ import LiveTransCore
     /// 每帧都变，只让真正要重画的小块去读（`MenuMoving`）。
     private(set) var flow = MenuFlow()
     private(set) var isOpen = false
+    /// 手指正按住或拖着它。单独存一份，看它的不用每帧跟着 `flow` 重算。
+    private var isGrabbed = false
     /// 露出来一点就算，关严了才收走。
     private(set) var isShown = false
     /// 关上了，页面也差不多到位了：胶囊可以出来。
@@ -38,6 +40,8 @@ import LiveTransCore
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var from: CGFloat = 0
     @ObservationIgnored private var speed: CGFloat = 0
+    /// 拖着的时候在一半的哪边。
+    @ObservationIgnored private var wasPast = false
     @ObservationIgnored private var last: (share: CGFloat, at: CFTimeInterval) = (0, 0)
 
     /// 一进来就开着，截图用。
@@ -46,7 +50,18 @@ import LiveTransCore
         var query = ""
     }
 
-    init(still: Still? = nil) {
+    @ObservationIgnored private var isStill = false
+
+    init(still: Still? = nil, motion: MotionStill? = nil) {
+        if let motion, motion.showsMenu {
+            flow = motion.flow
+            isOpen = motion.motion == .menu
+            isShown = true
+            isAway = !isOpen && flow.share < 0.04
+            origin = motion.isFace ? (motion.isFocused ? 799 : 667) : 82
+            isStill = true
+            return
+        }
         guard let still else { return }
         isOpen = true
         isSearching = still.isSearching
@@ -59,7 +74,7 @@ import LiveTransCore
     private var goal: MenuFlow.Goal { .init(isOpen: isOpen, isSearching: isSearching, isSlim: isSlim) }
 
     /// 菜单说了算：小键和胶囊赶紧收。
-    var isLeading: Bool { isOpen || flow.isDragging }
+    var isLeading: Bool { isOpen || isGrabbed }
     /// 商标收成「×」多少。
     var fold: CGFloat { isOpen && !flow.isDragging ? 1 : max(0, min(1, flow.share)) }
 
@@ -119,6 +134,7 @@ import LiveTransCore
         if !isShown { begin(from: y, seen: seen) }
         if !flow.isDragging { grab() }
         from = flow.share
+        wasPast = from > 0.5
         self.speed = speed
         last = (from, now)
         if !isDragged { isDragged = true }
@@ -134,7 +150,6 @@ import LiveTransCore
     /// `share`：从认出拖动那一刻起，手指又走了几分之几个整程。
     func drag(by share: CGFloat, at now: TimeInterval) {
         guard isDragged else { return }
-        let before = flow.share
         var next = flow
         next.drag(to: from + share)
         if now - last.at > 0.004 {
@@ -142,7 +157,12 @@ import LiveTransCore
             last = (from + share, now)
         }
         apply(next)
-        if (before - 0.5) * (flow.share - 0.5) < 0 { halfTicks += 1 }
+        // 停在一半手抖不反复震：走出中间那一小段才算过去了。
+        let isPast = flow.share > 0.5
+        if isPast != wasPast, abs(flow.share - 0.5) > 0.05 {
+            wasPast = isPast
+            halfTicks += 1
+        }
         run()
     }
 
@@ -170,6 +190,7 @@ import LiveTransCore
 
     private func apply(_ next: MenuFlow) {
         if flow != next { flow = next }
+        if isGrabbed != next.isDragging { isGrabbed = next.isDragging }
         let shown = isLeading || next.share > 0
         if isShown != shown {
             isShown = shown
@@ -190,6 +211,7 @@ import LiveTransCore
     }
 
     private func run() {
+        guard !isStill else { return }
         apply(flow)
         guard ticker == nil else { return }
         let isCalm = UIAccessibility.isReduceMotionEnabled
@@ -324,6 +346,7 @@ struct MenuDrag: View {
     private static let openSlop: CGFloat = 14
     private static let closeSlop: CGFloat = 8
     private static let grabSlop: CGFloat = 3
+    private static let holds: TimeInterval = 0.4
 
     var body: some View {
         MenuTouch(onDown: down, onMove: move, onUp: up)
@@ -350,7 +373,10 @@ struct MenuDrag: View {
             if track.isGrabbed {
                 if abs(dx) >= Self.grabSlop { follow(from: point, time) }
             } else if menu.isOpen {
-                if -dx >= Self.closeSlop, isLevel { follow(from: point, time) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
+                // 在列表上按住不动，是长按弹菜单，不是拖页面：后面再挪手指去选，页面不跟着走。
+                if time - track.startedAt >= Self.holds, track.start.x < travel {
+                    track.phase = .ignored
+                } else if -dx >= Self.closeSlop, isLevel { follow(from: point, time) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
             } else if dx >= Self.openSlop, isLevel {
                 if isFree() {
                     onBegin()
