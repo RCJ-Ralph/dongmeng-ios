@@ -1456,7 +1456,7 @@ final class InteractionTests: XCTestCase {
         tapPage(197, 799)
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         XCTAssertTrue(name.waitForNonExistence(timeout: 12), "没人操作时自动缩回")
-        XCTAssertTrue(far.isHittable)
+        waitFor("缩回以后对方话筒点得到", timeout: 10) { far.isHittable }
         assertMicrophones(app, locked: false)
     }
 
@@ -2812,7 +2812,7 @@ final class InteractionTests: XCTestCase {
 
     /// 面对面里消息和翻译卡在同一行：消息展开时整行让开，这时开、关面板也不乱；收成圆以后卡回来，点卡时圆一直在。
     func testNoticeAndCardsShareTheRow() {
-        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTUsagePercent", "85", "-LTNoticeIdle", "120"])
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTUsagePercent", "85", "-LTNoticeIdle", "120", "-LTCapsuleRest", "600"])
         let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch, circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 20), "用量快用完要提醒")
         let first = capsule(app, "zh-en"), screen = app.windows.firstMatch.frame
@@ -2829,8 +2829,8 @@ final class InteractionTests: XCTestCase {
 
         first.press(forDuration: 1.2)
         XCTAssertTrue(circle.exists, "手指按过卡，圆还在")
-        let second = capsule(app, "zh-ja")
-        second.tap()
+        // 「日语」右边压在圆和商标键下面，读屏把它报在最左边；像手指一样点它露出来的那一截。
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
         waitFor("换得了", timeout: 20) { target.label == "日语" }
         XCTAssertTrue(circle.exists)
         // 圆没有收回去再出来过，不用等，点一下就展开。
