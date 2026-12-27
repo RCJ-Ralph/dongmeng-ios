@@ -9,13 +9,15 @@ import LiveTransCore
 /// 锁屏时后台录音也能写）。安卓端是自己用 Keystore 加密，iOS 用系统的文件保护做同样的事。
 /// 云端：服务器没开历史（404）就只存本机，界面照常用。
 @MainActor
-final class HistoryStore: ObservableObject {
+final class HistoryStore: ObservableObject, HistorySyncHost {
     enum SyncState: Equatable {
         case idle
         case syncing
         case synced
         /// 服务器没开云端历史（接口 404）。
         case unavailable
+        /// 云端历史满了：新的只在本机，排着等补传。
+        case full
         case failed(String)
     }
 
@@ -30,9 +32,13 @@ final class HistoryStore: ObservableObject {
         return ReservedProject(id: pendingProject)
     }
 
-    @Published private(set) var library: HistoryLibrary
+    @Published private(set) var library: HistoryLibrary {
+        didSet { if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice } }
+    }
+    /// 翻译界面要不要提示「云端历史已满」。
+    @Published private(set) var showsCloudFull = false
     @Published private(set) var syncState: SyncState = .idle
-    /// 有一轮没存进本机（写盘失败或云端满了）。翻译界面顶部提示「部分文字未能保存到本机」。
+    /// 有一轮没存进本机（写盘失败）。翻译界面顶部提示「部分文字未能保存到本机」。
     @Published var saveFailed = false
 
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
@@ -62,9 +68,7 @@ final class HistoryStore: ObservableObject {
     private var wasOnline = true
     /// 本机的记录是谁的，`AppModel` 写。
     static let ownerKey = "lt.historyOwner"
-    /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
-    /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
-    private var projectsSupported: Bool?
+    private var syncer = HistorySync()
 
     init(api: CloudAPIClient?, fileURL: URL? = HistoryStore.defaultFileURL,
          recordingsFolder: URL? = RecordingFiles.defaultFolder) {
@@ -79,6 +83,7 @@ final class HistoryStore: ObservableObject {
             library = HistoryLibrary()
             isLocked = true
         }
+        showsCloudFull = library.showsFullNotice
         guard file != nil else {
             recoverRecordings()
             return
@@ -177,6 +182,22 @@ final class HistoryStore: ObservableObject {
                 store.saveRecording(sample, seconds: 12)
             }
         }
+        // 示例都当作已经同步过。
+        store.library.acknowledge(store.library.outbox)
+        #if DEBUG || PREVIEW_BYPASS
+        // 界面测试用：`-LTUnsynced 126` 有这么多句没同步，`-LTCloudFull YES` 云端满着，`-LTNoRecordings YES` 没有录音。
+        let options = UserDefaults.standard
+        for index in 0..<max(0, options.integer(forKey: "LTUnsynced")) {
+            store.library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: "第 \(index + 1) 句",
+                                                   translatedText: "Sentence \(index + 1)", completedAt: at(21, 55)),
+                                 sessionId: "preview-unsynced", kind: .solo, startedAt: at(21, 54))
+        }
+        if options.bool(forKey: "LTCloudFull") {
+            store.library.markFull()
+            store.syncState = .full
+        }
+        if options.bool(forKey: "LTNoRecordings") { store.library.delete("preview-port") }
+        #endif
         return store
     }
 
@@ -205,8 +226,21 @@ final class HistoryStore: ObservableObject {
         scheduleSync()
     }
 
-    /// 云端满了：新的不再写，删掉一些旧记录后恢复。
-    var isCloudFull: Bool { library.quotaExceeded }
+    /// 点过「去清理」：同一次满不再提醒。
+    func dismissCloudFull() { update { $0.dismissFullNotice() } }
+
+    /// 退出登录会丢掉的东西。
+    struct Unsynced: Equatable {
+        /// 还没到云端的句子。
+        var turns: Int
+        var hasRecordings: Bool
+    }
+
+    /// 还有文字没同步时，退出登录前要说清楚；都同步了是 nil。
+    var unsynced: Unsynced? {
+        let turns = library.unsyncedTurnCount
+        return turns > 0 ? Unsynced(turns: turns, hasRecordings: library.hasRecordings || liveRecording != nil) : nil
+    }
 
     // MARK: - 录音
 
@@ -319,6 +353,7 @@ final class HistoryStore: ObservableObject {
         syncTask?.cancel()
         epoch += 1
         needsSync = false
+        syncer = HistorySync()
         pendingProject = nil
         library = HistoryLibrary()
         syncState = .idle
@@ -356,87 +391,27 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    private func check(_ epoch: Int) throws {
-        guard epoch == self.epoch else { throw CancellationError() }
-    }
-
     private func exchange(_ api: CloudAPIClient, epoch: Int) async -> SyncState {
+        defer {
+            // 在别的设备上删掉的，这里的录音也删。
+            if epoch == self.epoch, !library.tombstones.isEmpty {
+                let deleted = library.tombstones
+                recordings?.delete { deleted.contains($0) }
+            }
+        }
         do {
-            library.dropDeleted()
-            do {
-                try await push(api, epoch: epoch)
-            } catch let error as CloudAPIError where error.statusCode == 409 || error.rejectedOperation != nil {
-                // 改的是别的设备上已经删掉的：先拉下来知道删了，再推剩下的。还是不行的那一条跳过，别的照常。
-                try await pull(api, epoch: epoch)
-                try await push(api, epoch: epoch, skipsRejected: true)
-            }
-            try await pull(api, epoch: epoch)
-            // 第一次拉取才知道服务器支持项目：这时再把排着的项目操作推上去。
-            if projectsSupported == true, library.outbox.contains(where: \.kind.isProject) {
-                try await push(api, epoch: epoch, skipsRejected: true)
-                try await pull(api, epoch: epoch)
-            }
-            return .synced
+            try await syncer.exchange(with: api, host: self) { epoch == self.epoch }
+            return library.quotaExceeded ? .full : .synced
         } catch let error as CloudAPIError where error.statusCode == 404 {
             return .unavailable
-        } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-            return .failed("云端历史已满，请删除一些记录后再继续翻译")
         } catch {
             return .failed(Self.syncMessage(error))
         }
     }
 
-    /// 推待上传队列。服务器还没确认支持项目时，项目操作先留着（老服务器不认，会整批 400）。
-    private func push(_ api: CloudAPIClient, epoch: Int, skipsRejected: Bool = false) async throws {
-        try check(epoch)
-        let sendsProjects = projectsSupported == true
-        while true {
-            let pending = library.outbox.filter { sendsProjects || !$0.kind.isProject }
-            guard !pending.isEmpty else { return }
-            // 删除先推：云端满了的时候，删掉的要先腾出地方，后面的新内容才推得上去。
-            let deletions = pending.filter { $0.kind == .sessionDelete }
-            let batch = Array((deletions.isEmpty ? pending : deletions).prefix(100))
-            do {
-                try await api.pushHistory(batch)
-                try check(epoch)
-            } catch let error as CloudAPIError where error.code == "history_limit_exceeded" {
-                // 满了：这批里的新内容推不上去。标记满，不再写新记录。
-                try check(epoch)
-                library.quotaExceeded = true
-                persist()
-                throw error
-            } catch let error as CloudAPIError where skipsRejected && error.rejectedOperation != nil {
-                try check(epoch)
-                guard let id = error.rejectedOperation, library.skip(id) else { throw error }
-                persist()
-                continue
-            }
-            library.acknowledge(batch)
-            persist()
-        }
-    }
-
-    /// 拉到没有更多为止。先带 projects=1；老服务器回 400 就记下不支持，这次和以后都不带。
-    private func pull(_ api: CloudAPIClient, epoch: Int) async throws {
-        try check(epoch)
-        while true {
-            let withProjects = projectsSupported != false
-            let page: HistoryPage
-            do {
-                page = try await api.pullHistory(after: library.cursor, includeProjects: withProjects)
-                try check(epoch)
-                if withProjects { projectsSupported = true }
-            } catch let error as CloudAPIError where error.statusCode == 400 && withProjects && projectsSupported == nil {
-                projectsSupported = false
-                continue
-            }
-            library.apply(page, includesProjects: withProjects)
-            // 在别的设备上删掉的，这里的录音也删。
-            let deleted = library.tombstones
-            if !deleted.isEmpty { recordings?.delete { deleted.contains($0) } }
-            persist()
-            if !page.hasMore { return }
-        }
+    func update(_ change: (inout HistoryLibrary) -> Void) {
+        change(&library)
+        persist()
     }
 
     private func scheduleSync() {

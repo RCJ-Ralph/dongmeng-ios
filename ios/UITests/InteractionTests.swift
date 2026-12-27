@@ -2394,6 +2394,85 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 4))
     }
 
+    /// 云端历史满了：黄色的胶囊和说明，点「去清理」进存档，回来不再弹；历史页底下说新的还没同步（画板第 25 条）。
+    func testCloudFullKeepsSaving() {
+        let app = XCUIApplication()
+        let full = ["-LTUnsynced", "126", "-LTCloudFull", "YES", "-LTNoticeIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main-f2f"] + full
+        app.launch()
+        let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForLabel(text, "云端历史已满"))
+        waitUntilTappable()
+        save(app, "cloudfull-capsule.png")
+        text.tap()
+        let alert = app.alerts["云端历史已满"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.staticTexts["新的文字照常保存在这台手机里，只是还没同步到云端。删除一些旧记录后，会自动补上。"].exists)
+        Thread.sleep(forTimeInterval: 1)
+        save(app, "cloudfull-explain.png")
+        alert.buttons["好"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+        app.buttons["capsule.notice.action"].tap()
+        let close = app.buttons["archive.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        waitUntilTappable()
+        XCTAssertFalse(app.descendants(matching: .any)["capsule.notice"].firstMatch.exists, "同一次满不再弹")
+        app.terminate()
+
+        app.launchArguments = ["-LTScreen", "archive-list"] + full
+        app.launch()
+        let footer = app.staticTexts["记录保存在本机。云端历史已满，新的还没同步，删除一些旧记录后会自动补上。"]
+        for _ in 0..<4 where !footer.waitForExistence(timeout: 4) || !footer.isHittable { app.swipeUp() }
+        XCTAssertTrue(footer.isHittable)
+        Thread.sleep(forTimeInterval: 1)
+        save(app, "cloudfull-list.png")
+    }
+
+    /// 还有文字没同步时退出登录，先说清楚有几句；没有录音就不提录音；都同步了还是原来的弹窗。
+    func testSignOutWarnsAboutUnsyncedText() {
+        let app = XCUIApplication()
+        func open(_ extra: [String]) {
+            app.terminate()
+            app.launchArguments = ["-LTScreen", "account", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+            app.launch()
+            let row = app.descendants(matching: .any)["settings.logout"]
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+        }
+        let warning = app.otherElements["signout.unsynced"]
+        let lost = "有 126 句还没同步到云端，退出后找不回来。"
+        func says(_ text: String) -> Bool {
+            warning.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+        }
+        open(["-LTUnsynced", "126", "-LTNoRecordings", "YES"])
+        XCTAssertTrue(warning.waitForExistence(timeout: 4))
+        XCTAssertTrue(says(lost))
+        XCTAssertFalse(says("录音"))
+        Thread.sleep(forTimeInterval: 1)
+        save(app, "signout-unsynced-plain.png")
+
+        open(["-LTUnsynced", "126"])
+        XCTAssertTrue(warning.waitForExistence(timeout: 4))
+        XCTAssertTrue(says(lost))
+        XCTAssertTrue(says("录音只存在这台手机里，也会一起删除。"))
+        XCTAssertLessThan(warning.buttons["取消"].frame.midX, warning.buttons["仍然退出"].frame.midX)
+        Thread.sleep(forTimeInterval: 1)
+        save(app, "signout-unsynced.png")
+        warning.buttons["取消"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 4))
+        app.descendants(matching: .any)["settings.logout"].tap()
+        XCTAssertTrue(warning.waitForExistence(timeout: 4), "取消了，文字都还在")
+        warning.buttons["仍然退出"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 4))
+        // 记录清掉了，没有东西可丢，回到原来的弹窗。
+        Thread.sleep(forTimeInterval: 1)
+        app.descendants(matching: .any)["settings.logout"].tap()
+        XCTAssertTrue(app.alerts["确认退出登录"].waitForExistence(timeout: 4))
+    }
+
     /// 没权限点不掉，收成圆让后面的先出来；都点掉以后它再变回圆，按话筒重新展开。
     func testMicrophoneNoticeStepsAside() {
         let app = XCUIApplication()
