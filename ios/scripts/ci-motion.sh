@@ -2,7 +2,8 @@
 # 动作停在半路的那几帧，和画板同一刻并排比；另一台机器跑相关的界面测试。
 set -uo pipefail
 U=$(cat .sim-udid); B=$(grep -o 'PRODUCT_BUNDLE_IDENTIFIER: .*' project.yml | head -1 | cut -d' ' -f2); mkdir -p screenshots results
-xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1 || { grep -E "error:" results/build.log | sort -u | head -60; exit 1; }
+FAST=(); [ "$PART" = cpu ] && FAST=(SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule)
+xcodebuild $([ "$PART" = cpu ] && echo build || echo build-for-testing) ${FAST[@]+"${FAST[@]}"} -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1 || { grep -E "error:" results/build.log | sort -u | head -60; exit 1; }
 xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
 xcrun simctl ui "$U" appearance dark; xcrun simctl status_bar "$U" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 APP=$(find build/Build/Products -name LiveTrans.app -maxdepth 2 | head -1); xcrun simctl install "$U" "$APP"
@@ -19,6 +20,10 @@ menu) for n in 3 6 10 16 24; do for s in f2f-lines-7-tomenu f2f-lines-7-focus-to
   for s in side-menu side-menu-solo side-menu-face; do shot "$s"; done ;;
 caps) for n in 4 10 16 24 34; do for m in split fold melt; do for s in f2f-lines-7-timeout f2f-lines-7-focus-timeout solo-lines-7-timeout; do shot "$s-$m$n"; done; done; done
   shot custom-add -LTCards 3; shot custom -LTCards 8; cp screenshots/custom.png screenshots/custom-8.png; shot main-cards -LTCards 8; shot main-f2f-cards -LTCards 8; shot account-devices; shot account-security; shot account-settings; shot email; shot custom -LTCards 3 ;;
+cpu) for s in account-usage usage-stats history archive-day archive-year archive-record archive-search archive-list projects project-page side-menu custom; do shot "$s"; done
+  for s in welcome main main-cards main-f2f main-f2f-cards f2f-lines-7 solo-lines-7 f2f-lines-7-focus solo-lines-7-focus side-menu custom history archive-record account-usage; do
+    xcrun simctl terminate "$U" "$B" 2>/dev/null; xcrun simctl launch "$U" "$B" -LTScreen "$s" "${L[@]}" >/dev/null; sleep 14
+    P=$(pgrep -f "LiveTrans.app/LiveTrans" | head -1); echo "CPU $s"; top -l 5 -s 3 -pid "$P" -stats pid,cpu,mem | grep "^$P" | tail -4; done ;;
 tests|lists) ( while [ ! -f results/stop ]; do for q in screenshots/.requests-0/*.req; do [ -e "$q" ] || continue; n=$(basename "$q" .req)
     xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$n" >/dev/null 2>&1 && rm -f "$q" && touch "screenshots/.requests-0/$n.done"; done; sleep 0.2; done ) & W=$!
   T="testMenuOpensFromEveryState testCapsulesSurviveRapidChanges testCardCapsulesOnHome testSoloFocus testMenuKeyClosesMenu testNoticeInFocus testPanelIgnoresVerticalDrags testCustomPage testUnsavedPairCanBeSavedFromHome testStartsFaceToFaceWithCards"; [ "$PART" = lists ] && T="testHistorySearchDetailAndUndoDelete testArchiveMonthListsSelectedDay testArchiveMonthDayAndRecord testArchiveYearView testArchiveMonthBackToToday testArchiveSearch testArchiveRecordingPlayback testProjectsBrowseDeleteAndCreate testMoveRecordBetweenProjects testAccountCenterPages testMenuSearchFiltersList testRecordingIsIndependentAndSaved testEmailLoginReturnKeyMovesToPassword"

@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [focus, menu, caps, tests, lists]
+        part: [focus, menu, caps, tests, lists, cpu]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:

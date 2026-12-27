@@ -2764,11 +2764,11 @@ final class InteractionTests: XCTestCase {
         save(app, "custom-default.png")
 
         let ko = card("zh-ko")
-        let edge = ko.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.12))
-        edge.press(forDuration: 0.02, thenDragTo: edge.withOffset(CGVector(dx: -110, dy: 0)))
+        let grip = ko.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.12))
+        grip.press(forDuration: 0.02, thenDragTo: grip.withOffset(CGVector(dx: -110, dy: 0)))
         Thread.sleep(forTimeInterval: 0.8)
         save(app, "custom-swiped.png")
-        edge.withOffset(CGVector(dx: 40, dy: 0)).tap()
+        grip.withOffset(CGVector(dx: 40, dy: 0)).tap()
         waitFor("删掉一张", timeout: 20) { !ko.exists }
 
         app.descendants(matching: .any)["custom.add"].firstMatch.tap()
