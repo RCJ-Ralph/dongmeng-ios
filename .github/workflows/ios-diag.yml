@@ -75,7 +75,7 @@ jobs:
       - name: 全部页面截图
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-ask3.sh
+        run: scripts/ci-ask4.sh
       - name: 加密截图和日志
         if: always()
         run: |

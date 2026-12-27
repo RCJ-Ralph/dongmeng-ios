@@ -3099,20 +3099,25 @@ final class InteractionTests: XCTestCase {
     func testAsk() {
         continueAfterFailure = true
         let part = ProcessInfo.processInfo.environment["LT_ASK"] ?? "e1"
-        let isRecord = part == "e3"
+        let isMenu = part == "e3"
         for i in 1...5 {
             let app = XCUIApplication()
-            app.launchArguments = ["-LTScreen", isRecord ? "archive-record" : "project-page", "-LTRich", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launchArguments = ["-LTScreen", isMenu ? "side-menu-solo" : "project-page", "-LTRich", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
             app.launch()
-            let more = app.buttons[isRecord ? "archive.more" : "project.more"].firstMatch
-            print("ASK \(part) \(i) 有更多键 \(more.waitForExistence(timeout: 30))")
-            more.tap()
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "删除")).firstMatch.tap()
+            if isMenu {
+                app.buttons.matching(identifier: "menu.recent").element(boundBy: 1).press(forDuration: 1.2)
+            } else {
+                app.buttons["project.more"].firstMatch.tap()
+            }
+            let delete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "删除")).firstMatch
+            print("ASK \(part) \(i) 菜单 \(delete.waitForExistence(timeout: 20)) \(Date())")
+            guard delete.exists else { continue }
+            delete.tap()
             print("ASK \(part) \(i) 点了删除 \(Date())")
             let title = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "？")).firstMatch
             print("ASK \(part) \(i) 气泡 \(title.waitForExistence(timeout: 20)) \(Date()) state=\(app.state.rawValue)")
-            save(app, "ask-\(part)-\(i).png")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            if part == "e2" { save(app, "ask-\(part)-\(i).png") }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
             print("ASK \(part) \(i) 收起 \(title.waitForNonExistence(timeout: 20)) \(Date())")
         }
     }
