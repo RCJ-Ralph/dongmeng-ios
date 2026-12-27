@@ -17,7 +17,7 @@ final class InteractionTests: XCTestCase {
 
     func testDragOnDialChangesSelection() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-LTPanelIdle", "120"]
+        app.launchArguments = ["-skipLogin", "-LTArc", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-LTPanelIdle", "120"]
             + Self.allLanguages
         app.launch()
 
@@ -183,7 +183,7 @@ final class InteractionTests: XCTestCase {
 
     func testLongGreetingStaysCenteredAndDialOpens() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-LTGreeting", "Night owl mode",
+        app.launchArguments = ["-skipLogin", "-LTArc", "-LTGreeting", "Night owl mode",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let greeting = app.descendants(matching: .any)["greeting"]
@@ -194,7 +194,7 @@ final class InteractionTests: XCTestCase {
         app.terminate()
 
         // 放不下的一句换成两行，字号不变，不超出屏幕。
-        app.launchArguments[2] = "Is there anything I can help with?"
+        app.launchArguments[3] = "Is there anything I can help with?"
         app.launch()
         XCTAssertTrue(greeting.waitForExistence(timeout: 8))
         XCTAssertEqual(greeting.label, "Is there anything I can help with?")
@@ -1604,7 +1604,7 @@ final class InteractionTests: XCTestCase {
 
     func testGreetingRemainsAfterMicrophoneDenial() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-LTGreeting", "Good morning",
+        app.launchArguments = ["-skipLogin", "-LTArc", "-LTGreeting", "Good morning",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let greeting = app.descendants(matching: .any)["greeting"]
@@ -1714,7 +1714,7 @@ final class InteractionTests: XCTestCase {
 
     private func tapEveryLetter(language: String, locale: String, expected: [Character: String]) {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-AppleLanguages", "(\(language))", "-AppleLocale", locale, "-LTPanelIdle", "120"]
+        app.launchArguments = ["-skipLogin", "-LTArc", "-AppleLanguages", "(\(language))", "-AppleLocale", locale, "-LTPanelIdle", "120"]
             + Self.allLanguages
         app.launch()
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -1859,7 +1859,7 @@ final class InteractionTests: XCTestCase {
     /// 中文界面：没开通的名称是灰的（无障碍值「未开通」），点了不变；点没开通语言的字母不会选中它。
     func testDisabledLanguagesAreGrayAndNotSelectable() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + ["-LTPanelIdle", "120"] + Self.defaultFour
+        app.launchArguments = ["-skipLogin", "-LTArc", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + ["-LTPanelIdle", "120"] + Self.defaultFour
         app.launch()
         let target = app.descendants(matching: .any)["dial.targetCode"]
         let source = app.descendants(matching: .any)["dial.sourceCode"]
@@ -1904,7 +1904,7 @@ final class InteractionTests: XCTestCase {
     /// 拖动停在没开通的语言上，顺着拖动方向跳到下一种已开通的：从英语往回拖一格，跳过印尼语……一直到法语。
     func testDisabledDragSkipsToNextEnabled() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + ["-LTPanelIdle", "120"] + Self.defaultFour
+        app.launchArguments = ["-skipLogin", "-LTArc", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + ["-LTPanelIdle", "120"] + Self.defaultFour
         app.launch()
         let target = app.descendants(matching: .any)["dial.targetCode"]
         XCTAssertTrue(target.waitForExistence(timeout: 8))
@@ -1948,7 +1948,7 @@ final class InteractionTests: XCTestCase {
     /// 面对面的面板：灰色名称点不了；拖过去会跳过没开通的。
     func testDisabledFaceToFacePanelSkips() {
         let app = XCUIApplication()
-        app.launchArguments = ["-skipLogin", "-LTPanelIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-skipLogin", "-LTArc", "-LTPanelIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
             + Self.defaultFour
         app.launch()
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
@@ -2013,10 +2013,81 @@ final class InteractionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         if let panelIdle { app.launchArguments += ["-LTPanelIdle", "\(panelIdle)"] }
-        if skipLogin { app.launchArguments.append("-skipLogin") }
+        if skipLogin { app.launchArguments += ["-skipLogin", "-LTArc"] }
         if allLanguages { app.launchArguments += Self.allLanguages }
         app.launch()
         return app
+    }
+
+    // MARK: - 打开 App（2026-12-27 Ralph 定）
+
+    /// 登录着打开：开场放完直接是主页，底部是一条，话筒点得到。
+    func testOpeningLandsOnHome() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-skipLogin", "-LTOpening", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let mic = app.buttons["solo.mic"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 12))
+        expectation(for: NSPredicate { _, _ in mic.isHittable }, evaluatedWith: nil)
+        waitForExpectations(timeout: 8)
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLetter"].exists, "一打开就是一条，不是弧形")
+        XCTAssertFalse(app.buttons["通过 Apple 继续"].exists)
+        Thread.sleep(forTimeInterval: 3)
+        save(app, "opening-home.png")
+        // 从后台回来，停在哪就是哪。
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1)
+        app.activate()
+        XCTAssertTrue(mic.waitForExistence(timeout: 2))
+        XCTAssertTrue(mic.isHittable, "从后台回来不再放开场")
+    }
+
+    /// 没登录打开：开场放完停在登录页，去邮箱登录再回来，还是登录页。
+    func testLoginPageAndEmail() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "welcome", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let apple = app.buttons["通过 Apple 继续"], email = app.buttons["通过邮箱继续"]
+        XCTAssertTrue(apple.waitForExistence(timeout: 12))
+        expectation(for: NSPredicate { _, _ in apple.isEnabled && apple.isHittable && email.isHittable }, evaluatedWith: nil)
+        waitForExpectations(timeout: 8)
+        XCTAssertEqual(app.descendants(matching: .any)["welcome.phrase"].label, "听懂每个人")
+        Thread.sleep(forTimeInterval: 2)
+        save(app, "login-page.png")
+        // 点标志换一种语言，左右滑那句话也换；旁白读的一直是手机的语言。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 302.0 / 852)).tap()
+        Thread.sleep(forTimeInterval: 1.6)
+        save(app, "login-page-tapped.png")
+        let line = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 475.0 / 852))
+        line.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 475.0 / 852)))
+        Thread.sleep(forTimeInterval: 1.6)
+        save(app, "login-page-swiped.png")
+        XCTAssertEqual(app.descendants(matching: .any)["welcome.phrase"].label, "听懂每个人")
+
+        email.tap()
+        XCTAssertTrue(app.staticTexts["用邮箱登录"].waitForExistence(timeout: 4))
+        app.buttons["返回"].firstMatch.tap()
+        XCTAssertTrue(apple.waitForExistence(timeout: 4))
+        expectation(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
+    }
+
+    /// 退出登录以后直接是登录页，不再放开场；登录按钮马上点得到。
+    func testSigningOutShowsLoginPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-skipLogin", "-LTOpenSettings", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let leave = app.descendants(matching: .any)["settings.logout"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 15))
+        leave.tap()
+        let alert = app.alerts["确认退出登录"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["退出登录"].tap()
+        let apple = app.buttons["通过 Apple 继续"]
+        XCTAssertTrue(apple.waitForExistence(timeout: 6))
+        expectation(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
+        waitForExpectations(timeout: 4)
+        save(app, "login-after-signout.png")
     }
 
     // MARK: - 单向翻译（2026-12-26 Ralph 定）
@@ -2664,8 +2735,7 @@ final class InteractionTests: XCTestCase {
         more.tap()
         XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForExistence(timeout: 4))
         app.buttons["f2f.key.zoom"].tap()
-        waitFor("商标键拉长") { abs(more.frame.width - 96) < 1 }
-        XCTAssertEqual(more.frame.minX, 16, accuracy: 1)
+        waitFor("商标键拉长，停到左边") { abs(more.frame.width - 96) < 1 && abs(more.frame.minX - 16) < 1 }
         XCTAssertEqual(more.value as? String, "录音时长 3分12秒")
         XCTAssertFalse(clock.exists, "只在一个地方读")
         save(app, "f2f-focus-recording.png")

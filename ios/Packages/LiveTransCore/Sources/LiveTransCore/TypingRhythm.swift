@@ -57,6 +57,13 @@ public struct TypingRhythm: Equatable, Sendable {
         moments = ends.map { $0 / (sum > 0 ? sum : 1) }
     }
 
+    /// 单元测试用画板量出来的节奏。
+    init(count: Int, duration: Double, moments: [Double]) {
+        self.count = count
+        self.duration = duration
+        self.moments = moments
+    }
+
     /// 打到 `progress` 时，出来了几个字。
     public func written(at progress: Double) -> Int {
         if progress >= 1 { return count }
@@ -84,7 +91,7 @@ public struct TypingRhythm: Equatable, Sendable {
     }
 
     /// 删掉的第几个字在整段里的时刻。
-    private func erased(_ number: Int) -> Double {
+    func erased(_ number: Int) -> Double {
         number <= 1 ? 0.02 : 0.24 + 0.74 * pow(Double(number - 2) / Double(max(1, count - 2)), 0.72)
     }
 
