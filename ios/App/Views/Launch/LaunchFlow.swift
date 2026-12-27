@@ -23,7 +23,10 @@ struct LaunchFlow: View {
             LT.Color.page.ignoresSafeArea()
             if app.isLoggedIn {
                 let isHere = stage == nil || stage?.home != nil
-                MainView(translator: app.translator)
+                // 打开时用「自定义」里选的方式和第一张翻译卡；开着的时候改了，下次打开再换。
+                let start = app.preferences.current, pair = start.languagePairs.lazy.compactMap(\.languages).first
+                MainView(translator: app.translator, faceToFace: start.startMode == .faceToFace,
+                         initialSource: pair?.source, initialTarget: pair?.target)
                     .environment(stage)
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
