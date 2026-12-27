@@ -360,7 +360,8 @@ struct LanguageDial: View {
         withAnimation(LT.Motion.letter(reduceMotion)) {
             position = CGFloat(targetIndex)
         }
-        apply(index: targetIndex)
+        // 顺势跳到下一种已开通的语言时补一下；对调有自己的震动。
+        if !apply(index: targetIndex), targetIndex != lastMarker { selectionTicks += 1 }
     }
 
     /// 字母环松手：选这个字母下的第一种语言（空字母规则同点按），字母环和外圈一起转到位，
@@ -408,16 +409,14 @@ struct LanguageDial: View {
         let start = Int(position.rounded()) + step
         guard let next = DialLanguage.enabledIndex(from: start, direction: step, enabled: enabledLanguages) else { return }
         withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(next) }
-        apply(index: next)
-        selectionTicks += 1
+        if !apply(index: next) { selectionTicks += 1 }
     }
 
     private func select(_ language: DialLanguage) {
         guard languagesEnabled, language.isEnabled(in: enabledLanguages) else { return }
         let index = DialLanguage.index(of: language)
         withAnimation(LT.Motion.letter(reduceMotion)) { position = nearest(index) }
-        apply(index: index)
-        selectionTicks += 1
+        if !apply(index: index) { selectionTicks += 1 }
     }
 
     private func jump(toLetterIndex index: Int) {
@@ -442,18 +441,21 @@ struct LanguageDial: View {
         }
     }
 
-    private func apply(index: Int) {
+    /// 选到对面那种语言时改成对调，返回 true：对调自己会震，调用方不再震一下。
+    @discardableResult
+    private func apply(index: Int) -> Bool {
         let language = DialLanguage.at(index)
         switch editing {
         case .source:
-            guard language != source else { return }
-            if language == target { swap(); return }
+            guard language != source else { return false }
+            if language == target { swap(); return true }
             source = language
         case .target, nil:
-            guard language != target else { return }
-            if language == source { swap(); return }
+            guard language != target else { return false }
+            if language == source { swap(); return true }
             target = language
         }
+        return false
     }
 
     private func tap(_ side: DialSide) {

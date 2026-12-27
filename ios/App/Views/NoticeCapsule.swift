@@ -57,12 +57,20 @@ struct Bending<Content: View>: View, Animatable {
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var firstShown: CFTimeInterval?
 
-    /// 截图用：停在分裂的第几帧（`main-notice-split-16`），或者收回的第几帧（`main-notice-melt-16`）。
-    @ObservationIgnored private let still: (isBack: Bool, frames: Int)? = {
+    private enum Moment: String, CaseIterable { case split, melt, fold }
+
+    /// 截图用：停在分裂的第几帧（`main-notice-split-16`），或者收回的第几帧（`main-notice-melt-16`）；
+    /// 接在对照画板的那几屏后面写成 `f2f-lines-7-timeout-split16`，`fold` 是收成圆。
+    @ObservationIgnored private let still: (moment: Moment, frames: Int)? = {
         #if DEBUG || PREVIEW_BYPASS
-        for (prefix, isBack) in [("main-notice-split-", false), ("main-notice-melt-", true)] {
+        for (prefix, moment) in [("main-notice-split-", Moment.split), ("main-notice-melt-", .melt)] {
             if let name = LaunchScreen.name, name.hasPrefix(prefix), let frames = Int(name.dropFirst(prefix.count)) {
-                return (isBack, frames)
+                return (moment, frames)
+            }
+        }
+        if let part = LaunchScreen.name?.split(separator: "-").last, LaunchScreen.name?.contains("-lines-") == true {
+            for moment in Moment.allCases where part.hasPrefix(moment.rawValue) {
+                if let frames = Int(part.dropFirst(moment.rawValue.count)) { return (moment, frames) }
             }
         }
         #endif
@@ -79,8 +87,17 @@ struct Bending<Content: View>: View, Animatable {
         self.style = style
         if let still {
             guard goal.notice != nil else { return }
-            var motion = still.isBack ? NoticeMotion(settled: goal, style: style) : NoticeMotion()
-            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: still.isBack ? .init() : goal, style: style) }
+            var motion = NoticeMotion(), next = goal
+            switch still.moment {
+            case .split: motion = NoticeMotion(settled: .init(isFocused: goal.isFocused), style: style)
+            case .melt:
+                motion = NoticeMotion(settled: goal, style: style)
+                next = .init(isFocused: goal.isFocused)
+            case .fold:
+                motion = NoticeMotion(settled: goal, style: style)
+                next.isOpen = false
+            }
+            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: next, style: style) }
             apply(motion)
             return
         }
@@ -125,9 +142,10 @@ struct NoticeMoving<Content: View>: View {
     var body: some View { content(stage.motion) }
 }
 
-/// 菜单键的玻璃底：和胶囊连着的时候由那一团来画，它自己先收起来。
+/// 菜单键、商标键的玻璃底。给了 `stage` 的（面对面的商标键）和胶囊连着的时候由那一团来画，它自己先收起来；
+/// 单向的菜单键不给：那边胶囊是从右上角缩放键里出来的，和它不相干。
 struct MenuKeyFace: View {
-    let stage: NoticeStage
+    var stage: NoticeStage?
 
     var body: some View {
         ZStack {
@@ -138,17 +156,8 @@ struct MenuKeyFace: View {
             // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
             Capsule(style: .circular).strokeBorder(LT.glassEdge, lineWidth: 0.75)
         }
-        .opacity(stage.isJoined ? 0 : 1)
+        .opacity(stage?.isJoined == true ? 0 : 1)
         .transaction { $0.animation = nil }
-    }
-}
-
-/// 胶囊断开、融回去的那一下，菜单键跟着轻轻鼓一下。
-struct MenuKeySwell: ViewModifier {
-    let stage: NoticeStage
-
-    func body(content: Content) -> some View {
-        content.scaleEffect(1 + max(-0.02, stage.motion.swell))
     }
 }
 
@@ -163,16 +172,20 @@ struct NoticeFeed: ViewModifier {
     let isOpen: Bool
     /// 一打开 App 就有的不震。
     @State private var opened = Date()
+    /// 刚按了用不了的话筒，那一下已经震过，胶囊接着冒出来时不再震。
+    @State private var remindedAt = Date.distantPast
 
     func body(content: Content) -> some View {
         content
             .onChange(of: active, initial: true) { _, active in queue.update(active) }
             .onChange(of: reminder) { _, _ in
+                remindedAt = Date()
                 // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
                 DispatchQueue.main.async { queue.remindMicrophone() }
             }
             .sensoryFeedback(trigger: queue.front) { previous, front in
-                front?.alerts(after: previous) == true && Date().timeIntervalSince(opened) > 1 ? .warning : nil
+                front?.alerts(after: previous) == true && Date().timeIntervalSince(opened) > 1
+                    && Date().timeIntervalSince(remindedAt) > 0.5 ? .warning : nil
             }
             // 按了用不了的话筒，也震一下。
             .sensoryFeedback(.warning, trigger: reminder)
