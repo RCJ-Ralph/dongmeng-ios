@@ -1,7 +1,7 @@
 import SwiftUI
 import LiveTransCore
 
-/// 「还有文字没同步」：退出登录会丢掉文字时先说清楚（画板第 25 条，2026-12-27 Ralph 定）。
+/// 「部分内容尚未同步」：退出登录会丢掉文字时先说清楚（画板第 25 条；文字 2026-12-27 Ralph 嫌口语，改过）。
 /// 系统弹窗的「取消」做不成白底黑字（底色能换，字色换不了，白底上看不见），所以自己画。
 struct UnsyncedWarning: View {
     let unsynced: HistoryStore.Unsynced
@@ -35,7 +35,7 @@ struct UnsyncedWarning: View {
 
     private func card(_ u: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("还有文字没同步")
+            Text("部分内容尚未同步")
                 .font(LTFont.han(17 * u, .bold, relativeTo: .headline))
                 .foregroundStyle(LT.Color.text)
                 .accessibilityAddTraits(.isHeader)
@@ -66,7 +66,7 @@ struct UnsyncedWarning: View {
 
     private func message(_ u: CGFloat) -> Text {
         Text("有 ") + Text("\(unsynced.turns)").font(LTFont.sora(15 * u))
-            + Text(" 句还没同步到云端，退出后找不回来。" + (unsynced.hasRecordings ? "\n录音只存在这台手机里，也会一起删除。" : ""))
+            + Text(" 句翻译尚未同步到云端。退出登录后，这些内容\(unsynced.hasRecordings ? "和本机录音" : "")将被永久删除。")
     }
 
     private func key(_ title: String, ink: Color, fill: Color, _ u: CGFloat, action: @escaping () -> Void) -> some View {
