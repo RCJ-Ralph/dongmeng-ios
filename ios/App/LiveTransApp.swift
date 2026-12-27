@@ -78,6 +78,7 @@ struct RootView: View {
             return CapsuleNotice(text: "试用即将到期", icon: .planEnding, tone: .warning, action: .showUsage,
                                  actionTitle: "查看", explanation: "今天 21:30 到期。")
         case "cloudfull": return .cloudFull
+        case "cardsfull": return .cardsFull("中文 → 日语")
         // 停在从菜单键分裂出来、融回去的第几帧（`NoticeStage`）。
         case let moment where moment.hasPrefix("split-") || moment.hasPrefix("melt-"): return .failure("翻译连接超时，请重新说一次")
         default: return nil
@@ -92,6 +93,12 @@ struct RootView: View {
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
+            // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
+            case "main-cards": MainView(translator: screenshotTranslator)
+            case "main-f2f-cards": MainView(translator: screenshotTranslator, faceToFace: true)
+            // `custom-swipe-44`：第二张左滑到 44 停住。
+            case let screen? where screen == "custom" || screen.hasPrefix("custom-swipe-"): NavigationStack { CustomPage(store: app.preferences) }
+            case "custom-add", "custom-full": NavigationStack { CustomPage(store: app.preferences, isAdding: forcedScreen == "custom-add") }
             case "main-arc": MainView(translator: screenshotTranslator, arc: true)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case let screen? where screen.hasPrefix("main-switch-"):
@@ -189,6 +196,7 @@ struct RootView: View {
                 await app.rememberOwner()
                 // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
                 Task { await app.history.sync() }
+                Task { await app.preferences.sync() }
                 await app.subscriptions.start()
             }
         }

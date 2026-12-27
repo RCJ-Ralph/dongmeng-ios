@@ -9,7 +9,7 @@ public struct CapsuleNotice: Equatable, Sendable {
         case check, spinner
         case wifiOff, clock, power, cloudOff, hourglass, alert
         case micOff, phone, stop, key, userOff
-        case recordingCut, textCut, cloudFull
+        case recordingCut, textCut, cloudFull, cardsFull
         case planEnding, planEnded
         /// 用了百分之多少：外圈是进度，中间只放数字。
         case usage(Int)
@@ -73,6 +73,12 @@ public struct CapsuleNotice: Equatable, Sendable {
     public static let cloudFull = CapsuleNotice(
         text: "云端历史已满", icon: .cloudFull, tone: .warning, action: .openArchive, actionTitle: "去清理",
         explanation: "新的文字照常保存在这台手机里，只是还没同步到云端。删除一些旧记录后，会自动补上。")
+
+    /// 两台手机同时加卡，合起来超过上限：先存到账户的留下，这台新加的没加上（2026-12-27 Ralph 定）。`cards`：没加上的是哪几张。
+    public static func cardsFull(_ cards: String) -> CapsuleNotice {
+        CapsuleNotice(text: "翻译卡已满 \(TranslationPreferences.limit) 张", icon: .cardsFull, tone: .warning, action: .dismiss, actionTitle: "知道了",
+                      explanation: "\(cards) 没有加上，另一台设备先加满了。在「自定义」里删掉一张后可以再加。")
+    }
 
     /// 用量到 80% 才提醒；90% 起变红；用完后一直展开。
     public static func usage(percent: Int) -> CapsuleNotice? {
