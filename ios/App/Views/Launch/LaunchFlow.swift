@@ -1,0 +1,119 @@
+import SwiftUI
+import LiveTransCore
+
+/// 打开 App 以后的三种情况（画板「打开 App 的三种情况」，2026-12-27 Ralph 定）：
+/// 没登录，开场放完停在登录页，登录成功橙点落到话筒上、主页接上；登录着，开场放完直接落到话筒上；
+/// 从后台回来，停在哪就是哪，什么动画都没有。
+struct LaunchFlow: View {
+    @EnvironmentObject private var app: AppModel
+    @State private var stage: LaunchStage?
+    @State private var showEmail = false
+
+    init(isLoggedIn: Bool) {
+        // 界面测试、截图直接进主屏时不放开场，要看开场就带 `-LTOpening`。
+        let arguments = ProcessInfo.processInfo.arguments
+        let skips = arguments.contains("-skipLogin") && !arguments.contains("-LTOpening")
+        // 减弱动态效果时，登录着的直接进主页。
+        let isPlain = skips || (isLoggedIn && UIAccessibility.isReduceMotionEnabled)
+        _stage = State(initialValue: isPlain ? nil : LaunchStage(isLoggedIn ? .home : .welcome))
+    }
+
+    var body: some View {
+        ZStack {
+            LT.Color.page.ignoresSafeArea()
+            if app.isLoggedIn {
+                let isHere = stage == nil || stage?.home != nil
+                MainView(translator: app.translator)
+                    .environment(stage)
+                    .opacity(isHere ? 1 : 0)
+                    .allowsHitTesting(isHere)
+                    .accessibilityHidden(!isHere)
+                    .transition(stage == nil ? .opacity : .identity)
+            }
+            if showEmail, !app.isLoggedIn {
+                EmailLoginView(onBack: { showEmail = false })
+                    .transition(.opacity)
+            } else if let stage, !stage.isOver {
+                LaunchLayer(stage: stage, onEmail: { showEmail = true })
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
+        .animation(stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
+        .onChange(of: app.isLoggedIn) { _, isLoggedIn in
+            if !isLoggedIn {
+                // 退出登录：直接到登录页，不再放开场。
+                showEmail = false
+                stage = LaunchStage(.page)
+            } else if let stage, stage.isSigningIn {
+                stage.succeed()
+            } else {
+                // 用邮箱登录、预览访客：和以前一样淡过去。
+                showEmail = false
+                stage = nil
+            }
+        }
+    }
+}
+
+/// 开场和登录页；登录着时只有开场，点一下就快进。
+struct LaunchLayer: View {
+    let stage: LaunchStage
+    var onEmail: () -> Void = {}
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                if stage.scene == .home {
+                    if stage.home == nil {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { stage.skip() }
+                            .accessibilityHidden(true)
+                    }
+                } else if stage.home == nil {
+                    WelcomeView(stage: stage, onEmail: onEmail)
+                }
+                LaunchArt(stage: stage)
+            }
+            .onChange(of: proxy.size, initial: true) { _, size in stage.resize(size) }
+        }
+        .ignoresSafeArea()
+        .onAppear { stage.start() }
+        .onDisappear { stage.stop() }
+    }
+}
+
+/// 和画板逐帧对照用：`opening-at-<毫秒>` 登录着打开，`welcome-at-<毫秒>` 没登录打开，`login-at-<毫秒>` 按下登录以后（1.6 秒时成功）。
+struct LaunchScreenshot: View {
+    let translator: TranslationController
+    @State private var stage: LaunchStage
+
+    static func handles(_ screen: String) -> Bool {
+        ["opening-at-", "welcome-at-", "login-at-"].contains { screen.hasPrefix($0) }
+    }
+
+    init(screen: String, translator: TranslationController) {
+        self.translator = translator
+        let moment = Double(screen.split(separator: "-").last ?? "") ?? 0
+        func run(_ show: inout LoginShow, _ milliseconds: Double) {
+            for _ in 0..<Int((milliseconds * 0.06).rounded()) { show.step(1.0 / 60) }
+        }
+        _stage = State(initialValue: LaunchStage(screen.hasPrefix("opening") ? .home : .welcome, isCalm: false) { show in
+            guard screen.hasPrefix("login") else { return run(&show, moment) }
+            run(&show, 3600)
+            show.beginSignIn()
+            show.succeed(least: 1.6)
+            run(&show, moment)
+        })
+    }
+
+    var body: some View {
+        ZStack {
+            LT.Color.page.ignoresSafeArea()
+            MainView(translator: translator)
+                .environment(stage)
+                .opacity(stage.home == nil ? 0 : 1)
+            LaunchLayer(stage: stage)
+        }
+    }
+}

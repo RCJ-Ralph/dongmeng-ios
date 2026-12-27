@@ -29,7 +29,11 @@ targets:
         CFBundleDisplayName: LiveTrans
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleLocalizations: [zh-Hans, en]
-        UILaunchScreen: {}
+        # 系统启动图：37 个橙点在整屏正中，App 一打开就从这里收成一点（见 LoginShow）。
+        UILaunchScreen:
+          UIColorName: LaunchPage
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: false
         UIUserInterfaceStyle: Dark
         # 高刷屏的 iPhone 上，自己逐帧画的动画（锁、状态胶囊）也能到 120 帧；不写会被系统压到 60。
         CADisableMinimumFrameDurationOnPhone: true

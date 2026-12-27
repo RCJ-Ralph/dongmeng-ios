@@ -665,48 +665,33 @@ private struct ScrollSense: View {
 
 // MARK: - 商标、搜索、新建
 
-/// 橙色圆点标 + LiveTrans，和官网页头同一枚。圆点从正中往外亮开，字从左往右显出来。
+/// LiveTrans 字标（2026-12-27 Ralph 定，前面不再放圆点标）。字从左往右显出来，「i」上的橙点跟着亮开。
 private struct MenuTitle: View {
     let menu: MenuStage
     let y: CGFloat
     let unit: CGFloat
 
-    private static let dots: [CGPoint] = [4, 5, 6, 7, 6, 5, 4].enumerated().flatMap { row, count in
-        (0..<count).map { CGPoint(x: CGFloat($0) * 10 - CGFloat(count - 1) * 5, y: CGFloat(row - 3) * 8.66) }
-    }
+    /// 画板「标志放在哪」量的宽。
+    private static let width: CGFloat = 99.05
 
     var body: some View {
         MenuMoving(menu: menu) { flow in
             let row = flow.row(MenuFlow.distance(y / unit, from: menu.origin / unit)), gone = flow.titleGone
             let edge = row.opacity * 1.3
-            HStack(spacing: 7 * unit) {
-                Canvas { context, size in
-                    let scale = size.width / 70, middle = size.width / 2
-                    for dot in Self.dots {
-                        let r = 2.9 * scale * (flow.isCalm ? 1 : MenuFlow.dot(hypot(dot.x, dot.y) / 30, out: row.out))
-                        guard r > 0.01 else { continue }
-                        context.fill(Path(ellipseIn: CGRect(x: middle + dot.x * scale - r, y: middle + dot.y * scale - r, width: r * 2, height: r * 2)),
-                                     with: .color(LT.Color.accent))
-                    }
+            WordmarkArt(dot: flow.isCalm ? 1 : MenuFlow.dot(0, out: row.out))
+                .frame(width: Self.width * unit)
+                // 橙点高出字母，遮罩往上多留一点。
+                .padding(.vertical, 4 * unit)
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: max(0, edge - 0.3)), .init(color: .clear, location: max(0.001, edge))],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .opacity(flow.isCalm ? 0 : 1)
+                        .overlay { if flow.isCalm { Color.black } }
                 }
-                .frame(width: 27 * unit, height: 27 * unit)
-                Text(verbatim: "LiveTrans")
-                    .font(LTFont.soraFixed(22 * unit, .semibold))
-                    .tracking(-0.44 * unit)
-                    .foregroundStyle(LT.Color.text)
-                    .fixedSize()
-                    .mask {
-                        LinearGradient(stops: [.init(color: .black, location: max(0, edge - 0.3)), .init(color: .clear, location: max(0.001, edge))],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .opacity(flow.isCalm ? 0 : 1)
-                            .overlay { if flow.isCalm { Color.black } }
-                    }
-            }
-            .padding(.leading, -0.8 * unit)
-            .frame(width: 180 * unit, alignment: .leading)
-            .offset(x: (row.shift - 14 * gone) * unit)
-            .opacity(Double((flow.isCalm ? row.opacity : 1) * (1 - gone)))
-            .transaction { $0.animation = nil }
+                .frame(width: 180 * unit, alignment: .leading)
+                .offset(x: (row.shift - 14 * gone) * unit)
+                .opacity(Double((flow.isCalm ? row.opacity : 1) * (1 - gone)))
+                .transaction { $0.animation = nil }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("LiveTrans")
