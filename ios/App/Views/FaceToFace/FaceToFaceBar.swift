@@ -173,9 +173,10 @@ struct FaceToFaceBar: View {
             let top = isRound ? L.panelTop : L.barTop
             content(u)
                 .frame(width: proxy.size.width, height: (L.pageHeight - top) * u, alignment: .bottomLeading)
-                // 转盘是个大圆，比面板高出许多；不定住的话分组会盖到左上角，旁白有时摸不到对方话筒。
-                .contentShape(.accessibility, Rectangle())
                 .accessibilityElement(children: .contain)
+                // 转盘是个大圆，比面板高出许多；不定住的话分组会盖到左上角，旁白有时摸不到对方话筒。
+                // 要写在分组后面：写在前面，专注时会连我方话筒的位置一起撑成整块面板。
+                .contentShape(.accessibility, Rectangle())
                 .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
