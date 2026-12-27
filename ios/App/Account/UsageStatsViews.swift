@@ -581,8 +581,7 @@ struct StatsPage<Content: View>: View {
             .environment(\.settingsUnit, proxy.size.width / 393)
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitle(title)
         .toolbarBackground(LT.Color.page, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()

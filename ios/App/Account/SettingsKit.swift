@@ -83,6 +83,8 @@ struct SettingsSection<Content: View>: View {
 struct SettingsRow: View {
     var title: String
     var value: String? = nil
+    /// 右边不写字、画一个小图标（17 见方）；旁白仍读 `value`。
+    var valueIcon: AnyView? = nil
     var icon: AnyView? = nil
     var titleColor: Color = LT.Color.text
     var chevron = true
@@ -97,14 +99,18 @@ struct SettingsRow: View {
             } else {
                 Color.clear.frame(width: M.iconX * u, height: 1)
             }
-            Text(title)
-                .font(LTFont.hanFixed(M.title * u))
+            ProjectText.mixed(title, size: M.title * u, latin: true)
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
             Spacer(minLength: 8 * u)
-            if let value {
-                Text(value)
-                    .font(LTFont.hanFixed(M.value * u))
+            if let value, let valueIcon {
+                valueIcon
+                    .frame(width: 17 * u, height: 17 * u)
+                    .accessibilityElement()
+                    .accessibilityLabel(value)
+                    .padding(.trailing, chevron ? M.valueGap * u : 0)
+            } else if let value {
+                ProjectText.mixed(value, size: M.value * u, latin: true)
                     .foregroundStyle(LT.Color.value)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -133,19 +139,16 @@ struct SettingsDetailRow: View {
     var body: some View {
         HStack(spacing: 8 * u) {
             VStack(alignment: .leading, spacing: 3 * u) {
-                Text(title)
-                    .font(LTFont.hanFixed(M.title * u))
+                ProjectText.mixed(title, size: M.title * u, latin: true)
                     .foregroundStyle(LT.Color.text)
                     .lineLimit(1)
-                Text(detail)
-                    .font(LTFont.hanFixed(M.detail * u))
+                ProjectText.mixed(detail, size: M.detail * u, latin: true)
                     .foregroundStyle(LT.Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             if let value {
-                Text(value)
-                    .font(LTFont.hanFixed(M.value * u))
+                ProjectText.mixed(value, size: M.value * u, latin: true)
                     .foregroundStyle(LT.Color.value)
                     .lineLimit(1)
             }
@@ -209,11 +212,27 @@ struct SettingsPage<Content: View>: View {
             .environment(\.settingsUnit, proxy.size.width / 393)
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitle(title)
         .toolbarBackground(LT.Color.page, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
+    }
+}
+
+extension View {
+    /// 二级页顶上的标题：画板是 17 号粗体思源黑体；系统自己的那一份还留着，给返回键和旁白用。
+    func settingsTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(LTFont.hanFixed(17, .bold))
+                        .foregroundStyle(LT.Color.text)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
     }
 }
 

@@ -121,14 +121,17 @@ enum ProjectSheetIcon {
 /// 按字符拆成几段拼起来；读屏读的还是整句。
 enum ProjectText {
     static func mixed(_ string: String, size: CGFloat, han: LTFont.HanWeight = .regular,
-                      sora: LTFont.SoraWeight = .regular) -> Text {
+                      sora: LTFont.SoraWeight = .regular, latin: Bool = false, scales: Bool = false) -> Text {
         let chars = Array(string)
-        func isSora(_ c: Character) -> Bool { c.isASCII && (c.isNumber || c == ":") || c == "·" }
+        func isSora(_ c: Character) -> Bool {
+            c == "·" || c.isASCII && (latin ? !c.isWhitespace : c.isNumber || c == ":")
+        }
         // 空格跟着挨着的「·」走（原稿「 · 」整段是 Sora），其余空格跟汉字。
         func soraAt(_ i: Int) -> Bool {
             let c = chars[i]
             if c == " " {
-                return (i > 0 && chars[i - 1] == "·") || (i + 1 < chars.count && chars[i + 1] == "·")
+                let before = i > 0 ? chars[i - 1] : " ", after = i + 1 < chars.count ? chars[i + 1] : " "
+                return before == "·" || after == "·" || latin && isSora(before) && isSora(after)
             }
             return isSora(c)
         }
@@ -137,7 +140,9 @@ enum ProjectText {
         var runSora: Bool?
         func flush() {
             guard let runSora, !run.isEmpty else { return }
-            let piece = Text(verbatim: run).font(runSora ? LTFont.soraFixed(size, sora) : LTFont.hanFixed(size, han))
+            let font = scales ? (runSora ? LTFont.sora(size, sora) : LTFont.han(size, han))
+                : (runSora ? LTFont.soraFixed(size, sora) : LTFont.hanFixed(size, han))
+            let piece = Text(verbatim: run).font(font)
             result = Text("\(result)\(piece)")
         }
         for i in chars.indices {
@@ -633,8 +638,8 @@ private struct NewInProjectButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 62 * u)
-            .background(Capsule().fill(LT.Color.primaryButton))
-            .contentShape(Capsule())
+            .background(Capsule(style: .circular).fill(LT.Color.primaryButton))
+            .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .padding(.horizontal, 22 * u)
@@ -700,6 +705,7 @@ struct ProjectEditorSheet: View {
                         .tracking(-0.2 * u)
                         .foregroundStyle(LT.Color.text)
                         .frame(maxWidth: .infinity)
+                        .frame(height: 26 * u)
                         .padding(.top, 40 * u)
                         .accessibilityAddTraits(.isHeader)
                     label("名称", u).padding(.top, 26 * u)
@@ -718,6 +724,7 @@ struct ProjectEditorSheet: View {
                     Text("在这个项目里新建翻译时，自动用这对语言")
                         .font(LTFont.hanFixed(15 * u))
                         .foregroundStyle(LT.Color.secondary)
+                        .frame(height: 19 * u)
                         .padding(.leading, 59 * u)
                         .padding(.top, 11 * u)
                 }
@@ -758,6 +765,8 @@ struct ProjectEditorSheet: View {
             .font(LTFont.hanFixed(17 * u, .bold))
             .tracking(0.2 * u)
             .foregroundStyle(LT.Color.secondary)
+            // 原稿这一行高 20，思源自己的行高是 24.6。
+            .frame(height: 20 * u)
             .padding(.leading, 59 * u)
             .accessibilityAddTraits(.isHeader)
     }
@@ -774,8 +783,8 @@ struct ProjectEditorSheet: View {
             .onChange(of: name) { _, _ in error = nil }
             .padding(.horizontal, 26 * u)
             .frame(height: 62 * u)
-            .background(Capsule().fill(LT.Color.page))
-            .overlay(Capsule().strokeBorder(nameFocused ? LT.Color.accent : LT.Color.divider, lineWidth: 1.5))
+            .background(Capsule(style: .circular).fill(LT.Color.page))
+            .overlay(Capsule(style: .circular).strokeBorder(nameFocused ? LT.Color.accent : LT.Color.divider, lineWidth: 1.5))
             .padding(.horizontal, 33 * u)
             .accessibilityLabel("项目名称")
             .accessibilityIdentifier("project.editor.name")
@@ -856,7 +865,7 @@ struct ProjectEditorSheet: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 17 * u, weight: .medium))
-                    .foregroundStyle(LT.Color.icon)
+                    .foregroundStyle(LT.Color.chevron)
             }
             .padding(.leading, 26 * u)
             .padding(.trailing, 23 * u)
@@ -875,8 +884,8 @@ struct ProjectEditorSheet: View {
                 .foregroundStyle(primary ? LT.Color.onLight : LT.Color.text)
                 .frame(maxWidth: .infinity)
                 .frame(height: 60 * u)
-                .background(Capsule().fill(primary ? LT.Color.primaryButton : LT.Color.pressed))
-                .contentShape(Capsule())
+                .background(Capsule(style: .circular).fill(primary ? LT.Color.primaryButton : LT.Color.pressed))
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .padding(.horizontal, 33 * u)

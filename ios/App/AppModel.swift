@@ -10,6 +10,19 @@ struct PreviewGuest: Equatable {
 }
 #endif
 
+#if DEBUG || PREVIEW_BYPASS
+/// 截图和界面测试用的翻译卡：`-LTCards 7` 给七张，`-LTStartMode face_to_face` 打开就是面对面。不写就是新用户的样子。
+enum PreviewCards {
+    static var preferences: TranslationPreferences {
+        let mode = TranslationPreferences.StartMode(rawValue: UserDefaults.standard.string(forKey: "LTStartMode") ?? "") ?? .solo
+        let count = UserDefaults.standard.integer(forKey: "LTCards")
+        let targets = ["en", "ja", "ko", "fr", "ar", "es", "th", "de", "vi", "ru", "pt", "hi", "it", "id"]
+        let pairs = targets.prefix(max(1, count)).map { CardPair("zh", $0) }
+        return TranslationPreferences(startMode: mode, languagePairs: Array(pairs))
+    }
+}
+#endif
+
 /// App 级状态：后端地址、登录状态、本机安装 ID。
 @MainActor
 final class AppModel: ObservableObject {
@@ -36,6 +49,8 @@ final class AppModel: ObservableObject {
     private(set) lazy var subscriptions = SubscriptionStore(api: api)
     /// 翻译记录。截图模式和预览访客用内存里的示例记录，不存盘、不联网。
     private(set) lazy var history: HistoryStore = usesPreviewData ? .preview() : HistoryStore(api: api)
+    /// 「自定义」里的打开方式和翻译卡：这台手机留一份，登录着就和云端对齐。
+    private(set) lazy var preferences = makePreferences()
 
     /// 截图模式（`-LTScreen`）或预览访客：账户中心、历史都给示例数据。
     var usesPreviewData: Bool {
@@ -44,6 +59,18 @@ final class AppModel: ObservableObject {
         if previewGuest != nil { return true }
         #endif
         return false
+    }
+
+    private func makePreferences() -> PreferencesStore {
+        #if DEBUG || PREVIEW_BYPASS
+        if LaunchScreen.name != nil || ProcessInfo.processInfo.arguments.contains("-skipLogin") {
+            return PreferencesStore(fixed: PreviewCards.preferences)
+        }
+        #endif
+        let key = usesPreviewData ? "lt.translation.preferences.guest" : "lt.translation.preferences"
+        return PreferencesStore(data: UserDefaults.standard.data(forKey: key), cloud: usesPreviewData ? nil : api) {
+            UserDefaults.standard.set($0, forKey: key)
+        }
     }
 
     /// 「我的」用的数据。每次打开新建一份；预览时不联网。
@@ -81,6 +108,7 @@ final class AppModel: ObservableObject {
     private func resetStores() {
         history = usesPreviewData ? .preview() : HistoryStore(api: api)
         translator = TranslationController(api: api, installId: installId, history: history)
+        preferences = makePreferences()
     }
 
     private func leavePreviewGuest() {
@@ -144,6 +172,7 @@ final class AppModel: ObservableObject {
         if let owner, owner.lowercased() != user {
             translator.forget()
             history.discardLocal()
+            preferences.reset()
         }
         if owner != user { UserDefaults.standard.set(user, forKey: Self.ownerKey) }
     }
@@ -160,6 +189,7 @@ final class AppModel: ObservableObject {
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
+        preferences.reset()
         let old = await api.forgetTokens()
         translator.forget()
         history.discardLocal()
@@ -172,6 +202,7 @@ final class AppModel: ObservableObject {
     func didDeleteAccount() async {
         translator.forget()
         history.discardLocal()
+        preferences.reset()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
     }
