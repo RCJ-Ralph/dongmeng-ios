@@ -298,11 +298,8 @@ struct PanelFace: View, Animatable {
                     .opacity(selected ? 1 : 0)
                 }
                 .overlay {
-                    Text(language.displayName)
-                        .font(LTFont.hanFixed(F.nameSize * unit, .medium))
-                        .foregroundStyle(LT.Color.icon)
-                        .lineLimit(1)
-                        .fixedSize()
+                    NameLabel(name: language.displayName, size: F.nameSize * unit)
+                        .modifier(NameSlide(side: side))
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)

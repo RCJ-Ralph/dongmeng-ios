@@ -2605,6 +2605,121 @@ final class InteractionTests: XCTestCase {
     // MARK: - 商标键和专注界面（2026-12-27）
 
     /// 胶囊刚冒出来的第 1 秒点不动，免得误触。
+    // MARK: - 翻译卡和主页胶囊（画板「自定义」）
+
+    private func openWithCards(_ count: Int, _ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-skipLogin", "-LTCards", "\(count)", "-LTPanelIdle", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            + Self.allLanguages + extra
+        app.launch()
+        return app
+    }
+
+    private func capsule(_ app: XCUIApplication, _ pair: String) -> XCUIElement { app.descendants(matching: .any)["capsule.\(pair)"].firstMatch }
+
+    /// 点胶囊直接换语言，不开面板；在底栏上左右划换成下一张；面板打开时胶囊让开，收起后回来。
+    func testCardCapsulesOnHome() {
+        let app = openWithCards(8)
+        let first = capsule(app, "zh-en"), second = capsule(app, "zh-ja")
+        XCTAssertTrue(first.waitForExistence(timeout: 12), "有两张以上的卡，主页要有胶囊")
+        XCTAssertTrue(first.isSelected)
+        save(app, "cards-home.png")
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        second.tap()
+        waitFor("点胶囊直接换", timeout: 20) { target.label == "日语" && second.isSelected }
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "不开面板")
+        save(app, "cards-picked.png")
+
+        let window = app.windows.firstMatch.frame, bar = app.coordinate(withNormalizedOffset: .zero)
+        let y = target.frame.midY
+        bar.withOffset(CGVector(dx: window.width * 0.6, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.35, dy: y)))
+        waitFor("往左划是下一张", timeout: 20) { target.label == "韩语" }
+        bar.withOffset(CGVector(dx: window.width * 0.4, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.65, dy: y)))
+        waitFor("往右划是上一张", timeout: 20) { target.label == "日语" }
+
+        target.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 4))
+        waitFor("面板打开，胶囊让开", timeout: 20) { !second.exists }
+        save(app, "cards-panel.png")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        waitFor("面板收起，胶囊回来", timeout: 20) { second.exists && second.isSelected }
+        save(app, "cards-back.png")
+    }
+
+    /// 转盘上选了还没有卡的一对：最前面多一枚带加号的，点一下存成卡。
+    func testUnsavedPairCanBeSavedFromHome() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        target.tap()
+        let language = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(language.waitForExistence(timeout: 6))
+        app.descendants(matching: .any)["dial.letter.X"].firstMatch.tap()
+        waitFor("换成 X 开头的", timeout: 20) { language.label != "英语" }
+        let name = language.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        let plus = app.descendants(matching: .any)["capsule.save"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 8), "没有卡的一对要有加号")
+        save(app, "cards-loose.png")
+        plus.tap()
+        waitFor("存好以后没有加号", timeout: 20) { !plus.exists }
+        XCTAssertEqual(target.label, name)
+        save(app, "cards-saved.png")
+    }
+
+    /// 打开方式选了面对面：一打开就是面对面，胶囊只有一行。
+    func testStartsFaceToFaceWithCards() {
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face"])
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.mic.far"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 6))
+        save(app, "cards-face.png")
+    }
+
+    /// 设置里的「自定义」：换打开方式，点一张设为默认，左滑删除，添加一张；回到主页马上跟着变。
+    func testCustomPage() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        app.descendants(matching: .any)["solo.menu"].tap()
+        let account = app.descendants(matching: .any)["menu.account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 6))
+        waitUntilTappable()
+        account.tap()
+        let row = app.descendants(matching: .any)["settings.custom"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        func card(_ pair: String) -> XCUIElement { app.descendants(matching: .any)["custom.card.\(pair)"].firstMatch }
+        XCTAssertTrue(card("zh-en").waitForExistence(timeout: 6))
+        waitUntilTappable()
+        save(app, "custom-page.png")
+
+        app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.tap()
+        waitFor("换成面对面", timeout: 20) { app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.isSelected }
+
+        let ja = card("zh-ja")
+        ja.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.12)).tap()
+        waitFor("点一张就是默认", timeout: 20) { ja.isSelected && ja.frame.minY < card("zh-en").frame.minY }
+        waitUntilTappable()
+        save(app, "custom-default.png")
+
+        let ko = card("zh-ko")
+        let edge = ko.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.12))
+        edge.press(forDuration: 0.02, thenDragTo: edge.withOffset(CGVector(dx: -110, dy: 0)))
+        Thread.sleep(forTimeInterval: 0.8)
+        save(app, "custom-swiped.png")
+        edge.withOffset(CGVector(dx: 40, dy: 0)).tap()
+        waitFor("删掉一张", timeout: 20) { !ko.exists }
+
+        app.descendants(matching: .any)["custom.add"].firstMatch.tap()
+        let done = app.descendants(matching: .any)["custom.save"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        waitUntilTappable()
+        save(app, "custom-add.png")
+        done.tap()
+        waitFor("添加了一张", timeout: 20) { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'")).count == 3 }
+        waitUntilTappable()
+        save(app, "custom-added.png")
+    }
+
     private func waitUntilTappable() { Thread.sleep(forTimeInterval: 1.2) }
 
     /// 面对面的菜单收在商标键里：先展开，再点菜单。

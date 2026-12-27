@@ -52,6 +52,9 @@ struct FaceToFaceBar: View {
     var onTalk: (MicTouch) -> Void
     /// 单向翻译的麦克风：点一下开始，再点一下结束，不用按住，也没有锁（2026-12-26 Ralph 定）。
     var onMic: () -> Void
+    /// 往后（1）、往前（-1）一张翻译卡是哪一对；只有一张时是 nil。
+    var neighbour: (Int) -> CardPair?
+    var onPair: (CardPair) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
@@ -59,6 +62,17 @@ struct FaceToFaceBar: View {
     /// 手指正把面板往下划。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
     @GestureState private var isSinking = false
     @State private var modeTicks = 0
+    @State private var swipeTicks = 0
+    /// 收成一条时左右划，名字跟着手指走。
+    @State private var ownNames = NameSwipe()
+    /// 主页点胶囊时也让它滑，所以由主页给。
+    @Environment(\.nameSwipe) private var sharedNames
+    private var names: NameSwipe { sharedNames ?? ownNames }
+    @Environment(\.capsuleStage) private var capsules
+    /// 这一下是往上掀开面板，还是横着换卡；往下划由 `keys` 记着。
+    @State private var way: Way?
+
+    private enum Way { case open, swipe }
     /// 从弧形开始的这一次：语言环先藏着，点开才长出来，压回一条以后复位。
     @State private var hidesRing: Bool
 
@@ -90,7 +104,9 @@ struct FaceToFaceBar: View {
          isEnding: Bool = false,
          lock: TalkLock,
          onTalk: @escaping (MicTouch) -> Void = { _ in },
-         onMic: @escaping () -> Void = {}) {
+         onMic: @escaping () -> Void = {},
+         neighbour: @escaping (Int) -> CardPair? = { _ in nil },
+         onPair: @escaping (CardPair) -> Void = { _ in }) {
         self.mode = mode
         self.stage = stage
         _source = source
@@ -119,6 +135,8 @@ struct FaceToFaceBar: View {
         self.lock = lock
         self.onTalk = onTalk
         self.onMic = onMic
+        self.neighbour = neighbour
+        self.onPair = onPair
     }
 
     private var isFace: Bool { mode == .faceToFace }
@@ -182,6 +200,7 @@ struct FaceToFaceBar: View {
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
+        .sensoryFeedback(.selection, trigger: swipeTicks)
         .task(id: idleKey) {
             // 用旁白时不自动缩回，免得正在听的控件消失。
             guard isRound, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
@@ -214,6 +233,7 @@ struct FaceToFaceBar: View {
                 .environment(\.modeKeysLock, lock)
                 .environment(\.modeStage, stage)
                 .environment(\.keyStage, keys)
+                .environment(\.nameSwipe, names)
                 .allowsHitTesting(isRound)
                 .modifier(FocusSink(keys: keys, unit: u))
             if !isRound, !keys.isFocused {
@@ -248,7 +268,13 @@ struct FaceToFaceBar: View {
         .frame(width: board.width, height: board.height, alignment: .topLeading)
         .onChange(of: isSinking) { _, sinking in
             // 正常松手时等 `onEnded` 先走。
-            if !sinking { DispatchQueue.main.async { keys.endSink(isCancelled: true) } }
+            if !sinking {
+                DispatchQueue.main.async {
+                    keys.endSink(isCancelled: true)
+                    names.back()
+                    way = nil
+                }
+            }
         }
     }
 
@@ -275,25 +301,54 @@ struct FaceToFaceBar: View {
     }
 
     /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
+    /// 往上划：转盘跟着上来。左右划：换成上一张、下一张翻译卡（2026-12-27 做进 App）。
     /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
     private func press(_ u: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($isSinking) { _, sinking, _ in sinking = true }
             .onChanged { value in
                 let move = value.translation
-                guard keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
+                if way == nil, !keys.fan.isDragging {
+                    if move.height < -Self.openSlop, -move.height > abs(move.width) {
+                        way = .open
+                        expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
+                    } else if languagesEnabled, abs(move.width) > Self.sinkSlop, abs(move.width) > abs(move.height), neighbour(1) != nil {
+                        way = .swipe
+                    }
+                }
+                if way == .swipe { return follow(move.width) }
+                guard way == nil, keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
                 keys.sink(by: (move.height - Self.sinkSlop) / u)
             }
             .onEnded { value in
                 if keys.fan.isDragging {
                     keys.endSink(isCancelled: false)
-                } else if hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
-                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
+                } else if way == .swipe {
+                    turn(value)
+                } else if way == nil, hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
+                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target, isTap: true)
                 }
             }
     }
 
     private static let sinkSlop: CGFloat = 8
+    private static let openSlop: CGFloat = 20
+
+    /// 会变的那边名字跟着手指，另一边只轻轻带一下。
+    private func follow(_ distance: CGFloat) {
+        guard let next = neighbour(distance < 0 ? 1 : -1) else { return }
+        names.follow(distance, sides: .init(source: next.sourceLanguage != source.id, target: next.targetLanguage != target.id))
+    }
+
+    /// 划过 44，或者快甩一下，就换过去。
+    private func turn(_ value: DragGesture.Value) {
+        let distance = value.translation.width, speed = value.velocity.width
+        let goes = abs(distance) > 44 || (abs(speed) > 450 && speed * distance > 0)
+        let step = distance < 0 ? 1 : -1
+        guard goes, languagesEnabled, let next = neighbour(step) else { return names.back() }
+        swipeTicks += 1
+        names.turn(step) { onPair(next) }
+    }
 
     /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
     private func dial(board: CGSize) -> some View {
@@ -311,7 +366,7 @@ struct FaceToFaceBar: View {
                 .updating($isTouchingDial) { _, touching, _ in touching = true })
             // 弧形上字母、代码以外的地方也能点开；它们自己的点按优先。
             .gesture(SpatialTapGesture().onEnded { tap in
-                expand(tap.location.x < L.panelSourceWidth * board.width / L.pageWidth ? .source : .target)
+                expand(tap.location.x < L.panelSourceWidth * board.width / L.pageWidth ? .source : .target, isTap: true)
             }, including: isExpanded ? .subviews : .all)
     }
 
@@ -475,10 +530,11 @@ struct FaceToFaceBar: View {
         }
     }
 
-    private func expand(_ side: DialSide) {
+    /// 点开的：上面有胶囊时等它们先让开 0.15 秒。往上划的跟着手，不等。
+    private func expand(_ side: DialSide, isTap: Bool = false) {
         guard languagesEnabled else { return }
         modeTicks += 1
-        withAnimation(LT.Motion.panel(reduceMotion)) { editing = side }
+        withAnimation(LT.Motion.panel(reduceMotion).delay(isTap && !reduceMotion ? capsules?.headStart ?? 0 : 0)) { editing = side }
     }
 }
 
