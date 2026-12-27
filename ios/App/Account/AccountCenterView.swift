@@ -251,7 +251,7 @@ struct AccountDevicesPage: View {
     @State private var working = false
 
     var body: some View {
-        SettingsPage(title: "登录设备") {
+        SettingsPage(title: "登录设备", tuck: 9.4) {
             switch model.devices {
             case .loaded(let devices) where devices.isEmpty:
                 SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }

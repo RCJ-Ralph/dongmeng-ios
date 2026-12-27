@@ -77,7 +77,7 @@ struct ArchiveSearchView: View {
             HStack(spacing: 12 * u) {
                 FigmaIcon.search().frame(width: 24 * u, height: 24 * u)
                 TextField("", text: $query, prompt: Text("搜索主题、语言或代号").foregroundStyle(LT.Color.placeholder))
-                    .font(LTFont.hanFixed(17 * u))
+                    .font(LTFont.hanFixed(17 * u, .medium))
                     .foregroundStyle(LT.Color.text)
                     .tint(LT.Color.accent)
                     .focused($focused)
@@ -104,9 +104,9 @@ struct ArchiveSearchView: View {
             }
             .padding(.leading, 16 * u)
             .frame(height: ArchiveTopBarMetrics.key)
-            .background(Capsule().fill(LT.Color.sheet))
-            .overlay(Capsule().strokeBorder(LT.Color.pressed, lineWidth: 1))
-            .contentShape(Capsule())
+            .background(Capsule(style: .circular).fill(LT.Color.sheet))
+            .overlay(Capsule(style: .circular).strokeBorder(LT.Color.pressed, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
             .onTapGesture { focused = true }
 
             Button(action: onClose) {
@@ -122,7 +122,8 @@ struct ArchiveSearchView: View {
         }
         .padding(.horizontal, ArchiveTopBarMetrics.inset)
         .padding(.top, ArchiveTopBarMetrics.topPadding)
-        .padding(.bottom, 9 * u)
+        // 和存档顶栏一样高（75），下面的内容从同一条线开始。
+        .padding(.bottom, max(75 * u - ArchiveTopBarMetrics.key - ArchiveTopBarMetrics.topPadding, 0))
     }
 
     // MARK: 没输入：最近一个月（21:12478）
@@ -131,10 +132,7 @@ struct ArchiveSearchView: View {
         let month = ArchiveData.monthStart(entries.first?.start ?? store.now)
         let day = pickedDay ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries)
         return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "\(calendar.component(.month, from: month))月")
-                .font(LTFont.soraFixed(34 * u, .semibold))
-                .foregroundStyle(LT.Color.text)
-                .padding(.top, 38 * u)
+            ArchiveMonthTitle(month: calendar.component(.month, from: month), top: 38)
                 .padding(.leading, 26 * u)
                 .padding(.bottom, 21 * u)
                 .accessibilityAddTraits(.isHeader)
