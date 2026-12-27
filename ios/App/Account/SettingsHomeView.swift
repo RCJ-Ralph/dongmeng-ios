@@ -14,7 +14,6 @@ struct SettingsHomeView: View {
     @State private var confirmLogout = false
     /// 退出会丢掉的没同步的文字；有才换成「… 句翻译尚未同步」。
     @State private var unsynced: HistoryStore.Unsynced?
-    @State private var confirmLosing = false
     /// 点了「仍然退出」：等弹窗收完再退。
     @State private var leaving = false
     @State private var showPlans = false
@@ -106,14 +105,13 @@ struct SettingsHomeView: View {
         .sheet(isPresented: $showPlans) {
             PlansView(store: app.subscriptions, onClose: { showPlans = false })
         }
-        .fullScreenCover(isPresented: $confirmLosing, onDismiss: { if leaving { logout() } }) {
-            if let unsynced {
-                UnsyncedWarning(unsynced: unsynced) { leave in
-                    leaving = leave
-                    showLosing(false)
-                }
-                .presentationBackground(.clear)
+        // 数据跟着弹窗一起给：分成「开没开」和「内容」两个状态时，打开的那一下内容还是空的，盖着一层什么都没有。
+        .fullScreenCover(item: $unsynced, onDismiss: { if leaving { logout() } }) { unsynced in
+            UnsyncedWarning(unsynced: unsynced) { leave in
+                leaving = leave
+                showLosing(nil)
             }
+            .presentationBackground(.clear)
         }
         .alert("确认退出登录", isPresented: $confirmLogout) {
             Button("退出登录", role: .destructive) { logout() }
@@ -124,16 +122,15 @@ struct SettingsHomeView: View {
     }
 
     private func askToLogout() {
-        unsynced = app.history.unsynced
         leaving = false
-        if unsynced == nil { confirmLogout = true } else { showLosing(true) }
+        if let lost = app.history.unsynced { showLosing(lost) } else { confirmLogout = true }
     }
 
     /// 弹窗自己淡入淡出，不要系统那下从底部滑上来。
-    private func showLosing(_ show: Bool) {
+    private func showLosing(_ lost: HistoryStore.Unsynced?) {
         var instant = Transaction()
         instant.disablesAnimations = true
-        withTransaction(instant) { confirmLosing = show }
+        withTransaction(instant) { unsynced = lost }
     }
 
     private func logout() {

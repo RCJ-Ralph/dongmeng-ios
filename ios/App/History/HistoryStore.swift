@@ -230,7 +230,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     func dismissCloudFull() { update { $0.dismissFullNotice() } }
 
     /// 退出登录会丢掉的东西。
-    struct Unsynced: Equatable {
+    struct Unsynced: Identifiable {
+        var id: Int { turns }
         /// 还没到云端的句子。
         var turns: Int
         var hasRecordings: Bool
