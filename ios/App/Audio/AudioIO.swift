@@ -149,7 +149,7 @@ final class ConversationMicrophone {
         }
         let start = DispatchWorkItem { @Sendable [weak self] in
             do {
-                try AudioSessionSetup.configure(forConversation: true)
+                try AudioSessionSetup.configure()
                 try capture.start(turns: turns, recorder: recorder, onAudio: receive)
             } catch {
                 capture.stop()
@@ -286,13 +286,14 @@ enum AudioSessionSetup {
 
     /// 收音 + 播报同时进行；允许蓝牙耳机播报（A2DP），默认用手机麦克风收音。
     static func activate() throws {
-        try queue.sync { try configure(forConversation: false) }
+        try queue.sync { try configure() }
     }
 
-    static func configure(forConversation: Bool) throws {
+    static func configure() throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
-        try? session.setAllowHapticsAndSystemSoundsDuringRecording(forConversation)
+        // 不开的话，收音时系统把所有震动都关掉：翻译途中按停止、录音、菜单都没手感，出错也不震。
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
     }
 

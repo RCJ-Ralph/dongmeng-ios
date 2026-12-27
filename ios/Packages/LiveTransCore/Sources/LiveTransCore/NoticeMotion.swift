@@ -211,7 +211,7 @@ public struct NoticeMotion: Equatable, Sendable {
         }
         outSpring.pull(dt, to: outTo, response: (isComing ? 0.6 : 0.34) * haste, damping: isComing ? 0.86 : 1)
         cutSpring.pull(dt, to: cutTo, response: (isComing ? 0.52 : 0.22) * haste, damping: 1)
-        swellSpring.pull(dt, to: 0, response: 0.36, damping: 0.5)
+        swellSpring.pull(dt, to: 0, response: 0.36 * haste, damping: 0.5)
         lengthSpring.pull(dt, to: lastLength, response: 0.46, damping: 1)
         if !isComing, !isFocused, before > 0.14, out <= 0.14 { swellSpring.velocity = 0.6 }
     }

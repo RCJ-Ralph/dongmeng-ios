@@ -181,6 +181,16 @@ struct SideMenuPanel: View {
                         }
                     }
                     recents(listing, sifted)
+                    if sifted.isAll, ongoing == nil, let note = history.cloudNote {
+                        Text(note)
+                            .font(LTFont.hanFixed(14.5 * unit))
+                            .foregroundStyle(LT.Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, L.left * unit)
+                            .padding(.vertical, 12 * unit)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("menu.cloudNote")
+                    }
                     if sifted.isEmpty {
                         Text("没有找到「\(menu.query.trimmingCharacters(in: .whitespacesAndNewlines))」")
                             .font(LTFont.hanFixed(15 * unit, .medium))
@@ -324,7 +334,7 @@ struct SideMenuPanel: View {
         Text(string)
             .font(LTFont.hanFixed(size * unit, .medium))
             .foregroundStyle(LT.Color.text)
-            .fixedSize()
+            .modifier(MenuLine(isRightToLeft: string.startsRightToLeft, unit: unit))
     }
 
     /// 语言（或者起过的名字）和第一句话。
@@ -334,8 +344,7 @@ struct SideMenuPanel: View {
             Text(sentence.prefix(60))
                 .font(LTFont.hanFixed(14.5 * unit))
                 .foregroundStyle(LT.Color.secondary)
-                .lineLimit(1)
-                .fixedSize()
+                .modifier(MenuLine(isRightToLeft: sentence.startsRightToLeft, unit: unit))
         }
     }
 
@@ -461,6 +470,28 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
         .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
         .padding(.leading, (left - L.glowOut) * unit)
         .padding(.trailing, max(0, right - L.glowOut) * unit)
+    }
+}
+
+/// 一行放不下时往右化开。阿拉伯语的开头在右边，化开会把开头化掉：改成在末尾省略，右边让出化开的那一截。
+private struct MenuLine: ViewModifier {
+    let isRightToLeft: Bool
+    let unit: CGFloat
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isRightToLeft {
+            content.lineLimit(1).truncationMode(.tail).padding(.trailing, SideMenuLayout.nameFade * unit)
+        } else {
+            content.lineLimit(1).fixedSize()
+        }
+    }
+}
+
+private extension String {
+    /// 第一个字母是不是从右往左写的文字（阿拉伯、希伯来）。
+    var startsRightToLeft: Bool {
+        guard let first = unicodeScalars.first(where: \.properties.isAlphabetic)?.value else { return false }
+        return (0x0590...0x08FF).contains(first) || (0xFB1D...0xFDFF).contains(first) || (0xFE70...0xFEFF).contains(first)
     }
 }
 
@@ -602,20 +633,18 @@ private struct OngoingDot: View {
     let unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 2.4 秒一轮，`value` 收到的是这一刻张开多少：0…1…0。
+    private static func loop(_ path: Loop.Path, _ value: (Double) -> Double) -> Loop {
+        Loop(path: path, values: Loop.samples(40) { value((1 - cos(2 * Double.pi * $0)) / 2) }, period: 2.4)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            let beat = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let swing = reduceMotion ? 0 : (1 - cos(2 * Double.pi * beat)) / 2
-            ZStack {
-                Circle().fill(LT.Color.accent.opacity(0.25 * (1 - swing)))
-                    .frame(width: (8 + 10 * swing) * unit, height: (8 + 10 * swing) * unit)
-                Circle().fill(LT.Color.accent)
-                    .opacity(1 - 0.55 * swing)
-                    .frame(width: 8 * unit, height: 8 * unit)
-            }
+        ZStack {
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 0.25 * (1 - $0) }, Self.loop(.scale) { 1 + 1.25 * $0 }])
+                .opacity(reduceMotion ? 0.25 : 1)
+            LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 1 - 0.55 * $0 }])
         }
         .frame(width: 8 * unit, height: 8 * unit)
-        .padding(.trailing, 4 * unit)
         .accessibilityHidden(true)
     }
 }
@@ -765,7 +794,7 @@ private struct MenuSearch: View {
                 .accessibilityIdentifier("menu.search.field")
                 .padding(.leading, 42 * unit)
             Button { menu.search(false) } label: {
-                FigmaIcon.Stroke(draws: ["M6 6L18 18", "M18 6L6 18"], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: LT.Color.icon)
+                FigmaIcon.Stroke(draws: ["M4.8 4.8L15.2 15.2", "M4.8 15.2L15.2 4.8"], viewBox: CGSize(width: 20, height: 20), stroke: 2.2, color: LT.Color.icon)
                     .frame(width: 16 * unit, height: 16 * unit)
                     .frame(width: L.key * unit, height: L.key * unit)
                     .contentShape(Rectangle())

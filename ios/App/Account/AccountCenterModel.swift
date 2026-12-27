@@ -238,10 +238,14 @@ enum AccountFormat {
         }
     }
 
-    static func shortDate(_ date: Date) -> String {
+    static func shortDate(_ date: Date) -> String { shortFormatter.string(from: date) }
+
+    /// 列表每一行都要用，只建一次；跟着系统时区走。
+    private static let shortFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
-    }
+        return formatter
+    }()
 }

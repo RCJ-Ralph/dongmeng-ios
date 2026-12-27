@@ -46,7 +46,18 @@ import LiveTransCore
         var query = ""
     }
 
-    init(still: Still? = nil) {
+    @ObservationIgnored private var isStill = false
+
+    init(still: Still? = nil, motion: MotionStill? = nil) {
+        if let motion, motion.showsMenu {
+            flow = motion.flow
+            isOpen = motion.motion == .menu
+            isShown = true
+            isAway = !isOpen && flow.share < 0.04
+            origin = motion.isFace ? (motion.isFocused ? 799 : 667) : 82
+            isStill = true
+            return
+        }
         guard let still else { return }
         isOpen = true
         isSearching = still.isSearching
@@ -190,6 +201,7 @@ import LiveTransCore
     }
 
     private func run() {
+        guard !isStill else { return }
         apply(flow)
         guard ticker == nil else { return }
         let isCalm = UIAccessibility.isReduceMotionEnabled
