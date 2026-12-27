@@ -2443,21 +2443,21 @@ final class InteractionTests: XCTestCase {
             row.tap()
         }
         let warning = app.otherElements["signout.unsynced"]
-        let lost = "有 126 句翻译尚未同步到云端。退出登录后，"
+        let lost = "126 句翻译尚未同步"
         func says(_ text: String) -> Bool {
             warning.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
         }
         open(["-LTUnsynced", "126", "-LTNoRecordings", "YES"])
         XCTAssertTrue(warning.waitForExistence(timeout: 4))
         XCTAssertTrue(says(lost))
-        XCTAssertTrue(says("这些内容将被永久删除。"))
+        XCTAssertTrue(says("退出将永久删除这些翻译。"))
         Thread.sleep(forTimeInterval: 1)
         save(app, "signout-unsynced-plain.png")
 
         open(["-LTUnsynced", "126"])
         XCTAssertTrue(warning.waitForExistence(timeout: 4))
         XCTAssertTrue(says(lost))
-        XCTAssertTrue(says("这些内容和本机录音将被永久删除。"))
+        XCTAssertTrue(says("退出将永久删除这些翻译和录音。"))
         XCTAssertLessThan(warning.buttons["取消"].frame.midX, warning.buttons["仍然退出"].frame.midX)
         Thread.sleep(forTimeInterval: 1)
         save(app, "signout-unsynced.png")

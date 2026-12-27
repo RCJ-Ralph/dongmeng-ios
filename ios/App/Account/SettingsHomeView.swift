@@ -12,7 +12,7 @@ struct SettingsHomeView: View {
     @ObservedObject var model: AccountCenterModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmLogout = false
-    /// 退出会丢掉的没同步的文字；有才换成「部分内容尚未同步」。
+    /// 退出会丢掉的没同步的文字；有才换成「… 句翻译尚未同步」。
     @State private var unsynced: HistoryStore.Unsynced?
     @State private var confirmLosing = false
     /// 点了「仍然退出」：等弹窗收完再退。

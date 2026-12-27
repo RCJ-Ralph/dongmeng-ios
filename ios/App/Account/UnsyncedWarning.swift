@@ -1,7 +1,8 @@
 import SwiftUI
 import LiveTransCore
 
-/// 「部分内容尚未同步」：退出登录会丢掉文字时先说清楚（画板第 25 条；文字 2026-12-27 Ralph 嫌口语，改过）。
+/// 「126 句翻译尚未同步」：退出登录会丢掉文字时先说清楚（画板第 25 条）。
+/// 文字按苹果的提醒规范写：标题说清情况，说明只有一句，不分段（2026-12-27 Ralph 定）。
 /// 系统弹窗的「取消」做不成白底黑字（底色能换，字色换不了，白底上看不见），所以自己画。
 struct UnsyncedWarning: View {
     let unsynced: HistoryStore.Unsynced
@@ -35,13 +36,13 @@ struct UnsyncedWarning: View {
 
     private func card(_ u: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("部分内容尚未同步")
+            title(u)
                 .font(LTFont.han(17 * u, .bold, relativeTo: .headline))
                 .foregroundStyle(LT.Color.text)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($titleFocused)
                 .padding(.horizontal, 8 * u)
-            message(u)
+            Text("退出将永久删除这些翻译\(unsynced.hasRecordings ? "和录音" : "")。")
                 .font(LTFont.han(15 * u, relativeTo: .subheadline))
                 .lineSpacing(0.3 * u)
                 .foregroundStyle(LT.Color.icon)
@@ -64,9 +65,8 @@ struct UnsyncedWarning: View {
         .accessibilityAction(.escape) { close(leaving: false) }
     }
 
-    private func message(_ u: CGFloat) -> Text {
-        Text("有 ") + Text("\(unsynced.turns)").font(LTFont.sora(15 * u))
-            + Text(" 句翻译尚未同步到云端。退出登录后，这些内容\(unsynced.hasRecordings ? "和本机录音" : "")将被永久删除。")
+    private func title(_ u: CGFloat) -> Text {
+        Text("\(unsynced.turns)").font(LTFont.sora(17 * u, .bold)) + Text(" 句翻译尚未同步")
     }
 
     private func key(_ title: String, ink: Color, fill: Color, _ u: CGFloat, action: @escaping () -> Void) -> some View {
