@@ -272,6 +272,7 @@ struct UsageStatsPage: View {
             .statsSlide(trigger: hourTurn.n, direction: hourTurn.dir, drag: drag?.target == .hour ? drag!.offset : 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("这一天各钟点的翻译时长")
+            .accessibilityValue(StatsFormat.spokenHours(hours.map { Int($0.reduce(0) { $0 + $1.minutes }.rounded()) }))
             .accessibilityIdentifier("stats.hourChart")
     }
 

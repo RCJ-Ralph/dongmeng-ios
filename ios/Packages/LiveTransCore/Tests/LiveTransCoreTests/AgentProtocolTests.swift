@@ -67,6 +67,31 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertEqual(AgentProtocol.errorText(code: "OTHER", message: "请稍后重试"), "请稍后重试")
     }
 
+    /// 上游中途断开的几种：文案和「翻译途中出错」一样，而且可以先自己接回来。
+    func testUpstreamDropsShareOneMessageAndCanReconnect() {
+        let drops = [("QWEN_CONNECTION_CLOSED", "translation connection closed before completion"),
+                     ("QWEN_RESPONSE_FAILED", "translation response did not complete"),
+                     ("QWEN_INVALID_AUDIO", "translation returned invalid audio"),
+                     ("QWEN_INVALID_AUDIO", "translation returned truncated audio"),
+                     ("QWEN_INVALID_AUDIO", "translation ended before audio completion"),
+                     ("QWEN_EVENT_LIMIT", "translation event exceeded safe bounds"),
+                     ("QWEN_FINISH_TIMEOUT", "translation session did not finish in time"),
+                     ("QWEN_SESSION_LIMIT", "translation session reached its time limit"),
+                     ("QWEN_UPSTREAM_ERROR", "translation session failed")]
+        for (code, message) in drops {
+            XCTAssertEqual(AgentProtocol.errorText(code: code, message: message), "服务暂时不可用\n\(code)")
+            XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: message))
+            // 换了码、或者换了说明，也认得出。
+            XCTAssertEqual(AgentProtocol.errorText(code: "UNKNOWN", message: message), "服务暂时不可用")
+            XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: "something new"))
+        }
+        // 再接也一样的：配置、鉴权、额度、参数不对。
+        for (code, message) in [("QWEN_CONFIGURATION_MISSING", "translation service is unavailable"), ("QWEN_CONNECT_FAILED", "translation service is unavailable"),
+                                ("INVALID_START", "invalid start"), ("TRANSLATION_AUTH_UNAVAILABLE", ""), ("UNKNOWN", "翻译服务错误。")] {
+            XCTAssertFalse(AgentProtocol.isUpstreamDrop(code: code, message: message), code)
+        }
+    }
+
     func testRejectsUnknownAndInvalid() {
         XCTAssertThrowsError(try AgentProtocol.parse("not json"))
         XCTAssertThrowsError(try AgentProtocol.parse(#"{"type":"mystery"}"#))

@@ -21,7 +21,7 @@ extension CloudAPIError {
         // 后端现在只看有效期，没有权益就是到期了。
         case "no_entitlement", "no_active_entitlement", "entitlement_required":
             return "套餐已到期，续订后可以继续翻译"
-        // 预留：还没到期、这一期的用量用完了。后端还没有这个码。
+        // 还没到期、这一期的用量用完了。
         case "quota_exhausted": return "当前账户没有可用时长"
         default: return "服务暂时不可用（\(code)）"
         }

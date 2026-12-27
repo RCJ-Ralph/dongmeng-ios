@@ -26,6 +26,12 @@ enum StatsFormat {
         minutes >= 60 ? "\(minutes / 60)小时" + (minutes % 60 > 0 ? " \(minutes % 60)分钟" : "") : "\(minutes)分钟"
     }
 
+    /// 旁白读的一天 24 小时：只读用过的钟点。
+    static func spokenHours(_ minutes: [Int]) -> String {
+        let used = minutes.indices.filter { minutes[$0] > 0 }
+        return used.isEmpty ? "没有使用" : used.map { "\($0)点 \(short(minutes[$0]))" }.joined(separator: "，")
+    }
+
     static func parts(_ minutes: Int) -> [(num: String, unit: String)] {
         var result: [(num: String, unit: String)] = []
         if minutes >= 60 {

@@ -26,6 +26,8 @@ struct PanelFace: View, Animatable {
     let languagesEnabled: Bool
     let enabledLanguages: Set<String>
     let onSelect: (DialLanguage) -> Void
+    /// 旁白在圆牌上上下划，见 `NameBelt`。
+    var onNudge: ((Int) -> Void)?
     let onLetter: (Int) -> Void
     let onSide: (DialSide) -> Void
     let onSwap: () -> Void
@@ -227,7 +229,7 @@ struct PanelFace: View, Animatable {
     // MARK: - 语言名
 
     private var names: some View {
-        NameBelt(bend: bend, position: position, unit: unit, enabledLanguages: enabledLanguages, onSelect: onSelect)
+        NameBelt(bend: bend, position: position, unit: unit, enabledLanguages: enabledLanguages, onSelect: onSelect, onNudge: onNudge)
             .offset(y: 12 * (1 - ringShown) * unit)
             .opacity(Double(bend.ramp(0.3, 0.95) * ringShown))
             .accessibilityHidden(!isOpen)

@@ -9,6 +9,8 @@ struct WelcomeView: View {
     @State private var notice: String?
     @State private var appleCoordinator = AppleSignInCoordinator()
     @State private var signingIn = false
+    /// Apple 的登录框正开着。
+    @State private var isAsking = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,7 +66,10 @@ struct WelcomeView: View {
     }
 
     private func signInWithApple() async {
-        guard !signingIn else { return }
+        // 连点两下时，第二下会顶掉第一下的登录框，验证就对不上了。
+        guard !signingIn, !isAsking else { return }
+        isAsking = true
+        defer { isAsking = false }
         let nonce = AppleNonce.random()
         do {
             let authorization = try await appleCoordinator.signIn(hashedNonce: nonce.hashed)

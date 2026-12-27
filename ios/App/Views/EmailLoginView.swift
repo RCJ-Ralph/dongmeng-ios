@@ -17,6 +17,7 @@ struct EmailLoginView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GlassCircleButton(systemImage: "chevron.left", action: onBack)
+                .accessibilityLabel("返回")
                 .padding(.top, 8)
             Text("用邮箱登录")
                 .font(.system(size: 34, weight: .semibold))
@@ -80,6 +81,8 @@ struct EmailLoginView: View {
             else { TextField("", text: text, prompt: Text(placeholder).foregroundColor(LT.Color.placeholder)) }
         }
         .focused($focused, equals: focus)
+        // 打了字以后提示就没了，旁白还要知道这是哪一格。
+        .accessibilityLabel(placeholder)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .font(.system(size: 17))

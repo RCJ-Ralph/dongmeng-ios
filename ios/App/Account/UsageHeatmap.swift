@@ -11,6 +11,7 @@ struct UsageHeatmap: View {
     var items: [AccountUsageItem]
     var now: Date
     @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: Date?
 
     // 设计稿尺寸（393 宽）：格子 11、间距 3、星期列宽 12 + 6。
@@ -70,7 +71,7 @@ struct UsageHeatmap: View {
             .padding(.top, 14 * u)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("近 \(Self.weeks) 周用量")
-            .accessibilityValue("\(activeDays) 天有使用，共 \(AccountFormat.total(total))")
+            .accessibilityValue("\(activeDays) 天有使用，共 \(AccountFormat.total(total))" + recentDays(perDay))
             .accessibilityIdentifier("account.heatmap")
 
             HStack(spacing: 3 * u) {
@@ -197,8 +198,17 @@ struct UsageHeatmap: View {
             .contentShape(Rectangle().inset(by: -gap / 2 * u))
             .onTapGesture {
                 guard !future else { return }
-                withAnimation(.spring(duration: 0.26, bounce: 0.15)) { selected = selected == date ? nil : date }
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.26, bounce: 0.15)) { selected = selected == date ? nil : date }
             }
+    }
+
+    /// 旁白点不到一格一格的，把最近用过的五天读出来。
+    private func recentDays(_ perDay: [Date: Int]) -> String {
+        let days = perDay.filter { $0.value > 0 }.sorted { $0.key > $1.key }.prefix(5)
+        guard !days.isEmpty else { return "" }
+        return "。最近：" + days.map { day, seconds in
+            "\(calendar.component(.month, from: day))月\(calendar.component(.day, from: day))日 \(AccountFormat.duration(seconds))"
+        }.joined(separator: "，")
     }
 
     /// 选中格子上方的小气泡。靠左几列往右偏、靠右几列往左偏，不出卡片。
@@ -224,7 +234,8 @@ struct UsageHeatmap: View {
                 .allowsHitTesting(false)
                 // 从格子那里冒出来：淡入 + 由小放大，锚点在气泡底部的箭头位置。
                 .id(selected)
-                .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: UnitPoint(x: anchor, y: 1))))
+                .transition(reduceMotion ? AnyTransition.opacity
+                            : AnyTransition.opacity.combined(with: .scale(scale: 0.8, anchor: UnitPoint(x: anchor, y: 1))))
         }
     }
 

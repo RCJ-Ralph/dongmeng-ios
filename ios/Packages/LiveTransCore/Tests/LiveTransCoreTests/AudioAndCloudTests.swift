@@ -184,6 +184,22 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertTrue(transport.responses.isEmpty)
     }
 
+    /// 退出登录：本机马上清掉；访问令牌过期了就换一次再退，换来的不写回本机。
+    func testLogoutForgetsFirstThenTellsTheServer() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([(401, "{}"), (200, #"{"access_token":"a2","refresh_token":"r2"}"#), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let forgotten = await client.forgetTokens()
+        let old = try XCTUnwrap(forgotten)
+        XCTAssertNil(store.read(), "不等服务器")
+        // 这时换了一个人登录，不能受影响。
+        store.write(AuthTokens(accessToken: "b", refreshToken: "rb"))
+        await client.revoke(old)
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.lastPathComponent }, ["logout", "refresh", "logout"])
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2")
+        XCTAssertEqual(store.read()?.refreshToken, "rb")
+    }
+
     func testClosingAnUnusedSessionReportsNoUsage() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let transport = FakeTransport([(204, "")])
