@@ -30,7 +30,7 @@ struct UsageStatsPage: View {
     private var week: UsageSlice? { store.weeks[weekStart]?.value }
 
     var body: some View {
-        StatsPage(title: "用量统计") {
+        StatsPage(title: "用量统计", hasPinnedRow: true) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 modePicker
                 Section {

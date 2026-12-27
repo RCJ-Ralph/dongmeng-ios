@@ -285,6 +285,8 @@ struct PanelFace: View, Animatable {
                 .foregroundStyle(selected ? LT.Color.onLight : LT.Color.archiveSecondary)
                 .lineLimit(1)
                 .fixedSize()
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.18), value: language.code)
                 // Sora 的行框中心比大写字母中心低，不补就偏上。
                 .offset(y: F.codeSize * F.codeDrop * unit)
                 .scaleEffect(scale)
@@ -298,11 +300,7 @@ struct PanelFace: View, Animatable {
                     .opacity(selected ? 1 : 0)
                 }
                 .overlay {
-                    Text(language.displayName)
-                        .font(LTFont.hanFixed(F.nameSize * unit, .medium))
-                        .foregroundStyle(LT.Color.icon)
-                        .lineLimit(1)
-                        .fixedSize()
+                    NameLabel(name: language.displayName, size: F.nameSize * unit)
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)

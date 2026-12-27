@@ -21,6 +21,21 @@ struct MainView: View {
 
     @State private var source = DialLanguage.chinese
     @State private var target = DialLanguage.english
+    /// 底栏上面那几行翻译卡胶囊。
+    @State private var capsules = CapsuleStage()
+    /// 底栏上的名字：点胶囊换一对时滑过去。
+    @State private var names = NameSwipe()
+    /// 在转盘上选的、还没有卡的那一对：排在最前面，虚线边，点加号存成卡。换一对就换掉，重开 App 就没了。
+    @State private var loose: CardPair?
+    /// 刚点过加号：在胶囊下次让开以前，它先留在最前面。
+    @State private var keepsFront = false
+    /// 刚存好，绿色的勾停一下。
+    @State private var showsSaved = false
+    @State private var saveTicks = 0
+    /// 自己选过语言了：云端晚到的翻译卡不再替他换。
+    @State private var hasChosen = false
+    /// 正用着的卡被删了，或者换了默认：等没人说话时换成第一张。
+    @State private var followsDefault = false
     @State private var editing: DialSide?
     /// 语言转盘停在哪：转盘和商标键一起转。
     @State private var spin: DialSpin
@@ -68,11 +83,15 @@ struct MainView: View {
     @State private var tapHint = 0
     /// 系统里的麦克风权限关着。进主屏、回到前台、开口失败时各看一次。
     @State private var microphoneDenied = false
+    /// 切到过后台，或者刚打开：回来时才去问套餐、同步。只是拉一下通知中心不算。
+    @State private var wasAway = true
     /// 权限关着时又按了话筒或录音键：让提示胶囊重新展开。
     @State private var micReminder = 0
     @State private var recordTicks = 0
     /// 一句说完：松手，再点一下，或者锁住以后太久没人说话自动结束。
     @State private var releaseTicks = 0
+    /// 说话锁住的那一下：偏硬，和开口那一下分得开。
+    @State private var lockTicks = 0
     /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
     @State private var openedNotice: CapsuleNotice?
     /// 同时有几种状态时先说哪个，和胶囊正画成什么样。
@@ -99,7 +118,7 @@ struct MainView: View {
     private let opensMenu: Bool
 
     init(translator: TranslationController, opensDial: Bool = false, faceToFace: Bool = false,
-         initialTarget: DialLanguage? = nil, keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false,
+         initialSource: DialLanguage? = nil, initialTarget: DialLanguage? = nil, keyPreview: RecordKeyPreview? = nil, opensMenu: Bool = false,
          conversation: Bool = false, arc: Bool = LaunchScreen.opensArc, noticePreview: CapsuleNotice? = nil,
          lockPreview: TalkLock? = nil, keysPreview: KeyStage.Still? = nil, menuPreview: MenuStage.Still? = nil, switchFrames: Int? = nil, clockSeconds: Int? = nil) {
         self.translator = translator
@@ -108,7 +127,7 @@ struct MainView: View {
         let target = Self.launchLanguage("-LTLanguage") ?? initialTarget ?? .english
         _target = State(initialValue: target)
         _spin = State(initialValue: DialSpin(position: CGFloat(DialLanguage.index(of: target))))
-        if let language = Self.launchLanguage("-LTSourceLanguage") { _source = State(initialValue: language) }
+        if let language = Self.launchLanguage("-LTSourceLanguage") ?? initialSource { _source = State(initialValue: language) }
         if opensDial { _editing = State(initialValue: .target) }
         _modeStage = State(initialValue: ModeStage(isFace: faceToFace, stillFrames: switchFrames))
         if faceToFace {
@@ -122,8 +141,8 @@ struct MainView: View {
         _noticeStage = State(initialValue: noticeStage)
         let clocks = ClockStage(still: clockSeconds ?? (conversation ? 192 : nil))
         _clocks = State(initialValue: clocks)
-        let menu = MenuStage(still: opensMenu ? menuPreview ?? .init() : nil)
-        let keys = KeyStage(notices: noticeStage, lock: lock, clocks: clocks, still: keysPreview, menuFold: menu.fold)
+        let menu = MenuStage(still: opensMenu ? menuPreview ?? .init() : nil, motion: MotionStill.current)
+        let keys = KeyStage(notices: noticeStage, lock: lock, clocks: clocks, still: keysPreview, menuFold: menu.fold, motion: MotionStill.current)
         // 商标跟着菜单收成「×」；菜单一动，小键赶紧收。
         menu.onMove = { [weak menu] in
             if let menu { keys.follow(fold: menu.fold, isHurried: menu.isLeading) }
@@ -204,6 +223,45 @@ struct MainView: View {
         return !lock.isLocked && heldMic != side && (heldMic == other || talkingSide == other)
     }
 
+    /// 指着哪里：横着是画板坐标，竖着离屏幕底多少。从项目页回来时菜单已经关了，指着底下的面板。
+    private var endingKey: (x: CGFloat, fromBottom: CGFloat) {
+        switch modeToSwitch {
+        case .broadcast: (FaceToFaceLayout.broadcast.x, SideMenuLayout.keysFromBottom)
+        case .faceToFace: (FaceToFaceLayout.faceToFace.x, SideMenuLayout.keysFromBottom)
+        case nil where menu.isOpen: (SideMenuLayout.panelWidth - SideMenuLayout.right - 57, SideMenuLayout.keysFromBottom)
+        case nil: (196.5, 127)
+        }
+    }
+
+    private func asksToEnd(_ key: some View) -> some View {
+        key
+            .confirmationDialog("结束当前翻译？", isPresented: $confirmNewTranslation, titleVisibility: .visible) {
+                Button("结束并保存") {
+                    // 换模式时字先留着，跟着动画淡掉。
+                    let keepsText = modeToSwitch != nil
+                    if isFace {
+                        translator.closeConversation(keepsText: keepsText)
+                        setConversation(false)
+                    } else {
+                        translator.closeSolo(keepsText: keepsText)
+                        collapsePanel()
+                    }
+                    linesAreClosed = keepsText
+                    if let project = projectToStart { prepare(in: project) }
+                    projectToStart = nil
+                    menu.close()
+                    if let next = modeToSwitch { show(next) }
+                    modeToSwitch = nil
+                }
+                Button("取消", role: .cancel) {
+                    projectToStart = nil
+                    modeToSwitch = nil
+                }
+            } message: {
+                Text(modeToSwitch == nil ? "新建翻译前，先结束正在进行的这一段。" : "换模式前，先结束正在进行的这一段。")
+            }
+    }
+
     // MARK: - 侧边菜单（80:6848）
 
     /// 主屏整块右移露出侧边菜单。菜单键点开；从字幕上往右划也能拉开，跟手。
@@ -224,43 +282,21 @@ struct MainView: View {
                     .frame(width: w, height: h)
                     .modifier(MenuPage(menu: menu, unit: u, isRoundScreen: h > 2 * w))
                 MenuDrag(menu: menu, travel: SideMenuLayout.panelWidth * u,
-                         canOpen: { menuDragArea(h).contains($0.y) },
+                         canOpen: { menuDragArea(h).contains($0.y) && !isOnCapsules($0.y, size: proxy.size) },
                          isFree: { editing == nil && heldMic == nil && !keys.isOpen },
                          seen: { seenNotice }, onBegin: readyMenu, onOpen: refreshMenu)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                // iOS 26 的气泡指着它挂的地方，所以挂在刚点的那个键上：换模式指着那个模式键，从菜单来的指着「新建翻译」。
+                asksToEnd(Color.clear.frame(width: 44 * u, height: 48 * u).allowsHitTesting(false))
+                    .position(x: endingKey.x * u, y: h - endingKey.fromBottom * u)
             }
             .frame(width: w, height: h)
         }
         .ignoresSafeArea()
         .sensoryFeedback(.impact(weight: .light), trigger: menu.halfTicks)
         .onAppear {
-            if opensMenu, menuAccount == nil { menuAccount = app.makeAccountCenter() }
-        }
-        .confirmationDialog("结束当前翻译？", isPresented: $confirmNewTranslation, titleVisibility: .visible) {
-            Button("结束并保存") {
-                // 换模式时字先留着，跟着动画淡掉。
-                let keepsText = modeToSwitch != nil
-                if isFace {
-                    translator.closeConversation(keepsText: keepsText)
-                    setConversation(false)
-                } else {
-                    translator.closeSolo(keepsText: keepsText)
-                    collapsePanel()
-                }
-                linesAreClosed = keepsText
-                if let project = projectToStart { prepare(in: project) }
-                projectToStart = nil
-                menu.close()
-                if let next = modeToSwitch { show(next) }
-                modeToSwitch = nil
-            }
-            Button("取消", role: .cancel) {
-                projectToStart = nil
-                modeToSwitch = nil
-            }
-        } message: {
-            Text(modeToSwitch == nil ? "新建翻译前，先结束正在进行的这一段。" : "换模式前，先结束正在进行的这一段。")
+            if opensMenu || MotionStill.current?.showsMenu == true, menuAccount == nil { menuAccount = app.makeAccountCenter() }
         }
     }
 
@@ -272,6 +308,7 @@ struct MainView: View {
                       onProjects: { openProjects(nil) },
                       onOpenProject: { openProjects($0) },
                       onOpenSession: { openArchive($0) },
+                      onNewInProject: startFromMenu,
                       onAccount: { accountCenter = account })
     }
 
@@ -335,6 +372,8 @@ struct MainView: View {
     private func openProjects(_ project: String?) {
         projectToOpen = project
         menu.close(hit: project ?? "projects")
+        projectToStart = nil
+        modeToSwitch = nil
         showProjects = true
     }
 
@@ -350,6 +389,14 @@ struct MainView: View {
             prepare(in: project)
             menu.close()
         }
+    }
+
+    /// 菜单里长按项目选的：没有项目页要收，直接问。
+    private func startFromMenu(_ project: HistoryProject) {
+        guard needsEnding else { return startInProject(project) }
+        projectToStart = project
+        modeToSwitch = nil
+        confirmNewTranslation = true
     }
 
     /// 正在翻译、正在录音，或者还有没翻完、没存的句子：先问一声再收掉。
@@ -374,6 +421,7 @@ struct MainView: View {
         if let from = usable(project.sourceLanguage), let to = usable(project.targetLanguage), from != to {
             source = from
             target = to
+            noteChoice()
         }
         app.history.pendingProject = project.id
     }
@@ -381,6 +429,9 @@ struct MainView: View {
     /// 「新建翻译」：没在翻译就关菜单回主屏；正在翻译先问要不要结束并保存（80:6856）。
     private func newTranslation() {
         if needsEnding {
+            // 上次点气泡旁边取消时可能没来得及清，每个入口自己先清。
+            projectToStart = nil
+            modeToSwitch = nil
             confirmNewTranslation = true
         } else {
             startOver()
@@ -389,7 +440,7 @@ struct MainView: View {
     }
 
     /// 画面和各种反应分成几段写，编译器一口气算不完一整串。
-    private var screen: some View { covers(watch(greet(page))) }
+    private var screen: some View { covers(watch(cards(greet(page)))) }
 
     private var page: some View {
         GeometryReader { proxy in
@@ -427,7 +478,7 @@ struct MainView: View {
                         .accessibilityHidden(true)
                 }
                 // 排在上面那层之后：弧形、转盘开着时，语言名照样点得到。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+                Bending(progress: MotionStill.bend(panelIsOpen), ring: hasRing ? 1 : 0) { progress, ring in
                     GreetingScene(stage: modeStage, isFace: isFace, near: source, far: target, soloText: soloGreeting,
                                   nearText: greetingText(.near), farText: greetingText(.far), editing: editing,
                                   progress: progress, ring: ring, keys: keys, sx: sx, sy: sy, onSide: editLanguage)
@@ -436,17 +487,26 @@ struct MainView: View {
                 if isFace {
                     KeyShade(keys: keys) { faceRow(0, 0, size: CGSize(width: w, height: h), sx: sx, focus: $0) }
                 }
+                // 翻译卡胶囊：底边离底栏 12。面板上来时选中的那枚跟着走，画在面板上面。
+                CapsuleLayer(stage: capsules)
+                    .frame(width: w, height: CapsuleStage.bandHeight)
+                    .offset(y: Self.barTop(CGSize(width: w, height: h)) - CapsuleStage.bandHeight)
                 FocusGlow(keys: keys, clocks: clocks, spots: focusSpots(w, sx: sx, sy: sy), growing: 1)
-                bar.modifier(LaunchRise(unit: sx))
+                bar.environment(\.capsuleStage, capsules).environment(\.nameSwipe, names).modifier(LaunchRise(unit: sx))
+                Bending(progress: MotionStill.bend(panelIsOpen), ring: 0) { progress, _ in
+                    CapsuleFlight(stage: capsules, progress: progress, language: pointed, size: CGSize(width: w, height: h), unit: sx)
+                }
+                CapsuleFollower(stage: capsules, keys: keys, notices: noticeStage, spin: spin, isFace: isFace, language: pointed,
+                                width: w, inset: ArchiveTopBarMetrics.inset * sx)
                 // 录音时间在面板里、两种语言正中间；贴着屏幕底边量，和面板一样（2026-12-27 做进 App）。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: 0) { progress, _ in
+                Bending(progress: MotionStill.bend(panelIsOpen), ring: 0) { progress, _ in
                     PanelClock(clocks: clocks, keys: keys, dial: progress, unit: sx, isFace: isFace)
                 }
                 .frame(width: w, height: h, alignment: .bottomLeading)
                 // 顶栏排在转盘后面画：转盘的旁白分组有整屏大，盖在上面时旁白和测试都点不到对方话筒。
                 // 面对面时菜单键在我方右下角：左上角就在对方手边，容易误按（2026-12-26 Ralph 定）。
                 // 胶囊在菜单键底下：面对面时它从菜单键里分裂出来，连着时菜单键的底也归它画。两个都沿着同一条线，跟着转盘一起弯。
-                Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+                Bending(progress: MotionStill.bend(panelIsOpen), ring: hasRing ? 1 : 0) { progress, ring in
                     let size = CGSize(width: w, height: h)
                     FocusMoving(keys: keys) { focus in
                         noticeLayer(faceRow: faceRow(progress, ring, size: size, sx: sx, focus: focus), size: size, sx: sx, sy: sy)
@@ -462,10 +522,12 @@ struct MainView: View {
                     .accessibilityHidden(true)
             }
             .frame(width: w, height: h)
+            .onChange(of: capsuleInput(CGSize(width: w, height: h)), initial: true) { _, input in capsules.update(input) }
         }
         .ignoresSafeArea()
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: releaseTicks)
+        .sensoryFeedback(.impact(flexibility: .rigid), trigger: lockTicks)
         .modifier(KeyFeel(keys: keys))
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
         // 小键展开和大转盘展开，同时只有一个。
@@ -510,15 +572,148 @@ struct MainView: View {
     /// 开关菜单的那枚键：面对面是商标键，单向是左上角的菜单键。画在压暗的那层上面。
     @ViewBuilder private func menuKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
         if isFace || modeStage.isTurning {
-            Bending(progress: panelIsOpen ? 1 : 0, ring: hasRing ? 1 : 0) { progress, ring in
+            Bending(progress: MotionStill.bend(panelIsOpen), ring: hasRing ? 1 : 0) { progress, ring in
                 brandKey(size: size) { faceRow(progress, ring, size: size, sx: sx, focus: $0) }
             }
             .modifier(MenuKeyShift(menu: menu, keys: keys, unit: sx))
         }
         if !isFace {
-            menuButton(from: Self.topRowY * sy) { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle()) }
+            // 点偏到圆角外面一点也算（方框的左上角离圆心 30），和商标键一样四周放宽 8，样子不变。
+            menuButton(from: Self.topRowY * sy) { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle().inset(by: -8)) }
                 .position(x: Self.menuX * sx, y: Self.topRowY * sy)
         }
+    }
+
+    // MARK: - 翻译卡胶囊（画板「自定义」，2026-12-27 做进 App）
+
+    private var pair: CardPair { CardPair(source, target) }
+
+    /// 转盘指针指着的那一种。
+    private var pointed: DialLanguage { editing == .source ? source : target }
+
+    /// 底栏上沿离屏幕顶多远。
+    private static func barTop(_ size: CGSize) -> CGFloat {
+        size.height - (FaceToFaceLayout.pageHeight - FaceToFaceLayout.barTop) * size.width / FaceToFaceLayout.pageWidth
+    }
+
+    private func isOnCapsules(_ y: CGFloat, size: CGSize) -> Bool {
+        capsules.isHome && y >= Self.barTop(size) - CapsuleStage.clearance - capsules.height
+    }
+
+    /// 存过的卡，按「自定义」里的顺序；还没有卡的那一对排在最前面。
+    private var cardCapsules: [CardCapsule] {
+        let saved = app.preferences.current, enabled = languages.enabledCodes
+        func capsule(_ pair: CardPair, _ style: CardCapsule.Style) -> CardCapsule? {
+            guard let two = pair.languages else { return nil }
+            return CardCapsule(pair: pair, style: style, isUsable: languages.source == .fixed || (two.source.isEnabled(in: enabled) && two.target.isEnabled(in: enabled)))
+        }
+        var all = saved.languagePairs.compactMap { capsule($0, .card) }
+        guard let loose else { return all }
+        let isSaved = saved.contains(loose)
+        guard !isSaved || keepsFront else { return all }
+        if isSaved { all.removeAll { $0.pair.matches(loose) } }
+        if let front = capsule(loose, showsSaved ? .justSaved : isSaved ? .card : .loose(canSave: !saved.isFull)) { all.insert(front, at: 0) }
+        return all
+    }
+
+    private func capsuleInput(_ size: CGSize) -> CapsuleStage.Input {
+        let greets = isFace ? scene.greetsFace : scene.greetsSolo
+        return .init(capsules: cardCapsules, pair: pair, isFace: isFace,
+                     // 屏幕矮，少一行，不压到问候语。
+                     limit: size.height < 1.9 * size.width ? 2 : 3, page: size.width,
+                     isWanted: greets && !keys.isFocused && launch?.isOver != false,
+                     isPanelOpen: panelIsOpen, isTurning: editing == .source, canFlow: conversationInputVisible && menu.isAway && usageAccount == nil && !showsNotice,
+                     stillTurn: modeStage.stillTime)
+    }
+
+    private func cards(_ content: some View) -> some View {
+        content
+            .sensoryFeedback(.success, trigger: saveTicks)
+            .onAppear {
+                capsules.onSelect = pick
+                capsules.onSave = saveLoose
+                capsules.turnTime = { [modeStage] in modeStage.turn.turnTime(toFace: $0) }
+            }
+            // 这两样抓着整个主页，退出登录时松开。
+            .onDisappear {
+                capsules.onSelect = { _ in }
+                capsules.onSave = {}
+            }
+            .onChange(of: app.preferences.current.languagePairs) { old, new in cardsChanged(from: old, to: new) }
+            .onChange(of: canFollowDefault) { _, can in if can { adoptDefault() } }
+            // 刚存好的那张等胶囊让开了，再回到它在列表里的位置。
+            .onChange(of: capsules.isHome) { _, isHome in
+                // 只是换模式、几行合成一行：没让开，不动。
+                if !isHome, capsules.merge == nil, keepsFront {
+                    keepsFront = false
+                    showsSaved = false
+                    loose = nil
+                }
+            }
+    }
+
+    /// 点了一枚胶囊：排在后面的，名字从右边进来；排在前面的从左边。
+    private func pick(_ next: CardPair) {
+        guard languagesEnabled else { return }
+        let places = cardCapsules.map(\.pair), old = pair
+        let step = (places.firstIndex { $0.matches(next) } ?? 0) < (places.firstIndex { $0.matches(old) } ?? 0) ? -1 : 1
+        names.pass(step) { choose(next) }
+    }
+
+    private func choose(_ pair: CardPair) {
+        guard languagesEnabled, let next = pair.languages else { return }
+        hasChosen = true
+        followsDefault = false
+        source = next.source
+        target = next.target
+    }
+
+    /// 转盘上、项目里选了一对：没有卡就排一枚虚线的，有卡就不用。
+    private func noteChoice() {
+        hasChosen = true
+        followsDefault = false
+        keepsFront = false
+        showsSaved = false
+        loose = app.preferences.current.contains(pair) ? nil : pair
+    }
+
+    private func saveLoose() {
+        guard let loose, !app.preferences.current.isFull, !app.preferences.current.contains(loose) else { return }
+        keepsFront = true
+        showsSaved = true
+        saveTicks += 1
+        app.preferences.edit { _ = $0.add(loose) }
+        Task {
+            try? await Task.sleep(for: .seconds(0.62))
+            showsSaved = false
+        }
+    }
+
+    /// 「自定义」里改了卡，或者别的手机上改的到了。
+    private func cardsChanged(from old: [CardPair], to new: [CardPair]) {
+        // 正用着的这张因为满了没加上：语言不换，当成还没建卡的那一对。
+        if app.preferences.takeCrowdedOut().contains(where: { $0.matches(pair) }) {
+            loose = pair
+            return
+        }
+        let isGone = old.contains { $0.matches(pair) } && !new.contains { $0.matches(pair) }
+        let isNewDefault = old.first != new.first && (accountCenter != nil || !hasChosen)
+        guard isGone || isNewDefault else { return }
+        followsDefault = true
+        if canFollowDefault { adoptDefault() }
+    }
+
+    /// 有人在说、屏幕上还有字时不换语言，等回到问候语。
+    private var canFollowDefault: Bool { languagesEnabled && !panelIsOpen && (isFace ? scene.greetsFace : scene.greetsSolo) }
+
+    private func adoptDefault() {
+        guard followsDefault else { return }
+        let cards = cardCapsules.filter { !$0.isLoose }
+        // 新手机上，翻译卡可能比语言名单先到：先用后面能用的那张，名单到了再看一次第一张。
+        followsDefault = languages.source == .builtIn && cards.first?.isUsable == false
+        guard let first = cards.first(where: \.isUsable)?.pair.languages else { return }
+        source = first.source
+        target = first.target
     }
 
     /// 语言、问候语、换模式。
@@ -573,7 +768,11 @@ struct MainView: View {
                     heldMic = nil
                     lock.end()
                 }
-                if previous != nil { releaseTicks += 1 }
+                // 直接换到另一边时，那边开口已经震过一下，不叠两下。
+                // 出错停下的，胶囊那边会震「不行」，也不叠。
+                if previous != nil, current == nil {
+                    if case .failed = translator.phase {} else { releaseTicks += 1 }
+                }
             }
             .onChange(of: inConversation) { _, active in
                 if !active {
@@ -595,15 +794,23 @@ struct MainView: View {
             }
             // 第一次没取到（例如国区联网授权弹窗还没点）时，回到前台再试；已经取到过就不再联网。
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background { wasAway = true }
                 if phase == .active {
                     Task { await loadLanguages() }
+                    // 名单还没取到过，多半是刚允许联网，别的也跟着再取一次。
+                    guard wasAway || languages.source == .builtIn else { return }
+                    wasAway = false
                     Task { await app.refreshPlan() }
                     Task { await app.history.sync() }
+                    Task { await app.preferences.sync() }
                 } else if let heldMic {
                     pressMic(heldMic, down: false)
                 }
             }
-            .onChange(of: languages.list) { _, _ in reconcileSelection() }
+            .onChange(of: languages.list) { _, _ in
+                reconcileSelection()
+                if canFollowDefault { adoptDefault() }
+            }
     }
 
     /// 盖在上面的页面和弹窗。
@@ -722,10 +929,9 @@ struct MainView: View {
         icon()
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
             .background {
-                MenuKeyFace(stage: noticeStage)
+                MenuKeyFace()
                 PuffGlow()
             }
-            .modifier(MenuKeySwell(stage: noticeStage))
     }
 
     // MARK: - 面对面：商标键、小键、专注
@@ -787,8 +993,11 @@ struct MainView: View {
         keys.close()
     }
 
-    /// 胶囊先等着：面对面是小键开着、正在进出专注；单向只有面板正被往下划的时候。菜单开着时都等，关到快到位再出来。
-    private var noticesWait: Bool { !menu.isAway || (isFace ? !keys.isClear : keys.isSinking) }
+    /// 胶囊先等着：面对面是小键开着、正在进出专注；单向不用等。菜单开着时都等，关到快到位再出来。
+    /// 面对面手指正按着翻译卡那一行时，要展开的也等，免得把卡从手指底下推走；已经收成圆的不挡它，照样留着。
+    private var noticesWait: Bool {
+        !menu.isAway || isFace && (!keys.isClear || capsules.isHeld && notices.front?.isCircle != true)
+    }
 
     /// 菜单打开时胶囊收得快一点，给它让路。
     private var noticeHaste: Double { !menu.isLeading ? 1 : isFace ? 0.58 : 0.7 }
@@ -914,6 +1123,7 @@ struct MainView: View {
     }
 
     private func languagesChanged() {
+        if panelIsOpen { noteChoice() }
         refreshGreeting()
         translator.setLanguages(source: source.bcp47, target: target.bcp47)
     }
@@ -1011,7 +1221,9 @@ struct MainView: View {
         if editing == side {
             collapsePanel()
         } else {
-            withAnimation(LT.Motion.panel(reduceMotion)) { editing = side }
+            // 和点底栏展开一样，轻轻一下。
+            releaseTicks += 1
+            withAnimation(LT.Motion.panel(reduceMotion).delay(editing == nil ? capsules.headStart : 0)) { editing = side }
         }
     }
 
@@ -1020,7 +1232,9 @@ struct MainView: View {
         guard !translator.isActive, !isRecording, heldMic == nil, mode != next else { return }
         // 半路又切回来：句子还是原来那边的，没有要存的。
         if linesMode == mode, !linesAreClosed, translator.hasUnsaved || translator.hasPending {
+            projectToStart = nil
             modeToSwitch = next
+            collapsePanel()
             confirmNewTranslation = true
             return
         }
@@ -1104,14 +1318,15 @@ struct MainView: View {
                 if held == side { return }
             }
             pressMic(side, down: true)
-            lockMic(side)
+            // 点一下就开口并锁住：开口那一下已经震过，不叠两下。
+            lockMic(side, isFelt: false)
         }
     }
 
-    private func lockMic(_ side: TranslationController.Side) {
+    private func lockMic(_ side: TranslationController.Side, isFelt: Bool = true) {
         guard heldMic == side else { return }
         lock.lock(side)
-        recordTicks += 1
+        if isFelt { lockTicks += 1 }
         translator.lockMicrophone(side)
     }
 
@@ -1167,13 +1382,18 @@ struct MainView: View {
 
     /// 单向翻译的麦克风：点一下开始，再点一下结束，录音一起停、存好（2026-12-26 Ralph 定）。
     private func toggleMic() {
-        recordTicks += 1
         collapsePanel()
-        if translator.isActive {
-            translator.stopListening()
-        } else if isMicOff {
+        // 麦克风用不了时只震「不行」那一种，不先震一下「开始了」。
+        if !translator.isActive, isMicOff {
             micReminder += 1
+            return
+        }
+        // 开始重一点，停下轻轻一下。
+        if translator.isActive {
+            releaseTicks += 1
+            translator.stopListening()
         } else {
+            recordTicks += 1
             startListening()
         }
     }
@@ -1188,7 +1408,7 @@ struct MainView: View {
     /// 录音键只管录音，停了自动保存。面对面随时能录，对话接着；一句都没说过就回到没开始的样子。
     /// 单向翻译要麦克风开着才能录。
     private func toggleRecording() {
-        recordTicks += 1
+        if isRecording { releaseTicks += 1 } else if !isFace || !isMicOff { recordTicks += 1 }
         if isRecording {
             collapsePanel()
             translator.stopRecording()
@@ -1222,6 +1442,7 @@ private struct KeyFeel: ViewModifier {
         content
             .sensoryFeedback(.impact(weight: .light), trigger: keys.growTicks)
             .sensoryFeedback(.impact(weight: .light), trigger: keys.splitTicks)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: keys.focusTicks)
     }
 }
 

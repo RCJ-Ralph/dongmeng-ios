@@ -156,18 +156,18 @@ struct LTPressStyle: ButtonStyle {
     }
 }
 
-/// 圆形玻璃按键（菜单键、返回键等），设计稿 52 → 38 pt。
-struct GlassCircleButton: View {
-    let systemImage: String
-    var action: () -> Void = {}
+/// 圆形玻璃按键（订阅页的关闭、邮箱页的返回），和设置首页的关闭键一样：44 的圆、18 的图标。
+struct GlassCircleButton<Icon: View>: View {
+    let action: () -> Void
+    @ViewBuilder var icon: Icon
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(LT.Color.text)
+            icon
+                .frame(width: 18, height: 18)
                 .frame(width: 44, height: 44)
-                .ltGlass(in: Circle())
+                .background(Circle().fill(LT.Color.glassTint))
+                .overlay { Circle().strokeBorder(LT.glassEdge, lineWidth: 0.75) }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
