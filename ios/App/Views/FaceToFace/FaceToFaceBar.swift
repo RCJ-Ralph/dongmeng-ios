@@ -464,6 +464,7 @@ struct FaceToFaceBar: View {
                 .modifier(HidesUnderGoo(lock: lock, side: .near))
                 FigmaIcon.mic(color: LT.Color.icon)
                     .frame(width: icon, height: icon)
+                    .modifier(LaunchIcon())
                 TalkEdge(isTalking: isTalking, isEnding: isEnding, unit: u)
                     .modifier(HidesUnderGooEdge(lock: lock, side: .near, isEnding: isEnding, unit: u))
             }

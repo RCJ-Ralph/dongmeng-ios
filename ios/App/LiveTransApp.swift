@@ -16,7 +16,7 @@ struct LiveTransApp: App {
 
 /// CI 截图用的启动参数。`-LTScreen welcome|email|main|main-arc|main-dial|main-f2f|main-f2f-dial|main-key-recording|main-key-dim|main-f2f-key-recording|plans`，
 /// 以及置灰态 `main-dial-disabled|main-f2f-dial-disabled`（目标语言停在法语，两边邻居多是没开通的灰色），
-/// `main-arc`、`main-f2f-arc` 是刚打开 App 的弧形底。单向翻译的字幕是 `solo-lines-<几句>`，见 `SoloScreenshot`。
+/// `main-arc`、`main-f2f-arc` 底部是弧形。开场和登录的某一刻是 `opening-at-<毫秒>`、`welcome-at-<毫秒>`、`login-at-<毫秒>`，见 `LaunchScreenshot`。单向翻译的字幕是 `solo-lines-<几句>`，见 `SoloScreenshot`。
 /// `main-switch-<第几帧>` 停在单向翻译切到面对面的那一帧，`main-switch-back-<第几帧>` 是切回来。
 /// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
 /// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`。
@@ -29,12 +29,24 @@ enum LaunchScreen {
         guard let index = args.firstIndex(of: "-LTScreen"), index + 1 < args.count else { return nil }
         return args[index + 1]
     }
+
+    /// 测试用：一进主屏底部就是弧形。
+    static var opensArc: Bool { ProcessInfo.processInfo.arguments.contains("-LTArc") }
+
+    /// 截图用（`-LTDrawn`）：第一帧画出来以后留个记号，脚本看到了再拍。
+    static func markDrawn() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-LTDrawn") else { return }
+        DispatchQueue.main.async {
+            FileManager.default.createFile(atPath: NSTemporaryDirectory() + "drawn", contents: nil)
+        }
+        #endif
+    }
 }
 
 /// 根路由。CI 截图时用启动参数 `-LTScreen` 直接打开某一屏。
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
-    @State private var showEmail = false
     /// 截图用的空闲会话，避免每次刷新 body 都新建控制器。
     @StateObject private var screenshotTranslator = TranslationController(api: nil, installId: "preview")
 
@@ -76,7 +88,8 @@ struct RootView: View {
     var body: some View {
         Group {
             switch forcedScreen {
-            case "welcome": WelcomeView()
+            case "welcome": LaunchFlow(isLoggedIn: false)
+            case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
             case "main-arc": MainView(translator: screenshotTranslator, arc: true)
@@ -163,15 +176,10 @@ struct RootView: View {
             case let screen? where screen.hasPrefix("f2f-lines-"): BoardScreenshot(screen: screen)
             case let screen? where screen.hasPrefix("solo-lines-"): SoloScreenshot(screen: screen)
             default:
-                if app.isLoggedIn {
-                    MainView(translator: app.translator)
-                } else if showEmail {
-                    EmailLoginView(onBack: { showEmail = false })
-                } else {
-                    WelcomeView(onEmail: { showEmail = true })
-                }
+                LaunchFlow(isLoggedIn: app.isLoggedIn)
             }
         }
+        .onAppear { LaunchScreen.markDrawn() }
         // 登录后取价格和当前订阅，并开始监听续订等外部交易。
         .task(id: app.isLoggedIn) {
             #if DEBUG || PREVIEW_BYPASS
@@ -184,8 +192,6 @@ struct RootView: View {
                 await app.subscriptions.start()
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
-        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
     }
 }
 

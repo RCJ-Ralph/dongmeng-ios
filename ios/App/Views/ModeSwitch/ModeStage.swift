@@ -43,10 +43,10 @@ import LiveTransCore
         run()
     }
 
-    /// 这一处的问候语。换了一句就从头打一遍；截图时一进来就是整句。
-    func say(_ text: String, at place: ModeSwitch.Place) {
+    /// 这一处的问候语。换了一句就从头打一遍；截图时、接着开场进来时，第一句直接是整句（`typesFirst`）。
+    func say(_ text: String, at place: ModeSwitch.Place, typesFirst: Bool = true) {
         guard texts[place] != text else { return }
-        let types = texts[place] != nil || LaunchScreen.name == nil
+        let types = texts[place] != nil || (typesFirst && LaunchScreen.name == nil)
         texts[place] = text
         turn.say(TypingRhythm(text), at: place, types: types)
         if stillFrames == nil { run() } else { freeze() }
