@@ -7,7 +7,7 @@ import Foundation
 public struct NoticeQueue: Equatable, Sendable {
     /// 同一类只留最新的一个：连着几句没翻成，只说最后一句。
     enum Kind: Equatable, Hashable, Sendable {
-        case line, microphone, session, account, usage, plan, recording, text, connecting, saved
+        case line, microphone, session, account, usage, plan, recording, text, cloud, connecting, saved
     }
 
     private struct Entry: Equatable {
@@ -155,7 +155,8 @@ extension CapsuleNotice {
         case .phone, .stop: .session
         case .key, .userOff: .account
         case .recordingCut: .recording
-        case .textCut, .cloudFull: .text
+        case .textCut: .text
+        case .cloudFull: .cloud
         case .planEnding, .planEnded: .plan
         case .usage: .usage
         }

@@ -106,7 +106,7 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
 
     /// 这一条本身有问题，再推多少次都会被拒绝。云端满了、服务器出错不算。
     public var rejectedOperation: String? {
-        [400, 409].contains(statusCode) && code != "history_limit_exceeded" ? operationId : nil
+        [400, 404, 409].contains(statusCode) && code != "history_limit_exceeded" ? operationId : nil
     }
 
     /// 需要重新登录（refresh token 也失效了）。

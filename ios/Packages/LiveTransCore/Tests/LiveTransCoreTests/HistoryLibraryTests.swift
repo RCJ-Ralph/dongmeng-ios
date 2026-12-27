@@ -1,7 +1,7 @@
 import XCTest
 @testable import LiveTransCore
 
-/// 合并规则照安卓端 `LocalHistoryRepository`：本机删除优先、标题按更新时间、满了不再写。
+/// 合并规则照安卓端 `LocalHistoryRepository`：本机删除优先、标题按更新时间。云端满了的见 `HistorySyncTests`。
 final class HistoryLibraryTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_796_515_200)
 
@@ -139,13 +139,23 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.session("s")?.title, "新标题")
     }
 
-    func testQuotaExceededStopsRecordingUntilSomethingIsDeleted() {
+    /// 云端满了照样记，也照样排队（2026-12-27 Ralph 定）；知道腾出地方之前，句子先不推。
+    func testFullCloudStillRecords() {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
-        library.quotaExceeded = true
-        XCTAssertFalse(library.record(turn("t2", "二"), sessionId: "s2", kind: .solo, startedAt: t0))
+        library.acknowledge(library.outbox)
+        library.record(turn("t2", "二"), sessionId: "s2", kind: .solo, startedAt: t0)
+        library.markFull()
+        XCTAssertTrue(library.record(turn("t3", "三"), sessionId: "s2", kind: .solo, startedAt: t0))
+        XCTAssertEqual(library.session("s2")?.turns.count, 2)
+        XCTAssertEqual(library.unsyncedTurnCount, 2)
+        XCTAssertTrue(library.nextBatch(includesProjects: true).isEmpty)
         library.delete("s")
-        XCTAssertTrue(library.record(turn("t3", "三"), sessionId: "s3", kind: .solo, startedAt: t0))
+        XCTAssertTrue(library.quotaExceeded, "删的还没推上去，云端还满着")
+        let deletion = library.nextBatch(includesProjects: true)
+        XCTAssertEqual(deletion.map(\.kind), [.sessionDelete])
+        library.acknowledge(deletion)
+        XCTAssertEqual(library.nextBatch(includesProjects: true).map(\.turnId), ["t2", "t3"])
     }
 
     func testAcknowledgeRemovesOnlySentOperations() {
@@ -282,17 +292,18 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.cursor, 3)
     }
 
-    /// 云端满了以后，在别的设备上腾出了地方：推得上去就恢复写新记录。
-    func testAcceptedTurnClearsTheFullFlag() {
+    /// 排着的句子都推上去（或者都删掉）了，才算不满。
+    func testFullEndsWhenNothingWaits() {
         var library = HistoryLibrary()
+        library.markFull()
+        XCTAssertFalse(library.quotaExceeded, "没有等着的句子")
         library.record(turn("t1", "一"), sessionId: "s", kind: .solo, startedAt: t0)
-        library.quotaExceeded = true
-        XCTAssertFalse(library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0))
-        library.acknowledge([.deleteSession(sessionId: "x")])
-        XCTAssertTrue(library.quotaExceeded, "只推了删除，还不知道放不放得下")
-        library.acknowledge(library.outbox)
+        library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0)
+        library.markFull()
+        library.acknowledge(Array(library.outbox.prefix(1)))
+        XCTAssertTrue(library.quotaExceeded)
+        library.delete("s")
         XCTAssertFalse(library.quotaExceeded)
-        XCTAssertTrue(library.record(turn("t2", "二"), sessionId: "s", kind: .solo, startedAt: t0))
     }
 
     /// 服务器不收的那一条不再推，别的照常排着，本机的内容还在。
@@ -305,6 +316,7 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertTrue(library.skip(ids[0]))
         XCTAssertEqual(library.outbox.map(\.operationId), Array(ids.dropFirst()))
         XCTAssertFalse(library.skip(ids[0]), "队列里没有了")
+        XCTAssertEqual(library.unsyncedTurnCount, 2, "不收的那句也没到云端")
         XCTAssertEqual(library.sessions.first?.turns.count, 2)
     }
 
