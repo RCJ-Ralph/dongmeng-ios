@@ -44,7 +44,7 @@ extension ProjectColor {
 
 enum ProjectFormat {
     /// 「今天 09:05 · 45 分钟」「昨天 …」「9月28日 · 32 分钟」（项目页记录行 21:13778）。
-    static func recordDetail(_ entry: ArchiveEntry, now: Date = Date()) -> String {
+    static func recordDetail(_ entry: ArchiveEntry, now: Date) -> String {
         let calendar = ArchiveData.calendar
         let minutes = "\(entry.minutes) 分钟"
         if calendar.isDate(entry.start, inSameDayAs: now) { return "今天 \(ArchiveData.time(entry.start)) · \(minutes)" }
@@ -121,14 +121,17 @@ enum ProjectSheetIcon {
 /// 按字符拆成几段拼起来；读屏读的还是整句。
 enum ProjectText {
     static func mixed(_ string: String, size: CGFloat, han: LTFont.HanWeight = .regular,
-                      sora: LTFont.SoraWeight = .regular) -> Text {
+                      sora: LTFont.SoraWeight = .regular, latin: Bool = false, scales: Bool = false) -> Text {
         let chars = Array(string)
-        func isSora(_ c: Character) -> Bool { c.isASCII && (c.isNumber || c == ":") || c == "·" }
+        func isSora(_ c: Character) -> Bool {
+            c == "·" || c.isASCII && (latin ? !c.isWhitespace : c.isNumber || c == ":")
+        }
         // 空格跟着挨着的「·」走（原稿「 · 」整段是 Sora），其余空格跟汉字。
         func soraAt(_ i: Int) -> Bool {
             let c = chars[i]
             if c == " " {
-                return (i > 0 && chars[i - 1] == "·") || (i + 1 < chars.count && chars[i + 1] == "·")
+                let before = i > 0 ? chars[i - 1] : " ", after = i + 1 < chars.count ? chars[i + 1] : " "
+                return before == "·" || after == "·" || latin && isSora(before) && isSora(after)
             }
             return isSora(c)
         }
@@ -137,7 +140,9 @@ enum ProjectText {
         var runSora: Bool?
         func flush() {
             guard let runSora, !run.isEmpty else { return }
-            let piece = Text(verbatim: run).font(runSora ? LTFont.soraFixed(size, sora) : LTFont.hanFixed(size, han))
+            let font = scales ? (runSora ? LTFont.sora(size, sora) : LTFont.han(size, han))
+                : (runSora ? LTFont.soraFixed(size, sora) : LTFont.hanFixed(size, han))
+            let piece = Text(verbatim: run).font(font)
             result = Text("\(result)\(piece)")
         }
         for i in chars.indices {
@@ -176,18 +181,18 @@ struct ProjectsScreen: View {
     var onNewTranslation: (HistoryProject) -> Void
     var onClose: () -> Void
 
-    @State private var path = NavigationPath()
+    @State private var path: [ProjectRoute] = []
 
     var body: some View {
         GeometryReader { geo in
             let u = max(geo.size.width, 320) / 532
             NavigationStack(path: $path) {
-                ProjectListPage(store: store, onClose: onClose) { path.append(ProjectRoute.project($0)) }
+                ProjectListPage(store: store, onClose: onClose) { show(.project($0)) }
                     .navigationDestination(for: ProjectRoute.self) { route in
                         switch route {
                         case .project(let id):
                             ProjectPage(store: store, projectId: id, onNewTranslation: onNewTranslation) {
-                                path.append(ProjectRoute.record($0))
+                                show(.record($0))
                             }
                         case .record(let id):
                             ArchiveRecordView(store: store, sessionId: id) { if !path.isEmpty { path.removeLast() } }
@@ -205,9 +210,14 @@ struct ProjectsScreen: View {
         .task { await store.sync() }
         .onAppear {
             if let initialProject, store.library.project(initialProject) != nil {
-                path.append(ProjectRoute.project(initialProject))
+                show(.project(initialProject))
             }
         }
+    }
+
+    /// 连点两下只进一页。
+    private func show(_ route: ProjectRoute) {
+        if path.last != route { path.append(route) }
     }
 }
 
@@ -254,7 +264,8 @@ private struct ProjectCard<Content: View>: View {
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
-        VStack(spacing: 0) { content }
+        // 一个项目可能有几百条记录，看到哪儿画到哪儿。
+        LazyVStack(spacing: 0) { content }
             .frame(maxWidth: .infinity)
             .background(LT.Color.card)
             .clipShape(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous))
@@ -378,7 +389,7 @@ struct ProjectListPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ProjectCard {
                         if projects.isEmpty {
-                            ProjectEmptyNote(text: "还没有项目。点右上角的 + 新建一个，把同一件事的翻译放在一起。")
+                            ProjectEmptyNote(text: store.cloudNote ?? "还没有项目。点右上角的 + 新建一个，把同一件事的翻译放在一起。")
                         } else {
                             ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                                 if index > 0 { ProjectDivider(leading: 90) }
@@ -517,7 +528,7 @@ struct ProjectPage: View {
                         } else {
                             ForEach(Array(records.enumerated()), id: \.element.id) { index, entry in
                                 if index > 0 { ProjectDivider(leading: 26) }
-                                Button { openRecord(entry.id) } label: { ProjectRecordRow(entry: entry) }
+                                Button { openRecord(entry.id) } label: { ProjectRecordRow(entry: entry, now: store.now) }
                                     .buttonStyle(ProjectRowPressStyle())
                                     .accessibilityIdentifier("project.record")
                             }
@@ -602,11 +613,12 @@ private struct ProjectValueRow: View {
 /// 记录行（21:11272）：高 92，左 26 右 22；标题 21 +「今天 09:05 · 45 分钟」15，行尾箭头 20。
 private struct ProjectRecordRow: View {
     var entry: ArchiveEntry
+    var now: Date
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
         HStack(spacing: 20 * u) {
-            ProjectTwoLines(title: entry.title, detail: ProjectFormat.recordDetail(entry))
+            ProjectTwoLines(title: entry.title, detail: ProjectFormat.recordDetail(entry, now: now))
             FigmaIcon.chevronRight().frame(width: 20 * u, height: 20 * u)
         }
         .padding(.leading, 26 * u)
@@ -633,8 +645,8 @@ private struct NewInProjectButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 62 * u)
-            .background(Capsule().fill(LT.Color.primaryButton))
-            .contentShape(Capsule())
+            .background(Capsule(style: .circular).fill(LT.Color.primaryButton))
+            .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .padding(.horizontal, 22 * u)
@@ -657,6 +669,8 @@ struct ProjectEditorSheet: View {
     @State private var source: String
     @State private var target: String
     @State private var error: String?
+    /// 存过了：弹卡收走的那一下再点，不会多建一个。
+    @State private var isSaved = false
     /// 弹卡宽度（量到之前按 393）；21:14591 高 822，按 532 原稿换算。
     @State private var width: CGFloat = 393
     @FocusState private var nameFocused: Bool
@@ -700,6 +714,7 @@ struct ProjectEditorSheet: View {
                         .tracking(-0.2 * u)
                         .foregroundStyle(LT.Color.text)
                         .frame(maxWidth: .infinity)
+                        .frame(height: 26 * u)
                         .padding(.top, 40 * u)
                         .accessibilityAddTraits(.isHeader)
                     label("名称", u).padding(.top, 26 * u)
@@ -718,6 +733,7 @@ struct ProjectEditorSheet: View {
                     Text("在这个项目里新建翻译时，自动用这对语言")
                         .font(LTFont.hanFixed(15 * u))
                         .foregroundStyle(LT.Color.secondary)
+                        .frame(height: 19 * u)
                         .padding(.leading, 59 * u)
                         .padding(.top, 11 * u)
                 }
@@ -758,6 +774,8 @@ struct ProjectEditorSheet: View {
             .font(LTFont.hanFixed(17 * u, .bold))
             .tracking(0.2 * u)
             .foregroundStyle(LT.Color.secondary)
+            // 原稿这一行高 20，思源自己的行高是 24.6。
+            .frame(height: 20 * u)
             .padding(.leading, 59 * u)
             .accessibilityAddTraits(.isHeader)
     }
@@ -774,8 +792,8 @@ struct ProjectEditorSheet: View {
             .onChange(of: name) { _, _ in error = nil }
             .padding(.horizontal, 26 * u)
             .frame(height: 62 * u)
-            .background(Capsule().fill(LT.Color.page))
-            .overlay(Capsule().strokeBorder(nameFocused ? LT.Color.accent : LT.Color.divider, lineWidth: 1.5))
+            .background(Capsule(style: .circular).fill(LT.Color.page))
+            .overlay(Capsule(style: .circular).strokeBorder(nameFocused ? LT.Color.accent : LT.Color.divider, lineWidth: 1.5))
             .padding(.horizontal, 33 * u)
             .accessibilityLabel("项目名称")
             .accessibilityIdentifier("project.editor.name")
@@ -856,7 +874,7 @@ struct ProjectEditorSheet: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 17 * u, weight: .medium))
-                    .foregroundStyle(LT.Color.icon)
+                    .foregroundStyle(LT.Color.chevron)
             }
             .padding(.leading, 26 * u)
             .padding(.trailing, 23 * u)
@@ -875,8 +893,8 @@ struct ProjectEditorSheet: View {
                 .foregroundStyle(primary ? LT.Color.onLight : LT.Color.text)
                 .frame(maxWidth: .infinity)
                 .frame(height: 60 * u)
-                .background(Capsule().fill(primary ? LT.Color.primaryButton : LT.Color.pressed))
-                .contentShape(Capsule())
+                .background(Capsule(style: .circular).fill(primary ? LT.Color.primaryButton : LT.Color.pressed))
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LTPressStyle())
         .padding(.horizontal, 33 * u)
@@ -884,6 +902,7 @@ struct ProjectEditorSheet: View {
     }
 
     private func save() {
+        guard !isSaved else { return }
         if let message = HistoryProject.nameError(name) {
             error = message
             return
@@ -905,6 +924,7 @@ struct ProjectEditorSheet: View {
             error = "项目最多 \(HistoryProject.maxCount) 个"
             return
         }
+        isSaved = true
         dismiss()
     }
 }

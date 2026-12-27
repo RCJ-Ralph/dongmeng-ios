@@ -1,4 +1,7 @@
 import SwiftUI
+import os
+
+func tapNote(_ s: String) { Logger(subsystem: "lt.tap", category: "tap").notice("LTTAP \(ProcessInfo.processInfo.systemUptime, privacy: .public) \(s, privacy: .public)") }
 
 /// 单独浮着的玻璃键按下去：从中心放大、发亮，松手弹回来（量 Claude App 的菜单键得来，2026-12-26 定，2026-12-27 做进 App）。
 ///
@@ -21,6 +24,7 @@ struct Puff: ViewModifier {
             .scaleEffect(isUp && !reduceMotion ? 1 + 16 / max(1, length) : 1)
             .animation(isUp ? .timingCurve(0.2, 1.35, 0.4, 1, duration: 0.22) : .timingCurve(0.3, 1.55, 0.5, 1, duration: 0.42), value: isUp)
             .onChange(of: isPressed) { _, isPressed in
+                tapNote("puff pressed=\(isPressed)")
                 if isPressed {
                     since = Date()
                     isUp = true

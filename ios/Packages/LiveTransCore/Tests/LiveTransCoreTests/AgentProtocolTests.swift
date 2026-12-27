@@ -99,6 +99,20 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: message))
     }
 
+    /// 服务重启算上游断开，换了说明也认得；人太多是另一回事，过几秒再试。
+    func testRestartIsADropAndBusyIsNot() {
+        let restarting = AgentProtocol.serviceRestarting
+        XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: restarting, message: "translation connection closed before completion"))
+        XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: restarting, message: "something new"))
+        XCTAssertFalse(AgentProtocol.isBusy(code: restarting))
+        for code in ["SERVER_BUSY", "QWEN_RATE_LIMITED"] {
+            XCTAssertTrue(AgentProtocol.isBusy(code: code))
+            XCTAssertFalse(AgentProtocol.isUpstreamDrop(code: code, message: "使用的人太多，请稍后再试"))
+            XCTAssertEqual(AgentProtocol.errorText(code: code, message: "使用的人太多，请稍后再试"), "使用的人太多，请稍后再试")
+        }
+        XCTAssertFalse(AgentProtocol.isUpstreamDrop(code: AgentProtocol.invalidAuthorization, message: "translation session authorization failed"))
+    }
+
     func testRejectsUnknownAndInvalid() {
         XCTAssertThrowsError(try AgentProtocol.parse("not json"))
         XCTAssertThrowsError(try AgentProtocol.parse(#"{"type":"mystery"}"#))

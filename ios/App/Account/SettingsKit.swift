@@ -27,6 +27,11 @@ enum SettingsMetrics {
     static let close: CGFloat = 44
     /// 关闭键顶离面板顶 15。
     static let closeTop: CGFloat = 15
+    /// 画板上标题正中到内容是 28.5，系统导航栏 iOS 26 是 32.5、以前是 22.5：内容往上收或往下让，到同一个高度。
+    static let lift: CGFloat = {
+        if #available(iOS 26.0, *) { return -4 }
+        return 6
+    }()
 }
 
 private struct SettingsUnitKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
@@ -83,6 +88,8 @@ struct SettingsSection<Content: View>: View {
 struct SettingsRow: View {
     var title: String
     var value: String? = nil
+    /// 右边不写字、画一个小图标（17 见方）；旁白仍读 `value`。
+    var valueIcon: AnyView? = nil
     var icon: AnyView? = nil
     var titleColor: Color = LT.Color.text
     var chevron = true
@@ -97,14 +104,18 @@ struct SettingsRow: View {
             } else {
                 Color.clear.frame(width: M.iconX * u, height: 1)
             }
-            Text(title)
-                .font(LTFont.hanFixed(M.title * u))
+            ProjectText.mixed(title, size: M.title * u, latin: true)
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
             Spacer(minLength: 8 * u)
-            if let value {
-                Text(value)
-                    .font(LTFont.hanFixed(M.value * u))
+            if let value, let valueIcon {
+                valueIcon
+                    .frame(width: 17 * u, height: 17 * u)
+                    .accessibilityElement()
+                    .accessibilityLabel(value)
+                    .padding(.trailing, chevron ? M.valueGap * u : 0)
+            } else if let value {
+                ProjectText.mixed(value, size: M.value * u, latin: true)
                     .foregroundStyle(LT.Color.value)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -133,19 +144,16 @@ struct SettingsDetailRow: View {
     var body: some View {
         HStack(spacing: 8 * u) {
             VStack(alignment: .leading, spacing: 3 * u) {
-                Text(title)
-                    .font(LTFont.hanFixed(M.title * u))
+                ProjectText.mixed(title, size: M.title * u, latin: true)
                     .foregroundStyle(LT.Color.text)
                     .lineLimit(1)
-                Text(detail)
-                    .font(LTFont.hanFixed(M.detail * u))
+                ProjectText.mixed(detail, size: M.detail * u, latin: true)
                     .foregroundStyle(LT.Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             if let value {
-                Text(value)
-                    .font(LTFont.hanFixed(M.value * u))
+                ProjectText.mixed(value, size: M.value * u, latin: true)
                     .foregroundStyle(LT.Color.value)
                     .lineLimit(1)
             }
@@ -195,6 +203,8 @@ struct SettingsDivider: View {
 /// 二级页外壳：系统导航栏（保留左滑返回和读屏），底色同设置首页，内容是分组卡片。
 struct SettingsPage<Content: View>: View {
     var title: String
+    /// 第一张卡上面没有分组标题的页面，再往上收这么多（393 画板）。
+    var tuck: CGFloat = 0
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -205,15 +215,33 @@ struct SettingsPage<Content: View>: View {
                     Color.clear.frame(height: 32)
                 }
                 .frame(width: proxy.size.width, alignment: .leading)
+                .padding(.top, SettingsMetrics.lift - tuck * proxy.size.width / 393)
             }
             .environment(\.settingsUnit, proxy.size.width / 393)
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitle(title)
         .toolbarBackground(LT.Color.page, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
+    }
+}
+
+extension View {
+    /// 二级页顶上的标题：画板是 17 号粗体思源黑体；系统自己的那一份还留着，给返回键和旁白用。
+    /// 用量几页的画板（第 21 条）是中等粗细，单独传。
+    func settingsTitle(_ title: String, weight: LTFont.HanWeight = .bold) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(LTFont.hanFixed(17, weight))
+                        .foregroundStyle(LT.Color.text)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
     }
 }
 
