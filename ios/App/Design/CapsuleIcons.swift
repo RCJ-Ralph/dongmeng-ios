@@ -106,7 +106,7 @@ struct CapsuleSpinner: View {
     var body: some View {
         let width = size * 2.6 / 36
         let inset = size * 4 / 36
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
             let turn = reduceMotion ? 4.0 : 1.1
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: turn) / turn
             ZStack {

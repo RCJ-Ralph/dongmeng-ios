@@ -1,0 +1,550 @@
+import SwiftUI
+import UIKit
+import Observation
+import LiveTransCore
+
+/// 主页底栏上面那几行翻译卡胶囊，此刻该在哪、该不该在（画板「自定义」第四台手机，2026-12-27 做进 App）。
+///
+/// 规则：点有卡的胶囊直接换，不开面板；面板一开、一开始说话、一进专注，胶囊就让开，之后从同一边回来。
+/// 手指碰着时跟着屏幕刷新；没人碰、自己慢慢流的时候交给系统合成器放循环动画，App 不占处理器，一分钟没人碰就停。
+@MainActor @Observable final class CapsuleStage {
+    struct Input: Equatable {
+        var capsules: [CardCapsule] = []
+        /// 现在选着的那一对。
+        var pair = CardPair("", "")
+        var isFace = false
+        /// 单向最多几行：屏幕矮的少一行，不压到问候语。
+        var limit = 3
+        var page: CGFloat = CapsuleFlow.pageWidth
+        /// 问候语在、没进专注、开场放完：胶囊可以在。
+        var isWanted = false
+        var isPanelOpen = false
+        /// 面板打开是为了换我方语言：转盘要先转过去，不是停在原来那一种上。
+        var isTurning = false
+        /// 主屏正露着，没有别的东西盖住：可以自己流。
+        var canFlow = false
+    }
+
+    /// 选中的那枚：面板上来时缩小，落到转盘指针上变成那个语言名，面板下去再长回来。
+    struct Hero: Equatable {
+        let image: UIImage
+        /// 在胶囊那一条里的位置，单位是点。
+        let frame: CGRect
+        fileprivate let spot: CapsuleFlow.Spot
+    }
+
+    /// 右下角的小键、消息走到哪了：面对面那一行给它们让路。
+    struct Follow: Equatable {
+        var fan: CGFloat = 0
+        var notice: CGFloat = 0
+        /// 消息左边缘，从屏幕左边量；没有消息是 nil。
+        var left: CGFloat?
+        var isOpen = false
+    }
+
+    /// 胶囊那一条多高：三行，加上底下离底栏的 12。
+    static let clearance: CGFloat = 12
+    static let bandHeight = 3 * CapsuleFlow.pitch - CapsuleFlow.gap + clearance
+
+    private(set) var hero: Hero?
+    /// 手指正碰着：消息先等着。
+    private(set) var isHeld = false
+    /// 都在屏幕上、停稳了。
+    private(set) var isHome = false
+    /// 转盘停在 `hero` 那种语言上，名字由 `hero` 画，转盘自己的先藏起来。
+    private(set) var coversPill = false
+
+    @ObservationIgnored private(set) var flow = CapsuleFlow(widths: [], isFace: false)
+    @ObservationIgnored private(set) var dash = CapsuleDash(rows: 0, isOut: true)
+    @ObservationIgnored private(set) var exit: CapsuleExit?
+    @ObservationIgnored private(set) var yield = CapsuleYield()
+    @ObservationIgnored private(set) var follow = Follow()
+    @ObservationIgnored private(set) var capsules: [CardCapsule] = []
+    @ObservationIgnored private(set) var selected: Int?
+    @ObservationIgnored var onSelect: (CardPair) -> Void = { _ in }
+    @ObservationIgnored var onSave: () -> Void = {}
+    @ObservationIgnored weak var band: CapsuleBand?
+
+    @ObservationIgnored private var input: Input?
+    @ObservationIgnored private var isOnPointer = true
+    /// 转盘已经停到 `hero` 那种语言上过了。
+    @ObservationIgnored private var hasLanded = true
+    @ObservationIgnored private var ticker: FrameTicker?
+    @ObservationIgnored private var returning: Task<Void, Never>?
+    @ObservationIgnored private var landing: Task<Void, Never>?
+    @ObservationIgnored private var painting: Task<Void, Never>?
+    @ObservationIgnored private let feel = UISelectionFeedbackGenerator()
+    /// 截图时直接停在原位，不演。
+    @ObservationIgnored private let isStill = LaunchScreen.name != nil
+
+    private var isCalm: Bool { UIAccessibility.isReduceMotionEnabled }
+    var height: CGFloat { isHome ? flow.height : 0 }
+    /// 小键开着、消息顶着的时候点不到。
+    var isTouchable: Bool { isHome && follow.fan <= 0.05 && yield.push > -4 }
+
+    /// 省电模式、发热：系统一说就停，好了再接着流。
+    func powerChanged() { refreshDrift() }
+
+    // MARK: - 该在还是不该在
+
+    func update(_ next: Input) {
+        let last = input
+        guard next != last else { return }
+        input = next
+        var delay = 0.25
+        if let last {
+            if last.isPanelOpen, !next.isPanelOpen { delay = 0.17 }
+            if last.isFace != next.isFace { delay = 0.09 }
+        } else {
+            delay = 0.5
+        }
+        sync(after: delay)
+        refreshDrift()
+        refreshPill()
+    }
+
+    func setOnPointer(_ isOnPointer: Bool) {
+        self.isOnPointer = isOnPointer
+        if isOnPointer { hasLanded = true }
+        refreshPill()
+    }
+
+    private func refreshPill() {
+        let covers = hero != nil && (input?.isPanelOpen != true || isOnPointer || !hasLanded)
+        if coversPill != covers { coversPill = covers }
+    }
+
+    private func sync(after delay: Double) {
+        guard let input else { return }
+        let isUp = input.isPanelOpen
+        let isIn = input.isWanted && !isUp && input.capsules.count > 1
+        let isStale = input.capsules != capsules || input.isFace != flow.isFace || input.page != flow.page
+            || CapsuleFlow.rowCount(max(2, input.capsules.count), isFace: input.isFace, limit: input.limit) != max(1, flow.rows.count)
+        let isShown = !dash.isGone && !flow.rows.isEmpty
+        if isShown, input.isFace != flow.isFace {
+            // 换模式：旧的几行先走，走完再换新的一套。
+            leave()
+            return
+        }
+        if isIn {
+            if !isShown || (isStale && dash.isOut) {
+                if isStale || selection(in: input) != selected { build(input) }
+                come(after: delay)
+            } else {
+                if isStale { refresh(input) } else if selection(in: input) != selected { choose(input) }
+                if dash.isOut { come(after: delay) }
+            }
+        } else {
+            if isUp, input.isWanted { lift() } else { dropHero() }
+            leave()
+        }
+    }
+
+    private func selection(in input: Input) -> Int? { input.capsules.firstIndex { $0.pair.matches(input.pair) } }
+
+    // MARK: - 排好
+
+    private func build(_ input: Input) {
+        stopDrift()
+        dropHero()
+        capsules = input.capsules
+        flow = CapsuleFlow(widths: capsules.map(CapsuleFace.width), isFace: input.isFace, limit: input.limit, page: input.page)
+        selected = selection(in: input)
+        if let selected { flow.reveal(selected, isInstant: true) }
+        dash = CapsuleDash(rows: flow.rows.count, isOut: true)
+        exit = nil
+        settleYield()
+        band?.rebuild()
+        paint()
+    }
+
+    /// 胶囊正露着，卡变了：存成卡以后加号收起来，或者别的手机上加了、删了。
+    private func refresh(_ input: Input) {
+        let isSameCards = input.capsules.map(\.pair) == capsules.map(\.pair)
+        guard isSameCards, input.page == flow.page else {
+            build(input)
+            dash = CapsuleDash(rows: flow.rows.count, isOut: false)
+            band?.fadeIn()
+            setHome(true)
+            return
+        }
+        stopDrift()
+        capsules = input.capsules
+        for (index, capsule) in capsules.enumerated() { flow.resize(index, to: CapsuleFace.width(capsule)) }
+        selected = selection(in: input)
+        band?.rebuild(isSliding: !isCalm)
+        paint()
+        refreshDrift()
+    }
+
+    private func choose(_ input: Input) {
+        let before = selected
+        selected = selection(in: input)
+        stopDrift()
+        if let selected { flow.reveal(selected, at: tapped?.card == selected ? tapped : nil, isInstant: isCalm) }
+        tapped = nil
+        band?.highlight(from: before, to: selected)
+        band?.place()
+        if flow.isCoasting { run() } else { refreshDrift() }
+    }
+
+    /// 图在后台画，画好才放人进来。
+    private func paint() {
+        let jobs = capsules, scale = band?.scale ?? UIScreen.main.scale
+        painting?.cancel()
+        guard !isStill else {
+            band?.fill()
+            return
+        }
+        painting = Task { [weak self] in
+            await Task.detached(priority: .userInitiated) {
+                for capsule in jobs {
+                    _ = CapsuleFace.image(capsule, isOn: false, scale: scale)
+                    _ = CapsuleFace.image(capsule, isOn: true, scale: scale)
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.band?.fill()
+        }
+    }
+
+    // MARK: - 让开、回来
+
+    private func setHome(_ home: Bool) {
+        if isHome != home {
+            isHome = home
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
+        }
+    }
+
+    /// 选中的那枚留在原地，等面板带着它走；别的往两边散。
+    private func lift() {
+        guard hero == nil, isHome, !isCalm, let selected, let spot = flow.shown(selected), yield.push > -200 else { return }
+        stopDrift()
+        hold(spot)
+    }
+
+    private func hold(_ spot: CapsuleFlow.Spot) {
+        landing?.cancel()
+        landing = nil
+        exit = CapsuleExit(flow, stay: spot)
+        hasLanded = input?.isTurning != true
+        let frame = flow.frame(spot.row, spot.place).offsetBy(dx: yield.push, dy: Self.bandHeight - Self.clearance - flow.height)
+        hero = Hero(image: CapsuleFace.image(capsules[spot.card], isOn: true, scale: band?.scale ?? 3), frame: frame, spot: spot)
+        band?.hide(spot)
+        refreshPill()
+    }
+
+    private func leave() {
+        returning?.cancel()
+        returning = nil
+        landing?.cancel()
+        landing = nil
+        endTouch()
+        guard !dash.isOut else { return }
+        stopDrift()
+        setHome(false)
+        flow = flow.settled()
+        if hero == nil || exit == nil { exit = CapsuleExit(flow) }
+        band?.hideUnseen()
+        dash.go(out: true)
+        if isStill || isCalm || flow.rows.isEmpty {
+            if isCalm, !isStill { band?.fadeOut() }
+            dash = CapsuleDash(rows: flow.rows.count, isOut: true)
+            left()
+        } else {
+            run()
+        }
+    }
+
+    /// 全出去了。
+    private func left() {
+        band?.place()
+        guard let input, input.isFace != flow.isFace else { return }
+        flow = CapsuleFlow(widths: [], isFace: input.isFace, page: input.page)
+        dash = CapsuleDash(rows: 0, isOut: true)
+        capsules = []
+        dropHero()
+        sync(after: 0.09)
+    }
+
+    private func come(after delay: Double) {
+        guard returning == nil else { return }
+        // 面板下去的时候，选中的那枚从指针上长回胶囊。
+        if delay == 0.17, !isCalm, !isStill, dash.isGone, let selected {
+            flow.reveal(selected, isInstant: true)
+            if let spot = flow.shown(selected) { hold(spot) }
+        }
+        if exit == nil, !flow.rows.isEmpty { exit = CapsuleExit(flow) }
+        if isStill {
+            arrive()
+            return
+        }
+        returning = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            await self?.painting?.value
+            guard !Task.isCancelled, let self else { return }
+            returning = nil
+            band?.hideUnseen()
+            if isCalm {
+                arrive()
+                band?.fadeIn()
+            } else {
+                dash.go(out: false)
+                run()
+            }
+        }
+        guard hero != nil else { return }
+        landing = Task { [weak self] in
+            // 面板压平要这么久，之后换回真的那一枚。
+            guard (try? await Task.sleep(for: .seconds(0.62))) != nil, let self else { return }
+            dropHero()
+        }
+    }
+
+    private func arrive() {
+        dash = CapsuleDash(rows: flow.rows.count, isOut: false)
+        settled()
+    }
+
+    private func settled() {
+        exit = nil
+        band?.showAll(except: hero?.spot)
+        band?.place()
+        setHome(true)
+        refreshDrift()
+    }
+
+    private func dropHero() {
+        landing?.cancel()
+        landing = nil
+        guard let spot = hero?.spot else { return }
+        hero = nil
+        band?.show(spot)
+        refreshPill()
+        refreshDrift()
+    }
+
+    // MARK: - 给小键和消息让路
+
+    func track(_ next: Follow) {
+        guard next != follow else { return }
+        let closes = follow.fan > 0.05 && next.fan <= 0.05
+        follow = next
+        if flow.isFace {
+            if isCalm || isStill || !isHome { settleYield() } else { run() }
+            band?.place()
+        }
+        if next.fan > 0.05 { endTouch() }
+        if closes || next.fan > 0.05 || next.isOpen { refreshDrift() }
+    }
+
+    var edge: CGFloat { CapsuleYield.edge(fan: follow.fan, notice: follow.notice, page: flow.page) }
+
+    private func settleYield() {
+        yield.settle(edge: edge, isOpen: flow.isFace && follow.isOpen)
+    }
+
+    // MARK: - 手指
+
+    @ObservationIgnored private var touch: (spot: CapsuleFlow.Spot?, start: CGPoint, isDragging: Bool, isTap: Bool)?
+    @ObservationIgnored private var tapped: CapsuleFlow.Spot?
+    @ObservationIgnored private var speed: CGFloat = 0
+    @ObservationIgnored private var last: (x: CGFloat, time: TimeInterval) = (0, 0)
+
+    /// 坐标从第一行顶上量。
+    func touchDown(_ point: CGPoint, at time: TimeInterval) {
+        guard isTouchable, let row = flow.row(at: point.y) else { return }
+        stopDrift()
+        dropHero()
+        let spot = flow.spot(at: point)
+        let counts = flow.grab(row)
+        band?.place()
+        touch = (counts ? spot : nil, point, false, counts)
+        last = (point.x, time)
+        speed = 0
+        isHeld = true
+        feel.prepare()
+        if counts, let spot, capsules[spot.card].isUsable { band?.press(spot) }
+    }
+
+    func touchMoved(_ point: CGPoint, at time: TimeInterval) {
+        guard var touch else { return }
+        let dx = point.x - touch.start.x, dy = point.y - touch.start.y
+        if abs(dy) > 10 { touch.isTap = false }
+        if !touch.isDragging, abs(dx) >= 5 {
+            touch.isDragging = true
+            touch.isTap = false
+        }
+        if !touch.isTap { band?.press(nil) }
+        self.touch = touch
+        guard touch.isDragging else { return }
+        speed = speed * 0.5 + (point.x - last.x) / CGFloat(max(0.004, time - last.time)) * 0.5
+        last = (point.x, time)
+        flow.drag(dx)
+        band?.place()
+    }
+
+    func touchUp(_ point: CGPoint, at time: TimeInterval, isCancelled: Bool) {
+        guard let touch else { return }
+        let speed = time - last.time > 0.09 || isCancelled ? 0 : speed
+        endTouch()
+        if touch.isDragging {
+            flow.release(speed: speed)
+            run()
+        } else if touch.isTap, !isCancelled, let spot = touch.spot {
+            tap(spot, at: point)
+        }
+        refreshDrift()
+    }
+
+    private func endTouch() {
+        touch = nil
+        if isHeld { isHeld = false }
+        band?.press(nil)
+    }
+
+    private func tap(_ spot: CapsuleFlow.Spot, at point: CGPoint) {
+        let capsule = capsules[spot.card], frame = flow.frame(spot.row, spot.place)
+        if capsule.canSave, CapsuleFace.buttonFrame(width: frame.width).insetBy(dx: -8, dy: -8).contains(CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) {
+            onSave()
+            return
+        }
+        tapped = spot
+        select(spot.card)
+    }
+
+    /// 旁白选中，或者手指点中。
+    func select(_ card: Int) {
+        guard capsules.indices.contains(card), capsules[card].isUsable, card != selected else { return }
+        feel.selectionChanged()
+        onSelect(capsules[card].pair)
+    }
+
+    /// 旁白读到这一枚：先挪进屏幕。
+    func show(_ card: Int) {
+        guard isHome, flow.shown(card) == nil || flow.frame(flow.shown(card)!.row, flow.shown(card)!.place).minX < 0 else { return }
+        flow.reveal(card, isInstant: true)
+        band?.place()
+    }
+
+    // MARK: - 一帧一帧走
+
+    private func run() {
+        guard ticker == nil else {
+            ticker?.isRelaxed = false
+            return
+        }
+        ticker = FrameTicker { [weak self] dt in MainActor.assumeIsolated { self?.tick(dt) ?? false } }
+    }
+
+    private func tick(_ dt: Double) -> Bool {
+        let step = CGFloat(dt)
+        var moves = false, rests = false
+        if flow.isCoasting {
+            if flow.step(step) { moves = true } else { rests = true }
+        }
+        if !dash.isHome, !dash.isGone {
+            if dash.step(step) {
+                moves = true
+            } else if dash.isOut {
+                left()
+            } else {
+                settled()
+            }
+        }
+        if flow.isFace, isHome {
+            if yield.step(step, edge: edge, left: follow.left, isOpen: follow.isOpen) { moves = true } else { rests = true }
+        }
+        let isBusy = moves
+        if ramp(step) { moves = true }
+        band?.place()
+        if moves {
+            ticker?.isRelaxed = !isBusy
+        } else {
+            ticker = nil
+        }
+        if rests { refreshDrift() }
+        return moves
+    }
+
+    // MARK: - 自己慢慢流
+
+    private enum Drift: Equatable {
+        case none
+        /// 正慢慢起步（1）或慢慢停下（−1），走到几成。
+        case ramp(share: CGFloat, sign: CGFloat)
+        /// 交给系统合成器了，从什么时候开始。
+        case steady(since: CFTimeInterval)
+    }
+
+    @ObservationIgnored private var drift = Drift.none
+    @ObservationIgnored private var drifting: Task<Void, Never>?
+    /// 碰过以后歇多久再起步、起步要多久、没人碰多久就停。
+    private static let rest = 1.0, rise: CGFloat = 1.2, span = 60.0
+
+    private var canDrift: Bool {
+        guard isHome, flow.loops, touch == nil, hero == nil, !flow.isCoasting, !isStill, !isCalm, input?.canFlow == true,
+              follow.fan <= 0.05, yield.push == 0 else { return false }
+        let device = ProcessInfo.processInfo
+        return !device.isLowPowerModeEnabled && device.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+            && !UIAccessibility.isVoiceOverRunning
+    }
+
+    private func refreshDrift() {
+        guard canDrift else { return stopDrift() }
+        guard drift == .none, drifting == nil else { return }
+        drifting = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(Self.rest))) != nil, let self else { return }
+            guard canDrift else {
+                drifting = nil
+                return
+            }
+            drift = .ramp(share: 0, sign: 1)
+            run()
+            ticker?.isRelaxed = true
+            guard (try? await Task.sleep(for: .seconds(Self.span))) != nil else { return }
+            settleDrift()
+            drift = .ramp(share: 1, sign: -1)
+            run()
+            ticker?.isRelaxed = true
+        }
+    }
+
+    /// 起步、停下那一小段自己走，匀速以后交出去。
+    private func ramp(_ dt: CGFloat) -> Bool {
+        guard case .ramp(var share, let sign) = drift else { return false }
+        share = max(0, min(1, share + sign * dt / Self.rise))
+        flow.drift(dt, share: share * share * (3 - 2 * share))
+        if sign > 0, share >= 1 {
+            let now = CACurrentMediaTime()
+            drift = .steady(since: now)
+            band?.place()
+            band?.stream(from: now)
+            return false
+        }
+        if sign < 0, share <= 0 {
+            // 没人碰，歇着；下次碰过再流。`drifting` 留着，免得马上又起步。
+            drift = .none
+            return false
+        }
+        drift = .ramp(share: share, sign: sign)
+        return true
+    }
+
+    /// 从合成器那里接回来，停在它此刻画着的地方。
+    private func settleDrift() {
+        guard case .steady(let since) = drift else { return }
+        flow.drift(CGFloat(CACurrentMediaTime() - since), share: 1)
+        drift = .none
+        band?.stopFlow()
+        band?.place()
+    }
+
+    private func stopDrift() {
+        drifting?.cancel()
+        drifting = nil
+        settleDrift()
+        drift = .none
+    }
+}

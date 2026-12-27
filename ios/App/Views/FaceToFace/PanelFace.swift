@@ -303,6 +303,7 @@ struct PanelFace: View, Animatable {
                         .foregroundStyle(LT.Color.icon)
                         .lineLimit(1)
                         .fixedSize()
+                        .modifier(NameSlide(side: side))
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
                 }
                 .animation(.easeOut(duration: 0.25), value: selected)

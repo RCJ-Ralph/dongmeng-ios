@@ -66,13 +66,13 @@ enum FigmaIcon {
     }
 
     /// 532 组件导出的尺寸已经是 393 上的 pt，调用方乘屏幕宽 / 393。
-    static func swap() -> some View {
+    static func swap(color: Color = LT.Color.icon) -> some View {
         Stroke(draws: [
             "M5.90977 2.21617L2.95489 5.17105L5.90977 8.12594",
             "M2.95489 5.17105H14.7744",
             "M11.8195 15.5132L14.7744 12.5583L11.8195 9.60338",
             "M14.7744 12.5583H2.95489",
-        ], viewBox: CGSize(width: 17.7293, height: 17.7293), stroke: 1.47744)
+        ], viewBox: CGSize(width: 17.7293, height: 17.7293), stroke: 1.47744, color: color)
     }
 
     static func folder() -> some View {

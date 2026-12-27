@@ -22,7 +22,7 @@ struct SettingsHomeView: View {
 
     private typealias L = SettingsMetrics
 
-    enum Destination: Hashable { case profile, security, about }
+    enum Destination: Hashable { case profile, custom, security, about }
 
     var body: some View {
         GeometryReader { proxy in
@@ -52,6 +52,14 @@ struct SettingsHomeView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.usage")
+                        }
+                        SettingsSection(title: "翻译") {
+                            NavigationLink(value: Destination.custom) {
+                                SettingsRow(title: "自定义", value: app.preferences.current.startMode == .faceToFace ? "面对面" : "单向翻译",
+                                            icon: AnyView(FigmaIcon.sliders()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.custom")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -85,6 +93,7 @@ struct SettingsHomeView: View {
                 .navigationDestination(for: Destination.self) { destination in
                     switch destination {
                     case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
+                    case .custom: CustomPage(store: app.preferences)
                     case .security: AccountSecurityPage(model: model)
                     case .about: AppAboutPage()
                     }
