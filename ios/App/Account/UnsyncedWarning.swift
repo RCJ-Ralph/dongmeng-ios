@@ -58,7 +58,7 @@ struct UnsyncedWarning: View {
         .padding(EdgeInsets(top: 22 * u, leading: 16 * u, bottom: 16 * u, trailing: 16 * u))
         .frame(width: 301 * u)
         // 和系统弹窗一样的玻璃（2026-12-27 Ralph 定）。
-        .ltGlass(in: RoundedRectangle(cornerRadius: 34 * u, style: .continuous))
+        .background { Color.clear.ltGlass(in: RoundedRectangle(cornerRadius: 34 * u, style: .continuous)) }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
