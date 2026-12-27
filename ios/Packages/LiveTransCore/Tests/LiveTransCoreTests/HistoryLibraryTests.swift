@@ -184,6 +184,29 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertTrue(library.visibleSessions(matching: "机场").isEmpty)
     }
 
+    func testSearchIgnoresAccentsAndWidth() {
+        var library = HistoryLibrary()
+        library.record(turn("t", "Un café à Hải Phòng, ＡＢＣ 仓库"), sessionId: "s", kind: .solo, startedAt: t0)
+        for word in ["cafe", "CAFÉ", "hai phong", "abc", "ＡＢＣ"] {
+            XCTAssertEqual(library.visibleSessions(matching: word).count, 1, word)
+        }
+        XCTAssertEqual(library.session("s")?.searchHit("cafe")?.match, "café")
+        XCTAssertTrue(library.visibleSessions(matching: "caff").isEmpty)
+    }
+
+    func testDeleteAllKeepsTheOneBeingRecorded() {
+        var library = HistoryLibrary()
+        library.record(turn("a", "一"), sessionId: "live", kind: .solo, startedAt: t0)
+        library.record(turn("b", "二"), sessionId: "old", kind: .solo, startedAt: t0)
+        library.deleteAll(except: "live")
+        XCTAssertEqual(library.visibleSessions().map(\.id), ["live"])
+        // 接着说的话还存得进去。
+        XCTAssertTrue(library.record(turn("c", "三"), sessionId: "live", kind: .solo, startedAt: t0))
+        XCTAssertFalse(library.record(turn("d", "四"), sessionId: "old", kind: .solo, startedAt: t0))
+        library.deleteAll()
+        XCTAssertTrue(library.visibleSessions().isEmpty)
+    }
+
     func testSearchHitShowsTheSentence() {
         func hit(_ texts: [String], _ query: String) -> HistorySearchHit? {
             let turns = texts.enumerated().map { turn("t\($0.offset)", $0.element) }
