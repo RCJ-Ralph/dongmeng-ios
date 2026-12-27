@@ -20,17 +20,19 @@ struct UnsyncedWarning: View {
             ZStack {
                 LT.Color.scrim.opacity(0.55)
                     .ignoresSafeArea()
+                    .opacity(shown ? 1 : 0)
                     .accessibilityHidden(true)
-                card(u)
-                    .scaleEffect(shown || reduceMotion ? 1 : 0.94)
+                if shown {
+                    card(u)
+                        .onAppear { titleFocused = true }
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .opacity(shown ? 1 : 0)
         }
         .preferredColorScheme(.dark)
         .onAppear {
             withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.26)) { shown = true }
-            titleFocused = true
         }
     }
 
@@ -57,8 +59,8 @@ struct UnsyncedWarning: View {
         }
         .padding(EdgeInsets(top: 22 * u, leading: 16 * u, bottom: 16 * u, trailing: 16 * u))
         .frame(width: 301 * u)
-        // 和系统弹窗一样的玻璃（2026-12-27 Ralph 定）。
-        .ltGlass(in: RoundedRectangle(cornerRadius: 34 * u, style: .continuous))
+        // 和系统弹窗一样的玻璃（2026-12-27 Ralph 定）。垫在后面：直接加在卡上，旁白只读得到标题，读不到说明和按钮。
+        .background { Color.clear.ltGlass(in: RoundedRectangle(cornerRadius: 34 * u, style: .continuous)) }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)

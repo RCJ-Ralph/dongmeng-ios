@@ -2442,7 +2442,7 @@ final class InteractionTests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 8))
             row.tap()
         }
-        let warning = app.otherElements["signout.unsynced"]
+        let warning = app.descendants(matching: .any)["signout.unsynced"].firstMatch
         let lost = "126 句翻译尚未同步"
         func says(_ text: String) -> Bool {
             warning.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
