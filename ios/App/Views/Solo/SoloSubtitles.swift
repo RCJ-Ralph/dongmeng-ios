@@ -416,10 +416,8 @@ private struct SoloWindow: ViewModifier, Animatable {
         content
             .frame(height: shown, alignment: .bottom)
             .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: L.fade * sy / shown),
-                                       .init(color: .black, location: 1 - L.inset * sy / shown),
-                                       .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                let foot: [Gradient.Stop] = [.init(color: .black, location: 1 - L.inset * sy / shown), .init(color: .clear, location: 1)]
+                LinearGradient(stops: EdgeFade.stops(from: L.fade * sy / shown, to: 0) + foot, startPoint: .top, endPoint: .bottom)
             }
             .contentShape(Rectangle())
             .padding(.top, L.top * sy)

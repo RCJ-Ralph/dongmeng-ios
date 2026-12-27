@@ -1,22 +1,31 @@
 import SwiftUI
 
-/// 顶边的渐变玻璃（2026-12-27）：字滑到顶上那排键后面，越靠上越虚，一句话里上半截虚、下半截清楚。
-/// 画板是几层高矮不一的虚化叠在一起，这里照它的数值逐点算，只在碰到顶边的那几行上跑，静止和滑到别处时不花力气。
+/// 边上的渐变玻璃（2026-12-27）：字滑到边上，越靠边越虚，一句话里靠边的半截虚、另半截清楚。
+/// 全 App 同一条：离开始变淡的地方多远，就虚多少、淡多少（`EdgeFade`）。画板是五层高矮不一的虚化叠在一起，
+/// 这里照它的数值逐点算，只在碰到边的那几行上跑，静止和滑到别处时不花力气。
 struct EdgeVeil: Sendable {
     /// 三个一组：虚化多大、到哪还是满的、到哪没有了（393 画板）。
     fileprivate let bands: [Float]
     /// 从这里往下完全清楚。
     let end: CGFloat
 
-    private init(_ layers: [(blur: Double, full: Double, none: Double)]) {
-        bands = layers.flatMap { [Float($0.blur), Float($0.full), Float($0.none)] }
-        end = CGFloat(layers.map(\.none).max() ?? 0)
+    /// 五层：虚化多大、离开始变淡处多远开始有、多远才满。
+    private static let layers: [(blur: Double, starts: Double, full: Double)] = [
+        (0.6, 2, 14), (0.7, 10, 32), (0.9, 22, 54), (1.2, 40, 86), (1.5, 70, 116),
+    ]
+
+    /// `top`：开始变淡的地方有多高。`count`：用到第几层。
+    private init(top: Double, count: Int = 5) {
+        bands = Self.layers.prefix(count).flatMap { [Float($0.blur), Float(top - $0.full), Float(top - $0.starts)] }
+        end = CGFloat(top - Self.layers[0].starts)
     }
 
-    /// 字幕：从屏幕顶上量。
-    static let subtitles = EdgeVeil([(1, 98.2, 136), (2, 88.3, 118), (3, 78.4, 100)])
-    /// 菜单和二级页：从顶上那排键的下缘量（画板上在 104）。
-    static let pages = EdgeVeil([(0.6, 8, 20), (0.7, -10, 12), (0.9, -32, 0), (1.2, -64, -18), (1.5, -104, -48)])
+    /// 字幕顶上：从屏幕顶量，168 开始变淡，64 淡完。
+    static let subtitles = EdgeVeil(top: 168)
+    /// 菜单和二级页：从顶上那排键的下缘量，往下 22 开始变淡。
+    static let pages = EdgeVeil(top: 22)
+    /// 面对面下半的底边：从开始变淡的地方往下量（倒着）。
+    static let foot = EdgeVeil(top: 0, count: 4)
 
     /// 这么高的地方虚多少。
     func blur(at y: CGFloat) -> CGFloat {
@@ -37,12 +46,27 @@ extension VisualEffect {
     /// `start`：这一块的顶边在哪；倒着画的（`isFlipped`）给底边。`isOn` 是 false 时什么都不做。
     func edgeBlur(_ veil: EdgeVeil, start: CGFloat, isFlipped: Bool = false, unit: CGFloat, strength: CGFloat = 1,
                   isOn: Bool) -> some VisualEffect {
-        let reach = 10 * unit
+        let reach = 6.5 * unit * strength
         func shader(_ axis: CGPoint) -> Shader {
             veil.shader(start: start, isFlipped: isFlipped, unit: unit, strength: strength, axis: axis)
         }
         return layerEffect(shader(CGPoint(x: 1, y: 0)), maxSampleOffset: CGSize(width: reach, height: 0), isEnabled: isOn)
             .layerEffect(shader(CGPoint(x: 0, y: 1)), maxSampleOffset: CGSize(width: 0, height: reach), isEnabled: isOn)
+    }
+}
+
+/// 边上淡掉的那条线：开始淡得慢，中间快，最后又慢（画板同一条）。
+enum EdgeFade {
+    /// 离开始变淡处多远（一共 104）、还剩多少。
+    private static let curve: [(away: Double, left: Double)] = [
+        (0, 1), (4, 0.98), (8, 0.93), (13, 0.86), (18, 0.77), (24, 0.67), (32, 0.56), (42, 0.45), (58, 0.33), (78, 0.18), (94, 0.06), (104, 0),
+    ]
+    static let height: CGFloat = 104
+
+    /// 从 `start` 开始变淡，到 `end` 淡完（都是渐变里的位置）。
+    static func stops(from start: CGFloat, to end: CGFloat) -> [Gradient.Stop] {
+        let stops = curve.map { Gradient.Stop(color: .black.opacity($0.left), location: start + (end - start) * CGFloat($0.away) / height) }
+        return start < end ? stops : stops.reversed()
     }
 }
 
