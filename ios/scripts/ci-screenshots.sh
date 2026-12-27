@@ -17,6 +17,7 @@ xcrun simctl install "$UDID" "$APP"
 # main-f2f：面对面空闲（466:32400）。main-f2f-dial：面对面面板展开选目标语言（和单向转盘同一套）。
 # 截图模式的可用语言固定为内置四种（中、英、法、越），不联网；没开通的语言画成 #4A4946。
 # main-dial-disabled / main-f2f-dial-disabled：置灰态，目标语言停在法语，邻居多是灰色。
+# welcome-at-N / opening-at-N / login-at-N：没登录的开场和登录页、已登录的开场、登录到主页的第 N 毫秒，和画板 LaunchFull 对照。
 # main-switch-N / main-switch-back-N：单向翻译切到面对面、切回来的第 N 帧（每帧 1/60 秒），和画板逐帧对照。
 # solo-lines-N-…：单向翻译的字幕，后面接什么见 App 里的 `SoloScreenshot`。
 # main-notice-connecting / -mic / -error / -f2f：顶栏提示胶囊（连接中、没给麦克风权限 21:17876、启动失败、面对面对话中启动失败）。
@@ -24,7 +25,7 @@ xcrun simctl install "$UDID" "$APP"
 # main-notice-split-N / main-notice-melt-N：胶囊从菜单键分裂出来、融回去的第 N 帧（每帧 1/60 秒），和画板逐帧对照。
 # main-key-recording / main-key-dim / main-f2f-key-recording：底栏录音键固定在录音中（20:3959），呼吸光环冻结在 t=0（100%）/ t=1.6（15%）。
 # main-dial / main-f2f-dial 要和 Figma 原稿逐像素对照，原稿里 27 种都是可选的，所以这两屏开 27 种（只在 DEBUG 包里有这个开关）。
-for screen in welcome email main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-arc main-switch-6 main-switch-20 main-switch-26 main-switch-32 main-switch-38 main-switch-44 main-switch-56 main-switch-76 main-switch-back-4 main-switch-back-10 main-switch-back-18 main-switch-back-26 main-switch-back-34 main-switch-back-42 main-switch-back-54 main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100 main-notice-expired main-notice-ending main-notice-cloudfull main-notice-dial main-notice-arc main-notice-split-10 main-notice-split-16 main-notice-split-22 main-notice-split-30 main-notice-melt-10 main-notice-melt-16; do
+for screen in welcome email welcome-at-400 welcome-at-1000 welcome-at-1700 welcome-at-3200 opening-at-600 opening-at-1900 opening-at-2300 login-at-1700 login-at-2500 login-at-2900 main main-dial main-f2f main-f2f-dial main-dial-disabled main-f2f-dial-disabled main-arc main-switch-6 main-switch-20 main-switch-26 main-switch-32 main-switch-38 main-switch-44 main-switch-56 main-switch-76 main-switch-back-4 main-switch-back-10 main-switch-back-18 main-switch-back-26 main-switch-back-34 main-switch-back-42 main-switch-back-54 main-notice-connecting main-notice-mic main-notice-error main-notice-f2f main-key-recording main-key-dim main-f2f-key-recording main-f2f-arc main-notice-saved main-notice-cut main-notice-text main-notice-offline main-notice-timeout main-notice-unavailable main-notice-busy main-notice-unknown main-notice-device main-notice-ended main-notice-denied main-notice-login main-notice-disabled main-notice-usage80 main-notice-usage90 main-notice-usage100 main-notice-expired main-notice-ending main-notice-cloudfull main-notice-dial main-notice-arc main-notice-split-10 main-notice-split-16 main-notice-split-22 main-notice-split-30 main-notice-melt-10 main-notice-melt-16; do
   extra=()
   case "$screen" in main-arc|main-dial|main-f2f-dial|main-notice-dial) extra=(-LTSpeechLanguages all) ;; esac
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true

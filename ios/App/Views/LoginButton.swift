@@ -86,6 +86,8 @@ struct LoginButton: View {
 private struct LoginButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            // Apple 标志图自带白底，先合成一层再变淡，不然那一块比旁边亮。
+            .compositingGroup()
             .opacity(configuration.isPressed ? 0.75 : 1)
             .animation(.timingCurve(0.2, 0.8, 0.3, 1, duration: 0.2), value: configuration.isPressed)
     }
