@@ -85,8 +85,6 @@ public enum AgentProtocol {
         default: break
         }
         if isUpstreamDrop(code: code, message: message) { return text("服务暂时不可用") }
-        // 翻译服务连不上 Cloud API，没法确认会话还有没有效。
-        if code == "TRANSLATION_AUTH_UNAVAILABLE" { return text("服务暂时不可用") }
         if message != unexplained, message.contains(where: { !$0.isASCII }) { return message }
         return text("出错了，请重试")
     }
@@ -97,7 +95,20 @@ public enum AgentProtocol {
         upstreamDropCodes.contains(code) || upstreamDropMessages.contains(message)
     }
 
+    /// 翻译服务正在重启，几秒就好。
+    public static let serviceRestarting = "SERVICE_RESTARTING"
+    /// 说话途中翻译服务连不上 Cloud API，没法确认会话还有没有效：Cloud 起来就好，和重启一样接回去。
+    public static let authorizationUnavailable = "TRANSLATION_AUTH_UNAVAILABLE"
+    /// 服务正在起来：马上再连多半还没好，等两秒。
+    public static func isStartingUp(code: String) -> Bool { code == serviceRestarting || code == authorizationUnavailable }
+    /// 翻译服务不认这份授权：换一份新的就好。
+    public static let invalidAuthorization = "TRANSLATION_AUTH_INVALID"
+
+    /// 用的人太多，过几秒多半就有位置。
+    public static func isBusy(code: String) -> Bool { code == "SERVER_BUSY" || code == "QWEN_RATE_LIMITED" }
+
     private static let upstreamDropCodes: Set<String> = [
+        serviceRestarting, authorizationUnavailable,
         "QWEN_CONNECTION_CLOSED", "QWEN_RESPONSE_FAILED", "QWEN_INVALID_AUDIO", "QWEN_EVENT_LIMIT",
         "QWEN_FINISH_TIMEOUT", "QWEN_SESSION_LIMIT", "QWEN_UPSTREAM_ERROR",
     ]
