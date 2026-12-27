@@ -22,7 +22,7 @@ struct CapsuleIcon: View {
         switch icon {
         case .micOff: FigmaIcon.micOff(color: color)
         case .wifiOff: FigmaIcon.wifiOff(color: color)
-        case .alert, .cardsFull: FigmaIcon.circleAlert(color: color)
+        case .alert: FigmaIcon.circleAlert(color: color)
         default:
             FigmaIcon.Stroke(draws: draws, viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
         }
@@ -84,7 +84,7 @@ struct CapsuleIcon: View {
         ]
         case .planEnding: Self.calendar + ["M12 13.2L12 15.6", "M12 18.4L12.01 18.4"]
         case .planEnded: Self.calendar + ["M14 14L10 18", "M10 14L14 18"]
-        case .micOff, .wifiOff, .alert, .cardsFull, .spinner, .usage: []
+        case .micOff, .wifiOff, .alert, .spinner, .usage: []
         }
     }
 

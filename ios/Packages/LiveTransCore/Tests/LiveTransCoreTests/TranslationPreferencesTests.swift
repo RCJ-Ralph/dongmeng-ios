@@ -143,8 +143,8 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(stored?.preferences, one.current)
     }
 
-    /// 两台同时加、合起来满了：先存的留下，这台没加上的那张要说一声。
-    func testSaysWhichCardDidNotFit() async {
+    /// 两台同时加、合起来满了：先存的留下，这台没加上的那张记一下，主页好不换语言。
+    func testRemembersWhichCardDidNotFit() async {
         let cloud = FakeCloud(), one = store(cloud), many = (0..<11).map { CardPair("zh", "x\($0)") }
         await cloud.set(.init(languagePairs: [en]))
         await one.sync()
@@ -152,17 +152,12 @@ final class PreferencesStoreTests: XCTestCase {
         await cloud.set(.init(languagePairs: [en] + many))
         await one.sync()
         XCTAssertEqual(one.current.languagePairs, [en] + many)
-        XCTAssertEqual(one.crowdedOut, [ja])
-        // 删掉一张、自己加回来：不用再提醒。
-        one.edit { $0.remove(many[0]) }
-        XCTAssertEqual(one.crowdedOut, [ja])
-        one.edit { $0.add(ja) }
-        XCTAssertTrue(one.crowdedOut.isEmpty)
+        XCTAssertEqual(one.takeCrowdedOut(), [ja])
+        XCTAssertTrue(one.takeCrowdedOut().isEmpty)
         // 另一台删掉的不算没加上。
-        await one.sync()
         await cloud.set(.init(languagePairs: [en]))
         await one.sync()
-        XCTAssertTrue(one.crowdedOut.isEmpty)
+        XCTAssertTrue(one.takeCrowdedOut().isEmpty)
         XCTAssertEqual(one.current.languagePairs, [en])
     }
 

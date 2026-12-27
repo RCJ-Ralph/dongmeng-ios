@@ -78,7 +78,6 @@ struct RootView: View {
             return CapsuleNotice(text: "试用即将到期", icon: .planEnding, tone: .warning, action: .showUsage,
                                  actionTitle: "查看", explanation: "今天 21:30 到期。")
         case "cloudfull": return .cloudFull
-        case "cardsfull": return .cardsFull("中文 → 日语")
         // 停在从菜单键分裂出来、融回去的第几帧（`NoticeStage`）。
         case let moment where moment.hasPrefix("split-") || moment.hasPrefix("melt-"): return .failure("翻译连接超时，请重新说一次")
         default: return nil

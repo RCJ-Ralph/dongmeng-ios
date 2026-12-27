@@ -69,6 +69,10 @@ struct CustomPage: View {
         .interactiveDismissDisabled(isExpanded || isDragging)
         .onChange(of: isExpanded, initial: true) { _, isExpanded in SwipeBack.isPaused = isExpanded }
         .onDisappear { SwipeBack.isPaused = false }
+        // 窗口开着时，别的手机加的那张到了，正好满：和自己加满一样，窗口收起来、隐藏，留最底下那行小字。
+        .onChange(of: isFull) { _, isFull in
+            if isFull, isExpanded, !isSaving { show(false) }
+        }
         .sensoryFeedback(.success, trigger: saveTicks)
         .task { await warmUp() }
         .onAppear {
@@ -161,8 +165,6 @@ struct CustomPage: View {
     private var note: String? {
         guard let wheels else { return nil }
         if store.current.contains(wheels.pair) { return "已创建" }
-        // 窗口开着时，别的手机加的那张到了，正好满。
-        if isFull, !isSaving { return "最多 \(TranslationPreferences.limit) 张" }
         return wheels.canUse ? nil : "这种语言还没开通"
     }
 
@@ -208,7 +210,7 @@ struct CustomPage: View {
     private func release(_ speed: CGFloat) {
         guard pullStart != nil else { return }
         pullStart = nil
-        show(speed < 500 && (open > 0.6 || speed < -500))
+        show(!isFull && speed < 500 && (open > 0.6 || speed < -500))
     }
 }
 

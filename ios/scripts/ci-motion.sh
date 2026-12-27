@@ -20,7 +20,7 @@ menu) for n in 3 6 10 16 24; do for s in f2f-lines-7-tomenu f2f-lines-7-focus-to
   for s in side-menu side-menu-solo side-menu-face; do shot "$s"; done ;;
 caps) for n in 4 10 16 24 34; do for m in split fold melt; do for s in f2f-lines-7-timeout f2f-lines-7-focus-timeout solo-lines-7-timeout; do shot "$s-$m$n"; done; done; done
   shot custom-add -LTCards 3; shot custom -LTCards 8; cp screenshots/custom.png screenshots/custom-8.png; shot main-cards -LTCards 8; shot main-f2f-cards -LTCards 8; shot account-devices; shot account-security; shot account-settings; shot email; shot custom -LTCards 3 ;;
-cpu) for s in f2f-lines-7-cardsfull solo-lines-7-cardsfull f2f-lines-7-focus-cardsfull account-usage usage-stats history archive-day archive-year archive-record archive-search archive-list projects project-page side-menu custom; do shot "$s"; done
+cpu) for s in account-usage usage-stats history archive-day archive-year archive-record archive-search archive-list projects project-page side-menu custom; do shot "$s"; done
   for s in welcome main main-cards main-f2f main-f2f-cards f2f-lines-7 solo-lines-7 f2f-lines-7-focus solo-lines-7-focus side-menu custom history archive-record account-usage; do
     xcrun simctl terminate "$U" "$B" 2>/dev/null; xcrun simctl launch "$U" "$B" -LTScreen "$s" "${L[@]}" >/dev/null; sleep 14
     P=$(pgrep -f "LiveTrans.app/LiveTrans" | head -1); echo "CPU $s"; top -l 5 -s 3 -pid "$P" -stats pid,cpu,mem | grep "^$P" | tail -4; done ;;

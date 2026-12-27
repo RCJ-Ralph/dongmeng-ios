@@ -119,7 +119,7 @@ if [ -n "$NARROW" ]; then
   xcrun simctl ui "$NARROW" appearance dark
   xcrun simctl install "$NARROW" "$APP"
   narrow=(main main-f2f main-dial f2f-lines-7-focus f2f-lines-7-focus-fan f2f-lines-7-focus-rec-hour f2f-lines-7-focus-rec-hour-device solo-lines-7-focus solo-lines-7-focus-rec-hour side-menu-solo side-menu-face side-menu-search)
-  for notice in device denied cut unavailable login disabled usage100 cloudfull cardsfull ended timeout; do
+  for notice in device denied cut unavailable login disabled usage100 cloudfull ended timeout; do
     narrow+=("f2f-lines-7-focus-$notice" "f2f-lines-7-$notice" "solo-lines-7-$notice")
   done
   for screen in "${narrow[@]}"; do

@@ -655,7 +655,7 @@ struct MainView: View {
     /// 「自定义」里改了卡，或者别的手机上改的到了。
     private func cardsChanged(from old: [CardPair], to new: [CardPair]) {
         // 正用着的这张因为满了没加上：语言不换，当成还没建卡的那一对。
-        if app.preferences.crowdedOut.contains(where: { $0.matches(pair) }) {
+        if app.preferences.takeCrowdedOut().contains(where: { $0.matches(pair) }) {
             loose = pair
             return
         }
@@ -986,14 +986,9 @@ struct MainView: View {
         if translator.recordingOutcome == .saved { active.append(.saved) }
         if saveFailed { active.append(.textCut) }
         if showsCloudFull { active.append(.cloudFull) }
-        if !app.preferences.crowdedOut.isEmpty { active.append(.cardsFull(crowdedNames)) }
         if let plan = app.planEnding?.notice(at: Date()) { active.append(plan) }
         if let usage = app.usedPercent.flatMap({ CapsuleNotice.usage(percent: $0) }) { active.append(usage) }
         return active
-    }
-
-    private var crowdedNames: String {
-        app.preferences.crowdedOut.compactMap(\.languages).map { "\($0.source.displayName) → \($0.target.displayName)" }.joined(separator: "、")
     }
 
     /// 面对面的胶囊在我方这边、底栏上面 12，和菜单键同一条线，转盘展开时一起弯；
@@ -1035,8 +1030,6 @@ struct MainView: View {
                 translator.recordingOutcome = nil
             } else if notice == .textCut {
                 app.history.saveFailed = false
-            } else if notice.icon == .cardsFull {
-                app.preferences.dismissCrowdedOut()
             } else if case .failed(let message) = translator.phase, CapsuleNotice.failure(message).text == notice.text {
                 // 点的可能是正往回收的那一种，别把刚来的红色一起收掉。
                 translator.clearFailure()

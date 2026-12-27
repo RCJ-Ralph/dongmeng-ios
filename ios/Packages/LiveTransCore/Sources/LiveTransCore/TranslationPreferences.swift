@@ -178,8 +178,8 @@ public protocol PreferencesCloud: Sendable {
 @MainActor @Observable
 public final class PreferencesStore {
     public private(set) var current: TranslationPreferences
-    /// 两台手机同时加卡、合起来满了，这台没加上的那几张；说过一声就清掉。
-    public private(set) var crowdedOut: [CardPair] = []
+    /// 两台手机同时加卡、合起来满了，这台没加上的那几张。主页正用着的话，语言不换。
+    @ObservationIgnored private var crowdedOut: [CardPair] = []
     @ObservationIgnored private var state: PreferencesSync
     @ObservationIgnored private let cloud: PreferencesCloud?
     @ObservationIgnored private let persist: (Data?) -> Void
@@ -215,7 +215,6 @@ public final class PreferencesStore {
     public func edit(_ change: (inout TranslationPreferences) -> Void) {
         state.edit(change)
         guard state.current != current else { return }
-        if !crowdedOut.isEmpty { crowdedOut.removeAll(where: state.current.contains) }
         publish()
         guard cloud != nil, !isUnavailable else { return }
         waiting?.cancel()
@@ -225,9 +224,10 @@ public final class PreferencesStore {
         }
     }
 
-    /// 「知道了」。
-    public func dismissCrowdedOut() {
-        if !crowdedOut.isEmpty { crowdedOut = [] }
+    /// 看一次就清掉。
+    public func takeCrowdedOut() -> [CardPair] {
+        defer { crowdedOut = [] }
+        return crowdedOut
     }
 
     /// 打开 App、回到前台时和云端对一次。没网、出错都不出声，下次再来。
@@ -242,7 +242,7 @@ public final class PreferencesStore {
         exchange = nil
         refused = nil
         isUnavailable = false
-        dismissCrowdedOut()
+        crowdedOut = []
         state = PreferencesSync()
         if current != state.current { current = state.current }
         persist(nil)
@@ -283,8 +283,7 @@ public final class PreferencesStore {
                         return
                     case .empty: state.receive(nil)
                     case .saved(let saved):
-                        let lost = state.receive(saved)
-                        if !lost.isEmpty { crowdedOut = lost }
+                        crowdedOut = state.receive(saved)
                     }
                     publish()
                     reads = false
