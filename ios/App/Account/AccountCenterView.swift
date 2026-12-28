@@ -13,9 +13,9 @@ struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
 
     /// 两样一起取：前一个慢或者断了，不耽误后一个。
-    private func load() async {
+    private func load(isRefresh: Bool = false) async {
         async let home: Void = model.refresh()
-        async let usage: Void = model.loadUsage()
+        async let usage: Void = model.loadUsage(isRefresh: isRefresh)
         _ = await (home, usage)
     }
 
@@ -24,16 +24,19 @@ struct AccountUsagePage: View {
             VStack(alignment: .leading, spacing: 0) {
                 StatsHeader(title: "使用时间", top: 20)
                 StatsCard {
-                    switch model.usage {
-                    case .loaded(let items):
-                        UsageHeatmap(items: items, now: model.today)
-                    case .failed(let message):
-                        Text(message)
-                            .font(LTFont.hanFixed(15))
-                            .foregroundStyle(LT.Color.secondary)
-                            .padding(.bottom, 15)
-                    case .idle, .loading:
-                        ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity).padding(.bottom, 19)
+                    // 画布「用量页打开时不再往下跳」：没取到之前先画空的热力图，取不到也占同样高，「查看详细统计」不动。
+                    if case .failed(let message) = model.usage {
+                        UsageHeatmap(items: nil, now: model.today)
+                            .hidden()
+                            .accessibilityHidden(true)
+                            .overlay(alignment: .topLeading) {
+                                Text(message)
+                                    .font(LTFont.hanFixed(15))
+                                    .foregroundStyle(LT.Color.secondary)
+                                    .accessibilityIdentifier("usage.failed")
+                            }
+                    } else {
+                        UsageHeatmap(items: model.usage.value, now: model.today)
                     }
                     StatsGap(height: 14)
                     LT.Color.divider.frame(height: 0.5)
@@ -59,7 +62,7 @@ struct AccountUsagePage: View {
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable { await load(isRefresh: true) }
     }
 }
 
@@ -251,7 +254,7 @@ struct AccountDevicesPage: View {
     @State private var working = false
 
     var body: some View {
-        SettingsPage(title: "登录设备") {
+        SettingsPage(title: "登录设备", tuck: 9.4) {
             switch model.devices {
             case .loaded(let devices) where devices.isEmpty:
                 SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }
@@ -263,6 +266,15 @@ struct AccountDevicesPage: View {
                         if index > 0 { SettingsDivider(leading: DeviceRow.dividerX) }
                         DeviceRow(device: device, isCurrent: device.installId == model.installId, now: model.today,
                                   working: working) { pendingDevice = device }
+                            // 挂在这台设备的行上，iOS 26 的气泡才指着它。
+                            .confirmationDialog("退出\u{201C}\(DeviceRow.title(for: device))\u{201D}？",
+                                                isPresented: Binding(get: { pendingDevice?.id == device.id }, set: { if !$0 { pendingDevice = nil } }),
+                                                titleVisibility: .visible) {
+                                Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
+                                Button("取消", role: .cancel) {}
+                            } message: {
+                                Text("该设备会退出登录，需要重新登录后才能继续使用")
+                            }
                     }
                 }
                 if others {
@@ -282,22 +294,14 @@ struct AccountDevicesPage: View {
                         }
                     }
                 }
-            case .failed:
-                SettingsSection { SettingsNote(text: "设备列表暂时无法更新，下拉可重试。") }
+            case .failed(let message):
+                SettingsSection { SettingsNote(text: "\(message)\n下拉可重试。") }
             case .idle, .loading:
                 SettingsSection { SettingsNote(text: nil) }
             }
         }
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
-        .confirmationDialog(pendingDevice.map { "退出\u{201C}\(DeviceRow.title(for: $0))\u{201D}？" } ?? "",
-                            isPresented: Binding(get: { pendingDevice != nil }, set: { if !$0 { pendingDevice = nil } }),
-                            titleVisibility: .visible, presenting: pendingDevice) { device in
-            Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("该设备会退出登录，需要重新登录后才能继续使用")
-        }
         .alert("没能退出", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好", role: .cancel) {}
         } message: {

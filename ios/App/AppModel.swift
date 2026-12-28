@@ -10,6 +10,19 @@ struct PreviewGuest: Equatable {
 }
 #endif
 
+#if DEBUG || PREVIEW_BYPASS
+/// 截图和界面测试用的翻译卡：`-LTCards 7` 给七张，`-LTStartMode face_to_face` 打开就是面对面。不写就是新用户的样子。
+enum PreviewCards {
+    static var preferences: TranslationPreferences {
+        let mode = TranslationPreferences.StartMode(rawValue: UserDefaults.standard.string(forKey: "LTStartMode") ?? "") ?? .solo
+        let count = UserDefaults.standard.integer(forKey: "LTCards")
+        let targets = ["en", "ja", "ko", "fr", "ar", "es", "th", "de", "vi", "ru", "pt", "hi", "it", "id"]
+        let pairs = targets.prefix(max(1, count)).map { CardPair("zh", $0) }
+        return TranslationPreferences(startMode: mode, languagePairs: Array(pairs))
+    }
+}
+#endif
+
 /// App 级状态：后端地址、登录状态、本机安装 ID。
 @MainActor
 final class AppModel: ObservableObject {
@@ -18,12 +31,21 @@ final class AppModel: ObservableObject {
             guard !isLoggedIn else { return }
             usedPercent = nil
             planEnding = nil
+            awaitsPlan = false
         }
     }
-    /// 这一期套餐用了百分之多少，给状态胶囊的用量提醒用。后端还没有用量接口，现在一直是 nil，不提醒。
+    /// 这一期套餐用了百分之多少，给状态胶囊的用量提醒用。还没查到、没有套餐时是 nil，不提醒。
     @Published private(set) var usedPercent: Int? = AppModel.testPercent
     /// 套餐或试用剩不到一天。
     @Published private(set) var planEnding: PlanEnding?
+    /// 买成、恢复、续订了一次就加一：开着的设置首页跟着再取一次。
+    @Published private(set) var planChanges = 0
+    /// 刚买了套餐，还没问到它生效。
+    private var awaitsPlan = false
+    /// 问套餐时取的号，和已经用上的那次的号：先问的后回来，不盖掉新的。
+    private var planTicket = 0
+    private var shownPlan = 0
+    private var shownQuota = 0
     /// 服务器没有用量接口：这次打开 App 不再问。
     private var lacksQuota = false
     #if DEBUG || PREVIEW_BYPASS
@@ -33,9 +55,15 @@ final class AppModel: ObservableObject {
     let api: CloudAPIClient
     let installId: String
     private(set) lazy var translator = TranslationController(api: api, installId: installId, history: history)
-    private(set) lazy var subscriptions = SubscriptionStore(api: api)
+    private(set) lazy var subscriptions: SubscriptionStore = {
+        let store = SubscriptionStore(api: api)
+        store.onChange = { [weak self] in self?.planChanged() }
+        return store
+    }()
     /// 翻译记录。截图模式和预览访客用内存里的示例记录，不存盘、不联网。
-    private(set) lazy var history: HistoryStore = usesPreviewData ? .preview() : HistoryStore(api: api)
+    private(set) lazy var history: HistoryStore = usesPreviewData ? .preview() : makeHistory()
+    /// 「自定义」里的打开方式和翻译卡：这台手机留一份，登录着就和云端对齐。
+    private(set) lazy var preferences = makePreferences()
 
     /// 截图模式（`-LTScreen`）或预览访客：账户中心、历史都给示例数据。
     var usesPreviewData: Bool {
@@ -46,6 +74,26 @@ final class AppModel: ObservableObject {
         return false
     }
 
+    private func makeHistory() -> HistoryStore {
+        #if DEBUG || PREVIEW_BYPASS
+        // 假服务器：记录只放内存里，不动这台手机存着的。
+        if TestServer.isOn { return HistoryStore(api: api, fileURL: nil, recordingsFolder: nil) }
+        #endif
+        return HistoryStore(api: api)
+    }
+
+    private func makePreferences() -> PreferencesStore {
+        #if DEBUG || PREVIEW_BYPASS
+        if TestServer.isOn || LaunchScreen.name != nil || ProcessInfo.processInfo.arguments.contains("-skipLogin") {
+            return PreferencesStore(fixed: PreviewCards.preferences)
+        }
+        #endif
+        let key = usesPreviewData ? "lt.translation.preferences.guest" : "lt.translation.preferences"
+        return PreferencesStore(data: UserDefaults.standard.data(forKey: key), cloud: usesPreviewData ? nil : api) {
+            UserDefaults.standard.set($0, forKey: key)
+        }
+    }
+
     /// 「我的」用的数据。每次打开新建一份；预览时不联网。
     func makeAccountCenter() -> AccountCenterModel {
         AccountCenterModel(api: usesPreviewData ? nil : api, installId: installId)
@@ -54,8 +102,17 @@ final class AppModel: ObservableObject {
     init() {
         let base = (Bundle.main.object(forInfoDictionaryKey: "LTAPIBaseURL") as? String)
             .flatMap(URL.init(string:)) ?? URL(string: "https://47-129-170-16.sslip.io")!
-        let store = KeychainTokenStore()
         installId = Self.loadInstallId()
+        #if DEBUG || PREVIEW_BYPASS
+        if TestServer.isOn {
+            api = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(TestServer.tokens), transport: TestServer.shared)
+            isLoggedIn = true
+            UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
+            leaveForTest()
+            return
+        }
+        #endif
+        let store = KeychainTokenStore()
         api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId))
         isLoggedIn = store.read() != nil
         #if DEBUG || PREVIEW_BYPASS
@@ -70,6 +127,18 @@ final class AppModel: ObservableObject {
     }
 
     #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试：屏幕上先留着几句没存的，见 `TestServer`。
+    private func leaveForTest() {
+        let leftover = TestServer.argument("-LTLeftover"), project = TestServer.argument("-LTLeftoverProject")
+        if project != nil {
+            let made = history.createProject(name: TestServer.project, color: 0x30D158, sourceLanguage: nil, targetLanguage: nil)
+            if project == "pending" { history.pendingProject = made?.id }
+        }
+        translator.leaveForTest(solo: leftover == "solo" || leftover == "both" ? TestServer.solo : [],
+                                face: leftover == "face" || leftover == "both" ? TestServer.face : [],
+                                failure: TestServer.argument("-LTFailure"))
+    }
+
     /// 预览用：本地访客，不请求后端，不写入令牌。
     func enterPreviewGuest() {
         previewGuest = PreviewGuest()
@@ -81,6 +150,7 @@ final class AppModel: ObservableObject {
     private func resetStores() {
         history = usesPreviewData ? .preview() : HistoryStore(api: api)
         translator = TranslationController(api: api, installId: installId, history: history)
+        preferences = makePreferences()
     }
 
     private func leavePreviewGuest() {
@@ -144,13 +214,14 @@ final class AppModel: ObservableObject {
         if let owner, owner.lowercased() != user {
             translator.forget()
             history.discardLocal()
+            preferences.reset()
         }
         if owner != user { UserDefaults.standard.set(user, forKey: Self.ownerKey) }
     }
 
     /// 本机马上退出，不等服务器：网络卡着时也不会停在主屏。
     func logout() async {
-        translator.forget()
+        let open = translator.forget()
         #if DEBUG || PREVIEW_BYPASS
         if previewGuest != nil {
             leavePreviewGuest()
@@ -160,41 +231,80 @@ final class AppModel: ObservableObject {
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
+        preferences.reset()
         let old = await api.forgetTokens()
-        translator.forget()
+        let later = translator.forget()
         history.discardLocal()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
-        if let old { Task { await api.revoke(old) } }
+        // 正在翻译的那次先用旧令牌结算，再让令牌作废；都在后台做。
+        let sessions = open + later.filter { session in !open.contains { $0.sessionId == session.sessionId } }
+        if let old { Task { await api.revoke(old, settling: sessions) } }
     }
 
     /// 注销账户成功之后：令牌已经由 `CloudAPIClient.deleteAccount` 清掉，这里收尾本机状态。
     func didDeleteAccount() async {
         translator.forget()
         history.discardLocal()
+        preferences.reset()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
     }
 
     // MARK: - 用量
 
+    private func planChanged() {
+        planChanges += 1
+        awaitsPlan = true
+        Task { await refreshPlan() }
+    }
+
+    /// 买了套餐，也确认生效了：因为套餐停下的那种提醒收掉，别的失败照样留着。`isUsable`：这一期还有用量。
+    private func dropPlanFailure(isUsable: Bool) {
+        guard awaitsPlan else { return }
+        guard case .failed(let message) = translator.phase, let problem = FailureNotice(message: message).planProblem else {
+            awaitsPlan = false
+            return
+        }
+        guard problem == .expired || isUsable else { return }
+        awaitsPlan = false
+        translator.clearFailure()
+    }
+
     /// 重新问一次套餐到期时间和用量。取不到就留着上一次的。
     func refreshPlan() async {
         guard isLoggedIn, !usesPreviewData else { return }
+        planTicket += 1
+        let ticket = planTicket
         let owner = api.signedInUserID
+        var isActive = false
         if let entitlement = try? await api.accountOverview().entitlement {
             var ending = PlanEnding(entitlement, at: Date())
             // App Store 订阅会自动续费，不提醒。
             if ending != nil, let plan = try? await api.currentSubscription().plan, plan != .free { ending = nil }
             guard isLoggedIn, api.signedInUserID == owner else { return }
-            planEnding = ending
+            if ticket > shownPlan {
+                shownPlan = ticket
+                planEnding = ending
+                isActive = entitlement.active
+                // 没有用量接口的服务器，套餐有效就当还能用。
+                if isActive { dropPlanFailure(isUsable: lacksQuota) }
+            }
         }
         guard !lacksQuota else { return }
         do {
             let quota = try await api.accountQuota()
             guard isLoggedIn, api.signedInUserID == owner else { return }
+            guard ticket > shownQuota else { return }
+            shownQuota = ticket
             lacksQuota = quota == nil
             usedPercent = quota?.usedPercent
+            if isActive { dropPlanFailure(isUsable: (usedPercent ?? 0) < 100) }
+        } catch let error as CloudAPIError where error.statusCode == 403 && error.code == "no_entitlement" {
+            // 套餐到期了：旧数字不能再留着。断网这些照旧保留。
+            guard isLoggedIn, api.signedInUserID == owner, ticket > shownQuota else { return }
+            shownQuota = ticket
+            usedPercent = nil
         } catch {}
     }
 
