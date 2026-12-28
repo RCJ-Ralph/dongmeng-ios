@@ -22,8 +22,11 @@ struct LaunchFlow: View {
         ZStack {
             LT.Color.page.ignoresSafeArea()
             if app.isLoggedIn {
-                let isHere = stage == nil || stage?.home != nil
-                MainView(translator: app.translator)
+                let isHere = stage == nil || stage?.isHomeShown == true
+                // 打开时用「自定义」里选的方式和第一张翻译卡；开着的时候改了，下次打开再换。
+                let start = app.preferences.current, pair = start.languagePairs.lazy.compactMap(\.languages).first
+                MainView(translator: app.translator, faceToFace: start.startMode == .faceToFace,
+                         initialSource: pair?.source, initialTarget: pair?.target)
                     .environment(stage)
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
@@ -35,6 +38,7 @@ struct LaunchFlow: View {
                     .transition(.opacity)
             } else if let stage, !stage.isOver {
                 LaunchLayer(stage: stage, onEmail: { showEmail = true })
+                    .id(ObjectIdentifier(stage))
                     .transition(.opacity)
             }
         }
@@ -65,12 +69,12 @@ struct LaunchLayer: View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 if stage.scene == .home {
-                    if stage.home == nil {
+                    if !stage.isHomeShown {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { stage.skip() }
                             .accessibilityHidden(true)
                     }
-                } else if stage.home == nil {
+                } else if !stage.isHomeShown {
                     WelcomeView(stage: stage, onEmail: onEmail)
                 }
                 LaunchArt(stage: stage)
