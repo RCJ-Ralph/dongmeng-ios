@@ -38,4 +38,3 @@ jobs:
       - name: 单元测试
         run: swift test --package-path Packages/LiveTransCore
 
-  shots:
