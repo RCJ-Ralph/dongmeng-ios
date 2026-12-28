@@ -69,6 +69,8 @@ struct ArchiveYearView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ArchiveZoom.space)).minY } action: { [paper] in paper.top = $0 }
             }
             .scrollPosition(id: $top, anchor: .top)
+            // 上面那句只管停到这一年，不让开顶部栏；再对一次，年份落在顶部键下面。
+            .onAppear { scroll.scrollTo(initialYear, anchor: .top) }
             .scrollIndicators(.hidden)
             .modifier(ZoomPart(kind: .year))
             .overlay(alignment: .bottom) { ArchiveBottomFade().modifier(ZoomPart(kind: .yearKeys)) }

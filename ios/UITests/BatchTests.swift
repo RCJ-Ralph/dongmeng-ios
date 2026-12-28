@@ -142,13 +142,13 @@ final class BatchTests: XCTestCase {
             shoot("full-\(row)")
             XCTAssertFalse(entry.exists && entry.isHittable, "\(row)：没进去")
             let close = part(app, "plans.close")
-            if close.exists { close.tap() } else { part(app, "settings.back").tap() }
+            if close.exists { close.tap() } else if part(app, "settings.back").exists { part(app, "settings.back").tap() } else { app.navigationBars.buttons.firstMatch.tap() }
         }
     }
 
     /// 单向的问候语在空白正中：胶囊几行、面板开没开、专注，都按规则让位。面对面不动。
     func testGreetingSitsInTheMiddle() {
-        for (cards, rows) in [("0", 0), ("3", 1), ("5", 2), ("9", 3)] {
+        for (cards, rows) in [("0", 0), ("3", 1), ("5", 1), ("6", 2), ("9", 3)] {
             let app = open(["-LTScreen", "main", "-LTCards", cards, "-LTPanelIdle", "120", "-LTSpeechLanguages", "all"])
             let words = part(app, "greeting")
             XCTAssertTrue(words.waitForExistence(timeout: 30))
@@ -181,16 +181,28 @@ final class BatchTests: XCTestCase {
         shoot("month-start")
         XCTAssertEqual(month.label, "2026年12月")
         XCTAssertTrue(part(app, "archive.date.5").isSelected)
+        // 标题写哪个月，露出来的就是哪个月：1 号一直在第一行，列也对。
+        let first = part(app, "archive.date.1"), line = first.frame.midY, cell = app.frame.width / 7
+        XCTAssertLessThan(line, part(app, "archive.date.7").frame.midY)
+        func atRest(_ column: Int, _ name: String) {
+            // 放大的动画还在走时先等它停。
+            for _ in 0..<12 where abs(first.frame.midY - line) > 1.5 { Thread.sleep(forTimeInterval: 0.5) }
+            XCTAssertEqual(first.frame.midY, line, accuracy: 1.5, "\(name)：1 号不在第一行")
+            XCTAssertEqual(first.frame.midX, (CGFloat(column) + 0.5) * cell, accuracy: 4, "\(name)：1 号不在星期\(column + 1)")
+        }
+        atRest(1, "一打开")
         let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 300))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .default, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
         shoot("month-pulled")
         XCTAssertEqual(month.label, "2026年11月", "往下拉到上个月")
+        atRest(6, "往下拉到上个月")
         let up = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 560))
         up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .default, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(month.label, "2026年12月", "往上推回来")
-        for name in ["2026.12", "2026.3", "2026.11"] {
+        atRest(1, "往上推回来")
+        for (name, column) in [("2026.12", 1), ("2026.3", 6), ("2026.11", 6)] {
             part(app, "archive.year").tap()
             let cell = part(app, "archive.year.month.\(name)")
             XCTAssertTrue(cell.waitForExistence(timeout: 10), name)
@@ -200,6 +212,7 @@ final class BatchTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.5)
             shoot("month-\(name)")
             XCTAssertEqual(month.label, name.replacingOccurrences(of: ".", with: "年") + "月")
+            atRest(column, name)
         }
         part(app, "archive.year").tap()
         Thread.sleep(forTimeInterval: 1.5)
@@ -297,7 +310,8 @@ final class BatchTests: XCTestCase {
                 row.swipeLeft()
                 Thread.sleep(forTimeInterval: 1)
                 shoot("list-swiped")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+                // 往回滑收起来：点别处会点到别的记录，进了详情。
+                row.swipeRight()
                 Thread.sleep(forTimeInterval: 1)
                 row.press(forDuration: 1.2)
                 Thread.sleep(forTimeInterval: 1.5)

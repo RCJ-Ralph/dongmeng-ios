@@ -1,4 +1,5 @@
 import SwiftUI
+import LiveTransCore
 
 // 存档 · 月视图（Figma 20:1445）。一个月接一个月上下滚，停在整月；标题跟着换（2026-12-28 Ralph 定，参照苹果日历）。
 // 停下来的样子和画板一样：大标题、星期行、日期格，下面是选中那天的记录，记录自己滚。
@@ -15,11 +16,7 @@ enum MonthKey {
     }
 
     /// 这个月占几行。
-    static func rows(_ key: Int) -> Int {
-        let calendar = ArchiveData.calendar, month = start(key)
-        let days = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
-        return ((calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7 + days + 6) / 7
-    }
+    static func rows(_ key: Int) -> Int { MonthTape.rows(key) }
 }
 
 struct ArchiveMonthView: View {
@@ -31,8 +28,10 @@ struct ArchiveMonthView: View {
     var onClose: () -> Void
     var open: (ArchiveRoute) -> Void
 
-    /// 最上面是哪个月，滚动位置由它定。
-    @State private var top: Int?
+    /// 前后各一百年，每个月从哪里开始都算好。
+    @State private var tape: MonthTape
+    /// 滚到了哪个月：只画它前后几个月。
+    @State private var here: Int
     @State private var reel: Reel
     @State private var swipe = SwipeGuard()
     @Environment(\.archiveKeyCenter) private var keyCenter
@@ -42,6 +41,8 @@ struct ArchiveMonthView: View {
     /// 滚到了哪个月。只记着，不触发重画。
     private final class Reel {
         var at: MonthReel
+        /// 打开时先滚到位，在这之前量到的不算。
+        var isPlaced = false
         init(_ key: Int) { at = MonthReel(key) }
     }
 
@@ -56,13 +57,16 @@ struct ArchiveMonthView: View {
         self.onClose = onClose
         self.open = open
         let key = MonthKey.of(shownMonth.wrappedValue ?? store.now)
-        _top = State(initialValue: key)
+        _tape = State(initialValue: MonthTape(first: MonthKey.of(store.now) - 1200, count: 2401))
+        _here = State(initialValue: key)
         _reel = State(initialValue: Reel(key))
     }
 
     private var calendar: Calendar { ArchiveData.calendar }
     /// 一周一行：76 + 分隔线。
     private var rowHeight: CGFloat { 76 * u + 1 }
+    /// 每个月后面写下个月「N月」的那一截。
+    private var gap: CGFloat { 52 * u }
 
     var body: some View {
         let entries = store.archive
@@ -103,31 +107,34 @@ struct ArchiveMonthView: View {
             }
             .modifier(ZoomPart(kind: .monthKeys))
         }
-        .onChange(of: shownMonth) { _, _ in follow() }
     }
 
     // MARK: - 一个月接一个月
 
     private func months(_ current: Int, selected: Date?, entries: ArchiveIndex) -> some View {
-        let now = MonthKey.of(store.now), probe = 2 * rowHeight
-        return ScrollView {
-            // 前后各一百年，用到才画。
-            LazyVStack(spacing: 0) {
-                ForEach((now - 1200)...(now + 1200), id: \.self) { key in
-                    page(key, isCurrent: key == current, selected: selected, entries: entries)
-                        .onGeometryChange(for: Bool.self) { proxy in
-                            let frame = proxy.frame(in: .scrollView)
-                            return frame.minY <= probe && frame.maxY > probe
-                        } action: { isHere in
-                            if isHere { arrive(key) }
-                        }
+        let tape = tape, row = rowHeight, gap = gap
+        return ScrollViewReader { scroll in
+            ScrollView {
+                MonthColumn(height: tape.height(row: row, gap: gap)) {
+                    ForEach(tape.shown(here: here, going: current), id: \.self) { key in
+                        page(key, isCurrent: key == current, selected: selected, entries: entries)
+                            .layoutValue(key: MonthColumn.Top.self, value: tape.top(key, row: row, gap: gap))
+                    }
                 }
+                // 露出来的第三行是哪个月，就算滚到了哪个月。
+                .onGeometryChange(for: Int.self) { proxy in
+                    tape.month(at: 2 * row - proxy.frame(in: .scrollView).minY, row: row, gap: gap)
+                } action: { arrive($0) }
             }
-            .scrollTargetLayout()
+            .scrollTargetBehavior(MonthRest(tape: tape, row: row, gap: gap))
+            .scrollIndicators(.hidden)
+            .onAppear {
+                guard !reel.isPlaced else { return }
+                reel.isPlaced = true
+                scroll.scrollTo(current, anchor: .top)
+            }
+            .onChange(of: shownMonth) { _, _ in follow(scroll) }
         }
-        .scrollPosition(id: $top, anchor: .top)
-        .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
-        .scrollIndicators(.hidden)
     }
 
     /// 日期格，后面跟着下个月的「N月」：停下来时它正好在外面，滚的时候分得清哪里换了月。
@@ -145,10 +152,10 @@ struct ArchiveMonthView: View {
                 .fixedSize()
                 .frame(width: 76 * u)
                 .padding(.leading, CGFloat(column) * 76 * u)
-                .frame(height: 52 * u, alignment: .bottom)
+                .frame(height: gap, alignment: .bottom)
                 .accessibilityHidden(true)
         }
-        .frame(height: CGFloat(MonthKey.rows(key)) * rowHeight + 52 * u, alignment: .top)
+        .frame(height: CGFloat(MonthKey.rows(key)) * rowHeight + gap, alignment: .top)
     }
 
     private func pick(_ day: Date) {
@@ -159,13 +166,15 @@ struct ArchiveMonthView: View {
 
     /// 手指滚到了这个月：标题、下面的记录跟着换。
     private func arrive(_ key: Int) {
+        guard reel.isPlaced else { return }
+        if here != key { here = key }
         if reel.at.arrive(key, at: Date()) { shownMonth = MonthKey.start(key) }
     }
 
     private func go(to key: Int) { shownMonth = MonthKey.start(key) }
 
     /// 别处换了月（今天、左右滑、年历里点的、时间轴里翻过去的）：滚过去。近的滚，远的、看不见的时候直接到。
-    private func follow() {
+    private func follow(_ scroll: ScrollViewProxy) {
         let key = MonthKey.of(shownMonth ?? store.now)
         guard key != reel.at.key else { return }
         let isNear = abs(key - reel.at.key) <= 6
@@ -176,9 +185,9 @@ struct ArchiveMonthView: View {
         }
         if isCovered || !isNear || reduceMotion {
             if !isCovered { PageFade.cross() }
-            top = key
+            scroll.scrollTo(key, anchor: .top)
         } else {
-            withAnimation(.smooth(duration: 0.45)) { top = key }
+            withAnimation(.smooth(duration: 0.45)) { scroll.scrollTo(key, anchor: .top) }
         }
     }
 
@@ -210,6 +219,35 @@ struct ArchiveMonthView: View {
             }
         }
         .animation(LT.Motion.appear, value: isAway)
+    }
+}
+
+/// 几个月放在长条里各自的位置上；没画出来的月也占着地方。
+private struct MonthColumn: Layout {
+    struct Top: LayoutValueKey { static let defaultValue: CGFloat = 0 }
+
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for page in subviews {
+            page.place(at: CGPoint(x: bounds.minX, y: bounds.minY + page[Top.self]), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+}
+
+/// 松手停在整月。
+private struct MonthRest: ScrollTargetBehavior {
+    let tape: MonthTape
+    let row: CGFloat
+    let gap: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        target.rect.origin.y = tape.rest(near: target.rect.minY, row: row, gap: gap)
     }
 }
 

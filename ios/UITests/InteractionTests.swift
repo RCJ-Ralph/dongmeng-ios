@@ -946,9 +946,13 @@ final class InteractionTests: XCTestCase {
         // 撤销只留 5 秒，先点它；不多查一遍，免得慢机器上来不及。
         let undo = app.buttons["history.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 2))
-        XCTAssertFalse(row("港口提货").exists)
-        undo.tap()
+        undo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(row("港口提货").waitForExistence(timeout: 2))
+        // 不撤销就真的没了。
+        row("清关文件准备").swipeLeft()
+        app.buttons["删除会话"].tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 2))
+        XCTAssertFalse(row("清关文件准备").exists)
 
         // 搜索键进搜索页；语言名、代号也搜得到。
         app.buttons["archive.search"].tap()
@@ -1294,7 +1298,7 @@ final class InteractionTests: XCTestCase {
         // 往回翻一点，停在中间。
         let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.56))
         let tail = near.frame.minY
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 50)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
         Thread.sleep(forTimeInterval: 1.5)
         let middle = near.frame.minY
         XCTAssertGreaterThan(middle, tail + 20, "翻得动")
@@ -2964,7 +2968,9 @@ final class InteractionTests: XCTestCase {
 
         app.launchArguments = ["-LTScreen", "archive-list"] + full
         app.launch()
-        let footer = app.staticTexts["记录保存在本机。云端历史已满，新的还没同步，删除一些旧记录后会自动补上。"]
+        XCTAssertTrue(app.staticTexts["云端历史已满"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["新的还没同步，删除一些旧记录后会自动补上。"].exists)
+        let footer = app.staticTexts["记录保存在本机。"]
         for _ in 0..<4 where !footer.waitForExistence(timeout: 4) || !footer.isHittable { app.swipeUp() }
         XCTAssertTrue(footer.isHittable)
         Thread.sleep(forTimeInterval: 1)
@@ -3216,7 +3222,10 @@ final class InteractionTests: XCTestCase {
         save(app, "cards-loose.png")
         // 胶囊一直在飘，截图那几秒里它可能已经飘出去了，等它转回来再点。
         let screen = app.windows.firstMatch.frame
-        waitFor("飘一圈会回来，整个露在屏幕里", timeout: 60) { plus.exists && plus.frame.minX > 12 && plus.frame.maxX < screen.width - 12 }
+        waitFor("飘一圈会回来，整个露在屏幕里", timeout: 60) {
+            guard let frame = try? plus.snapshot().frame else { return false }
+            return frame.minX > 12 && frame.maxX < screen.width - 12
+        }
         plus.tap()
         waitFor("存好以后没有加号", timeout: 20) { !plus.exists }
         XCTAssertEqual(target.label, name)
