@@ -23,9 +23,12 @@ public protocol HistorySyncHost: AnyObject {
 @MainActor
 public final class HistorySync {
     public nonisolated static let retryInterval: TimeInterval = 3600
+    /// 接口一次最多收这么多条。
+    private nonisolated static let batchLimit = 100
+    private nonisolated static let suspectLimit = 3
 
     private let now: () -> Date
-    /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
+    /// 服务器有没有部署项目（迁移 000021）：nil 还不知道，带 projects=1 拉取成功才算有。
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
     /// 上次说放不下是什么时候。不存盘：重开 App 会再试一次。
@@ -59,9 +62,18 @@ public final class HistorySync {
     private func push(_ cloud: some HistoryCloud, _ host: some HistorySyncHost, _ isCurrent: () -> Bool,
                       skipsRejected: Bool = false) async throws {
         try check(isCurrent)
+        // 旧服务器回 400 不说是哪一条：一次少推一半，直到只剩那一条。
+        var limit = Self.batchLimit
+        var hasAccepted = false
+        // 单独推也被拒绝的。别的还一条都没收，分不清是这一条不行还是服务器不行，先放一边。
+        var suspects: [String] = []
+        var refusal: CloudAPIError?
         while true {
-            let batch = nextBatch(host.library)
-            guard !batch.isEmpty else { return }
+            let batch = Array(nextBatch(host.library).filter { !suspects.contains($0.operationId) }.prefix(limit))
+            guard !batch.isEmpty else {
+                if let refusal { throw refusal }
+                return
+            }
             do {
                 try await cloud.pushHistory(batch)
                 try check(isCurrent)
@@ -84,7 +96,29 @@ public final class HistorySync {
                 host.update { skipped = $0.skip(error.rejectedOperation ?? "") }
                 guard skipped else { throw error }
                 continue
+            } catch let error as CloudAPIError where error.statusCode == 400 && error.operationId == nil {
+                try check(isCurrent)
+                if batch.count > 1 {
+                    limit = batch.count / 2
+                    continue
+                }
+                let id = batch[0].operationId
+                if hasAccepted {
+                    host.update { _ = $0.skip(id) }
+                } else {
+                    suspects.append(id)
+                    refusal = error
+                    // 接连几条都不收，是服务器的问题：都留在队列里，下次再推。
+                    if suspects.count >= Self.suspectLimit { throw error }
+                }
+                continue
             }
+            // 收了别的，那几条就确实是自己不行：跳过。
+            hasAccepted = true
+            limit = min(limit * 2, Self.batchLimit)
+            for id in suspects { host.update { _ = $0.skip(id) } }
+            suspects = []
+            refusal = nil
             if batch.contains(where: { $0.kind == .turnUpsert }) { refusedAt = nil }
             host.update { $0.acknowledge(batch) }
         }
