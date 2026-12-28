@@ -14,6 +14,7 @@ struct WelcomeView: View {
     @State private var isAsking = false
     /// 手指从哪开始的。
     @State private var touch: Touch?
+    @GestureState private var isTouching = false
 
     private enum Touch { case mark, line, none }
 
@@ -78,6 +79,7 @@ struct WelcomeView: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isTouching) { _, touching, _ in touching = true }
                     .onChanged { value in
                         let distance = hypot(value.translation.width, value.translation.height)
                         if touch == nil {
@@ -102,6 +104,17 @@ struct WelcomeView: View {
                         touch = nil
                     }
             )
+            .onChange(of: isTouching) { _, isTouching in
+                guard !isTouching else { return }
+                Task {
+                    // 来电、系统手势打断了，没有「松手」：晚一点补上，画面不停在按着的样子。
+                    try? await Task.sleep(for: .seconds(0.08))
+                    guard !self.isTouching, let left = touch else { return }
+                    if left == .mark { stage.lift() }
+                    if left == .line { stage.swipe(0) }
+                    touch = nil
+                }
+            }
             .accessibilityHidden(true)
     }
 
