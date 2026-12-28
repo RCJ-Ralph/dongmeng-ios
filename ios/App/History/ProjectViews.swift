@@ -480,10 +480,8 @@ struct ProjectPage: View {
 
     var body: some View {
         Group {
-            if let project = store.library.project(projectId) {
-                page(project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
-            } else if let leaving {
-                page(leaving.project, leaving.records)
+            if let (project, records) = found ?? leaving {
+                page(project, records)
             } else {
                 VStack(spacing: 0) {
                     ProjectTopBar {
@@ -501,6 +499,11 @@ struct ProjectPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(LT.Color.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var found: (project: HistoryProject, records: [ArchiveEntry])? {
+        guard let project = store.library.project(projectId) else { return nil }
+        return (project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
     }
 
     private var backKey: some View {
