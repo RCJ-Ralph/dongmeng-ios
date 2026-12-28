@@ -75,11 +75,19 @@ struct GreetingScene: View {
         }
     }
 
+    /// 换了语言：旧的一句淡掉，新的接着从头打。
+    private static let leaves = AnyTransition.asymmetric(insertion: .identity,
+                                                         removal: .opacity.animation(.easeOut(duration: ModeSwitch.changeTime)))
+
     // MARK: - 正中那句
 
     private func center(_ layout: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> some View {
         let isShown = scene.greetsSolo
-        return GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
+        return ZStack(alignment: .topLeading) {
+            GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
+                .id(soloText)
+                .transition(Self.leaves)
+        }
             .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
             .modifier(Spoken(text: soloText, id: "greeting", isOn: !isFace && isShown))
             .scaleEffect(isShown || reduceMotion ? 1 : 0.9)
@@ -100,7 +108,11 @@ struct GreetingScene: View {
         let name = side == .near ? "near" : "far"
         let isShown = scene.greetsFace
         return VStack(alignment: .leading, spacing: 0) {
-            GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
+            ZStack(alignment: .topLeading) {
+                GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
+                    .id(side == .near ? nearText : farText)
+                    .transition(Self.leaves)
+            }
                 .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
                 .allowsHitTesting(false)
                 .modifier(Spoken(text: side == .near ? nearText : farText, id: "f2f.\(name).greeting", isOn: isFace && isShown))
@@ -127,6 +139,9 @@ struct GreetingScene: View {
                 .font(language.nativeNameFont(L.nameSize * sx))
                 .lineLimit(1)
                 .fixedSize()
+                .id(language.id)
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)),
+                                        removal: .opacity.animation(.easeOut(duration: 0.15))))
                 // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
                 .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
             Chevron()
@@ -137,6 +152,8 @@ struct GreetingScene: View {
         }
         .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
         .animation(.easeOut(duration: 0.25), value: isEditing)
+        // 名字长短不一样，箭头挪过去。
+        .animation(LT.Motion.settle(reduceMotion, 0.3), value: language.id)
         .padding(.horizontal, 10 * sx)
         .frame(height: L.nameHeight * sy)
         .contentShape(Rectangle())
