@@ -89,6 +89,8 @@ public struct NoticeMotion: Equatable, Sendable {
 
     /// 从菜单键里挤出来多少。
     public var out: CGFloat { outSpring.value }
+    /// 旁边的东西该让出多少。减弱动态效果时 `out` 一直是 1，没有消息就不用让；淡出的途中还让着，淡完才收回。
+    public var room: CGFloat { notice == nil ? 0 : max(0, out) }
     /// 0 连着，1 刚断，2 尖角收完。
     public var cut: CGFloat { cutSpring.value }
     /// 0 是圆，1 全拉开。

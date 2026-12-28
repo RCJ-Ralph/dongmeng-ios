@@ -81,10 +81,8 @@ private struct SplitHalf: View {
     @State private var topID: UUID?
     /// 用大字的那一句。滚动停下后才换成最前面那句，滚动途中不重排；nil 时是最新一句。
     @State private var largeID: UUID?
-    /// 拖定位条时从第几句（带小数）开始拖；没在拖是 nil。
-    @State private var scrubStart: Double?
-    /// 开始拖时，正文比按比例算的位置多走了多少；见 `SplitRoll.scrub`。
-    @State private var scrubLead: CGFloat = 0
+    /// 拖定位条时从哪开始拖；没在拖是 nil。
+    @State private var scrubStart: SplitScrub?
     /// 手指在定位条上。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
     @GestureState private var isScrubbing = false
     /// 滑到位了、停下了，各记一次。
@@ -186,7 +184,13 @@ private struct SplitHalf: View {
         .onChange(of: texts.first?.id) { _, latest in
             // 正在看最新一句就跟着走；往回看的这一半不动。
             // 自己开口多出来的一句也跟着走，不亮小点。
-            guard followsLatest || isTalking || !texts.contains(where: { $0.id == topID }) else { return }
+            let isReading = texts.contains { $0.id == topID }
+            guard followsLatest || isTalking || !isReading else { return }
+            // 手指正拖着定位条：位置由手定，新的一句先记成没看过。
+            if scrubStart != nil, isReading {
+                followsLatest = false
+                return
+            }
             followsLatest = true
             seenID = latest
             glide(to: 0, duration: 0.46)
@@ -202,7 +206,7 @@ private struct SplitHalf: View {
         }
         .onChange(of: talkTicks) { _, _ in
             // 自己开口说话就回到最新一句；另一半不受影响。
-            if topIndex > 0 { glide(to: 0, duration: 0.46) }
+            if scrubStart == nil, topIndex > 0 { glide(to: 0, duration: 0.46) }
         }
         .onChange(of: glideTicks) { _, _ in
             // 滑完再对准一次，差的那点小数去掉。
@@ -322,10 +326,14 @@ private struct SplitHalf: View {
     /// 每排一次版、每滚一帧都会来。
     private func rolled(_ rows: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
+        let before = roll.rows
         roll.rows = rows.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
-           roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        if roll.holds(stamp, reading: topID), let topID, !followsLatest, roll.glide == nil {
+            if scrubStart != nil || roll.isMoving {
+                if roll.nudge(from: before, reading: topID) { return }
+            } else if roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        }
         guard let place = roll.place(inset: L.textTop * sy) else { return }
         if roll.lineHeight != place.lineHeight { roll.lineHeight = place.lineHeight }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。
@@ -406,15 +414,14 @@ private struct SplitHalf: View {
                     guard abs(move.height) > 4, abs(move.height) > abs(move.width) else { return }
                     beginScrub()
                 }
-                guard let start = scrubStart else { return }
-                let position = bar.position(from: start, draggedBy: move.height)
+                guard let scrub = scrubStart, let (start, position) = scrub.position(draggedBy: move.height, in: texts.map(\.id)) else { return }
                 let index = Int(position)
                 guard texts.indices.contains(index) else { return }
                 let before = topID
                 show(texts[index].id, position - Double(index))
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
-                let lead = scrubLead * max(0, 1 - abs(position - start))
+                let lead = scrub.lead * max(0, 1 - abs(position - start))
                 if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) {
                     roll.proxy?.scrollTo(texts[index].id, anchor: .top)
                 }
@@ -439,8 +446,9 @@ private struct SplitHalf: View {
                 show(place.id, place.fraction)
             }
         }
-        scrubStart = Double(base) + roll.fraction
-        scrubLead = texts.indices.contains(base) ? roll.lead(id: texts[base].id, fraction: roll.fraction, inset: L.textTop * sy) : 0
+        guard texts.indices.contains(base) else { return }
+        let id = texts[base].id
+        scrubStart = SplitScrub(id: id, fraction: roll.fraction, lead: roll.lead(id: id, fraction: roll.fraction, inset: L.textTop * sy), bar: bar)
     }
 
     private func endScrub() {

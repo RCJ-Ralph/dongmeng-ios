@@ -84,7 +84,8 @@ struct GreetingScene: View {
     private func center(_ layout: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> some View {
         let isShown = scene.greetsSolo
         return ZStack(alignment: .topLeading) {
-            GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
+            GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), isTyping: turn.caret(.solo, in: scene) > 0,
+                          stage: stage, place: .solo)
                 .id(soloText)
                 .transition(Self.leaves)
         }
@@ -109,7 +110,8 @@ struct GreetingScene: View {
         let isShown = scene.greetsFace
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
+                GreetingLines(layout: layout, letters: turn.letters(place, in: scene), isTyping: turn.caret(place, in: scene) > 0,
+                              stage: stage, place: place)
                     .id(side == .near ? nearText : farText)
                     .transition(Self.leaves)
             }
@@ -232,8 +234,11 @@ private struct Spoken: ViewModifier {
 private struct GreetingLines: View {
     let layout: GreetingLayout
     let letters: Int
-    let caret: Double
-    let isCentered: Bool
+    /// 光标跟着字走；打完以后闪多亮由 `GreetingCaret` 自己看。
+    let isTyping: Bool
+    let stage: ModeStage
+    let place: ModeSwitch.Place
+    private var isCentered: Bool { place == .solo }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -247,14 +252,7 @@ private struct GreetingLines: View {
                         .offset(x: layout.leading(index, letters: letters, isCentered: isCentered), y: CGFloat(index) * layout.lineHeight)
                 }
             }
-            if caret > 0 {
-                let mark = layout.caret(letters: letters, isCentered: isCentered)
-                RoundedRectangle(cornerRadius: SwitchLine.width / 2)
-                    .fill(LT.Color.text)
-                    .frame(width: SwitchLine.width, height: mark.height)
-                    .offset(x: mark.center.x - SwitchLine.width / 2, y: mark.center.y - mark.height / 2)
-                    .opacity(caret)
-            }
+            GreetingCaret(mark: layout.caret(letters: letters, isCentered: isCentered), isTyping: isTyping, stage: stage, place: place)
         }
         // 每一帧露出几个字、排在哪都已经算好，不再叠别处的动画。
         .transaction { $0.animation = nil }
@@ -265,6 +263,25 @@ private struct GreetingLines: View {
         guard shown < row.count else { return head.font(Font(row.font)) }
         let tail = Text(verbatim: String(row.text.dropFirst(shown))).foregroundColor(.clear)
         return (head + tail).font(Font(row.font))
+    }
+}
+
+/// 问候语后面的光标。打完以后要闪 1.5 秒，每帧重画的只有这一小块。
+private struct GreetingCaret: View {
+    let mark: SwitchLine.Caret
+    let isTyping: Bool
+    let stage: ModeStage
+    let place: ModeSwitch.Place
+
+    var body: some View {
+        let light = isTyping ? 1 : stage.blinks[place.rawValue]
+        if light > 0 {
+            RoundedRectangle(cornerRadius: SwitchLine.width / 2)
+                .fill(LT.Color.text)
+                .frame(width: SwitchLine.width, height: mark.height)
+                .offset(x: mark.center.x - SwitchLine.width / 2, y: mark.center.y - mark.height / 2)
+                .opacity(light)
+        }
     }
 }
 

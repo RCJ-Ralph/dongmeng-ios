@@ -48,6 +48,8 @@ import LiveTransCore
     /// 多久没人碰了。
     @ObservationIgnored private var resting = 0.0
     @ObservationIgnored private let feel = LaunchFeel()
+    /// 落到话筒之前又预备过一次。
+    @ObservationIgnored private var isPrimed = false
 
     /// 1 是 393 宽的画板上的 1。
     var unit: CGFloat { size.width / LoginShow.Layout.width }
@@ -130,6 +132,11 @@ import LiveTransCore
             show.step(step)
             rest -= step
         }
+        // 预备一次只管一两秒，落到话筒在 2 秒，快到时再预备一次。
+        if scene == .home, !isPrimed, show.time > 1.5 {
+            isPrimed = true
+            feel.prepare()
+        }
         for touch in show.takeTouches() { feel.play(touch) }
         if !texts.isEmpty {
             measure(show.frame.line.phrase)
@@ -194,8 +201,14 @@ import LiveTransCore
     func tap(_ point: CGPoint) { change { $0.tap(x: point.x / unit, y: point.y / unit) } }
     func drag(_ distance: CGFloat) { change { $0.drag(distance / unit) } }
     func swipe(_ distance: CGFloat) { change { $0.swipe(distance / unit) } }
-    func beginSignIn() { change { $0.beginSignIn() } }
-    func succeed() { change { $0.succeed() } }
+    func beginSignIn() {
+        feel.prepare()
+        change { $0.beginSignIn() }
+    }
+    func succeed() {
+        feel.prepare(isSigningIn: true)
+        change { $0.succeed() }
+    }
     func fail() { change { $0.fail() } }
 }
 
@@ -306,9 +319,10 @@ private final class LeanSensor {
     private let medium = UIImpactFeedbackGenerator(style: .medium)
     private let notice = UINotificationFeedbackGenerator()
 
-    func prepare() {
+    func prepare(isSigningIn: Bool = false) {
         light.prepare()
         medium.prepare()
+        if isSigningIn { notice.prepare() }
     }
 
     func play(_ touch: LoginShow.Touch) {

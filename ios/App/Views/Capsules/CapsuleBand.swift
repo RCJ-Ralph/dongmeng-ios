@@ -525,7 +525,7 @@ struct CapsuleFollower: View {
     private var follow: CapsuleStage.Follow {
         guard isFace, !keys.isFocused else { return .init() }
         let motion = notices.motion, key = NoticeRow.height
-        let out = max(0, motion.out), reach = key + (motion.length - key) * max(0, motion.open)
+        let out = motion.room, reach = key + (motion.length - key) * max(0, motion.open)
         let right = width - inset - (key + NoticeRow.gap) * out
         return .init(fan: max(0, keys.fan.out(.menu)), notice: out, left: out > 0.001 && motion.open > 0.001 ? right - reach : nil,
                      isOpen: notices.notice != nil && !notices.isCircle && motion.open > 0.03)

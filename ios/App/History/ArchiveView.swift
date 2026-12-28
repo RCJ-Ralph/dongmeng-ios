@@ -874,6 +874,8 @@ private struct ArchiveDayPage: View {
     /// 这次触摸已经认成左右滑：松手时日程块上的按钮也会收到一下点击（SwiftUI 的按钮手势和窗口上的
     /// 横向拖动同时识别，取消触摸也拦不住，CI 49768158618 / 49771627130 滑完都打开了记录），这时不开记录。
     @State private var swiping = false
+    /// 只在第一次进来时滚到有记录的钟点，看完一条回来还停在原处。
+    @State private var hasShown = false
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
@@ -890,6 +892,8 @@ private struct ArchiveDayPage: View {
             }
             .scrollIndicators(.hidden)
             .onAppear {
+                guard !hasShown else { return }
+                hasShown = true
                 let hour = entries.first.map { ArchiveData.calendar.component(.hour, from: $0.start) - 1 } ?? 8
                 proxy.scrollTo("hour-\(min(max(hour, 0), 23))", anchor: .top)
             }
@@ -1212,6 +1216,8 @@ struct ArchiveRecordView: View {
     @State private var titleDraft = ""
     @State private var titleError: String?
     @State private var confirmDelete = false
+    /// 在这一页点了删除：退场的途中还画着它，不闪出「已删除」。在别处删掉的不算。
+    @State private var leaving: HistorySessionRecord?
     @State private var moving = false
     /// 只拿着，不看它：播放时一秒变十次，跟着变的只有播放器那一块。
     @StateObject private var held = HeldPlayback()
@@ -1225,7 +1231,7 @@ struct ArchiveRecordView: View {
     private static let transcriptId = "archive.record.transcript"
 
     var body: some View {
-        if let session = store.library.session(sessionId) {
+        if let session = store.library.session(sessionId) ?? leaving {
             let project = store.library.project(session.projectId)
             let entry = ArchiveData.entry(session, project: project)
             ScrollViewReader { scroll in
@@ -1244,6 +1250,7 @@ struct ArchiveRecordView: View {
                     moreMenu(session)
                         .confirmationDialog("删除“\(entry.title)”？", isPresented: $confirmDelete, titleVisibility: .visible) {
                             Button("删除会话", role: .destructive) {
+                                leaving = session
                                 store.delete(sessionId)
                                 Feel.deleted()
                                 onBack()

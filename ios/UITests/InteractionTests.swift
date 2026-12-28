@@ -2344,6 +2344,56 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
+    /// 定位条上写着第几句、一共几句。
+    private func place(_ bar: XCUIElement) -> (index: Int, count: Int) {
+        let numbers = (bar.value as? String ?? "").split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return numbers.count < 2 ? (0, 0) : (numbers[0], numbers[1])
+    }
+
+    /// 往回看时手指按在字幕上不放，来了几句新的，正在看的那句不动（2026-12-28）。
+    func testSoloNewSentenceUnderFinger() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-24-at11", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        let current = app.descendants(matching: .any)["solo.current"].firstMatch
+        XCTAssertTrue(app.buttons["solo.mic"].waitForExistence(timeout: 8))
+        expectation(for: NSPredicate { _, _ in self.place(bar).index == 12 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
+        app.buttons["solo.mic"].tap()
+        let label = current.label, before = place(bar)
+        let finger = current.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        finger.press(forDuration: 0.2, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 8)), withVelocity: .slow, thenHoldForDuration: 8)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "按着的时候没来新句子")
+        XCTAssertEqual(current.label, label, "手指按着时新句子不能把正在看的顶走")
+        XCTAssertEqual(after.index - before.index, after.count - before.count)
+        save(app, "solo-finger-new.png")
+    }
+
+    /// 慢慢拖定位条，途中来了新句子：手指走几格就是几句，不多不少，也不自己滑到最新（2026-12-28）。
+    func testSoloNewSentenceWhileScrubbing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-12-at3", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        XCTAssertTrue(app.buttons["solo.mic"].waitForExistence(timeout: 8))
+        expectation(for: NSPredicate { _, _ in self.place(bar).index == 4 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
+        let pitch = app.frame.height / 852 * 11
+        app.buttons["solo.mic"].tap()
+        let before = place(bar)
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 5 * pitch)), withVelocity: XCUIGestureVelocity(8),
+                     thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "拖着的时候没来新句子")
+        XCTAssertEqual(after.index - before.index, 5 + after.count - before.count)
+        save(app, "solo-scrub-new.png")
+    }
+
     /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时间在底下，和它互不影响。
     func testSoloCapsuleBesideZoomKey() {
         func open(_ screen: String) -> XCUIApplication {

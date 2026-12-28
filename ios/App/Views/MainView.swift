@@ -190,7 +190,7 @@ struct MainView: View {
     }
 
     private var conversationInputVisible: Bool {
-        scenePhase == .active && !showArchive && !showProjects && accountCenter == nil
+        scenePhase == .active && !showArchive && !showProjects && accountCenter == nil && usageAccount == nil
     }
 
     /// 话筒用不了：变暗（面对面两只一起），提示胶囊一直在。
@@ -1099,6 +1099,8 @@ struct MainView: View {
             app.relogin()
         case .openArchive:
             app.history.dismissCloudFull()
+            // 从首页打开，不停在上次从菜单点开的那条记录。
+            archiveSession = nil
             showArchive = true
         case .showUsage:
             usageAccount = app.makeAccountCenter()

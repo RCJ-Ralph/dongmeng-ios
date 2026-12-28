@@ -222,7 +222,13 @@ final class UsageStatsStore: ObservableObject {
         self.now = now
     }
 
-    /// 重新进用量页：按现在的时间重取，刚翻的、过了零点的都算进来。
+    /// 过了零点，或者换了时区：手上的都不是按今天算的了。
+    func isOutdated(now: Date) -> Bool {
+        let current = followsSystem ? Calendar.heatmap : calendar
+        return current.timeZone != calendar.timeZone || current.startOfDay(for: now) != today
+    }
+
+    /// 第一次进用量页、下拉刷新：按现在的时间重取，刚翻的、过了零点的都算进来。
     func reset(now: Date) {
         epoch += 1
         if followsSystem { calendar = Calendar.heatmap }

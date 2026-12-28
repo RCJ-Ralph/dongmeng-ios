@@ -83,6 +83,8 @@ struct CustomPage: View {
             guard fullTicks > 0 else { return }
             withAnimation(.easeOut(duration: 0.3)) { isFullLit = true }
             try? await Task.sleep(for: .seconds(1.1))
+            // 又点了一下 ＋：刚亮起来的那次自己会关。
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.5)) { isFullLit = false }
         }
     }

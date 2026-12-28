@@ -13,9 +13,9 @@ struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
 
     /// 两样一起取：前一个慢或者断了，不耽误后一个。
-    private func load() async {
+    private func load(isRefresh: Bool = false) async {
         async let home: Void = model.refresh()
-        async let usage: Void = model.loadUsage()
+        async let usage: Void = model.loadUsage(isRefresh: isRefresh)
         _ = await (home, usage)
     }
 
@@ -59,7 +59,7 @@ struct AccountUsagePage: View {
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable { await load(isRefresh: true) }
     }
 }
 

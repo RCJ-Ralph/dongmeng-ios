@@ -6,6 +6,10 @@ import LiveTransCore
 @Observable final class ModeStage {
     /// 每帧都变，只让真正要重画的小块去读（`ModeMoving`）。
     private(set) var turn: ModeSwitch
+    /// 打完以后光标闪到有多亮，按 `ModeSwitch.Place` 排。只有光标自己读它，闪的时候别处不重画。
+    private(set) var blinks = [Double](repeating: 0, count: ModeSwitch.Place.allCases.count)
+    /// 真正往前走的那一份，光标闪到哪也在里面。改它，不改 `turn`。
+    @ObservationIgnored private var whole: ModeSwitch
     private(set) var scene = ModeSwitch.Scene()
     /// 停在哪一边，或者正往哪一边切。和 `turn` 不同，切换时只变一次。
     private(set) var isFace: Bool
@@ -25,6 +29,7 @@ import LiveTransCore
     /// `stillFrames`：正切到 `isFace` 这一边，停在第几帧。
     init(isFace: Bool = false, stillFrames: Int? = nil) {
         turn = ModeSwitch(isFace: isFace)
+        whole = ModeSwitch(isFace: isFace)
         self.isFace = isFace
         showsFaceCapsule = isFace
         self.stillFrames = stillFrames
@@ -36,10 +41,12 @@ import LiveTransCore
         let before = scene
         scene = next
         guard stillFrames == nil else { return freeze() }
-        if !before.greetsSolo, next.greetsSolo { turn.type(.solo) }
-        if !before.greetsFace, next.greetsFace {
-            turn.type(.near)
-            turn.type(.far)
+        change { stage in
+            if !before.greetsSolo, next.greetsSolo { stage.type(.solo) }
+            if !before.greetsFace, next.greetsFace {
+                stage.type(.near)
+                stage.type(.far)
+            }
         }
         run()
     }
@@ -49,12 +56,12 @@ import LiveTransCore
         guard texts[place] != text else { return }
         let types = texts[place] != nil || (typesFirst && LaunchScreen.name == nil)
         texts[place] = text
-        turn.say(TypingRhythm(text), at: place, types: types)
+        change { $0.say(TypingRhythm(text), at: place, types: types) }
         if stillFrames == nil { run() } else { freeze() }
     }
 
     func turn(toFace isFace: Bool) {
-        turn.turn(toFace: isFace, in: scene)
+        change { $0.turn(toFace: isFace, in: scene) }
         self.isFace = isFace
         isTurning = turn.isTurning
         isMoving = true
@@ -63,7 +70,7 @@ import LiveTransCore
 
     /// 直接停在这一边。
     func settle(isFace: Bool) {
-        var next = turn
+        var next = whole
         next.settle(isFace: isFace)
         apply(next)
     }
@@ -76,8 +83,21 @@ import LiveTransCore
         return layout
     }
 
+    /// 只动数据，别的状态等下一帧再算。
+    private func change(_ body: (inout ModeSwitch) -> Void) {
+        body(&whole)
+        publish()
+    }
+
+    private func publish() {
+        let still = whole.withoutBlink, lit = ModeSwitch.Place.allCases.map { whole.blink($0) }
+        if turn != still { turn = still }
+        if blinks != lit { blinks = lit }
+    }
+
     private func apply(_ next: ModeSwitch) {
-        if turn != next { turn = next }
+        whole = next
+        publish()
         if isFace != next.isFace { isFace = next.isFace }
         if isTurning != next.isTurning { isTurning = next.isTurning }
         let moves = next.isTurning && abs(next.progress - (next.isFace ? 1 : 0)) > 0.004
@@ -91,7 +111,7 @@ import LiveTransCore
         guard ticker == nil else { return }
         ticker = FrameTicker { [weak self] dt in
             guard let self else { return false }
-            var next = turn
+            var next = whole
             let moves = next.step(dt, in: scene)
             apply(next)
             if !moves { ticker = nil }
