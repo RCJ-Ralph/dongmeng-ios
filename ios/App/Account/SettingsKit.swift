@@ -25,8 +25,8 @@ enum SettingsMetrics {
     static let headerGap: CGFloat = 8
     static let cardGap: CGFloat = 24
     static let close: CGFloat = 44
-    /// 关闭键顶离面板顶 15。
-    static let closeTop: CGFloat = 15
+    /// 全屏打开：关闭键中心离安全区顶 23，和存档、项目几页同一行（2026-12-28 Ralph：设置也全屏）。
+    static let closeTop: CGFloat = 1
     /// 画板上标题正中到内容是 28.5，系统导航栏 iOS 26 是 32.5、以前是 22.5：内容往上收或往下让，到同一个高度。
     static let lift: CGFloat = {
         if #available(iOS 26.0, *) { return -4 }

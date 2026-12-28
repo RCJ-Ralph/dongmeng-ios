@@ -14,7 +14,7 @@ struct ArchiveSearchView: View {
     var open: (ArchiveRoute) -> Void
 
     /// 时间轴里最后看的那天：看完回来，月历选它。
-    var viewedDay: Date?
+    var viewedDay: ViewedDay?
 
     @State private var query: String
     private let startsWithQuery: Bool
@@ -27,7 +27,7 @@ struct ArchiveSearchView: View {
     @Environment(\.archiveMicBusy) private var micBusy
     @Environment(\.openURL) private var openURL
 
-    init(store: HistoryStore, initialQuery: String, viewedDay: Date? = nil, onClose: @escaping () -> Void,
+    init(store: HistoryStore, initialQuery: String, viewedDay: ViewedDay? = nil, onClose: @escaping () -> Void,
          open: @escaping (ArchiveRoute) -> Void) {
         self.store = store
         self.viewedDay = viewedDay
@@ -68,7 +68,7 @@ struct ArchiveSearchView: View {
             if !hasShown, !startsWithQuery { focused = true }
             hasShown = true
         }
-        .onChange(of: viewedDay) { _, day in pickedDay = day }
+        .onChange(of: viewedDay) { _, viewed in pickedDay = viewed?.day }
         .onDisappear { dictation.stop() }
         // 自己打字了就不再听，免得识别结果盖掉刚打的字。
         .onChange(of: focused) { _, typing in if typing { dictation.cancel() } }

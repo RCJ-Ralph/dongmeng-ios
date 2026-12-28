@@ -39,12 +39,24 @@ struct TalkEdge: View {
 
     var body: some View {
         ZStack {
+            // 撑住大小：蓝边拿掉以后这里还是整枚键那么大，正在淡掉的蓝边才留在原位。
+            Color.clear
             if isTalking {
                 TalkLight(isEnding: isEnding, unit: unit).transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.24, dampingFraction: 1), value: isTalking)
+        .animation(.spring(response: isTalking ? 0.24 : Self.leaving, dampingFraction: 1), value: isTalking)
+        .allowsHitTesting(false)
     }
+
+    private static let leaving: Double = {
+        #if DEBUG
+        // 界面测试用 `-LTEdgeLeave 3` 放慢松手以后的淡出，好截到半路。
+        let slow = UserDefaults.standard.double(forKey: "LTEdgeLeave")
+        if slow > 0 { return slow }
+        #endif
+        return 0.24
+    }()
 }
 
 /// 从正上方起画一圈胶囊（宽高相等时是圆），两头同时往正下方收。

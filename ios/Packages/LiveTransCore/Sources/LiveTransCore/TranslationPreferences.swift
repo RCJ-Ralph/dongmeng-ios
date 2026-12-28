@@ -248,6 +248,28 @@ public final class PreferencesStore {
         persist(nil)
     }
 
+    /// 退出登录、换人登录：这个账户的卡收在这台手机里，等它再登录时拿回来，别的账户看不到；眼前的清掉。
+    /// 服务器没有存卡的接口、或者还没来得及存上去时，不这样做就全丢了。
+    public func leave(owner: String?, shelf: UserDefaults) {
+        if let owner {
+            shelf.set(state == PreferencesSync() ? nil : try? JSONEncoder().encode(state), forKey: Self.shelfKey(owner))
+        }
+        reset()
+    }
+
+    /// 登录进来：这台手机上收着这个账户的卡就拿回来，之后照常和云端对。
+    public func enter(owner: String, shelf: UserDefaults) {
+        let key = Self.shelfKey(owner)
+        guard let data = shelf.data(forKey: key) else { return }
+        shelf.removeObject(forKey: key)
+        // 眼前已经有改动的（一直没登出）听眼前的。
+        guard state == PreferencesSync(), let saved = try? JSONDecoder().decode(PreferencesSync.self, from: data) else { return }
+        state = saved
+        publish()
+    }
+
+    private static func shelfKey(_ owner: String) -> String { "lt.translation.preferences.of." + owner }
+
     private func publish() {
         if current != state.current { current = state.current }
         persist(try? JSONEncoder().encode(state))

@@ -109,6 +109,7 @@ final class FaceToFaceSession {
     var onWaiting: ((Bool) -> Void)?
     private var waiting: Task<Void, Never>?
     var hasUnsaved: Bool { !unsaved.isEmpty }
+    var unsavedCount: Int { unsaved.count }
     /// 还有话没翻完。
     var hasPending: Bool { !turns.isEmpty }
     /// 点了「结束并保存」，在等最后一句翻完；不再出声，也不再更新屏幕。
@@ -632,8 +633,20 @@ final class FaceToFaceSession {
         history?.record(record, sessionId: archive.id, kind: .faceToFace, startedAt: archive.startedAt, project: project)
     }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试用：当作说过这几句，都没存。
+    func leaveForTest(_ lines: [SubtitleTranscript.Line]) {
+        unsaved = lines.map {
+            HistoryTurnRecord(id: $0.id.uuidString.lowercased(), sourceLanguage: "zh", targetLanguage: "en", sourceText: $0.source,
+                              translatedText: $0.translation, completedAt: $0.completedAt ?? Date())
+        }
+    }
+    #endif
+
     /// 「结束并保存」：没跟着录音存的句子也存下来。正在录就并进这段录音，没录就单独一条。
-    func saveUnsaved() {
+    /// `project`：已经停了的那一段，这时才定放进哪个项目。
+    func saveUnsaved(in project: HistoryStore.ReservedProject? = nil) {
+        if let project { self.project = project }
         for record in unsaved { save(record, in: archive ?? whole) }
         unsaved = []
     }

@@ -361,6 +361,8 @@ final class CloudAPIClientTests: XCTestCase {
         let transport = FakeTransport([
             (404, "404 page not found"),
             (200, #"{"plan":"pro","period_end":"2027-01-01T00:00:00Z","credits_total":300,"credits_used":270}"#),
+            (200, #"{"plan":"pro","seconds_total":18000,"seconds_used":7560,"credits_total":18000,"credits_used":7560}"#),
+            (200, #"{"plan":"max","seconds_used":24759,"credits_used":24759}"#),
         ])
         let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
         let missing = try await client.accountQuota()
@@ -369,6 +371,10 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(quota?.usedPercent, 90)
         XCTAssertNotNil(quota?.periodEnd)
         XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/account/quota")
+        let seconds = try await client.accountQuota()
+        XCTAssertEqual(seconds?.usage(at: PlanTable.builtIn.rate), .limited(used: 126, total: 300, percent: 42))
+        let unlimited = try await client.accountQuota()
+        XCTAssertEqual(unlimited?.usage(at: PlanTable.builtIn.rate), .unlimited(used: 412))
     }
 
     func testClearsTokensWhenRefreshFails() async {

@@ -39,6 +39,22 @@ struct Bending<Content: View>: View, Animatable {
     var body: some View { content(progress, ring) }
 }
 
+/// 跟着底部面板一起弯的东西。过渡直接绑在「面板开没开」上，不靠外面的 `withAnimation` 一层层传下来：
+/// 主屏同一刻还有别的状态在变，传到这里时动画已经丢了，面板会一下跳到位（2026-12-28 Ralph 真机发现）。
+struct PanelBending<Content: View>: View {
+    var isOpen: Bool
+    var ring: CGFloat
+    /// 上面有胶囊时，等它们先让开这么久。
+    var headStart: Double = 0
+    @ViewBuilder let content: (CGFloat, CGFloat) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Bending(progress: MotionStill.bend(isOpen), ring: ring, content: content)
+            .animation(LT.Motion.panel(reduceMotion).delay(isOpen && !reduceMotion ? headStart : 0), value: isOpen)
+    }
+}
+
 /// 胶囊这一刻画成什么样，动作由 `NoticeMotion` 一帧一帧走过去。
 /// 菜单键和胶囊共用一份：连着的时候是同一团，菜单键的底也由这一团来画。
 @Observable final class NoticeStage {
@@ -290,7 +306,7 @@ struct NoticeCapsule: View {
             if turn != nil, !touch.opens { touch.born = Date() }
             touch.opens = false
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
+        .sensoryFeedback(.ltLight, trigger: openTicks)
         .task(id: IdleKey(turn: front?.turn, isCircle: front?.isCircle, isPressed: isPressed, isExplaining: isExplaining)) {
             guard let front, let idle = NoticeTiming.idle(front.notice, isFocused: row.isFocused), !front.isCircle, !isPressed,
                   !isExplaining, !UIAccessibility.isVoiceOverRunning else { return }

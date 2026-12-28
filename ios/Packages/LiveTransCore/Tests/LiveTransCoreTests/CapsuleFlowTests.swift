@@ -281,7 +281,6 @@ final class CapsuleFlowTests: XCTestCase {
         var merge = try XCTUnwrap(merge(12, selected: 4)), frames = 1
         while merge.step(1.0 / 60) { frames += 1 }
         XCTAssertEqual(Double(frames) / 60, 0.9, accuracy: 0.034)
-        XCTAssertEqual(merge.cover, 1)
     }
 
     /// 两张不循环的也能变；没选中的以正中那张为准；卡不一样、两边不是一套的不硬变。

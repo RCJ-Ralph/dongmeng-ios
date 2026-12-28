@@ -67,6 +67,8 @@ import LiveTransCore
     @ObservationIgnored private(set) var merge: CapsuleMerge?
     /// 切到面对面（true）、切回单向要走多久：翻译卡和问候语一起停。
     @ObservationIgnored var turnTime: (Bool) -> Double = { _ in 0.9 }
+    /// 这一刻商标键长到哪：换模式时胶囊的淡出跟着它。
+    @ObservationIgnored var keyGrowth: () -> Double = { 1 }
     @ObservationIgnored private(set) var capsules: [CardCapsule] = []
     @ObservationIgnored private(set) var selected: Int?
     @ObservationIgnored var onSelect: (CardPair) -> Void = { _ in }
@@ -81,7 +83,7 @@ import LiveTransCore
     @ObservationIgnored private var returning: Task<Void, Never>?
     @ObservationIgnored private var landing: Task<Void, Never>?
     @ObservationIgnored private var painting: Task<Void, Never>?
-    @ObservationIgnored private let feel = UISelectionFeedbackGenerator()
+    @ObservationIgnored private let feel = UIImpactFeedbackGenerator(style: .rigid)
     /// 截图时直接停在原位，不演。
     @ObservationIgnored private let isStill = LaunchScreen.name != nil
 
@@ -525,7 +527,7 @@ import LiveTransCore
     /// 旁白选中，或者手指点中。
     func select(_ card: Int) {
         guard capsules.indices.contains(card), capsules[card].isUsable, card != selected else { return }
-        feel.selectionChanged()
+        feel.impactOccurred(intensity: FeelLevel.tick)
         onSelect(capsules[card].pair)
     }
 

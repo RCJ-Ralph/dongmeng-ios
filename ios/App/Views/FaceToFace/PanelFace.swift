@@ -256,7 +256,7 @@ struct PanelFace: View, Animatable {
 
     private static let nameFont = UIFont(name: LTFont.HanWeight.medium.name, size: FaceToFaceLayout.nameSize)
 
-    private static func nameWidth(_ name: String) -> CGFloat {
+    static func nameWidth(_ name: String) -> CGFloat {
         guard let nameFont else { return FaceToFaceLayout.nameSize * CGFloat(name.count) }
         return (name as NSString).size(withAttributes: [.font: nameFont]).width
     }

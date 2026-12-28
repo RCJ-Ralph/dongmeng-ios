@@ -259,7 +259,7 @@ private struct PairPreview: View {
 }
 
 /// 正常松手时 `onEnded` 先走；等一小会儿它还没来，才算被系统打断。
-@MainActor private func afterCancel(_ act: @escaping @MainActor () -> Void) {
+@MainActor func afterCancel(_ act: @escaping @MainActor () -> Void) {
     Task {
         try? await Task.sleep(for: .seconds(0.08))
         act()
@@ -295,7 +295,7 @@ private struct WheelView: View {
             }
             .frame(width: Self.width * u, height: pose.height * u)
             // 手指拨着转过一格才震，刚碰到、松手不算。
-            .sensoryFeedback(.selection, trigger: first) { _, _ in start != nil }
+            .sensoryFeedback(.ltTick, trigger: first) { _, _ in start != nil }
         }
         .contentShape(Rectangle())
         .gesture(drag)

@@ -316,8 +316,8 @@ private final class LeanSensor {
 
 /// 手里的感觉：摸到点时轻轻的，撞上、打完、落下时重一点，登录成功用系统的「成功」。
 @MainActor private final class LaunchFeel {
-    private let light = UIImpactFeedbackGenerator(style: .light)
-    private let medium = UIImpactFeedbackGenerator(style: .medium)
+    private let light = UIImpactFeedbackGenerator(style: .medium)
+    private let medium = UIImpactFeedbackGenerator(style: .heavy)
     private let notice = UINotificationFeedbackGenerator()
 
     func prepare(isSigningIn: Bool = false) {
@@ -331,11 +331,11 @@ private final class LeanSensor {
         case .success:
             // 系统的「成功」自己就是两下。
             if touch.strength < 1 { notice.notificationOccurred(.success) }
-        case .dot:
-            light.impactOccurred(intensity: touch.strength)
+        case .letter, .dot:
+            light.impactOccurred(intensity: FeelLevel.launch(touch.strength))
             light.prepare()
         case .hit, .typed, .mark, .phrase, .press, .land:
-            medium.impactOccurred(intensity: touch.strength)
+            medium.impactOccurred(intensity: FeelLevel.launch(touch.strength))
             medium.prepare()
         }
     }

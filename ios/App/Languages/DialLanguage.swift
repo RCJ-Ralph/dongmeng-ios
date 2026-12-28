@@ -198,4 +198,6 @@ struct DialLanguage: Identifiable, Hashable {
 /// 正在改源语言还是目标语言。转盘收起时为 nil。
 enum DialSide: Hashable {
     case source, target
+    /// 转盘开着，还没说改哪一边：两边都不亮。指针停在右边那种上，一转、一选就算改右边。
+    case neither
 }
