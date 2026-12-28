@@ -2968,8 +2968,9 @@ final class InteractionTests: XCTestCase {
 
         app.launchArguments = ["-LTScreen", "archive-list"] + full
         app.launch()
-        XCTAssertTrue(app.staticTexts["云端历史已满"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["新的还没同步，删除一些旧记录后会自动补上。"].exists)
+        let card = app.descendants(matching: .any)["history.full"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.label.contains("云端历史已满") && card.label.contains("新的还没同步，删除一些旧记录后会自动补上。"), card.label)
         let footer = app.staticTexts["记录保存在本机。"]
         for _ in 0..<4 where !footer.waitForExistence(timeout: 4) || !footer.isHittable { app.swipeUp() }
         XCTAssertTrue(footer.isHittable)
