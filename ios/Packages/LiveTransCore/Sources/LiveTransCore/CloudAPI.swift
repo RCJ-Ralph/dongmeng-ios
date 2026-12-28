@@ -83,6 +83,19 @@ extension TranslationSessionGrant {
     }
 }
 
+/// 结束一次翻译会话要报的：没翻译过就没有用量。
+public struct SessionSettlement: Equatable, Sendable {
+    public var sessionId: String
+    public var audioSeconds: Int?
+    public var characters: Int
+
+    public init(sessionId: String, audioSeconds: Int? = nil, characters: Int = 0) {
+        self.sessionId = sessionId
+        self.audioSeconds = audioSeconds
+        self.characters = characters
+    }
+}
+
 /// 当前订阅（后端 GET /subscriptions/current、POST /purchases/apple 返回）。
 public struct CloudSubscription: Codable, Equatable, Sendable {
     public enum Plan: String, Codable, Sendable { case free, pro, max }
@@ -278,18 +291,34 @@ public actor CloudAPIClient {
     }
 
     /// 告诉服务器这组令牌作废。只用传进来的这一组，这时可能已经有新的人登录了，不碰本机存着的。
-    public func revoke(_ old: AuthTokens) async {
-        struct Body: Encodable { let refreshToken: String }
-        do {
-            _ = try await raw("auth/logout", method: "POST", body: Body(refreshToken: old.refreshToken), token: old.accessToken, authorized: true)
-        } catch let error as CloudAPIError where error.statusCode == 401 {
-            // 访问令牌过期了：换一次再退，不然服务器那边还留着这次登录。
-            guard let data = try? await raw("auth/refresh", method: "POST", body: Body(refreshToken: old.refreshToken), token: nil,
-                                            authorized: false, headers: device?.headers ?? [:]),
-                  let fresh = try? decoder.decode(AuthTokens.self, from: data) else { return }
-            _ = try? await raw("auth/logout", method: "POST", body: Body(refreshToken: fresh.refreshToken), token: fresh.accessToken, authorized: true)
-        } catch {}
+    /// `sessions`：退出时还没结算完的翻译，趁令牌还有效先结掉，不漏算用量、不占着名额。已经结过的服务器会拒绝，不会多算。
+    public func revoke(_ old: AuthTokens, settling sessions: [SessionSettlement] = []) async {
+        var current = old
+        for session in sessions {
+            if let seconds = session.audioSeconds {
+                try? await post("usage-records", as: &current) { _ in
+                    UsageBody(sessionId: session.sessionId, audioSeconds: seconds, characters: session.characters)
+                }
+            }
+            try? await post("translation-sessions/\(session.sessionId)/end", as: &current) { _ in Optional<String>.none }
+        }
+        try? await post("auth/logout", as: &current) { RefreshBody(refreshToken: $0.refreshToken) }
     }
+
+    /// 用退出前留下的令牌发一次。访问令牌过期了就换一次再发，换来的只用在这里，不写回本机。
+    private func post<Body: Encodable>(_ path: String, as tokens: inout AuthTokens, body: (AuthTokens) -> Body?) async throws {
+        do {
+            _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
+        } catch let error as CloudAPIError where error.statusCode == 401 {
+            let data = try await raw("auth/refresh", method: "POST", body: RefreshBody(refreshToken: tokens.refreshToken), token: nil,
+                                     authorized: false, headers: device?.headers ?? [:])
+            tokens = try decoder.decode(AuthTokens.self, from: data)
+            _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
+        }
+    }
+
+    private struct RefreshBody: Encodable { let refreshToken: String }
+    private struct UsageBody: Encodable { let sessionId: String; let audioSeconds: Int; let characters: Int }
 
     public func me() async throws -> CloudUser {
         try await send("users/me", method: "GET", body: Optional<String>.none)
@@ -342,8 +371,8 @@ public actor CloudAPIClient {
     }
 
     public func recordUsage(sessionId: String, audioSeconds: Int, characters: Int) async throws {
-        struct Body: Encodable { let sessionId: String; let audioSeconds: Int; let characters: Int }
-        try await sendNoContent("usage-records", method: "POST", body: Body(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters))
+        try await sendNoContent("usage-records", method: "POST",
+                                body: UsageBody(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters))
     }
 
     /// 报用量（给了的话），再结束会话，释放名额。断网、超时、服务器出错时抛错，可以整个再来一次：
