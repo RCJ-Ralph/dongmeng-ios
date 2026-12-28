@@ -47,6 +47,11 @@ extension FigmaIcon {
         Stroke(draws: ["M19.5 6.5L6.5 19.5", "M6.5 6.5L19.5 19.5"], viewBox: box26, stroke: 2, color: color)
     }
 
+    static func sliders(color: Color = LT.Color.icon) -> some View {
+        Stroke(draws: ["M21 5L14 5", "M10 5L3 5", "M21 12L12 12", "M8 12L3 12", "M21 19L16 19", "M12 19L3 19", "M14 3L14 7", "M8 10L8 14", "M16 17L16 21"],
+               viewBox: CGSize(width: 24, height: 24), stroke: 1.85, color: color)
+    }
+
     static func circleUser(color: Color = LT.Color.icon) -> some View {
         Stroke(draws: [
             "M19.5 21.6667C19.5 19.9427 18.8152 18.2894 17.5962 17.0705C16.3772 15.8515 14.7239 15.1667 13 15.1667C11.2761 15.1667 9.62279 15.8515 8.40381 17.0705C7.18482 18.2894 6.5 19.9427 6.5 21.6667",
