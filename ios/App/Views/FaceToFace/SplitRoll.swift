@@ -537,7 +537,7 @@ struct TickMark: View {
         ZStack {
             Capsule().fill(LT.Color.icon).opacity(opacity * (1 - weight))
             Capsule().fill(current).opacity(weight)
-                .animation(.easeOut(duration: 0.2), value: current)
+                .animation(LT.Motion.quick, value: current)
         }
         .frame(width: CGFloat(width) * sx, height: Self.height * sy)
     }

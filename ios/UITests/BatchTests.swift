@@ -230,6 +230,26 @@ final class BatchTests: XCTestCase {
         }
     }
 
+    /// 两张手牌的胶囊：几行、面对面、没存成卡的。
+    func testHandPictures() {
+        for screen in ["main-cards", "main-f2f-cards", "main-dial"] {
+            let app = open(["-LTScreen", screen, "-LTCards", "8", "-LTSpeechLanguages", "all"])
+            Thread.sleep(forTimeInterval: 5)
+            shoot("hand-\(screen)")
+            app.terminate()
+        }
+    }
+
+    /// 真开场进主屏，录像看胶囊是不是和问候语、按键一起到。
+    func testOpeningForVideo() {
+        for _ in 0..<2 {
+            let app = open(["-skipLogin", "-LTOpening", "-LTCards", "5", "-LTPanelIdle", "120", "-LTSpeechLanguages", "all"], english: true)
+            Thread.sleep(forTimeInterval: 8)
+            XCTAssertTrue(part(app, "greeting").exists)
+            app.terminate()
+        }
+    }
+
     /// 单向和面对面来回切两遍，录像看商标键长出来、胶囊化开。
     func testSwitchForVideo() {
         let app = open(["-skipLogin", "-LTCards", "8", "-LTPanelIdle", "2", "-LTSpeechLanguages", "all"], english: true)

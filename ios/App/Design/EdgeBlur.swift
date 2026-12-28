@@ -216,7 +216,7 @@ extension View {
         safeAreaInset(edge: .top, spacing: 0) {
             header()
                 .frame(maxWidth: .infinity)
-                .background(alignment: .top) { EdgeShade(line: line).opacity(shade).animation(.easeOut(duration: 0.2), value: shade) }
+                .background(alignment: .top) { EdgeShade(line: line).opacity(shade).animation(LT.Motion.quick, value: shade) }
         }
         .environment(\.edgeLine, line)
         .coordinateSpace(.named(EdgeLine.space))
@@ -234,7 +234,7 @@ struct EdgeBar: ViewModifier {
         if isOn {
             content
                 .overlay(alignment: .top) {
-                    EdgeShade(line: .bar(unit)).opacity(isShaded ? 1 : 0).animation(.easeOut(duration: 0.2), value: isShaded)
+                    EdgeShade(line: .bar(unit)).opacity(isShaded ? 1 : 0).animation(LT.Motion.quick, value: isShaded)
                 }
                 .environment(\.edgeLine, .bar(unit))
                 .coordinateSpace(.named(EdgeLine.space))

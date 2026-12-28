@@ -101,9 +101,9 @@ struct UsageStatsPage: View {
         .task(id: isStale) {
             if isStale {
                 guard (try? await Task.sleep(for: .seconds(StatsMotion.faintAfter))) != nil, !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { isFaint = true }
+                withAnimation(LT.Motion.appear) { isFaint = true }
             } else if isFaint {
-                withAnimation(.easeOut(duration: 0.2)) { isFaint = false }
+                withAnimation(LT.Motion.quick) { isFaint = false }
             }
         }
         .task(id: isDay ? selected : nil) {
@@ -293,7 +293,7 @@ struct UsageStatsPage: View {
                            grow: weekTurn.dir == 0 || isLate) { index in
                 guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
                 // 柱子变灰 / 日期变白带 0.24 秒过渡（画布 transition 220–240ms）。
-                withAnimation(.easeOut(duration: 0.24)) {
+                withAnimation(LT.Motion.appear) {
                     if !isDay { mode = .day }
                     if selected != days[index] || hourTurn.n == 0 { hourTurn.bump(0) }
                     selected = days[index]
@@ -463,7 +463,7 @@ private struct FadesWhenLate: ViewModifier {
     var isLate: Bool
 
     func body(content: Content) -> some View {
-        content.transaction(value: isShown) { if isLate { $0.animation = .easeOut(duration: 0.2) } }
+        content.transaction(value: isShown) { if isLate { $0.animation = LT.Motion.quick } }
     }
 }
 
@@ -489,7 +489,7 @@ private struct ModePicker: View {
 
     private func item(_ value: UsageStatsPage.Mode, _ label: String) -> some View {
         let on = mode == value
-        return Button { withAnimation(reduceMotion ? .easeOut(duration: 0.18) : StatsMotion.settle) { mode = value } } label: {
+        return Button { withAnimation(reduceMotion ? LT.Motion.quick : StatsMotion.settle) { mode = value } } label: {
             Text(label)
                 .font(LTFont.hanFixed(15 * u, on ? .bold : .regular))
                 .foregroundStyle(LT.Color.text)

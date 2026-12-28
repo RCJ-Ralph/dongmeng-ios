@@ -352,7 +352,7 @@ struct ArchiveScreen: View {
     }
 
     private func move(toYear: Bool) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : ArchiveZoom.motion) {
+        withAnimation(reduceMotion ? LT.Motion.quick : ArchiveZoom.motion) {
             zoom.progress = toYear ? 0 : 1
         } completion: {
             if !isYear { showsYear = false }
@@ -393,7 +393,7 @@ struct ArchiveMonthTitle: View {
         ProjectText.mixed("\(month)月", size: 34 * u, han: .bold, sora: .semibold)
             .foregroundStyle(LT.Color.text)
             .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(month)))
-            .animation(.easeOut(duration: 0.3), value: month)
+            .animation(LT.Motion.appear, value: month)
             .padding(.top, (top - 0.19 * 34) * u)
     }
 }
@@ -643,7 +643,7 @@ private struct DayCell: View {
                                      : (isToday ? LT.Color.accent : (colors.isEmpty ? LT.Color.chevron : LT.Color.text)))
                     .frame(width: 40 * u, height: 40 * u)
                     .background(Circle().fill(LT.Color.accent).opacity(isSelected ? 1 : 0))
-                    .animation(.easeOut(duration: 0.18), value: isSelected)
+                    .animation(LT.Motion.quick, value: isSelected)
                 if !colors.isEmpty {
                     // 记录色条：当天每次翻译一段，最多六段。
                     HStack(spacing: 0) {
@@ -706,7 +706,7 @@ struct DayRecordList: View {
             .id(day)
             .transition(.opacity)
         }
-        .animation(.easeOut(duration: 0.18), value: day)
+        .animation(LT.Motion.quick, value: day)
         .sensoryFeedback(.ltTick, trigger: turns)
     }
 }
@@ -812,7 +812,7 @@ struct ArchiveDayView: View {
                 .tracking(-0.1)
                 .foregroundStyle(LT.Color.title)
                 .contentTransition(.opacity)
-                .animation(.easeOut(duration: 0.18), value: day)
+                .animation(LT.Motion.quick, value: day)
                 .padding(.top, 15 * u)
                 .padding(.bottom, 12 * u)
                 .accessibilityAddTraits(.isHeader)
@@ -829,7 +829,7 @@ struct ArchiveDayView: View {
                         .font(LTFont.hanFixed(13 * u, .bold))
                         .foregroundStyle(LT.Color.accentLight)
                         .contentTransition(.opacity)
-                        .animation(.easeOut(duration: 0.18), value: entries.count)
+                        .animation(LT.Motion.quick, value: entries.count)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 12 * u)

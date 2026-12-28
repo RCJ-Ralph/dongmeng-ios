@@ -211,7 +211,7 @@ struct ArchiveMonthView: View {
                 .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
-        .animation(.easeOut(duration: 0.26), value: isAway)
+        .animation(LT.Motion.appear, value: isAway)
     }
 }
 

@@ -56,7 +56,7 @@ struct ArchiveSearchView: View {
                     results(Self.matches(entries.entries, library: store.library, query: needle)).transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: needle.isEmpty)
+            .animation(LT.Motion.quick, value: needle.isEmpty)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)

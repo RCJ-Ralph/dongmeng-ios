@@ -261,7 +261,7 @@ private struct ProjectRowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? LT.Color.pressed : Color.clear)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(LT.Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -854,7 +854,7 @@ struct ProjectEditorSheet: View {
                 }
             }
         }
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.25), value: color)
+        .animation(LT.Motion.shift, value: color)
     }
 
     /// 语言卡片（21:14628）：我说 / 对方说，点开选语言。

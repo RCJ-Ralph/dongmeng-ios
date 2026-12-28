@@ -64,7 +64,7 @@ struct UsageHeatmap: View {
                         .animation(.easeOut(duration: 0.1), value: isLoaded)
                     StatsAmount(credits: rate.whole(total), rolls: false)
                         .opacity(isLoaded ? 1 : 0)
-                        .animation(.easeOut(duration: 0.3).delay(0.08), value: isLoaded)
+                        .animation(LT.Motion.appear.delay(0.08), value: isLoaded)
                 }
                 .frame(height: 41 * u)
             }
@@ -77,7 +77,7 @@ struct UsageHeatmap: View {
                 VStack(alignment: .leading, spacing: 6 * u) {
                     monthLabels
                     grid(perDay: perDay, today: today)
-                        .animation(.easeOut(duration: 0.3), value: isLoaded)
+                        .animation(LT.Motion.appear, value: isLoaded)
                 }
             }
             .padding(.top, 14 * u)

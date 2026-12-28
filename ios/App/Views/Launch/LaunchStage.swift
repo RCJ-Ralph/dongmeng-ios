@@ -33,6 +33,8 @@ import LiveTransCore
     private(set) var isOpen = false
     private(set) var isSigningIn = false
     private(set) var isOver = false
+    /// 橙点落到话筒上了：问候语、顶上的键、翻译卡胶囊从这一刻一起出来，一起停。
+    private(set) var isLanded = false
     /// 每一句怎么排。第一句马上量，别的在开场里一帧量一句，打开时不用等。
     @ObservationIgnored private var texts: [LoginText?] = []
     private(set) var layout = LoginShow.Layout()
@@ -181,6 +183,7 @@ import LiveTransCore
         set(\.home, show.isOver ? .settled : frame.home)
         set(\.isHomeShown, home != nil)
         set(\.isOver, show.isOver)
+        set(\.isLanded, show.isOver || (frame.home?.greeting ?? 0) > 0)
     }
 
     // MARK: 手指、登录
