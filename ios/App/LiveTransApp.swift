@@ -5,6 +5,8 @@ import LiveTransCore
 struct LiveTransApp: App {
     @StateObject private var app = AppModel()
 
+    init() { GreetingWarm.begin() }
+
     var body: some Scene {
         WindowGroup {
             RootView()

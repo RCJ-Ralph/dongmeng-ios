@@ -228,7 +228,7 @@ final class FaceToFaceSession {
             if inBackground, reopenHold == nil { reopenHold = BackgroundHold {} }
             reopening?.cancel()
             reopening = Task { [weak self] in
-                guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self, !stopped else { return }
+                guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self, !stopped else { return }
                 microphone.retry()
             }
             return true

@@ -200,7 +200,7 @@ struct FaceToFaceBar: View {
         }
         .task(id: isRound) {
             // 压平的途中语言环一直藏着，压完再复位，下次点开直接带着语言环展开。
-            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil, !Task.isCancelled else { return }
             hidesRing = false
         }
     }

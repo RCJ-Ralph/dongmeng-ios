@@ -25,9 +25,8 @@ import LiveTransCore
     private(set) var isSunk: Bool
     /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
     private(set) var isRoomy: Bool
-    /// 小键长出来、断开，各轻轻震一下。
+    /// 按住长出缩放键，轻轻震一下。推到位不震，松手进出专注才震第二下（2026-12-28 Ralph 定）。
     private(set) var growTicks = 0
-    private(set) var splitTicks = 0
     /// 自己点的进出专注，软软地震一下；换模式带出来的退出不算。
     private(set) var focusTicks = 0
     /// 展开的时候胶囊正开着：那一条已经看到过，键不为它亮边。
@@ -113,10 +112,9 @@ import LiveTransCore
     }
 
     /// 按住：先只长出缩放键，还连着。
-    /// `isQuick`：一下推上去的，只在进出专注时震，不一路震三下。
+    /// `isQuick`：一下推上去的，只在进出专注时震一下。
     private func hold(isQuick: Bool = false) {
         guard !isOpen else { return }
-        self.isQuick = isQuick
         begin(holding: true)
         if !isQuick { growTicks += 1 }
     }
@@ -146,7 +144,7 @@ import LiveTransCore
         idle?.cancel()
         guard isOpen, !isHolding, !isStill, !UIAccessibility.isVoiceOverRunning else { return }
         idle = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil, !Task.isCancelled else { return }
             self?.close()
         }
     }
@@ -182,7 +180,7 @@ import LiveTransCore
         guard isOpen else { return turn() }
         close()
         swap = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, !Task.isCancelled, let self else { return }
             turn()
         }
     }
@@ -196,7 +194,6 @@ import LiveTransCore
 
     @ObservationIgnored private var pressedAt = Date.distantPast
     @ObservationIgnored private var hasSlid = false
-    @ObservationIgnored private var isQuick = false
     @ObservationIgnored private var aimed: Petal?
     @ObservationIgnored private var holding: Task<Void, Never>?
 
@@ -212,7 +209,7 @@ import LiveTransCore
         holding?.cancel()
         guard !isOpen else { return }
         holding = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, !Task.isCancelled, let self else { return }
             hasSlid = true
             hold()
         }
@@ -251,8 +248,6 @@ import LiveTransCore
         guard isPushed != pushed else { return }
         isPushed = pushed
         held = pushed ? .zoom : nil
-        // 推上去以后按着没松，再推的就照常震。
-        if pushed, !isQuick || Date().timeIntervalSince(pressedAt) > Self.tapLimit { splitTicks += 1 }
         run()
     }
 

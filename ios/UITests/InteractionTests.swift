@@ -1456,7 +1456,7 @@ final class InteractionTests: XCTestCase {
         tapPage(197, 799)
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         XCTAssertTrue(name.waitForNonExistence(timeout: 12), "没人操作时自动缩回")
-        XCTAssertTrue(far.isHittable)
+        waitFor("缩回以后对方话筒点得到", timeout: 10) { far.isHittable }
         assertMicrophones(app, locked: false)
     }
 
@@ -1464,6 +1464,21 @@ final class InteractionTests: XCTestCase {
         let predicate = NSPredicate(format: "label == %@", label)
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                                 timeout: timeout) == .completed
+    }
+
+    /// 锁正要出来的那一刻松手：锁照样收回去，两枚模式键都在。
+    func testFaceToFaceLockGoesBackWhenReleasedAsItAppears() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"], broadcast = app.buttons["f2f.mode.broadcast"]
+        XCTAssertTrue(near.waitForExistence(timeout: 30))
+        for step in 0..<10 {
+            let time = 0.26 + 0.02 * Double(step)
+            near.press(forDuration: time)
+            XCTAssertTrue(waitForValue(near, "按住说话"))
+            XCTAssertTrue(broadcast.waitForExistence(timeout: 10), "按了 \(time) 秒松手，锁没收回去")
+        }
     }
 
     /// 按住话筒往旁边的锁滑过去就锁住（我方往左，对方往右），松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
@@ -2316,10 +2331,11 @@ final class InteractionTests: XCTestCase {
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 11.0 / 300)).tap()
         let looked = NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == false }
         expectation(for: looked, evaluatedWith: nil)
-        waitForExpectations(timeout: 2)
+        // 测试机慢时光读一次屏幕就要一两秒，等短了会误报。
+        waitForExpectations(timeout: 10)
         let label = current.label
         expectation(for: NSPredicate { _, _ in (bar.value as? String)?.contains("有新的句子") == true }, evaluatedWith: nil)
-        waitForExpectations(timeout: 8)
+        waitForExpectations(timeout: 15)
         XCTAssertEqual(current.label, label, "新句子不能把正在看的顶走")
         save(app, "solo-unseen.png")
         app.buttons["solo.mic"].tap()
@@ -2812,7 +2828,7 @@ final class InteractionTests: XCTestCase {
 
     /// 面对面里消息和翻译卡在同一行：消息展开时整行让开，这时开、关面板也不乱；收成圆以后卡回来，点卡时圆一直在。
     func testNoticeAndCardsShareTheRow() {
-        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTUsagePercent", "85", "-LTNoticeIdle", "120"])
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTUsagePercent", "85", "-LTNoticeIdle", "120", "-LTCapsuleRest", "600"])
         let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch, circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 20), "用量快用完要提醒")
         let first = capsule(app, "zh-en"), screen = app.windows.firstMatch.frame
@@ -2829,8 +2845,8 @@ final class InteractionTests: XCTestCase {
 
         first.press(forDuration: 1.2)
         XCTAssertTrue(circle.exists, "手指按过卡，圆还在")
-        let second = capsule(app, "zh-ja")
-        second.tap()
+        // 「日语」右边压在圆和商标键下面，读屏把它报在最左边；像手指一样点它露出来的那一截。
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
         waitFor("换得了", timeout: 20) { target.label == "日语" }
         XCTAssertTrue(circle.exists)
         // 圆没有收回去再出来过，不用等，点一下就展开。

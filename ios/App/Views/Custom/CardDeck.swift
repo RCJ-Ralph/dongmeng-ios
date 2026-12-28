@@ -35,6 +35,8 @@ struct CardDeck: View {
     @State private var liftTicks = 0
     @State private var slotTicks = 0
     @State private var deleteTicks = 0
+    /// 左滑过了松手就删的那条线。
+    @State private var farTicks = 0
 
     private struct Lift: Equatable {
         let key: String
@@ -46,7 +48,19 @@ struct CardDeck: View {
         let key: String
         let start: CGFloat
         var x: CGFloat
-        var isFar: Bool { x < -190 }
+        var isFar: Bool { x < Self.far }
+        /// 已经震过了：要往回退 8 才算退出来，停在线上手抖不反复震。删不删只看 `isFar`。
+        var isPast = false
+
+        static let far: CGFloat = -190
+
+        /// 刚滑过线时返回 true。
+        mutating func pull(to x: CGFloat) -> Bool {
+            self.x = x
+            let was = isPast
+            isPast = x < Self.far + (was ? 8 : 0)
+            return isPast && !was
+        }
     }
 
     private struct Gone: Equatable, Identifiable {
@@ -95,7 +109,7 @@ struct CardDeck: View {
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
         .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)
         .sensoryFeedback(.selection, trigger: slotTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: swipe?.isFar == true) { _, isFar in isFar }
+        .sensoryFeedback(.impact(weight: .light), trigger: farTicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
@@ -275,7 +289,7 @@ struct CardDeck: View {
     private func swipeMoved(_ distance: CGFloat) {
         guard var next = swipe else { return }
         let x = next.start + distance / u
-        next.x = x > 0 ? x * 0.12 : x
+        if next.pull(to: x > 0 ? x * 0.12 : x) { farTicks += 1 }
         swipe = next
     }
 
@@ -283,15 +297,16 @@ struct CardDeck: View {
         guard let last = swipe else { return }
         swipe = nil
         if last.isFar {
-            remove(last.key, from: last.x)
+            // 滑过线那下已经震过了。
+            remove(last.key, from: last.x, isFelt: false)
         } else {
             open = last.x < -32 ? last.key : nil
         }
     }
 
-    private func remove(_ key: String, from x: CGFloat = -64) {
+    private func remove(_ key: String, from x: CGFloat = -64, isFelt: Bool = true) {
         guard order.count > 1, let slot = order.firstIndex(where: { $0.key == key }) else { return }
-        deleteTicks += 1
+        if isFelt { deleteTicks += 1 }
         open = nil
         let pair = order[slot]
         gone.append(Gone(pair: pair, slot: slot, x: x))

@@ -728,6 +728,14 @@ struct MainView: View {
                     refreshGreeting()
                 }
             }
+            // 开场放完再读：手头这两种和翻译卡里的先读，打开转盘再读其余开通了的。
+            .task {
+                try? await Task.sleep(for: .seconds(1.5))
+                GreetingWarm.up([source, target] + app.preferences.current.languagePairs.compactMap(\.languages).flatMap { [$0.source, $0.target] })
+            }
+            .onChange(of: panelIsOpen) { _, isOpen in
+                if isOpen { GreetingWarm.up(DialLanguage.all.filter { $0.isEnabled(in: languages.enabledCodes) }) }
+            }
             .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene) }
             .onChange(of: soloGreeting, initial: true) { _, text in modeStage.say(text, at: .solo, typesFirst: launch == nil) }
             .onChange(of: greetingText(.near), initial: true) { _, text in modeStage.say(text, at: .near) }
@@ -787,7 +795,7 @@ struct MainView: View {
             .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen || !menu.isAway))
             .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
             .task(id: tapHint) {
-                guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+                guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil, !Task.isCancelled else { return }
                 tapHint = 0
             }
             .onReceive(translator.$phase) { phase in
@@ -1436,14 +1444,13 @@ private struct SavedTimer: Equatable {
     let isShown: Bool
 }
 
-/// 按住商标键：小键长出来震一下，断开时再震一下（2026-12-27 做进 App，建议，待 Ralph 确认）。
+/// 按住商标键：长出缩放键轻轻震一下，进出专注软软震一下（2026-12-28 Ralph 定）。
 private struct KeyFeel: ViewModifier {
     let keys: KeyStage
 
     func body(content: Content) -> some View {
         content
             .sensoryFeedback(.impact(weight: .light), trigger: keys.growTicks)
-            .sensoryFeedback(.impact(weight: .light), trigger: keys.splitTicks)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: keys.focusTicks)
     }
 }
@@ -1457,7 +1464,7 @@ private struct PlanWatch: ViewModifier {
         content.task(id: isBusy) {
             repeat {
                 // 刚结束的那一段要先报上去，晚几秒再问。
-                guard (try? await Task.sleep(for: .seconds(isBusy ? 300 : 3))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(isBusy ? 300 : 3))) != nil, !Task.isCancelled else { return }
                 await refresh()
             } while isBusy
         }

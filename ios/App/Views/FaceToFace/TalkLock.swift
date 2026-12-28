@@ -128,7 +128,7 @@ import LiveTransCore
         resets[side]?.cancel()
         self[side] = Face()
         reveal = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(0.35))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(0.35))) != nil, !Task.isCancelled else { return }
             self?[side].isOut = true
         }
     }
@@ -167,7 +167,7 @@ import LiveTransCore
         // 藏好以后再复位，下次出来是没锁的样子。很快又按了一次的，前一次的复位作废。
         resets[side]?.cancel()
         resets[side] = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(0.5))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(0.5))) != nil, !Task.isCancelled else { return }
             guard let self, held != side, !self[side].isOut else { return }
             self[side] = Face()
         }

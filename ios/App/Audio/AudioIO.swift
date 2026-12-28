@@ -244,6 +244,9 @@ final class TTSPlayer {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: Double(AudioFormat.sampleRate), channels: 2)!
+    /// 播放引擎接好了没有。接的时候要等系统的音频服务答话，30 秒没等到系统会直接让 App 退出；
+    /// 所以打开 App 时不接，第一句译文要出声时才接。
+    private var isWired = false
     private var pending = 0
     private var generation = 0
     /// 单向翻译的译文正在出声，念完最后一块还多算一小会儿。
@@ -257,8 +260,6 @@ final class TTSPlayer {
     var onRest: (() -> Void)?
 
     init() {
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
         // 插拔耳机、来电话会让播放引擎停下，没播完的不会再回调；不清掉的话收音一直以为还在播报。
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.pending > 0, !self.engine.isRunning else { return }
@@ -301,6 +302,7 @@ final class TTSPlayer {
             channel[1][index] = frame.right
         }
         if !engine.isRunning {
+            wire()
             do { try engine.start() } catch {
                 // 排着的也放不出来了，不能一直算在播报。
                 stop()
@@ -319,6 +321,13 @@ final class TTSPlayer {
             }
         }
         if !node.isPlaying { node.play() }
+    }
+
+    private func wire() {
+        guard !isWired else { return }
+        isWired = true
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
     }
 
     /// 回调时最后一块只是交出去了，还没放完。单向翻译等声音真的停了再接着收音，引擎留着；
@@ -345,9 +354,10 @@ final class TTSPlayer {
         isSounding = false
         // stop 也会触发旧缓冲区的完成回调，不能让它扣掉下一轮的待播数量。
         generation &+= 1
+        pending = 0
+        guard isWired else { return }
         node.stop()
         engine.stop()
-        pending = 0
     }
 }
 
