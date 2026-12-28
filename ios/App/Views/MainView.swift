@@ -740,9 +740,11 @@ struct MainView: View {
                 if isOpen { GreetingWarm.up(DialLanguage.all.filter { $0.isEnabled(in: languages.enabledCodes) }) }
             }
             .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene) }
-            .onChange(of: soloGreeting, initial: true) { _, text in modeStage.say(text, at: .solo, typesFirst: launch == nil) }
-            .onChange(of: greetingText(.near), initial: true) { _, text in modeStage.say(text, at: .near) }
-            .onChange(of: greetingText(.far), initial: true) { _, text in modeStage.say(text, at: .far) }
+            .onChange(of: phrase(soloGreeting, .near), initial: true) { _, next in
+                modeStage.say(next, at: .solo, typesFirst: launch == nil)
+            }
+            .onChange(of: phrase(greetingText(.near), .near), initial: true) { _, next in modeStage.say(next, at: .near) }
+            .onChange(of: phrase(greetingText(.far), .far), initial: true) { _, next in modeStage.say(next, at: .far) }
             .onChange(of: modeStage.isTurning) { _, isTurning in
                 if !isTurning { dropOldLines() }
             }
@@ -1135,6 +1137,11 @@ struct MainView: View {
             return GreetingLibrary.phrases(for: language.id, at: .morning).first ?? ""
         }
         return side == .near ? nearGreeting.text : farGreeting.text
+    }
+
+    /// 语言跟着那一句走，不跟着刚选的语言：选了新语言，问候语晚一拍才换。
+    private func phrase(_ text: String, _ side: TranslationController.Side) -> ModeStage.Phrase {
+        .init(text: text, language: side == .near ? nearGreeting.language : farGreeting.language)
     }
 
     private func languagesChanged() {

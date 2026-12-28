@@ -39,8 +39,18 @@ struct GreetingScene: View {
         static let soloY: CGFloat = 426
     }
 
-    private func key(_ text: String, _ language: DialLanguage) -> GreetingLayout.Key {
-        .init(text: text, language: language.id, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
+    /// 这一处画着的那一句。换了语言，新的在后台排好才换过来；旁白读的一直是新的。
+    private func drawn(_ place: ModeSwitch.Place) -> ModeStage.Phrase {
+        if let shown = stage.shown[place] { return shown }
+        return switch place {
+        case .solo: .init(text: soloText, language: near.id)
+        case .near: .init(text: nearText, language: near.id)
+        case .far: .init(text: farText, language: far.id)
+        }
+    }
+
+    private func key(_ greeting: ModeStage.Phrase) -> GreetingLayout.Key {
+        .init(text: greeting.text, language: greeting.language, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
     }
 
     /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中；进了专注往下 38。
@@ -50,9 +60,9 @@ struct GreetingScene: View {
     }
 
     var body: some View {
-        let solo = stage.layout(key(soloText, near), at: .solo)
-        let near = stage.layout(key(nearText, self.near), at: .near)
-        let far = stage.layout(key(farText, self.far), at: .far)
+        let solo = stage.layout(key(drawn(.solo)), at: .solo)
+        let near = stage.layout(key(drawn(.near)), at: .near)
+        let far = stage.layout(key(drawn(.far)), at: .far)
         ModeMoving(stage: stage) { turn, scene in
             let dividerY = L.dividerY + FaceToFaceSplitView.dividerFall * keys.focus
             ZStack(alignment: .topLeading) {
@@ -86,7 +96,7 @@ struct GreetingScene: View {
         return ZStack(alignment: .topLeading) {
             GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), isTyping: turn.caret(.solo, in: scene) > 0,
                           stage: stage, place: .solo)
-                .id(soloText)
+                .id(drawn(.solo).text)
                 .transition(Self.leaves)
         }
             .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
@@ -112,7 +122,7 @@ struct GreetingScene: View {
             ZStack(alignment: .topLeading) {
                 GreetingLines(layout: layout, letters: turn.letters(place, in: scene), isTyping: turn.caret(place, in: scene) > 0,
                               stage: stage, place: place)
-                    .id(side == .near ? nearText : farText)
+                    .id(drawn(place).text)
                     .transition(Self.leaves)
             }
                 .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
@@ -136,16 +146,18 @@ struct GreetingScene: View {
     private func languageName(_ side: SubtitleTranscript.Side, _ language: DialLanguage, isOn: Bool) -> some View {
         let dial: DialSide = side == .near ? .source : .target
         let isEditing = editing == dial
+        // 画出来的名字和问候语一起换：这种文字的字体读好了才画。
+        let drawn = DialLanguage.all.first { $0.id == self.drawn(side == .near ? .near : .far).language } ?? language
         let label = HStack(spacing: 6 * sx) {
-            Text(language.nativeName)
-                .font(language.nativeNameFont(L.nameSize * sx))
+            Text(drawn.nativeName)
+                .font(drawn.nativeNameFont(L.nameSize * sx))
                 .lineLimit(1)
                 .fixedSize()
-                .id(language.id)
+                .id(drawn.id)
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)),
                                         removal: .opacity.animation(.easeOut(duration: 0.15))))
                 // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
-                .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
+                .offset(y: drawn.id == "zh" ? -0.085 * L.nameSize * sx : 0)
             Chevron()
                 .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
                 .frame(width: 10 * sx, height: 6 * sx)
@@ -155,7 +167,7 @@ struct GreetingScene: View {
         .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
         .animation(.easeOut(duration: 0.25), value: isEditing)
         // 名字长短不一样，箭头挪过去。
-        .animation(LT.Motion.settle(reduceMotion, 0.3), value: language.id)
+        .animation(LT.Motion.settle(reduceMotion, 0.3), value: drawn.id)
         .padding(.horizontal, 10 * sx)
         .frame(height: L.nameHeight * sy)
         .contentShape(Rectangle())
