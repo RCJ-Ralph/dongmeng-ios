@@ -31,7 +31,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         if let api {
             stats = UsageStatsStore(source: LiveUsageStatsSource(api: api), now: Date())
         } else {
-            stats = UsageStatsStore(source: Self.previewSource, now: Self.previewNow)
+            stats = UsageStatsStore(source: Self.previewSource, calendar: Calendar.heatmap, now: Self.previewNow)
         }
         if api == nil { fillPreview() }
     }
@@ -43,40 +43,53 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         guard let api else { return }
         if user.value == nil { user = .loading }
         if overview.value == nil { overview = .loading }
-        user = await Self.capture(keeping: user) { try await api.me() }
-        overview = await Self.capture(keeping: overview) { try await api.accountOverview() }
+        let me = await Self.fetch { try await api.me() }
+        user = Self.settle(user, me)
+        let latest = await Self.fetch { try await api.accountOverview() }
+        overview = Self.settle(overview, latest)
     }
 
     func loadIdentity() async {
         guard let api else { return }
         if identity.value == nil { identity = .loading }
-        identity = await Self.capture(keeping: identity) { try await api.accountIdentity() }
+        let latest = await Self.fetch { try await api.accountIdentity() }
+        identity = Self.settle(identity, latest)
     }
 
     func loadDevices() async {
         guard let api else { return }
         if devices.value == nil { devices = .loading }
-        var failed = false
-        devices = await Self.capture(keeping: devices) {
-            do { return try await api.devices() } catch {
-                failed = true
-                throw error
-            }
+        let before = devicesFetched
+        let latest = await Self.fetch { try await api.devices() }
+        devices = Self.settle(devices, latest)
+        switch latest {
+        case .success:
+            devicesFetched += 1
+            devicesOutdated = false
+        case .failure(let error):
+            // 自己取消的、等的时候另一次已经拉到了的，都不算没更新。
+            if !Self.isCancelled(error), before == devicesFetched { devicesOutdated = true }
         }
-        devicesOutdated = failed
     }
+
+    /// 拉到过几次设备列表。
+    private var devicesFetched = 0
 
     /// 用量页热力图要最近 `UsageHeatmap.weeks` 周的会话。
     /// 后端只有分页的会话列表，没有按天汇总的接口：每页 50 条往前翻，翻到窗口以外或者没有了为止，
     /// 最多 `usagePageLimit` 页（2000 次会话），免得重度用户一进页面就发一长串请求。
     static let usagePageLimit = 40
 
-    func loadUsage() async {
+    /// 统计页取过的留着：从它返回时用量页又出来一次，这时清掉，正在滑走的统计页会先变空。
+    private var hasShownUsage = false
+
+    func loadUsage(isRefresh: Bool = false) async {
         guard let api else { return }
-        stats.reset(now: Date())
+        if isRefresh || !hasShownUsage || stats.isOutdated(now: Date()) { stats.reset(now: Date()) }
+        hasShownUsage = true
         if usage.value == nil { usage = .loading }
         let windowStart = UsageHeatmap.windowStart(now: Date())
-        usage = await Self.capture(keeping: usage) {
+        let latest = await Self.fetch { () async throws -> [AccountUsageItem] in
             var items: [AccountUsageItem] = []
             for page in 0..<Self.usagePageLimit {
                 let batch = try await api.accountUsage(limit: 50, offset: page * 50)
@@ -85,6 +98,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
             }
             return items
         }
+        usage = Self.settle(usage, latest)
     }
 
     /// 热力图的「今天」。预览 / 截图固定在示例数据那天，CI 哪天跑画面都一样。
@@ -132,7 +146,9 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     func signOutDevice(_ device: CloudDevice) async -> String? {
         if let api {
             do { try await api.signOutDevice(id: device.id) } catch let error as CloudAPIError where error.statusCode == 404 {
-                // 已经被别处退出：照样从列表去掉。
+                // 可能已经被别处退出，也可能是服务器没有这个接口：重新拉一次，还在列表里就是没退成。
+                await loadDevices()
+                if devices.value?.contains(where: { $0.id == device.id }) == true { return AppModel.describe(error) }
             } catch { return AppModel.describe(error) }
         }
         if case .loaded(let list) = devices { devices = .loaded(list.filter { $0.id != device.id }) }
@@ -148,24 +164,37 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         return nil
     }
 
-    private static func capture<Value: Equatable>(keeping shown: Load<Value>, _ work: () async throws -> Value) async -> Load<Value> {
-        do { return .loaded(try await work()) } catch {
-            // 离开这一页时自己取消的，不是出错。
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { return shown }
-            return shown.afterFailure(error, message: AppModel.describe(error))
+    private static func fetch<Value: Equatable>(_ work: () async throws -> Value) async -> Result<Value, Error> {
+        do { return .success(try await work()) } catch { return .failure(error) }
+    }
+
+    /// `shown` 要用结果回来那一刻的：等的时候另一次可能已经拉到了，没拉到的不能盖掉它。
+    private static func settle<Value: Equatable>(_ shown: Load<Value>, _ result: Result<Value, Error>) -> Load<Value> {
+        switch result {
+        case .success(let value):
+            return .loaded(value)
+        case .failure(let error):
+            guard isCancelled(error) else { return shown.afterFailure(error, message: AppModel.describe(error)) }
+            // 离开这一页时自己取消的，不是出错；还没有内容就回到没拉过的样子。
+            return shown == .loading ? .idle : shown
         }
+    }
+
+    static func isCancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     private func fillPreview() {
         let now = Self.previewNow // 截图里日期固定
-        user = .loaded(CloudUser(id: "preview", username: "preview", email: "preview@example.com", role: "user"))
+        let name = DemoLibrary.isOn ? "linxiaoyu" : "preview"
+        user = .loaded(CloudUser(id: "preview", username: name, email: "\(name)@example.com", role: "user"))
         overview = .loaded(AccountOverview(
-            username: "preview",
+            username: name,
             // 试用正好 3 天：开始于 22 小时前（画布用量页同样的数，已用 31%），设置首页显示「2 天剩余」。
             entitlement: .init(kind: "trial", startsAt: now.addingTimeInterval(-22 * 3_600), expiresAt: now.addingTimeInterval(50 * 3_600),
                                active: true, remainingSeconds: 50 * 3_600),
             usage: .init(audioSeconds: 4_920, sessionCount: 6, lastUsedAt: now.addingTimeInterval(-3_600))))
-        identity = .loaded(AccountIdentity(username: "preview", email: "preview@example.com", maskedPhone: nil))
+        identity = .loaded(AccountIdentity(username: name, email: "\(name)@example.com", maskedPhone: nil))
         // 和 Figma 登录设备 21:853 同一组设备（城市不显示，后端不按 IP 查位置）。
         devices = .loaded([
             CloudDevice(id: "d1", installId: installId, platform: "ios", model: "iPhone 16 Pro", appVersion: "1.0",
@@ -238,10 +267,14 @@ enum AccountFormat {
         }
     }
 
-    static func shortDate(_ date: Date) -> String {
+    static func shortDate(_ date: Date) -> String { shortFormatter.string(from: date) }
+
+    /// 列表每一行都要用，只建一次；跟着系统时区走。
+    private static let shortFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
-    }
+        return formatter
+    }()
 }

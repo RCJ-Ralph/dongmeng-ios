@@ -85,6 +85,7 @@ struct StatsHeader: View {
             .padding(.bottom, 8 * u)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+            .edgeBlurred()
     }
 }
 
@@ -114,6 +115,7 @@ struct StatsCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: CardRadius.settings(u), style: .continuous).fill(LT.Color.card))
             .padding(.horizontal, 16 * u)
+            .edgeBlurred()
     }
 }
 
@@ -272,18 +274,31 @@ struct StatsWeekChart: View {
     var grow = true
     var onTap: (Int) -> Void
     @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let plot: CGFloat = 98
     private let column: CGFloat = 40
+
+    private var highlightBox: some View {
+        RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .frame(width: column * u, height: 122 * u)
+    }
 
     var body: some View {
         let averageY = plot - plot * CGFloat(average) / CGFloat(max(top, 1))
         ZStack(alignment: .topLeading) {
             StatsGrid(columns: (0...7).map { CGFloat($0) * column })
-            if let highlight {
-                RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: column * u, height: 122 * u)
+            if reduceMotion, highlight != nil {
+                // 不滑过去：原来的淡掉，新的淡出来。
+                ForEach(0..<7, id: \.self) { index in
+                    highlightBox
+                        .offset(x: CGFloat(index) * column * u)
+                        .opacity(index == highlight ? 1 : 0)
+                        .animation(.easeOut(duration: 0.2), value: highlight)
+                }
+            } else if let highlight {
+                highlightBox
                     .offset(x: CGFloat(highlight) * column * u)
                     .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32), value: highlight)
             }
@@ -569,6 +584,8 @@ struct StatsSwipe {
 /// 页面外壳：系统导航栏，内容按 393 宽缩放。
 struct StatsPage<Content: View>: View {
     var title: String
+    /// 有一行会钉在导航栏底下（用量统计的日期）：导航栏照旧铺底，不然滑过去的内容会从那一行上面又露出来。
+    var hasPinnedRow = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -579,11 +596,10 @@ struct StatsPage<Content: View>: View {
                     .padding(.bottom, 40)
             }
             .environment(\.settingsUnit, proxy.size.width / 393)
+            .modifier(EdgeBar(unit: proxy.size.width / 393, isOn: !hasPinnedRow))
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(LT.Color.page, for: .navigationBar)
+        .settingsTitle(title, weight: .medium)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
     }
