@@ -90,6 +90,8 @@ struct MainView: View {
     @State private var recordTicks = 0
     /// 一句说完：松手，再点一下，或者锁住以后太久没人说话自动结束。
     @State private var releaseTicks = 0
+    /// 转盘开着时，点问候语里的语言名换到另一边。
+    @State private var sideTicks = 0
     /// 说话锁住的那一下：偏硬，和开口那一下分得开。
     @State private var lockTicks = 0
     /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
@@ -530,6 +532,7 @@ struct MainView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: releaseTicks)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: lockTicks)
+        .sensoryFeedback(.selection, trigger: sideTicks)
         .modifier(KeyFeel(keys: keys))
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
         // 小键展开和大转盘展开，同时只有一个。
@@ -1233,8 +1236,8 @@ struct MainView: View {
         if editing == side {
             collapsePanel()
         } else {
-            // 和点底栏展开一样，轻轻一下。
-            releaseTicks += 1
+            // 没开着是展开，和点底栏展开一样轻轻一下；开着是换一边，和点转盘上的一样是刻度。
+            if editing == nil { releaseTicks += 1 } else { sideTicks += 1 }
             withAnimation(LT.Motion.panel(reduceMotion).delay(editing == nil ? capsules.headStart : 0)) { editing = side }
         }
     }

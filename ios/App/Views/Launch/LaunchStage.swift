@@ -195,6 +195,7 @@ import LiveTransCore
         }
     }
 
+    var isCalm: Bool { show.isCalm }
     func skip() { change { $0.skip() } }
     func rub(_ point: CGPoint) { change { $0.rub(x: point.x / unit, y: point.y / unit) } }
     func lift() { change { $0.lift() } }

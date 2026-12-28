@@ -31,7 +31,8 @@ struct LaunchFlow: View {
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
                     .accessibilityHidden(!isHere)
-                    .transition(stage == nil ? .opacity : .identity)
+                    // 退出登录、点「重新登录」都淡过去；用 Apple 登录时由开场那一层接上，不用自己淡。
+                    .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .opacity))
             }
             if showEmail, !app.isLoggedIn {
                 EmailLoginView(onBack: { showEmail = false })
@@ -43,7 +44,11 @@ struct LaunchFlow: View {
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
-        .animation(stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
+        // 减弱动态效果：登录成功没有落点的动画，淡过去。
+        .transaction(value: stage?.isOver == true) { transaction in
+            if let stage, stage.isCalm, stage.isOver { transaction.animation = .easeOut(duration: 0.2) }
+        }
+        .animation(app.isLoggedIn && stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
         .onChange(of: app.isLoggedIn) { _, isLoggedIn in
             if !isLoggedIn {
                 // 退出登录：直接到登录页，不再放开场。

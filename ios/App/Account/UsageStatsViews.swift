@@ -274,18 +274,31 @@ struct StatsWeekChart: View {
     var grow = true
     var onTap: (Int) -> Void
     @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let plot: CGFloat = 98
     private let column: CGFloat = 40
+
+    private var highlightBox: some View {
+        RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .frame(width: column * u, height: 122 * u)
+    }
 
     var body: some View {
         let averageY = plot - plot * CGFloat(average) / CGFloat(max(top, 1))
         ZStack(alignment: .topLeading) {
             StatsGrid(columns: (0...7).map { CGFloat($0) * column })
-            if let highlight {
-                RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: column * u, height: 122 * u)
+            if reduceMotion, highlight != nil {
+                // 不滑过去：原来的淡掉，新的淡出来。
+                ForEach(0..<7, id: \.self) { index in
+                    highlightBox
+                        .offset(x: CGFloat(index) * column * u)
+                        .opacity(index == highlight ? 1 : 0)
+                        .animation(.easeOut(duration: 0.2), value: highlight)
+                }
+            } else if let highlight {
+                highlightBox
                     .offset(x: CGFloat(highlight) * column * u)
                     .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32), value: highlight)
             }

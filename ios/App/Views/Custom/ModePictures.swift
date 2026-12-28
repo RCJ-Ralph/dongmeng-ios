@@ -66,6 +66,7 @@ private struct ModePressStyle: ButtonStyle {
     let isFace: Bool
     let isOn: Bool
     let unit: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
@@ -77,8 +78,9 @@ private struct ModePressStyle: ButtonStyle {
                 .background(shape.fill(LT.Color.modePicture))
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Color(hex: 0x2C2C2A), lineWidth: 1))
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(.timingCurve(0.2, 0.8, 0.3, 1, duration: 0.28), value: configuration.isPressed)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .opacity(configuration.isPressed && reduceMotion ? 0.8 : 1)
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : .timingCurve(0.2, 0.8, 0.3, 1, duration: 0.28), value: configuration.isPressed)
         }
     }
 }

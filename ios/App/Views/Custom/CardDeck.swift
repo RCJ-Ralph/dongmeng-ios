@@ -63,10 +63,17 @@ struct CardDeck: View {
         }
     }
 
+    /// 每张卡这一刻横着画到哪，不触发重画：还在弹的时候手按上来，从这里接着跟。
+    @State private var drawn = Drawn()
+
+    private final class Drawn { var x: [String: CGFloat] = [:] }
+
     private struct Gone: Equatable, Identifiable {
         let pair: CardPair
         let slot: Int
         var x: CGFloat
+        /// 减弱动态效果：不飞走，原地淡掉。
+        var isFaded = false
         var id: String { pair.key }
     }
 
@@ -85,6 +92,8 @@ struct CardDeck: View {
         ZStack(alignment: .topLeading) {
             ForEach(gone) { item in
                 card(item.pair, slot: item.slot, x: item.x).allowsHitTesting(false).accessibilityHidden(true)
+                    .opacity(item.isFaded ? 0 : 1)
+                    .animation(.easeOut(duration: 0.2), value: item.isFaded)
             }
             ForEach(Array(order.enumerated()), id: \.element.key) { slot, pair in
                 card(pair, slot: slot, x: offset(pair.key))
@@ -158,6 +167,7 @@ struct CardDeck: View {
         let y = hasRisen ? (isLifted ? pulled((lifted?.start ?? 0) + move.height) : rest) : height - 26 + CGFloat(slot) * 10
         let level = flying?.key == pair.key ? flying?.level ?? 0 : Double(slot * 10 + (isLifted ? 5 : 0))
         return Springing(value: x) { x in
+            let _ = (drawn.x[pair.key] = x)
             ZStack(alignment: .topLeading) {
                 if x < -0.5 {
                     DeleteBlob(pull: -x, center: slot > 0 ? 30 : 84, paper: Color(hex: CardArt.palette(CardArt.language(of: pair)).paper))
@@ -169,13 +179,14 @@ struct CardDeck: View {
             .clipShape(SwipeWindow(isCut: x < -0.5 && slot > 0 && !isLifted, unit: u))
             .edgeBlurred()
         }
-        .animation(.interpolatingSpring(stiffness: 320, damping: 32), value: x)
+        // 手指按着时就在手指底下，松手才弹。
+        .animation(swipe?.key == pair.key ? nil : reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 320, damping: 32), value: x)
         .scaleEffect(isUp ? 1.02 : isPressed ? 0.992 : hasRisen ? 1 : 0.965)
         .rotationEffect(.degrees(isLifted ? move.width * 0.22 * 0.028 : 0))
         .offset(x: move.width * 0.22 * u, y: y * u)
         .animation(isLifted ? .interactiveSpring(response: 0.12, dampingFraction: 0.9) : settle(slot, flies: flying?.key == pair.key), value: y)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
         .zIndex(level)
         .transition(.identity)
     }
@@ -283,7 +294,8 @@ struct CardDeck: View {
         guard let key = key(at: point) else { return }
         pressed = nil
         if open != key { open = nil }
-        swipe = Swipe(key: key, start: open == key ? -64 : 0, x: open == key ? -64 : 0)
+        let start = drawn.x[key] ?? (open == key ? -64 : 0)
+        swipe = Swipe(key: key, start: start, x: start)
     }
 
     private func swipeMoved(_ distance: CGFloat) {
@@ -312,11 +324,13 @@ struct CardDeck: View {
         gone.append(Gone(pair: pair, slot: slot, x: x))
         onRemove(pair)
         DispatchQueue.main.async {
-            if let index = gone.firstIndex(where: { $0.id == key }) { gone[index].x = -430 }
+            guard let index = gone.firstIndex(where: { $0.id == key }) else { return }
+            if reduceMotion { gone[index].isFaded = true } else { gone[index].x = -430 }
         }
         Task {
             try? await Task.sleep(for: .seconds(0.45))
             gone.removeAll { $0.id == key }
+            drawn.x[key] = nil
         }
     }
 }

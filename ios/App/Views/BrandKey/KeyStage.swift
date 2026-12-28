@@ -314,6 +314,8 @@ import LiveTransCore
             guard let self else { return false }
             var next = fan
             let moves = next.step(dt, to: goal, isCalm: isCalm)
+            // 减弱动态效果时进出专注一步到位，淡过去。
+            if isCalm, abs(next.focus - fan.focus) > 0.5 { MainActor.assumeIsolated { PageFade.cross() } }
             apply(next)
             // 说完以后还要等锁收回去。
             let waits = isLockOut && !yields

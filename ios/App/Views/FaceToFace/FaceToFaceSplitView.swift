@@ -213,14 +213,14 @@ private struct SplitHalf: View {
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             let overflow = roll.overflow(of: topID)
             // 滑的途中句子又长了一行，接着滑到新的句尾。
-            if roll.atTail, overflow > roll.aimed + 1 { return glide(to: topIndex, duration: 0.26, tail: true) }
+            if roll.atTail, overflow > roll.aimed + 1 { return glide(to: topIndex, duration: 0.34, tail: true) }
             roll.aimed = overflow
             roll.slid = roll.atTail ? overflow : 0
             roll.scroll(to: topID, slid: roll.slid, animated: overflow > 0 && !reduceMotion)
             if topIndex == 0 { reach = 0 }
         }
         .onChange(of: tailTicks) { _, _ in
-            if topIndex == 0 { glide(to: 0, duration: 0.26) }
+            if topIndex == 0 { glide(to: 0, duration: 0.34) }
         }
         .onChange(of: restTicks) { _, _ in
             // 真的停下、手也抬起来了，才放大。
@@ -296,7 +296,7 @@ private struct SplitHalf: View {
             .coordinateSpace(.named("lines"))
             // 新的一句进来，其余往外让；正在说的一句折成两行时，下面的滑下去。往回看时不动。
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.46) : nil, value: texts.first?.id)
-            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.26) : nil, value: texts.first?.text)
+            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.34) : nil, value: texts.first?.text)
             // 左边的空白留在滚动区里，圆圈画在那儿才不会被裁掉。
             .padding(.leading, L.textLeading * sx)
             // 只有一句、又很长时，也要能停在句尾。句尾凑成整行，最多比渐隐再多滑一行。

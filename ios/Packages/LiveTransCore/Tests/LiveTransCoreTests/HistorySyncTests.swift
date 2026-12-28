@@ -334,14 +334,6 @@ final class HistorySyncTests: XCTestCase {
         }
         try await phone.exchange(cloud)
         XCTAssertEqual(phone.library.unsyncedTurnCount, total)
-        // 界面上每说一句要算的：不能慢到掉帧。
-        // 量二十次取最快的一次：测试机忙的时候平均数会被别的活拖慢。
-        let quickest = (0..<20).map { _ -> TimeInterval in
-            let started = Date()
-            _ = phone.library.nextBatch(includesProjects: true)
-            return Date().timeIntervalSince(started)
-        }.min() ?? 1
-        XCTAssertLessThan(quickest, 0.05)
         await cloud.setMaxTurns(10_000)
         phone.update { $0.delete("old") }
         let before = await cloud.pushes.count
@@ -351,6 +343,46 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertLessThanOrEqual(pushes - before, total / 100 + 2)
         XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
         XCTAssertEqual(phone.library.sessions.reduce(0) { $0 + $1.turns.count }, total)
+    }
+
+    /// 界面上每说一句都要算一次：等着的句子多四倍，用时也该差不多四倍。
+    /// 测试机有快有慢，不看用了多少秒，只看多出来几倍；每种量二十次取最快的，别的活打断了也不要紧。
+    func testMoreWaitingSentencesDoNotSlowEachOther() async throws {
+        let few = try await waiting(1000), many = try await waiting(4000)
+        let growth = Self.quickest { _ = many.nextBatch(includesProjects: true) } / Self.quickest { _ = few.nextBatch(includesProjects: true) }
+        XCTAssertLessThan(growth, 8, "句子多四倍，用时多了 \(growth) 倍")
+    }
+
+    /// 上面那条量得出毛病：每一句都从头找一遍时，多四倍就慢十几倍。
+    func testGrowthCatchesSearchingFromTheStart() {
+        func slow(_ count: Int) -> TimeInterval {
+            let ids = (0..<count).map { "s\($0)" }
+            return Self.quickest(3) { XCTAssertEqual(ids.filter { ids.contains($0) }.count, count) }
+        }
+        XCTAssertGreaterThan(slow(2000) / slow(500), 8)
+    }
+
+    private static func quickest(_ times: Int = 20, _ body: () -> Void) -> TimeInterval {
+        (0..<times).map { _ in
+            let started = DispatchTime.now().uptimeNanoseconds
+            body()
+            return TimeInterval(DispatchTime.now().uptimeNanoseconds - started) / 1e9
+        }.min() ?? 0
+    }
+
+    /// 云端满着，还有 `count` 句等着推。
+    private func waiting(_ count: Int) async throws -> HistoryLibrary {
+        let (phone, cloud) = try await fullPhone()
+        phone.update { library in
+            for index in 0..<count {
+                library.record(HistoryTurnRecord(id: "n\(index)", sourceLanguage: "zh", targetLanguage: "en", sourceText: "\(index)",
+                                                 translatedText: "T", completedAt: phone.clock.addingTimeInterval(Double(index))),
+                               sessionId: "s\(index / 50)", kind: .solo, startedAt: phone.clock)
+            }
+        }
+        try await phone.exchange(cloud)
+        XCTAssertEqual(phone.library.unsyncedTurnCount, count)
+        return phone.library
     }
 
     /// 旧服务器回 400 不说是哪一句：对半分着找出来，只跳过那一句，别的都上去，顺序不变。
