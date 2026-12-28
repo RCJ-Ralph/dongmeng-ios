@@ -795,7 +795,7 @@ struct MainView: View {
             .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen || !menu.isAway))
             .modifier(MicHandover(held: heldMic, waiting: $waitingMic) { pressMic($0, down: true) })
             .task(id: tapHint) {
-                guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil else { return }
+                guard tapHint > 0, (try? await Task.sleep(for: .seconds(2.5))) != nil, !Task.isCancelled else { return }
                 tapHint = 0
             }
             .onReceive(translator.$phase) { phase in
@@ -1465,7 +1465,7 @@ private struct PlanWatch: ViewModifier {
         content.task(id: isBusy) {
             repeat {
                 // 刚结束的那一段要先报上去，晚几秒再问。
-                guard (try? await Task.sleep(for: .seconds(isBusy ? 300 : 3))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(isBusy ? 300 : 3))) != nil, !Task.isCancelled else { return }
                 await refresh()
             } while isBusy
         }

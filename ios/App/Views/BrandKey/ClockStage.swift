@@ -41,7 +41,7 @@ import LiveTransCore
         if input.since != nil, still == nil, left > 0 {
             // 满 100 分钟多一位数，键跟着变宽。
             widening = Task { @MainActor [weak self] in
-                guard (try? await Task.sleep(for: .seconds(left))) != nil, let self else { return }
+                guard (try? await Task.sleep(for: .seconds(left))) != nil, !Task.isCancelled, let self else { return }
                 goal.isWide = true
                 run()
             }

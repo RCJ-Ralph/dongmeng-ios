@@ -5,7 +5,7 @@ import LiveTransCore
 struct LiveTransApp: App {
     @StateObject private var app = AppModel()
 
-    init() { DiagWatch.start() }
+    init() { DiagWatch.start(); GreetingWarm.begin() }
 
     var body: some Scene {
         WindowGroup {

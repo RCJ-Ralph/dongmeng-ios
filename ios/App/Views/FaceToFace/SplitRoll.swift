@@ -97,7 +97,7 @@ import LiveTransCore
         glideEnd?.cancel()
         glide = animation
         glideEnd = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil, !Task.isCancelled else { return }
             self?.glide = nil
             ended()
         }
@@ -114,7 +114,7 @@ import LiveTransCore
         rest?.cancel()
         rest = Task { @MainActor [weak self] in
             repeat {
-                guard (try? await Task.sleep(for: .milliseconds(110))) != nil else { return }
+                guard (try? await Task.sleep(for: .milliseconds(110))) != nil, !Task.isCancelled else { return }
             } while self?.isMoving == true
             rested()
         }

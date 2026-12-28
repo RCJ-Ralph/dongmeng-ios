@@ -1466,6 +1466,21 @@ final class InteractionTests: XCTestCase {
                                 timeout: timeout) == .completed
     }
 
+    /// 锁正要出来的那一刻松手：锁照样收回去，两枚模式键都在。
+    func testFaceToFaceLockGoesBackWhenReleasedAsItAppears() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"], broadcast = app.buttons["f2f.mode.broadcast"]
+        XCTAssertTrue(near.waitForExistence(timeout: 30))
+        for step in 0..<10 {
+            let time = 0.26 + 0.02 * Double(step)
+            near.press(forDuration: time)
+            XCTAssertTrue(waitForValue(near, "按住说话"))
+            XCTAssertTrue(broadcast.waitForExistence(timeout: 10), "按了 \(time) 秒松手，锁没收回去")
+        }
+    }
+
     /// 按住话筒往旁边的锁滑过去就锁住（我方往左，对方往右），松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
     /// 我方的锁出来时两枚模式键合成一枚，说完再分开。
     func testFaceToFaceLockTalk() {
@@ -3095,6 +3110,19 @@ final class InteractionTests: XCTestCase {
         let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(20).map { "\($0.identifier)「\($0.label)」\($0.frame)" }
         XCTFail(message + "；" + keys.joined(separator: "；"))
     }
+
+    private func pickJapanese(_ more: [String]) {
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTCapsuleRest", "600"] + more)
+        let first = capsule(app, "zh-en"), target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 45)
+        print("ASK 点日语 \(Date())")
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
+        waitFor("换成日语", timeout: 120) { target.label == "日语" }
+        Thread.sleep(forTimeInterval: 25)
+    }
+    func testWarmOn() { pickJapanese([]) }
+    func testWarmOff() { pickJapanese(["-LTNoWarm"]) }
 
     /// 点商标键展开缩放、菜单两个小键，隔 12；再点、点别处、久了没人碰都会收起。
     func testBrandKeyFansOut() {
