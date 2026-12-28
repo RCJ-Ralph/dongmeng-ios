@@ -2211,7 +2211,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
         app.buttons["上一周"].tap()
         wait(headline, "label CONTAINS %@", "—", timeout: 20, "取不到就写「—」")
-        XCTAssertFalse(app.staticTexts["常用语言"].exists)
+        // 旧的内容用 0.2 秒淡出。
+        XCTAssertTrue(app.staticTexts["常用语言"].waitForNonExistence(timeout: 2))
         save(app, "usage-stats-failed.png")
     }
 
@@ -3116,6 +3117,28 @@ final class InteractionTests: XCTestCase {
     }
 
     /// 满 12 张：底下有小字，点加号也不出添加窗口（2026-12-27 Ralph 定）。
+    /// 添加窗口往下拉过一半再松手：自己收回小窗，不停在半路；还能再打开。
+    func testAddWindowClosesWhenPulledPastHalf() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        openCustomPage(app)
+        let small = app.buttons["custom.window"], save = app.descendants(matching: .any)["custom.save"].firstMatch
+        // 拉到剩三分之一。
+        let far = (small.frame.minY - 70) * 0.65
+        for speed in [XCUIGestureVelocity.slow, .fast] {
+            app.descendants(matching: .any)["custom.add"].firstMatch.tap()
+            XCTAssertTrue(save.waitForExistence(timeout: 4))
+            waitUntilTappable()
+            let top = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+            top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: far)), withVelocity: speed,
+                      thenHoldForDuration: speed == .slow ? 0.5 : 0)
+            XCTAssertTrue(small.waitForExistence(timeout: 4), "松手后收回小窗")
+            XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+            waitUntilTappable()
+            self.save(app, "custom-pulled.png")
+        }
+    }
+
     func testCustomPageStopsAtTwelve() {
         let app = openWithCards(12)
         XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))

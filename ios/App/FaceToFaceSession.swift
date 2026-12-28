@@ -205,6 +205,10 @@ final class FaceToFaceSession {
             guard let self, !stopped else { return }
             // 电话、闹钟占着麦克风：对话和录音都留着，等它结束再接着收。
             if microphone.isInterrupted {
+                // 挂断以后重新数次数。后台时间先不还：电话很短的话，挂断了还接得上。
+                reopening?.cancel()
+                reopening = nil
+                reopen = ReopenPlan()
                 reportTaken()
                 return
             }
@@ -225,7 +229,7 @@ final class FaceToFaceSession {
         let inBackground = UIApplication.shared.applicationState == .background
         switch reopen.next(isTaken: AudioSessionSetup.isTaken(error), inBackground: inBackground) {
         case .retry(let delay):
-            if inBackground, reopenHold == nil { reopenHold = BackgroundHold {} }
+            if inBackground, reopenHold == nil { reopenHold = BackgroundHold { [weak self] in self?.reopenHold = nil } }
             reopening?.cancel()
             reopening = Task { [weak self] in
                 guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self, !stopped else { return }
@@ -459,10 +463,29 @@ final class FaceToFaceSession {
                 // 已经取消的不算失败：不盖掉真正的原因，也不动后来的那次申请。
                 guard let self, !stopped, !Task.isCancelled else { return }
                 opening = nil
-                let pending = turns.values.filter { $0.authorization == nil }
-                for turn in pending { complete(turn.id) }
-                onError?(AppModel.describe(error))
+                // 服务正在重启：等着的句子声音都还在，隔几秒再申请，和连不上时一样最多等 20 秒。等够了的那句才提示。
+                var delay: TimeInterval?, hasLost = false
+                for turn in turns.values where turn.authorization == nil {
+                    if TurnRetry.isComingBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
+                        delay = min(next, delay ?? next)
+                    } else {
+                        complete(turn.id)
+                        hasLost = true
+                    }
+                }
+                if hasLost || delay == nil { onError?(AppModel.describe(error)) }
+                if let delay { requestAuthorization(after: delay) }
             }
+        }
+    }
+
+    private func requestAuthorization(after delay: TimeInterval) {
+        reportWaiting()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            // 这一会儿里可能已经申请到了，或者等着的句子都没了。
+            guard let self, !stopped, usableAuthorization == nil, turns.values.contains(where: { $0.authorization == nil }) else { return }
+            requestAuthorization()
         }
     }
 

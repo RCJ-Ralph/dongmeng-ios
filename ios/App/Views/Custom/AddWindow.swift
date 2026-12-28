@@ -161,7 +161,8 @@ struct AddWindow: View {
                 }
                 .clipShape(shape)
             preview(inset: inset)
-            if open > 0.5 { handle }
+            // 一直留着：拉过一半就拿掉的话，收不到松手，窗口停在半路。
+            handle.allowsHitTesting(open > 0.5 || isPulling)
             if open < 0.3 {
                 Button(action: onOpen) { Color.clear.contentShape(shape) }
                     .buttonStyle(.plain)

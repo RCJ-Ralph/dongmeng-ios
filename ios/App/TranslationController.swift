@@ -743,7 +743,7 @@ final class TranslationController: ObservableObject {
         let inBackground = UIApplication.shared.applicationState == .background
         switch plan.next(isTaken: isInterrupted || AudioSessionSetup.isTaken(error), inBackground: inBackground) {
         case .retry(let delay):
-            if inBackground, reopenHold == nil { reopenHold = BackgroundHold {} }
+            if inBackground, reopenHold == nil { reopenHold = BackgroundHold { [weak self] in self?.reopenHold = nil } }
             reopening = Task { [weak self, plan] in
                 guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self else { return }
                 resume(plan)

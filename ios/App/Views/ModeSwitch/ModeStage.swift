@@ -87,6 +87,8 @@ import LiveTransCore
         key?.language = next.language
         waits[place] = Task { @MainActor [weak self] in
             let ready = await Self.prepare(next, key)
+            // 正在切换模式：旧的那句删到一半，等停稳了再换。
+            while self?.isTurning == true, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
             guard let self, let ready, !Task.isCancelled, asked[place] == next else { return }
             if let key, let layout = ready.layout { layouts[place] = (key, layout) }
             shown[place] = next
