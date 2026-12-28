@@ -508,8 +508,8 @@ final class FaceToFaceSession {
             // 不认这份授权：以后也不用它了。
             let isRefused = code == AgentProtocol.invalidAuthorization
             if isRefused, let used = turn.authorization, authorization === used { authorization = nil }
-            // 上游自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。用的人太多就隔几秒再试。
-            if isRefused || AgentProtocol.isBusy(code: code) || AgentProtocol.isUpstreamDrop(code: code, message: message) {
+            // 上游没连上、自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。用的人太多就隔几秒再试。
+            if TurnRetry.cause(code: code, message: message) != nil {
                 turn.refusal = AgentProtocol.errorText(code: code, message: message)
                 if reconnect(turn, after: AgentProtocolError(code)) { return }
             }
@@ -644,8 +644,7 @@ final class FaceToFaceSession {
         guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
         let reason = (error as? AgentProtocolError)?.description
         let cause: TurnRetry.Cause
-        if let reason, AgentProtocol.isBusy(code: reason) { cause = .busy }
-        else if let reason, AgentProtocol.isStartingUp(code: reason) { cause = .startingUp }
+        if let reason { cause = TurnRetry.cause(code: reason) ?? .dropped }
         else if code == .badServerResponse || code == .cannotConnectToHost { cause = .unreachable }
         else { cause = .dropped }
         guard let delay = turn.retry.next(cause, at: Date()) else { return false }

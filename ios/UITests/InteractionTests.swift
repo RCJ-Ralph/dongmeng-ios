@@ -2444,18 +2444,28 @@ final class InteractionTests: XCTestCase {
         return numbers.count < 2 ? (0, 0) : (numbers[0], numbers[1])
     }
 
+    /// 开始说话，再拖定位条往回翻几句。顺序不能反：点话筒会先滑回最新一句。
+    private func speakThenLookBack(_ app: XCUIApplication, _ bar: XCUIElement) {
+        let mic = app.buttons["solo.mic"], pitch = app.frame.height / 852 * 11
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        mic.tap()
+        XCTAssertTrue(waitForLabel(mic, "停止翻译"))
+        waitFor("滑回最新一句") { self.place(bar).index == 1 }
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 6 * pitch)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertGreaterThan(place(bar).index, 3, "没翻回去")
+    }
+
     /// 往回看时手指按在字幕上不放，来了几句新的，正在看的那句不动（2026-12-28）。
     func testSoloNewSentenceUnderFinger() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "solo-lines-24-at11", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
         let current = app.descendants(matching: .any)["solo.current"].firstMatch
-        XCTAssertTrue(app.buttons["solo.mic"].waitForExistence(timeout: 8))
-        expectation(for: NSPredicate { _, _ in self.place(bar).index == 12 }, evaluatedWith: nil)
-        waitForExpectations(timeout: 10)
-        app.buttons["solo.mic"].tap()
-        let label = current.label, before = place(bar)
+        speakThenLookBack(app, bar)
+        let before = place(bar), label = current.label
         let finger = current.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         finger.press(forDuration: 0.2, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 8)), withVelocity: .slow, thenHoldForDuration: 8)
         Thread.sleep(forTimeInterval: 1.5)
@@ -2469,14 +2479,11 @@ final class InteractionTests: XCTestCase {
     /// 慢慢拖定位条，途中来了新句子：手指走几格就是几句，不多不少，也不自己滑到最新（2026-12-28）。
     func testSoloNewSentenceWhileScrubbing() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "solo-lines-12-at3", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
-        XCTAssertTrue(app.buttons["solo.mic"].waitForExistence(timeout: 8))
-        expectation(for: NSPredicate { _, _ in self.place(bar).index == 4 }, evaluatedWith: nil)
-        waitForExpectations(timeout: 10)
         let pitch = app.frame.height / 852 * 11
-        app.buttons["solo.mic"].tap()
+        speakThenLookBack(app, bar)
         let before = place(bar)
         let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
         finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 5 * pitch)), withVelocity: XCUIGestureVelocity(8),

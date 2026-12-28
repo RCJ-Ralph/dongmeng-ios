@@ -34,6 +34,13 @@ public struct TurnRetry: Sendable {
 
     public init() {}
 
+    /// 服务端报了这个错，留着声音再试该算哪一种；nil 是再试也一样（没配好、被拒绝、参数不对），直接提示。
+    public static func cause(code: String, message: String = "") -> Cause? {
+        if AgentProtocol.isBusy(code: code) { return .busy }
+        if AgentProtocol.isStartingUp(code: code) { return .startingUp }
+        return code == AgentProtocol.invalidAuthorization || AgentProtocol.isUpstreamDrop(code: code, message: message) ? .dropped : nil
+    }
+
     /// 等人少、等服务起来合在一起最多 20 秒，不占用断线的那一次。
     public mutating func next(_ cause: Cause, at now: Date, delay: TimeInterval = .random(in: 3...5)) -> TimeInterval? {
         guard cause != .dropped else {
