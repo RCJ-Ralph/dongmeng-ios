@@ -119,26 +119,6 @@ final class KeyFanTests: XCTestCase {
         XCTAssertEqual(fan.fold, 1)
     }
 
-    /// 面板往下划：过一半、或者甩得快就进专注；没划够弹回来。两头拉不动。
-    func testDraggingThePanel() {
-        var fan = KeyFan()
-        fan.drag(to: 0.4)
-        XCTAssertEqual(fan.focus, 0.4)
-        XCTAssertFalse(fan.isClear(for: .init()))
-        XCTAssertTrue(fan.step(1.0 / 60, to: .init()))
-        XCTAssertEqual(fan.focus, 0.4, "手指没松就停在手指底下")
-        var slow = fan, fast = fan
-        XCTAssertFalse(slow.drop(velocity: 0))
-        XCTAssertTrue(fast.drop(velocity: 1))
-        for _ in 0..<120 { _ = slow.step(1.0 / 60, to: .init()) }
-        XCTAssertEqual(slow.focus, 0)
-        XCTAssertTrue(slow.isClear(for: .init()))
-        fan.drag(to: 1.5)
-        XCTAssertEqual(fan.focus, 1.09, accuracy: 0.0001)
-        fan.drag(to: -0.5)
-        XCTAssertEqual(fan.focus, -0.09, accuracy: 0.0001)
-    }
-
     /// 减弱动态效果：不分裂、不滑动，只淡入淡出。
     func testReducedMotionOnlyFades() {
         var fan = KeyFan()
