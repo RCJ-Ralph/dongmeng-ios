@@ -179,7 +179,7 @@ public struct LoginShow: Sendable {
 
     /// 一直往前走的钟；`time` 是演到哪，登录、摸着标志时停下。
     private(set) var clock = 0.0
-    private(set) var time: Double
+    public private(set) var time: Double
     private var fastUntil = 0.0
     /// 橙点什么时候留在正中，不跟着字标上去。
     private var parting = 1.2
