@@ -1059,7 +1059,8 @@ final class InteractionTests: XCTestCase {
     /// 录着音时从项目页「新建翻译」：项目页收起后要问一声；确认了才停录音、清屏。
     func testNewTranslationInProjectAsksWhileRecording() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTKeyIdle", "60",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let record = app.buttons["f2f.record"]
         XCTAssertTrue(record.waitForExistence(timeout: 8))
