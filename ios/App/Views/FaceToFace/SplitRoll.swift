@@ -266,7 +266,7 @@ struct ScrollViewFinder: UIViewRepresentable {
         view.found = { [roll] scrollView in
             guard roll.scrollView !== scrollView else { return }
             roll.scrollView = scrollView
-            scrollView.addGestureRecognizer(TouchWatcher(roll: roll))
+            scrollView.addGestureRecognizer(LiftWatcher(roll: roll))
         }
         view.isUserInteractionEnabled = false
         return view
@@ -293,7 +293,7 @@ struct ScrollViewFinder: UIViewRepresentable {
 }
 
 /// 只看手指什么时候动、什么时候抬，不认任何手势，也不挡别的手势。
-final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var roll: SplitRoll?
 
     init(roll: SplitRoll) {
