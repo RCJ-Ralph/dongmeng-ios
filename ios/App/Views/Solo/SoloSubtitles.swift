@@ -218,7 +218,7 @@ struct SoloSubtitles: View {
         let before = roll.rows
         roll.rows = spots.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
-        if roll.holds(stamp, reading: topID), let topID, !followsLatest, roll.glide == nil {
+        if roll.holds(stamp, reading: topID), let topID, scrubStart != nil || !followsLatest, roll.glide == nil {
             if scrubStart != nil || roll.isMoving {
                 if roll.nudge(from: before, reading: topID) { return }
             } else if roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
