@@ -1,9 +1,10 @@
 import SwiftUI
+import LiveTransCore
 
 /// 语言对详情（画布「C · 语言对详情 · 周 / 日」，同屏幕使用时间里点单个 App）。
 /// 周：这个语言对一周的柱状图、日均、使用天数、翻译次数；「时段」写最常用的一小时，一条 24 小时的平滑曲线，
 /// 下面按天列出每次会话的起止（最多 6 个）；点柱子只看那一天。
-/// 日：那天的总时长 + 24 小时柱状图，日均（那一周的）、翻译次数，下面只列那天的会话。
+/// 日：那天的用量 + 24 小时柱状图，日均（那一周的）、翻译次数，下面只列那天的会话。
 struct UsageLangDetailPage: View {
     @ObservedObject var store: UsageStatsStore
     let pair: LangPair
@@ -15,6 +16,7 @@ struct UsageLangDetailPage: View {
     @State private var curveN = 0
     @State private var dragOffset: CGFloat = 0
     @State private var swipedAt = Date.distantPast
+    @Environment(\.creditRate) private var rate
 
     private static let limit = 6
 
@@ -31,13 +33,13 @@ struct UsageLangDetailPage: View {
     private var weekStart: Date { isDay ? store.monday(of: at) : monday }
     private var days: [Date] { (0..<7).map { store.day(weekStart, $0) } }
 
-    /// 这周每天这个语言对的分钟数；还没取到是 nil。
+    /// 这周每天这个语言对的用量；还没取到是 nil。
     private var perDay: [Int]? {
         guard let slice = store.weeks[weekStart]?.value else { return nil }
         let entry = slice.pairs.first { $0.pair == pair }
         return (0..<7).map { index in
             guard let entry, index < entry.days.count else { return 0 }
-            return StatsFormat.minutes(entry.days[index])
+            return rate.rounded(entry.days[index])
         }
     }
 
@@ -54,7 +56,7 @@ struct UsageLangDetailPage: View {
     var body: some View {
         StatsPage(title: pair.title) {
             VStack(alignment: .leading, spacing: 0) {
-                StatsHeader(title: "翻译时长", top: 26)
+                StatsHeader(title: "翻译用量", top: 26)
                 durationCard
                 if !isDay || !scoped.isEmpty {
                     StatsHeader(title: "时段")
@@ -107,33 +109,33 @@ struct UsageLangDetailPage: View {
         swipedAt = Date()
     }
 
-    // MARK: - 翻译时长
+    // MARK: - 翻译用量
 
     private var durationCard: some View {
-        let minutes = perDay
+        let credits = perDay
         let elapsed = store.elapsed(weekStart)
-        let values = minutes ?? Array(repeating: 0, count: 7)
+        let values = credits ?? Array(repeating: 0, count: 7)
         let past = days.indices.filter { days[$0] <= store.today }
         let weekTotal = past.reduce(0) { $0 + values[$1] }
         let average = Int((Double(weekTotal) / Double(elapsed)).rounded())
         let activeDays = past.filter { values[$0] > 0 }.count
         let label = isDay ? dayName(at) : selected.map(dayName) ?? weekName + "合计"
-        let shown: Int? = minutes.map { values -> Int in
+        let shown: Int? = credits.map { values -> Int in
             if isDay { return values[store.weekday(at)] }
             if let selected { return values[store.weekday(selected)] }
             return weekTotal
         }
         let count = weekSessions.map { _ in scoped.count }
-        var rows: [(String, String)] = [("日均", minutes == nil ? "—" : StatsFormat.short(average))]
-        if !isDay && selected == nil { rows.append(("使用天数", minutes == nil ? "—" : "\(activeDays) 天")) }
+        var rows: [(String, String)] = [("日均", credits == nil ? "—" : Credits.text(average))]
+        if !isDay && selected == nil { rows.append(("使用天数", credits == nil ? "—" : "\(activeDays) 天")) }
         rows.append(("翻译次数", count.map { "\($0) 次" } ?? "—"))
         return StatsCard {
-            StatsHeadline(label: label, minutes: shown)
+            StatsHeadline(label: label, credits: shown)
                 .accessibilityAction(named: isDay ? "前一天" : "上一周") { page(1) }
                 .accessibilityAction(named: isDay ? "后一天" : "下一周") { page(-1) }
             StatsGap(height: 12)
             Group {
-                if isDay { dayChart } else { weekChart(values: values, average: average, loaded: minutes != nil) }
+                if isDay { dayChart } else { weekChart(values: values, average: average, loaded: credits != nil) }
             }
             .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
             StatsGap(height: 14)
@@ -153,16 +155,16 @@ struct UsageLangDetailPage: View {
     }
 
     private func weekChart(values: [Int], average: Int, loaded: Bool) -> some View {
-        let top = StatsFormat.weekTop(values.max() ?? 0)
+        let top = Credits.weekTop(values.max() ?? 0)
         let bars: [[StatsSegment]] = days.indices.map { index in
             guard days[index] <= store.today, values[index] > 0 else { return [] }
             let on = selected == nil || selected == days[index]
-            return [StatsSegment(color: on ? StatsColor.blue : StatsColor.gray, minutes: Double(values[index]))]
+            return [StatsSegment(color: on ? StatsColor.blue : StatsColor.gray, credits: Double(values[index]))]
         }
         let labels = days.indices.map { index -> String in
             let day = days[index]
             return StatsFormat.md(day, calendar) + " " + StatsFormat.weekdays[index] + "，"
-                + (day > store.today ? "还没到" : StatsFormat.short(values[index]))
+                + (day > store.today ? "还没到" : Credits.text(values[index]))
         }
         return StatsWeekChart(days: bars, future: days.map { $0 > store.today }, top: top, average: average,
                               averageColor: selected == nil ? StatsColor.green : LT.Color.value,
@@ -179,20 +181,22 @@ struct UsageLangDetailPage: View {
 
     /// 那一天 24 小时：会话跨钟点时按分钟拆到各个钟点。
     private var dayChart: some View {
+        // 每个钟点翻译了多少秒。
         var perHour = Array(repeating: 0, count: 24)
         for session in scoped {
             let start = calendar.component(.hour, from: session.start) * 60 + calendar.component(.minute, from: session.start)
             let length = max(1, Int((Double(session.seconds) / 60).rounded()))
-            for minute in start..<(start + length) { perHour[(minute / 60) % 24] += 1 }
+            for minute in start..<(start + length) { perHour[(minute / 60) % 24] += 60 }
         }
-        let top = (perHour.max() ?? 0) > 30 ? 60 : 30
-        return StatsHourChart(hours: perHour.map { [StatsSegment(color: StatsColor.blue, minutes: Double($0))] }, top: top,
-                              axis: ["\(top)分", "\(top / 2)分", "0"], barWidth: 7, inset: (280 / 24 - 7) / 2,
+        let credits = perHour.map(rate.rounded)
+        let top = Credits.languageHourTop(credits.max() ?? 0)
+        return StatsHourChart(hours: credits.map { [StatsSegment(color: StatsColor.blue, credits: Double($0))] }, top: top,
+                              axis: [StatsFormat.axis(top), StatsFormat.axis(top / 2), "0"], barWidth: 7, inset: (280 / 24 - 7) / 2,
                               growKey: "\(at.timeIntervalSince1970)-\(weekSessions != nil)-\(turn.n)",
                               grow: turn.dir == 0)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(dayName(at) + "每个钟点用" + pair.title + "翻译的时长")
-            .accessibilityValue(StatsFormat.spokenHours(perHour))
+            .accessibilityLabel(dayName(at) + "每个钟点用" + pair.title + "翻译的用量")
+            .accessibilityValue(StatsFormat.spokenHours(credits))
             .accessibilityIdentifier("lang.dayChart")
     }
 
@@ -217,7 +221,7 @@ struct UsageLangDetailPage: View {
                 let rows = group.value.sorted { $0.start > $1.start }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
                     SessionRow(range: StatsFormat.hm(session.start, calendar) + " – " + StatsFormat.hm(session.end, calendar),
-                               time: StatsFormat.short(StatsFormat.minutes(session.seconds)), divider: index < rows.count - 1)
+                               time: Credits.text(rate.rounded(session.seconds)), divider: index < rows.count - 1)
                 }
             }
             if sessions.count > Self.limit {
@@ -260,7 +264,8 @@ private struct SlotCurve: View {
         var raw = Array(repeating: 0.0, count: buckets)
         for session in sessions {
             let start = calendar.component(.hour, from: session.start) * 60 + calendar.component(.minute, from: session.start)
-            let end = start + Int((Double(session.seconds) / 60).rounded())
+            // 不到半分钟的也算 1 分钟，和「日」的柱状图一样。
+            let end = start + max(1, Int((Double(session.seconds) / 60).rounded()))
             var q = start / 15
             while q < Int((Double(end) / 15).rounded(.up)) {
                 raw[q % buckets] += 1
@@ -428,7 +433,7 @@ private struct GroupTitle: ViewModifier {
     }
 }
 
-/// 一次会话：时钟图标 + 起止（等宽数字），右边时长。行高 44。
+/// 一次会话：时钟图标 + 起止（等宽数字），右边用量。行高 44。
 private struct SessionRow: View {
     var range: String
     var time: String
