@@ -83,6 +83,8 @@ import LiveTransCore
     @ObservationIgnored private var returning: Task<Void, Never>?
     @ObservationIgnored private var landing: Task<Void, Never>?
     @ObservationIgnored private var painting: Task<Void, Never>?
+    /// 打开 App 以后出来过了。
+    @ObservationIgnored private var hasCome = false
     @ObservationIgnored private let feel = UIImpactFeedbackGenerator(style: .rigid)
     /// 截图时直接停在原位，不演。
     @ObservationIgnored private let isStill = LaunchScreen.name != nil
@@ -110,8 +112,11 @@ import LiveTransCore
             if last.isPanelOpen, !next.isPanelOpen { delay = 0.17 }
             if last.isFace != next.isFace { delay = 0.09 }
         } else {
-            delay = 0.5
+            delay = 0.2
         }
+        // 第一次出来跟着开场那一拍，不再另外等；图在开场里就先画好。
+        if !hasCome, last != nil { delay = 0 }
+        if !hasCome, !next.isWanted { warm(next.capsules) }
         sync(after: delay)
         refreshDrift()
         refreshPill()
@@ -209,6 +214,19 @@ import LiveTransCore
         band?.highlight(from: before, to: selected)
         band?.place()
         if flow.isCoasting { run() } else { refreshDrift() }
+    }
+
+    /// 开场还在放：先把每张卡的图画好存着。
+    private func warm(_ jobs: [CardCapsule]) {
+        guard !isStill, jobs.count > 1 else { return }
+        let scale = band?.scale ?? UIScreen.main.scale
+        painting?.cancel()
+        painting = Task.detached(priority: .userInitiated) {
+            for capsule in jobs where !Task.isCancelled {
+                _ = CapsuleFace.image(capsule, isOn: false, scale: scale)
+                _ = CapsuleFace.image(capsule, isOn: true, scale: scale)
+            }
+        }
     }
 
     /// 图在后台画，画好才放人进来。
@@ -369,6 +387,7 @@ import LiveTransCore
 
     private func come(after delay: Double) {
         guard returning == nil else { return }
+        hasCome = true
         // 面板下去的时候，选中的那枚从指针上长回胶囊。
         if delay == 0.17, !isCalm, !isStill, dash.isGone, let selected {
             flow.reveal(selected, isInstant: true)

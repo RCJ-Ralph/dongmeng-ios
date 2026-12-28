@@ -226,8 +226,8 @@ struct SideMenuPanel: View {
                 }
                 .frame(width: L.panelWidth * unit, alignment: .leading)
                 .padding(.bottom, (L.listBottom + (menu.isSearching ? 250 : 0)) * unit)
-                .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: sifted)
-                .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: listing.order)
+                .animation(moving(LT.Motion.shift), value: sifted)
+                .animation(moving(LT.Motion.shift), value: listing.order)
                 .background { ScrollSense(menu: menu, unit: unit) }
             }
             .coordinateSpace(.named(ScrollSense.space))
@@ -278,7 +278,7 @@ struct SideMenuPanel: View {
                         FigmaIcon.chevronRight(color: LT.Color.chevron)
                             .frame(width: 18 * unit, height: 18 * unit)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)), value: isOpen)
+                            .animation(moving(LT.Motion.shift), value: isOpen)
                             .frame(width: 44 * unit, height: L.row * unit)
                     }
                     .buttonStyle(FoldPress(unit: unit))
@@ -291,12 +291,12 @@ struct SideMenuPanel: View {
             }
             ForEach(Array(kids.enumerated()), id: \.element.id) { index, session in
                 kid(session)
-                    .transition(reduceMotion ? AnyTransition.opacity.animation(.easeOut(duration: 0.2))
+                    .transition(reduceMotion ? AnyTransition.opacity.animation(LT.Motion.quick)
                         : AnyTransition.modifier(active: KidDrop(share: 0, unit: unit), identity: KidDrop(share: 1, unit: unit))
-                        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38).delay(sifted.isAll ? 0.035 * Double(index) : 0)))
+                        .animation(LT.Motion.shift.delay(sifted.isAll ? 0.035 * Double(index) : 0)))
             }
         }
-        .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: isOpen)
+        .animation(moving(LT.Motion.shift), value: isOpen)
     }
 
     private func kid(_ session: HistorySessionRecord) -> some View {
@@ -606,7 +606,7 @@ private struct PressGlow: View {
                     withAnimation(.easeOut(duration: 0.05)) { isOn = true }
                 } else if isOn {
                     try? await Task.sleep(for: .milliseconds(80))
-                    withAnimation(.easeOut(duration: 0.28)) { isOn = false }
+                    withAnimation(LT.Motion.appear) { isOn = false }
                 }
             }
     }
@@ -699,7 +699,7 @@ private struct MenuFolderIcon: View {
                     .opacity(isOpen ? 1 : 0)
             }
         }
-        .animation(.easeOut(duration: 0.24), value: isOpen)
+        .animation(LT.Motion.appear, value: isOpen)
         .accessibilityHidden(true)
     }
 }

@@ -67,7 +67,7 @@ struct CustomPage: View {
             .edgeHeader(EdgeLine(y: ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key, unit: u), shade: isExpanded ? 0 : 1) {
                 CustomHeader(isFull: isFull, onBack: { dismiss() }, onAdd: add)
                     .opacity(isExpanded ? 0 : 1)
-                    .animation(.easeOut(duration: 0.2), value: isExpanded)
+                    .animation(LT.Motion.quick, value: isExpanded)
                     .allowsHitTesting(!isExpanded)
                     .accessibilityHidden(isExpanded)
             }
@@ -105,7 +105,7 @@ struct CustomPage: View {
         }
         .task(id: fullTicks) {
             guard fullTicks > 0 else { return }
-            withAnimation(.easeOut(duration: 0.3)) { isFullLit = true }
+            withAnimation(LT.Motion.appear) { isFullLit = true }
             try? await Task.sleep(for: .seconds(1.1))
             // 又点了一下 ＋：刚亮起来的那次自己会关。
             guard !Task.isCancelled else { return }
@@ -163,7 +163,7 @@ struct CustomPage: View {
             }
         }
         .frame(width: size.width, height: max(length * u, size.height - Self.head), alignment: .topLeading)
-        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 230, damping: 30), value: pairs.count)
+        .animation(reduceMotion ? LT.Motion.quick : .interpolatingSpring(stiffness: 230, damping: 30), value: pairs.count)
         .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("custom.end") }
     }
 
@@ -213,7 +213,7 @@ struct CustomPage: View {
         return wheels.canUse ? nil : "这种语言还没开通"
     }
 
-    private var spring: Animation { reduceMotion ? .easeOut(duration: 0.22) : .interpolatingSpring(stiffness: 230, damping: 27) }
+    private var spring: Animation { reduceMotion ? LT.Motion.quick : .interpolatingSpring(stiffness: 230, damping: 27) }
 
     /// 画板上轮子用一根软弹簧（150/19）追着窗口走，合起来和这一根差不到 3%。
     private var trailing: Animation { reduceMotion ? spring : .interpolatingSpring(stiffness: 70, damping: 13).delay(0.06) }
@@ -245,7 +245,7 @@ struct CustomPage: View {
         Task {
             try? await Task.sleep(for: .seconds(0.6))
             // 满 12 张了：窗口往下滑走，换成底下那行小字。
-            withAnimation(.easeOut(duration: 0.3)) { isSaving = false }
+            withAnimation(LT.Motion.appear) { isSaving = false }
         }
     }
 

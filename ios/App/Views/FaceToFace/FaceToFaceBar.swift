@@ -195,7 +195,7 @@ struct FaceToFaceBar: View {
         }
         .onChange(of: isExpanded) { _, expanded in
             guard expanded, hidesRing || arc else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+            withAnimation(reduceMotion ? nil : LT.Motion.appear) {
                 hidesRing = false
                 arc = false
             }
@@ -377,7 +377,7 @@ struct FaceToFaceBar: View {
         .disabled(modeLocked && !isCurrent)
         .allowsHitTesting(!isCurrent)
         .opacity(dimsOtherMode && !isCurrent ? 0.38 : 1)
-        .animation(.easeOut(duration: 0.2), value: dimsOtherMode)
+        .animation(LT.Motion.quick, value: dimsOtherMode)
         .accessibilityAddTraits(isCurrent ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 
@@ -406,7 +406,7 @@ struct FaceToFaceBar: View {
             // 整枚一起变淡；几层各自变淡叠起来，圈会比圆心亮。
             .compositingGroup()
             .opacity(canRecord ? 1 : 0.38)
-            .animation(.easeOut(duration: 0.3), value: canRecord)
+            .animation(LT.Motion.appear, value: canRecord)
             .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
             .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
             .modifier(ClockValue(clocks: clocks, isOn: isRecording && !isFace && keys.isFocused))
@@ -588,7 +588,7 @@ struct DimmedMic: ViewModifier {
         content
             .compositingGroup()
             .opacity(isActive ? 0.38 : 1)
-            .animation(.easeOut(duration: 0.2), value: isActive)
+            .animation(LT.Motion.quick, value: isActive)
     }
 }
 

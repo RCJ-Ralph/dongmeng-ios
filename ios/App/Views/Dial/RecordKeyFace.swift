@@ -76,7 +76,7 @@ struct RecordKeyFace: View {
         .frame(width: size + stretch, height: size)
         // 往右长，左边不动。
         .offset(x: stretch / 2)
-        .animation(.easeOut(duration: 0.3), value: isLit)
+        .animation(LT.Motion.appear, value: isLit)
         .onChange(of: isLit) { _, on in
             if on { litSince = .now }
         }

@@ -87,6 +87,7 @@ final class CapsuleBand: UIView {
                 let chips = (0..<flow.rows[row].count).map { place in
                     let chip = CALayer(), box = flow.frame(row, place)
                     chip.contentsScale = scale
+                    chip.contentsGravity = .center
                     chip.frame = CGRect(x: box.minX - start, y: box.minY, width: box.width, height: box.height)
                     line.addSublayer(chip)
                     return chip
@@ -128,6 +129,7 @@ final class CapsuleBand: UIView {
             mixed = merge.items.map { item in
                 let chip = CALayer()
                 chip.contentsScale = scale
+                chip.contentsGravity = .center
                 chip.anchorPoint = .zero
                 chip.bounds = CGRect(x: 0, y: 0, width: item.width, height: CapsuleFlow.height)
                 chip.contents = CapsuleFace.image(stage.capsules[item.card], isOn: item.card == stage.selected, scale: scale).cgImage
@@ -163,12 +165,12 @@ final class CapsuleBand: UIView {
         cover.contentsScale = scale / size
         let reach = CapsuleCover.reach * size
         let left = CapsuleCover.key(fan: stage.follow.fan, notice: stage.follow.notice, page: flow.page) + push - reach
-        cover.frame = CGRect(x: left, y: top, width: max(reach + 1, bounds.width - left), height: height)
+        cover.frame = CGRect(x: left, y: top - CapsuleFace.spill, width: max(reach + 1, bounds.width - left), height: height + 2 * CapsuleFace.spill)
     }
 
     /// 最中间那一行和最右边那一列可以拉长：切换模式时几行还没落下来，盖的地方高一些，两头还是圆的。
     private func drawCover() {
-        let wide = Int((CapsuleCover.reach * scale).rounded(.up)) + 1, high = Int((CapsuleFlow.height * scale).rounded()) | 1
+        let wide = Int((CapsuleCover.reach * scale).rounded(.up)) + 1, high = Int(((CapsuleFlow.height + 2 * CapsuleFace.spill) * scale).rounded()) | 1
         let ink = 21.0
         var bytes = [UInt8](repeating: 0, count: wide * high * 4)
         for y in 0..<high {
@@ -222,6 +224,7 @@ final class CapsuleBand: UIView {
         plate.borderColor = edge.color.cgColor
         face.frame = chip.bounds
         face.contentsScale = scale
+        face.contentsGravity = .center
         face.contents = CapsuleFace.image(stage.capsules[card], isOn: isOn, scale: scale, isBare: true).cgImage
         mark.position.x = CapsuleFace.buttonFrame(width: width).minX
         mark.bounds = CGRect(x: 0, y: 0, width: 0, height: side)
@@ -514,7 +517,7 @@ struct CapsuleFlight: View {
                     .opacity(Double(min(1, max(0, (e - 0.4) / 0.35))))
             }
             .frame(width: width, height: height)
-            .clipShape(Capsule())
+            .clipShape(HandClip(spill: CapsuleFace.spill * (1 - e)))
             .position(x: mix(from.x, to.x, e), y: mix(from.y, to.y, e))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -522,6 +525,17 @@ struct CapsuleFlight: View {
     }
 
     private func mix(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat { a + (b - a) * x }
+}
+
+/// 胶囊的形状，左上让出探出去的那张小卡；落到指针上时收齐。
+private struct HandClip: Shape {
+    let spill: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let capsule = Path(roundedRect: rect, cornerRadius: rect.height / 2)
+        guard spill > 0 else { return capsule }
+        return capsule.union(Path(CGRect(x: rect.minX + 6, y: rect.minY - spill, width: min(64, rect.width / 2), height: rect.height / 2 + spill)))
+    }
 }
 
 /// 胶囊正落在指针上：转盘自己的圆牌先藏起来，不叠两枚。

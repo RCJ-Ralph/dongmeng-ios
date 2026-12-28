@@ -464,7 +464,7 @@ struct MainView: View {
                     FaceToFaceSplitView(lines: faceLines, talking: talkingSide, inConversation: inConversation,
                                         near: source, far: target, keys: keys, sx: sx, sy: sy)
                         .opacity(scene.greetsFace ? 0 : 1)
-                        .animation(.easeOut(duration: 0.28), value: scene.greetsFace)
+                        .animation(LT.Motion.appear, value: scene.greetsFace)
                         .modifier(ModeFade(stage: modeStage) { $0.faceOpacity })
                         .allowsHitTesting(isFace && !scene.greetsFace)
                         .accessibilityHidden(!isFace || scene.greetsFace)
@@ -472,7 +472,7 @@ struct MainView: View {
                 if !isFace || modeStage.isTurning {
                     solo(sx: sx, sy: sy)
                         .opacity(scene.greetsSolo ? 0 : 1)
-                        .animation(.easeOut(duration: 0.28), value: scene.greetsSolo)
+                        .animation(LT.Motion.appear, value: scene.greetsSolo)
                         .modifier(ModeFade(stage: modeStage) { $0.soloOpacity })
                         .allowsHitTesting(!isFace && !scene.greetsSolo)
                         .accessibilityHidden(isFace || scene.greetsSolo)
@@ -640,7 +640,7 @@ struct MainView: View {
         let greets = isFace ? scene.greetsFace : scene.greetsSolo
         return .init(capsules: cardCapsules, pair: pair, isFace: isFace,
                      limit: Self.capsuleLimit(size), page: size.width,
-                     isWanted: greets && !keys.isFocused && launch?.isOver != false,
+                     isWanted: greets && !keys.isFocused && launch?.isLanded != false,
                      isPanelOpen: panelIsOpen, isTurning: editing == .source, canFlow: conversationInputVisible && menu.isAway && usageAccount == nil && !showsNotice,
                      stillTurn: modeStage.stillTime)
     }
@@ -1221,7 +1221,7 @@ struct MainView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.3), value: showsHint)
+        .animation(LT.Motion.appear, value: showsHint)
     }
 
     /// 语言环长出来了，不只是弧形。

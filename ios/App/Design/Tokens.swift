@@ -57,6 +57,16 @@ enum LT {
 
     /// 设计规范 §5 的动效曲线。减弱动态效果时退成几乎瞬间完成。
     enum Motion {
+        // 节奏表（2026-12-28）：全 App 只用这几拍，单独编排过的（开场、单双向互切、弹一下的、图表长出来）除外。
+        /// 应声：按下、换字、换选中，东西离开。
+        static let quick = Animation.easeOut(duration: 0.2)
+        /// 出现：淡进来、浮出来。
+        static let appear = Animation.easeOut(duration: 0.28)
+        /// 小挪：一行、一枚键挪个位置，折叠。先快后慢。
+        static let shift = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)
+        /// 大动作：面板、换页、问候语让位。同一刻开始的一起停。
+        static let stage = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.46)
+
         static func press(_ reduceMotion: Bool) -> Animation {
             reduceMotion ? .linear(duration: 0.01) : .timingCurve(0.2, 0.8, 0.3, 1, duration: 0.2)
         }
