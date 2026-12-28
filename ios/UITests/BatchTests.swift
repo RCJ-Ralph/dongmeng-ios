@@ -195,7 +195,7 @@ final class BatchTests: XCTestCase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .default, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
         shoot("month-pulled")
-        XCTAssertEqual(month.label, "2026年11月", "往下拉到上个月")
+        XCTAssertEqual(month.label, "2026年11月", "往下拉到上个月｜\((part(app, "debug.pageSwipe").value as? String).map { String($0.suffix(150)) } ?? "没有记录")")
         atRest(6, "往下拉到上个月")
         let up = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 560))
         up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .default, thenHoldForDuration: 0.1)
@@ -219,6 +219,34 @@ final class BatchTests: XCTestCase {
         part(app, "archive.year.back").tap()
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(month.label, "2026年11月", "点返回，回到原来的月")
+    }
+
+    /// 年历、月历互相放大缩小走到一半时，两边的「5」要叠在一起：过圆心那一竖条里，橙色只有一个圆那么高。
+    func testZoomLinesUpHalfway() throws {
+        for screen in ["history", "archive-year"] {
+            let app = open(["-LTScreen", screen, "-LTRich", "YES", "-LTArchiveZoom", "0.5"])
+            let start = part(app, screen == "history" ? "archive.year" : "archive.year.month.2026.12")
+            XCTAssertTrue(start.waitForExistence(timeout: 30), screen)
+            Thread.sleep(forTimeInterval: 3)
+            start.tap()
+            Thread.sleep(forTimeInterval: 2)
+            shoot("zoom-half-\(screen)")
+            let picture = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage), wide = app.frame.width
+            let scale = CGFloat(picture.width) / wide, u = wide / 532
+            // 迷你十二月在 360，月历星期六那一格的中心在 418；放大 76/21 倍，走到一半。
+            let still = 360 * (76.0 / 21) / (76.0 / 21 - 1), x = (still + (418 - still) * pow(76.0 / 21, -0.5)) * u
+            let strip = try XCTUnwrap(picture.cropping(to: CGRect(x: (x * scale).rounded(), y: 0, width: 1, height: CGFloat(picture.height))))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: picture.height, bitsPerComponent: 8, bytesPerRow: 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: CGFloat(picture.height)))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            let orange = (0..<picture.height).filter { Int(bytes[$0 * 4]) - Int(bytes[$0 * 4 + 2]) > 40 }
+            let top = try XCTUnwrap(orange.first, "\(screen)：没找到橙色的圆"), bottom = try XCTUnwrap(orange.last)
+            let tall = CGFloat(bottom - top + 1) / scale
+            XCTAssertGreaterThan(tall, 10, screen)
+            XCTAssertLessThan(tall, 40, "\(screen)：两个圆没叠上，橙色从 \(top) 到 \(bottom)")
+            app.terminate()
+        }
     }
 
     private func slide(_ app: XCUIApplication, _ x: CGFloat, _ y: CGFloat, by move: CGVector, _ speed: XCUIGestureVelocity = .default) {

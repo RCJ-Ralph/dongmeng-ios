@@ -33,7 +33,10 @@ struct ArchiveMonthView: View {
     /// 滚到了哪个月：只画它前后几个月。
     @State private var here: Int
     @State private var reel: Reel
+    /// 旁边的月画了几层。刚打开只画眼前这个月，进场走完再一层一层补，不让打开那一下卡住。
+    @State private var reach = 0
     @State private var swipe = SwipeGuard()
+    @State private var recordSwipe = SwipeGuard()
     @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +90,10 @@ struct ArchiveMonthView: View {
                 .accessibilityAction(named: "下个月") { go(to: key + 1) }
             WeekdayRow()
             months(key, selected: day, entries: entries)
-                .frame(height: CGFloat(MonthKey.rows(key)) * rowHeight)
+                // 滚动区自己一直是六行高，露出几行由外面裁：它的高度一变，系统会在半路上重新算停在哪，多滑过一个月。
+                // 多出来的那截在记录底下，点不到。
+                .frame(height: 6 * rowHeight)
+                .frame(height: CGFloat(MonthKey.rows(key)) * rowHeight, alignment: .top)
                 .clipped()
                 // 左右滑照旧也换月。只认露出来的日期格：挂在里面那条长长的月份上，会一直盖到下面的记录。
                 .pageSwipe(isOn: !isCovered, offset: swipe.watching(.constant(0))) { step in go(to: MonthKey.of(shownMonth ?? store.now) + step) }
@@ -116,9 +122,11 @@ struct ArchiveMonthView: View {
         return ScrollViewReader { scroll in
             ScrollView {
                 MonthColumn(height: tape.height(row: row, gap: gap)) {
-                    ForEach(tape.shown(here: here, going: current), id: \.self) { key in
+                    ForEach(tape.shown(here: here, going: current, reach: reach), id: \.self) { key in
                         page(key, isCurrent: key == current, selected: selected, entries: entries)
                             .layoutValue(key: MonthColumn.Top.self, value: tape.top(key, row: row, gap: gap))
+                            // 别的月被裁掉了，旁白也不读；换月用标题上的操作。
+                            .accessibilityHidden(key != current)
                     }
                 }
                 // 露出来的第三行是哪个月，就算滚到了哪个月。
@@ -134,6 +142,13 @@ struct ArchiveMonthView: View {
                 scroll.scrollTo(current, anchor: .top)
             }
             .onChange(of: shownMonth) { _, _ in follow(scroll) }
+            .task {
+                while reach < 3 {
+                    try? await Task.sleep(for: .milliseconds(reach == 0 ? 400 : 60))
+                    guard !Task.isCancelled else { return }
+                    if reach < 3 { reach += 1 }
+                }
+            }
         }
     }
 
@@ -167,7 +182,11 @@ struct ArchiveMonthView: View {
     /// 手指滚到了这个月：标题、下面的记录跟着换。
     private func arrive(_ key: Int) {
         guard reel.isPlaced else { return }
-        if here != key { here = key }
+        if here != key {
+            here = key
+            reach = 3
+            PageSwipeTrace.note("month \(key / 12)-\(key % 12 + 1)")
+        }
         if reel.at.arrive(key, at: Date()) { shownMonth = MonthKey.start(key) }
     }
 
@@ -196,7 +215,9 @@ struct ArchiveMonthView: View {
     private func records(_ day: Date?, entries: ArchiveIndex) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                DayRecordList(day: day, entries: entries, note: store.cloudNote, turns: [pickedDay, shownMonth], open: open)
+                DayRecordList(day: day, entries: entries, note: store.cloudNote, turns: [pickedDay, shownMonth]) { route in
+                    if recordSwipe.allowsTap { open(route) }
+                }
                     .padding(.top, 11 * u)
                     .padding(.bottom, 120 * u)
                     .id(Self.listTop)
@@ -204,6 +225,8 @@ struct ArchiveMonthView: View {
             .scrollIndicators(.hidden)
             .onChange(of: day) { _, _ in proxy.scrollTo(Self.listTop, anchor: .top) }
         }
+        // 记录上横着滑，松手还在同一行里，按钮会当成点了一下：认出是滑就不打开，也不翻月。
+        .pageSwipe(isOn: !isCovered, offset: recordSwipe.watching(.constant(0))) { _ in }
         .modifier(ZoomPart(kind: .records))
     }
 

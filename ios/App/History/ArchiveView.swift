@@ -204,6 +204,8 @@ struct ArchiveScreen: View {
     @State private var viewedDay: ViewedDay?
     /// 年历盖在月历上面，两边互相放大、缩小。
     @State private var zoom = ArchiveZoom()
+    /// 这两页从屏幕多高的地方开始排：缩放的位置都从这里量起。
+    @State private var pageTop: CGFloat = 0
     /// 正看着年历。
     @State private var isYear = false
     /// 年历那一层还在：缩放走完才拿掉。
@@ -303,8 +305,8 @@ struct ArchiveScreen: View {
     // MARK: 月历和年历
 
     private func calendars(_ u: CGFloat, safeTop: CGFloat) -> some View {
-        // 顶栏的下缘，两页的内容都从这里开始。
-        let head = safeTop + max(75 * u, ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key)
+        // 顶栏的下缘，两页的内容都从这里开始。年历里那一格是从 `pageTop` 往下量的，这里也一样，不然放大时上下叠不上。
+        let head = safeTop - pageTop + max(75 * u, ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key)
         // 大标题（字高 1.448 倍）、星期行下面，就是日期格。
         let grid = CGPoint(x: 0, y: head + (56 - 0.19 * 34 + 1.448 * 34 + 22 + 31) * u + 1)
         return ZStack {
@@ -325,6 +327,7 @@ struct ArchiveScreen: View {
         }
         .environment(\.archiveZoom, zoom)
         .coordinateSpace(.named(ArchiveZoom.space))
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { pageTop = $0 }
         .background(LT.Color.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: yearAsked) { _, _ in
@@ -352,6 +355,14 @@ struct ArchiveScreen: View {
     }
 
     private func move(toYear: Bool) {
+        #if DEBUG
+        // 停在半路截图，看两边的数字叠没叠上。
+        let stop = UserDefaults.standard.double(forKey: "LTArchiveZoom")
+        if stop > 0 {
+            zoom.progress = CGFloat(stop)
+            return
+        }
+        #endif
         withAnimation(reduceMotion ? LT.Motion.quick : ArchiveZoom.motion) {
             zoom.progress = toYear ? 0 : 1
         } completion: {
@@ -595,10 +606,16 @@ struct MonthGrid: View, Equatable {
 
     private var calendar: Calendar { ArchiveData.calendar }
 
+    private func number(of day: Date) -> Int {
+        calendar.isDate(day, equalTo: month, toGranularity: .month) ? calendar.component(.day, from: day) : 0
+    }
+
     var body: some View {
         let days = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
         let leading = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
         let rows = (leading + days + 6) / 7
+        // 今天、选中的是这个月几号；不在这个月是 0。一个月算一次，不用每格都算。
+        let todayNumber = number(of: today), selectedNumber = selected.map(number(of:)) ?? 0
         VStack(spacing: 0) {
             if showsWeekdays { WeekdayRow() }
             ForEach(0..<rows, id: \.self) { row in
@@ -607,8 +624,8 @@ struct MonthGrid: View, Equatable {
                         let number = row * 7 + column - leading + 1
                         if number >= 1, number <= days,
                            let date = calendar.date(byAdding: .day, value: number - 1, to: month) {
-                            let isSelected = selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-                            DayCell(date: date, number: number, tag: tag, isToday: calendar.isDate(date, inSameDayAs: today),
+                            let isSelected = number == selectedNumber
+                            DayCell(date: date, number: number, tag: tag, isToday: number == todayNumber,
                                     isSelected: isSelected,
                                     colors: entries.on(date).map(\.color),
                                     action: { if isSelected { open(.day(date)) } else { pick(date) } })

@@ -3208,7 +3208,7 @@ final class InteractionTests: XCTestCase {
 
     /// 转盘上选了还没有卡的一对：最前面多一枚带加号的，点一下存成卡。
     func testUnsavedPairCanBeSavedFromHome() {
-        let app = openWithCards(3)
+        let app = openWithCards(3, ["-LTCapsuleRest", "600"])
         XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
         let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
         target.tap()

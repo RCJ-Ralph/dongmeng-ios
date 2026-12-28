@@ -24,13 +24,13 @@ defaults:
     shell: bash
 jobs:
   compile:
-    name: 蓝圈 ${{ matrix.part }}
+    name: 蓝圈 arm ${{ matrix.part }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         part: [old]
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

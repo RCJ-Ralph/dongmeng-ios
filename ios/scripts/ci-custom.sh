@@ -12,6 +12,7 @@ Q=screenshots/.requests-0; mkdir -p $Q
 snap=$!
 O=(); case "$PART" in
 new) T=(BatchTests);;
+more) T=(DialTests RingTests);;
 mine) for n in HistorySearchDetailAndUndoDelete YearsScrollUpAndDown SwipingYearsDoesNotOpenAMonth ArchiveYearView ArchiveMonthBackToToday ArchiveMonthListsSelectedDay ArchiveMonthDayAndRecord SwipingMonthsDoesNotPickADay BackFromMenuRecordLandsOnItsDay SavedNoticeWaitsUnderPages SearchMonthFollowsTheSameDayAgain CleanUpOpensArchiveHomeAfterARecord DoubleTappingBackLeavesOnePageInArchive; do T+=(InteractionTests/test$n); done;;
 *) T=(DialTests); for n in CustomPage CustomPageStopsAtTwelve SwapExchangesLanguagesWhenOpenAndClosed DraggingLetterRingOpensDial SwitchingBackHalfway CardCapsulesOnHome ArchiveFromMenuKeepsGreeting LongGreetingStaysCenteredAndDialOpens MenuListsOngoing ProjectsBrowseDeleteAndCreate DoubleTappingBackLeavesOnePageInProjects; do T+=(InteractionTests/test$n); done;;
 esac
