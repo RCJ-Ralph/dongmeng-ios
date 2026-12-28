@@ -9,6 +9,8 @@ struct LaunchFlow: View {
     @State private var stage: LaunchStage?
     @State private var showEmail = false
 
+    private static let fade = Animation.spring(response: 0.45, dampingFraction: 0.9)
+
     init(isLoggedIn: Bool) {
         // 界面测试、截图直接进主屏时不放开场，要看开场就带 `-LTOpening`。
         let arguments = ProcessInfo.processInfo.arguments
@@ -22,29 +24,39 @@ struct LaunchFlow: View {
         ZStack {
             LT.Color.page.ignoresSafeArea()
             if app.isLoggedIn {
-                let isHere = stage == nil || stage?.home != nil
-                MainView(translator: app.translator)
+                let isHere = stage == nil || stage?.isHomeShown == true
+                // 打开时用「自定义」里选的方式和第一张翻译卡；开着的时候改了，下次打开再换。
+                let start = app.preferences.current, pair = start.languagePairs.lazy.compactMap(\.languages).first
+                MainView(translator: app.translator, faceToFace: start.startMode == .faceToFace,
+                         initialSource: pair?.source, initialTarget: pair?.target)
                     .environment(stage)
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
                     .accessibilityHidden(!isHere)
-                    .transition(stage == nil ? .opacity : .identity)
+                    // 退出登录、点「重新登录」都淡过去；用 Apple 登录时由开场那一层接上，不用自己淡。
+                    .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .modifier(active: FadeLog(name: "主页", value: 0), identity: FadeLog(name: "主页", value: 1))))
             }
             if showEmail, !app.isLoggedIn {
                 EmailLoginView(onBack: { showEmail = false })
                     .transition(.opacity)
             } else if let stage, !stage.isOver {
                 LaunchLayer(stage: stage, onEmail: { showEmail = true })
-                    .transition(.opacity)
+                    .id(ObjectIdentifier(stage))
+                    .transition(.modifier(active: FadeLog(name: "登录页", value: 0), identity: FadeLog(name: "登录页", value: 1)))
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
-        .animation(stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
+        // 减弱动态效果：登录成功没有落点的动画，淡过去。
+        .transaction(value: stage?.isOver == true) { transaction in
+            if let stage, stage.isCalm, stage.isOver { transaction.animation = .easeOut(duration: 0.2) }
+        }
+        .animation(app.isLoggedIn && stage?.isSigningIn == true ? nil : Self.fade, value: app.isLoggedIn)
         .onChange(of: app.isLoggedIn) { _, isLoggedIn in
             if !isLoggedIn {
-                // 退出登录：直接到登录页，不再放开场。
+                // 退出登录：直接到登录页，不再放开场。主页淡出的同时登录页淡入；这一步在上面那条动画之外，要自己带上。
                 showEmail = false
-                stage = LaunchStage(.page)
+                NSLog("ASK 退出 旧=%d", UserDefaults.standard.bool(forKey: "LTOldOut") ? 1 : 0)
+                if UserDefaults.standard.bool(forKey: "LTOldOut") { stage = LaunchStage(.page) } else { withAnimation(Self.fade) { stage = LaunchStage(.page) } }
             } else if let stage, stage.isSigningIn {
                 stage.succeed()
             } else {
@@ -53,6 +65,20 @@ struct LaunchFlow: View {
                 stage = nil
             }
         }
+    }
+}
+
+/// 只在测试里用：把每一步的透明度写进日志。
+private struct FadeLog: ViewModifier, Animatable {
+    let name: String
+    var value: Double
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+    func body(content: Content) -> some View {
+        NSLog("ASK 淡 %@ %.3f", name, value)
+        return content.opacity(value)
     }
 }
 
@@ -65,12 +91,12 @@ struct LaunchLayer: View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 if stage.scene == .home {
-                    if stage.home == nil {
+                    if !stage.isHomeShown {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { stage.skip() }
                             .accessibilityHidden(true)
                     }
-                } else if stage.home == nil {
+                } else if !stage.isHomeShown {
                     WelcomeView(stage: stage, onEmail: onEmail)
                 }
                 LaunchArt(stage: stage)
