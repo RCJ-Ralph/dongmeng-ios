@@ -10,7 +10,7 @@ public struct HistoryOperation: Codable, Equatable, Sendable {
         case turnUpsert = "turn.upsert"
         case sessionDelete = "session.delete"
         case titlePatch = "title.patch"
-        /// 项目（迁移 000020）：建或改项目、删项目、把会话移进 / 移出项目。
+        /// 项目（迁移 000021）：建或改项目、删项目、把会话移进 / 移出项目。
         case projectUpsert = "project.upsert"
         case projectDelete = "project.delete"
         case sessionProject = "session.project"
@@ -124,7 +124,7 @@ extension CloudAPIClient {
     }
 
     /// `includeProjects`：带 `projects=1`，服务器才回项目变更和会话的 `project_id`。
-    /// 还没部署项目（迁移 000020）的服务器不认这个参数，会回 400。
+    /// 还没部署项目（迁移 000021）的服务器不认这个参数，会回 400。
     public func pullHistory(after cursor: Int64, includeProjects: Bool = false) async throws -> HistoryPage {
         var query = [URLQueryItem(name: "cursor", value: String(max(cursor, 0)))]
         if includeProjects { query.append(URLQueryItem(name: "projects", value: "1")) }
