@@ -85,6 +85,7 @@ struct StatsHeader: View {
             .padding(.bottom, 8 * u)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+            .edgeBlurred()
     }
 }
 
@@ -114,6 +115,7 @@ struct StatsCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: CardRadius.settings(u), style: .continuous).fill(LT.Color.card))
             .padding(.horizontal, 16 * u)
+            .edgeBlurred()
     }
 }
 
@@ -121,6 +123,10 @@ struct StatsCard<Content: View>: View {
 struct StatsHeadline<Trailing: View>: View {
     var label: String
     var minutes: Int?
+    /// 还没取到：`minutes` 是留着的上一份，或者没有。旁白读「正在加载」，不读旧数字。
+    var isLoading = false
+    /// 等久了：旧数字变淡。
+    var isFaint = false
     @ViewBuilder var trailing: Trailing
     @Environment(\.settingsUnit) private var u
 
@@ -132,18 +138,23 @@ struct StatsHeadline<Trailing: View>: View {
                 .frame(height: 22 * u)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 StatsBigDuration(minutes: minutes)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(isLoading ? "正在加载" : minutes.map(StatsFormat.short) ?? "—")
                 Spacer(minLength: 8 * u)
                 trailing
+                    .accessibilityHidden(isLoading)
             }
+            .opacity(isFaint ? StatsMotion.faint : 1)
             .frame(height: 41 * u)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("stats.headline")
     }
 }
 
 extension StatsHeadline where Trailing == EmptyView {
-    init(label: String, minutes: Int?) {
-        self.init(label: label, minutes: minutes) { EmptyView() }
+    init(label: String, minutes: Int?, isLoading: Bool = false, isFaint: Bool = false) {
+        self.init(label: label, minutes: minutes, isLoading: isLoading, isFaint: isFaint) { EmptyView() }
     }
 }
 
@@ -179,6 +190,9 @@ struct StatsBigDuration: View {
 
 /// 用量页的几条动画曲线。
 enum StatsMotion {
+    /// 翻到没取过的一周：旧数字等 `faintAfter` 秒还没换就淡到 `faint`。
+    static let faint = 0.32
+    static let faintAfter = 0.15
     /// 柱子长出来、进度条：快起慢停。
     static let grow = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.42)
     /// 数字滚动、分段滑块、松手回位：不回弹的弹簧，接得上手指的速度。
@@ -272,18 +286,31 @@ struct StatsWeekChart: View {
     var grow = true
     var onTap: (Int) -> Void
     @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let plot: CGFloat = 98
     private let column: CGFloat = 40
+
+    private var highlightBox: some View {
+        RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .frame(width: column * u, height: 122 * u)
+    }
 
     var body: some View {
         let averageY = plot - plot * CGFloat(average) / CGFloat(max(top, 1))
         ZStack(alignment: .topLeading) {
             StatsGrid(columns: (0...7).map { CGFloat($0) * column })
-            if let highlight {
-                RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: column * u, height: 122 * u)
+            if reduceMotion, highlight != nil {
+                // 不滑过去：原来的淡掉，新的淡出来。
+                ForEach(0..<7, id: \.self) { index in
+                    highlightBox
+                        .offset(x: CGFloat(index) * column * u)
+                        .opacity(index == highlight ? 1 : 0)
+                        .animation(.easeOut(duration: 0.2), value: highlight)
+                }
+            } else if let highlight {
+                highlightBox
                     .offset(x: CGFloat(highlight) * column * u)
                     .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32), value: highlight)
             }
@@ -569,6 +596,8 @@ struct StatsSwipe {
 /// 页面外壳：系统导航栏，内容按 393 宽缩放。
 struct StatsPage<Content: View>: View {
     var title: String
+    /// 有一行会钉在导航栏底下（用量统计的日期）：导航栏照旧铺底，不然滑过去的内容会从那一行上面又露出来。
+    var hasPinnedRow = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -579,11 +608,10 @@ struct StatsPage<Content: View>: View {
                     .padding(.bottom, 40)
             }
             .environment(\.settingsUnit, proxy.size.width / 393)
+            .modifier(EdgeBar(unit: proxy.size.width / 393, isOn: !hasPinnedRow))
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(LT.Color.page, for: .navigationBar)
+        .settingsTitle(title, weight: .medium)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
     }
