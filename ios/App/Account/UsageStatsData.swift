@@ -90,6 +90,20 @@ struct LiveUsageStatsSource: UsageStatsSource {
     }
 }
 
+#if DEBUG
+/// 界面测试用：示例数据晚几秒才到，或者到点了取不到。
+/// `-LTStatsWait 10`：上一周 10 秒、再上一周 5 秒，后翻的先到。`-LTUsageWait 6`：用量页的会话列表。加 `-LTWaitFails YES` 就取不到。
+enum PreviewWait {
+    static func seconds(_ key: String) -> Double { UserDefaults.standard.double(forKey: key) }
+
+    static func hold(_ seconds: Double) async throws {
+        guard seconds > 0 else { return }
+        try await Task.sleep(for: .seconds(seconds))
+        if UserDefaults.standard.bool(forKey: "LTWaitFails") { throw URLError(.timedOut) }
+    }
+}
+#endif
+
 /// 画布的示例数据，逐项照 `StatsWeek.dc.html`、`LangDetail.dc.html` 的生成器：同一个线性同余种子、同样的取数顺序。
 /// 今天是 2026-12-16，往前 371 天；12 月 1 日以前的会话没有语言（「未记录」）。
 struct PreviewUsageStatsSource: UsageStatsSource {
@@ -149,6 +163,12 @@ struct PreviewUsageStatsSource: UsageStatsSource {
         let last = calendar.startOfDay(for: end)
         let from = calendar.date(byAdding: .day, value: -(days - 1), to: last)!
         let after = calendar.date(byAdding: .day, value: 1, to: last)!
+        #if DEBUG
+        if previousDays != nil {
+            let back = calendar.dateComponents([.day], from: last, to: Self.now(calendar: calendar)).day ?? 0
+            if back > 0 { try await PreviewWait.hold(PreviewWait.seconds("LTStatsWait") / (back > 7 ? 2 : 1)) }
+        }
+        #endif
         var slice = UsageSlice(from: from, days: Array(repeating: 0, count: days), hours: Array(repeating: 0, count: 24), pairs: [])
         var pairs: [LangPair: UsageSlice.Pair] = [:]
         for session in all where session.start >= from && session.start < after {
@@ -203,22 +223,35 @@ final class UsageStatsStore: ObservableObject {
     /// 后端一次最多 371 天：最远翻到今天往前 370 天那一周。
     static let span = 371
 
-    let calendar: Calendar
+    private(set) var calendar: Calendar
+    /// 没指定日历就跟着手机的时区走；预览和测试给了的一直用给的。
+    private let followsSystem: Bool
     private(set) var now: Date
+    /// 重取时加一：之前发出去还没回来的不要了。
+    private var epoch = 0
     private let source: UsageStatsSource
 
     @Published private(set) var weeks: [Date: Load<UsageSlice>] = [:]
     @Published private(set) var dayHours: [Date: Load<UsageSlice>] = [:]
     @Published private(set) var sessions: [String: Load<[UsageSessionItem]>] = [:]
 
-    init(source: UsageStatsSource, calendar: Calendar = .heatmap, now: Date) {
+    init(source: UsageStatsSource, calendar: Calendar? = nil, now: Date) {
         self.source = source
-        self.calendar = calendar
+        self.calendar = calendar ?? Calendar.heatmap
+        followsSystem = calendar == nil
         self.now = now
     }
 
-    /// 重新进用量页：按现在的时间重取，刚翻的、过了零点的都算进来。
+    /// 过了零点，或者换了时区：手上的都不是按今天算的了。
+    func isOutdated(now: Date) -> Bool {
+        let current = followsSystem ? Calendar.heatmap : calendar
+        return current.timeZone != calendar.timeZone || current.startOfDay(for: now) != today
+    }
+
+    /// 第一次进用量页、下拉刷新：按现在的时间重取，刚翻的、过了零点的都算进来。
     func reset(now: Date) {
+        epoch += 1
+        if followsSystem { calendar = Calendar.heatmap }
         self.now = now
         weeks = [:]
         dayHours = [:]
@@ -251,18 +284,22 @@ final class UsageStatsStore: ObservableObject {
         weeks[monday] = .loading
         let days = elapsed(monday)
         let end = day(monday, days - 1)
-        weeks[monday] = await capture { [source, calendar] in
+        let epoch = self.epoch
+        let result = await capture { [source, calendar] in
             try await source.slice(end: end, days: days, previousDays: 7, calendar: calendar)
         }
+        if epoch == self.epoch { weeks[monday] = result }
     }
 
     func loadDay(_ date: Date) async {
         if case .loaded = dayHours[date] { return }
         if case .loading = dayHours[date] { return }
         dayHours[date] = .loading
-        dayHours[date] = await capture { [source, calendar] in
+        let epoch = self.epoch
+        let result = await capture { [source, calendar] in
             try await source.slice(end: date, days: 1, previousDays: nil, calendar: calendar)
         }
+        if epoch == self.epoch { dayHours[date] = result }
     }
 
     static func sessionsKey(_ monday: Date, _ pair: LangPair) -> String {
@@ -275,16 +312,23 @@ final class UsageStatsStore: ObservableObject {
         if case .loading = sessions[key] { return }
         sessions[key] = .loading
         let last = day(monday, elapsed(monday) - 1)
-        sessions[key] = await capture { [source, calendar] in
+        let epoch = self.epoch
+        let result = await capture { [source, calendar] in
             try await source.sessions(from: monday, to: last, pair: pair, calendar: calendar)
         }
+        if epoch == self.epoch { sessions[key] = result }
     }
 
     func weekSessions(_ monday: Date, _ pair: LangPair) -> [UsageSessionItem]? {
         sessions[Self.sessionsKey(monday, pair)]?.value
     }
 
-    private func capture<Value: Equatable>(_ work: () async throws -> Value) async -> Load<Value> {
-        do { return .loaded(try await work()) } catch { return .failed(AppModel.describe(error)) }
+    /// 放在自己的任务里取：翻走不打断，翻回来还用得上。真被取消了返回 nil，当作没取过。
+    private func capture<Value: Equatable & Sendable>(_ work: @escaping @Sendable () async throws -> Value) async -> Load<Value>? {
+        let task = Task { try await work() }
+        do { return .loaded(try await task.value) } catch {
+            if AccountCenterModel.isCancelled(error) { return nil }
+            return .failed(AppModel.describe(error))
+        }
     }
 }
