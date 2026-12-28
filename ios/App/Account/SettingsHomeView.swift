@@ -22,7 +22,7 @@ struct SettingsHomeView: View {
 
     private typealias L = SettingsMetrics
 
-    enum Destination: Hashable { case profile, security, about }
+    enum Destination: Hashable { case profile, custom, security, about }
 
     var body: some View {
         GeometryReader { proxy in
@@ -30,8 +30,8 @@ struct SettingsHomeView: View {
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
-                        header(u)
                         accountCard(u)
+                            .edgeBlurred()
                             // 关闭键底 → 账户卡顶 26。
                             .padding(.top, 26 * u)
                         SettingsSection(title: "账户") {
@@ -52,6 +52,15 @@ struct SettingsHomeView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.usage")
+                        }
+                        SettingsSection(title: "翻译") {
+                            NavigationLink(value: Destination.custom) {
+                                SettingsRow(title: "自定义", value: app.preferences.current.startMode == .faceToFace ? "面对面" : "单向翻译",
+                                            valueIcon: AnyView(ModeIcon(isFaceToFace: app.preferences.current.startMode == .faceToFace, color: LT.Color.secondary, lineWidth: 1.6)),
+                                            icon: AnyView(FigmaIcon.sliders()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.custom")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -79,22 +88,25 @@ struct SettingsHomeView: View {
                     }
                     .frame(width: proxy.size.width, alignment: .leading)
                 }
+                // 标题和关闭键停在顶上，内容从后面滑过去，和二级页一样。
+                .edgeHeader(EdgeLine(y: (L.closeTop + L.close) * u, unit: u)) { header(u) }
                 .environment(\.settingsUnit, u)
                 .background(LT.Color.page)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Destination.self) { destination in
                     switch destination {
                     case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
+                    case .custom: CustomPage(store: app.preferences)
                     case .security: AccountSecurityPage(model: model)
                     case .about: AppAboutPage()
                     }
                 }
             }
         }
-        // 拖动条用系统的：固定在弹窗顶上，推进二级页（个人资料、安全…）也一直在；用量是全屏打开的，不在这个弹窗里，提示下拉能关掉整个设置（Ralph 2026-12-16：每页都加）。
-        .presentationDragIndicator(.visible)
-        .presentationBackground(LT.Color.page)
+        // 整个设置全屏打开，下级页在里面往左推（2026-12-28 Ralph：「每一个下级界面都弄成全屏显示」）。
         .task { await model.refresh() }
+        // 在这里买成了套餐，「订阅」「用量」两行跟着换。
+        .onChange(of: app.planChanges) { _, _ in Task { await model.refresh() } }
         .fullScreenCover(isPresented: $showUsage) {
             NavigationStack {
                 AccountUsagePage(model: model)
@@ -102,8 +114,8 @@ struct SettingsHomeView: View {
             }
             .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showPlans) {
-            PlansView(store: app.subscriptions, onClose: { showPlans = false })
+        .fullScreenCover(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }
         // 数据跟着弹窗一起给：分成「开没开」和「内容」两个状态时，打开的那一下内容还是空的，盖着一层什么都没有。
         .fullScreenCover(item: $unsynced, onDismiss: { if leaving { logout() } }) { unsynced in
@@ -123,7 +135,7 @@ struct SettingsHomeView: View {
 
     private func askToLogout() {
         leaving = false
-        if let lost = app.history.unsynced { showLosing(lost) } else { confirmLogout = true }
+        if let lost = app.history.unsynced(onScreen: app.translator.unsavedCount) { showLosing(lost) } else { confirmLogout = true }
     }
 
     /// 弹窗自己淡入淡出，不要系统那下从底部滑上来。
@@ -138,7 +150,7 @@ struct SettingsHomeView: View {
         Task { await app.logout() }
     }
 
-    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）
+    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17
 
     private func header(_ u: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
@@ -177,13 +189,11 @@ struct SettingsHomeView: View {
                 .frame(width: 43 * u, height: 43 * u)
                 .padding(.leading, 15 * u)
                 VStack(alignment: .leading, spacing: 2 * u) {
-                    Text(email)
-                        .font(LTFont.hanFixed(L.title * u))
+                    ProjectText.mixed(email, size: L.title * u, latin: true)
                         .foregroundStyle(LT.Color.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    Text(subtitle)
-                        .font(LTFont.hanFixed(15 * u))
+                    ProjectText.mixed(subtitle, size: 15 * u, latin: true)
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(1)
                 }
