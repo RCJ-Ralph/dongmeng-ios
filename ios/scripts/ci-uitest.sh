@@ -42,6 +42,16 @@ xcodebuild build-for-testing \
   -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO | tail -3
 
+# 刚开机的模拟器第一次弹键盘，键盘进程要现起，忙的时候它和 App 的连接会断，系统就把输入框的焦点收走
+# （2026-12-28 查「项目重命名」时录到）。真机上键盘一直在。所以测试前先弹一次，等键盘进程起来。
+for udid in "${UDIDS[@]}"; do
+  xcrun simctl install "$udid" build/Build/Products/Debug-iphonesimulator/LiveTrans.app
+  xcrun simctl launch "$udid" com.livetrans.ios -LTScreen project-new >/dev/null || true
+  for ((i = 0; i < 60; i++)); do pgrep -x kbd >/dev/null && break; sleep 2; done
+  sleep 20
+  xcrun simctl terminate "$udid" com.livetrans.ios 2>/dev/null || true
+done
+
 # 不用 mapfile：macOS 自带 bash 3.2 没有。测试名里没有空格，直接按词拆。
 TESTS=($(grep -oE 'func test[A-Za-z0-9_]+\(' "$TESTS_FILE" | sed -E 's/^func //; s/\($//'))
 echo "共 ${#TESTS[@]} 个界面测试，分 $SHARDS 组"
@@ -52,32 +62,21 @@ DURATIONS='
 testEveryLanguageCodeIsFullyVisible 131
 testEnglishArcFollowsEnglishAlphabet 64
 testOpenDialGreekAndUkrainian 61
-testFaceToFacePanelExpandsAndCollapses 60
 testTappingEveryLetterSelectsTheRightLanguage 36
 testAccountCenterPages 25
 testHistorySearchDetailAndUndoDelete 21
 testFaceToFaceRoundTrip 19
 testStatusCapsuleScreens 15
 '
-assign() {
-  for t in "${TESTS[@]}"; do
+ASSIGN=$(for t in "${TESTS[@]}"; do
   d=$(printf '%s\n' "$DURATIONS" | awk -v n="$t" '$1 == n { print $2 }')
   echo "$t ${d:-10}"
-done | sort -k2 -n -r | awk -v n="$1" '{
+done | sort -k2 -n -r | awk -v n="$SHARDS" '{
   best = 0
   for (i = 1; i < n; i++) if (load[i] < load[best]) best = i
   load[best] += $2
   print best, $1
-} END { for (i = 0; i < n; i++) printf "第 %d 组预计 %d 秒\n", i, load[i] > "/dev/stderr" }'
-}
-
-# LT_UITEST_PART=2/3：几台机器分着跑，这台只跑第 2 份。
-if [ -n "${LT_UITEST_PART:-}" ]; then
-  PART=${LT_UITEST_PART%/*}
-  TESTS=($(assign "${LT_UITEST_PART#*/}" | awk -v p="$((PART - 1))" '$1 == p { print $2 }'))
-  echo "这台机器跑第 $LT_UITEST_PART 份，${#TESTS[@]} 个"
-fi
-ASSIGN=$(assign "$SHARDS")
+} END { for (i = 0; i < n; i++) printf "第 %d 组预计 %d 秒\n", i, load[i] > "/dev/stderr" }')
 
 mkdir -p screenshots results
 rm -rf results/*.xcresult
