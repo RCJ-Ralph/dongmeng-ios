@@ -74,13 +74,17 @@ public struct CapsuleNotice: Equatable, Sendable {
         text: "云端历史已满", icon: .cloudFull, tone: .warning, action: .openArchive, actionTitle: "去清理",
         explanation: "新的文字照常保存在这台手机里，只是还没同步到云端。删除一些旧记录后，会自动补上。")
 
+    /// 用完了：翻译被服务器拒绝时回的这句，查到用量满了也用它说明。
+    private static let usedUp = "当前账户没有可用时长"
+
     /// 用量到 80% 才提醒；90% 起变红；用完后一直展开。
     public static func usage(percent: Int) -> CapsuleNotice? {
         guard percent >= 80 else { return nil }
         let percent = min(percent, 100)
         let text = percent >= 100 ? "用量已用完" : (percent >= 90 ? "用量即将用完" : "剩余用量不多")
         return CapsuleNotice(text: text, icon: .usage(percent), tone: percent >= 90 ? .danger : .warning,
-                             action: .showUsage, actionTitle: "查看", collapses: percent < 100)
+                             action: .showUsage, actionTitle: "查看",
+                             explanation: percent >= 100 ? usedUp : nil, collapses: percent < 100)
     }
 
     // MARK: - 出错
@@ -116,10 +120,7 @@ public struct CapsuleNotice: Equatable, Sendable {
             notice.explanation = failure.explanation
             notice.collapses = false
             return notice
-        case "当前账户没有可用时长":
-            var notice = usage(percent: 100)!
-            notice.explanation = failure.title
-            return notice
+        case usedUp: return usage(percent: 100)!
         default: return warning(failure.title, .alert)
         }
     }
