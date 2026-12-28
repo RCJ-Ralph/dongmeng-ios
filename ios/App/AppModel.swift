@@ -242,6 +242,8 @@ final class AppModel: ObservableObject {
         let old = await api.forgetTokens()
         let later = translator.forget()
         history.discardLocal()
+        // 等令牌清掉的空档里正好和云端对了一次，会把刚清掉的卡又拿回来。
+        preferences.reset()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
         // 正在翻译的那次先用旧令牌结算，再让令牌作废；都在后台做。

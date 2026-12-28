@@ -17,7 +17,7 @@ final class RingTests: XCTestCase {
             var most = 0, stray = 0
             for shot in 0..<6 {
                 let image = XCUIScreen.main.screenshot()
-                let count = try blue(image, on: key, screen: app.frame)
+                let count = try blue(image, on: key, lock: id.hasSuffix("far") ? 1 : -1, screen: app.frame)
                 print("RING \(id) 第 \(shot) 张：键上 \(count.on)，键外 \(count.off)")
                 most = max(most, count.on)
                 stray = max(stray, count.off)
@@ -55,14 +55,15 @@ final class RingTests: XCTestCase {
     }
 
     /// 键附近有多少蓝色的点：落在键上（连光晕）的，和跑到外面的。
-    private func blue(_ shot: XCUIScreenshot, on key: CGRect, screen: CGRect) throws -> (on: Int, off: Int) {
+    /// 刚松手时锁泡还连在键旁边、正往回收，它的蓝边和键同一行，不算跑到外面；往上往下飞的照样算。`lock`：锁在键的右边是 1，左边是 -1。
+    private func blue(_ shot: XCUIScreenshot, on key: CGRect, lock: CGFloat, screen: CGRect) throws -> (on: Int, off: Int) {
         let image = try XCTUnwrap(shot.image.cgImage)
         let width = image.width, height = image.height, scale = CGFloat(width) / screen.width
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let context = try XCTUnwrap(CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let near = key.insetBy(dx: -60, dy: -60).intersection(screen), own = key.insetBy(dx: -9, dy: -9)
+        let near = key.insetBy(dx: -60, dy: -60).intersection(screen), own = key.insetBy(dx: -9, dy: -9).union(key.insetBy(dx: 0, dy: -9).offsetBy(dx: 60 * lock, dy: 0))
         var on = 0, off = 0
         for y in Int(near.minY * scale)..<Int(near.maxY * scale) {
             for x in Int(near.minX * scale)..<Int(near.maxX * scale) {

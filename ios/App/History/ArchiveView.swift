@@ -1024,11 +1024,25 @@ struct ArchiveTimeline: View {
     var onOpen: ((String) -> Void)? = nil
     @Environment(\.archiveUnit) private var u
 
+    /// 界面测试用 `-LTNow 23:40`：不管看的是哪天，「现在」线画在那天的这个钟点。
+    private var givenNow: Date? {
+        #if DEBUG
+        let parts = Self.givenTime
+        if parts.count == 2 { return ArchiveData.calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: day) }
+        #endif
+        return nil
+    }
+    #if DEBUG
+    private static let givenTime = (UserDefaults.standard.string(forKey: "LTNow") ?? "").split(separator: ":").compactMap { Int($0) }
+    #endif
+
     private var hourHeight: CGFloat { 64 * u }
     /// 最后一条线那一行：日程块再短也有 47 高，伸到线下面的，这一行跟着长，块不掉到外面去。
     private var lastRow: CGFloat {
         let bottom = placed.map { $0.top + $0.height }.max() ?? 0
-        return max(20 * u, bottom + 10 * u - CGFloat(hours.count - 1) * hourHeight)
+        // 23 点以后，「现在」那条线也在最后一条刻度下面。
+        let now = showsNow || givenNow != nil ? y(givenNow ?? Date()) + 12 * u : 0
+        return max(20 * u, max(bottom, now) + 10 * u - CGFloat(hours.count - 1) * hourHeight)
     }
 
     var body: some View {
@@ -1053,8 +1067,8 @@ struct ArchiveTimeline: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if showsNow {
-                TimelineView(.everyMinute) { context in nowLine(context.date) }
+            if showsNow || givenNow != nil {
+                TimelineView(.everyMinute) { context in nowLine(givenNow ?? context.date) }
             }
         }
     }
@@ -1113,8 +1127,9 @@ struct ArchiveTimeline: View {
     }
 
     @ViewBuilder private func nowLine(_ now: Date) -> some View {
-        let lineY = y(now) + 10 * u
-        if lineY >= 0, lineY <= CGFloat(hours.count - 1) * hourHeight + 20 * u {
+        let lineY = y(now) + 10 * u, isLastHour = hours.upperBound == 23
+        // 整天的轴画到 24 点；记录详情里的小时间轴只到最后一条刻度。
+        if lineY >= 0, lineY <= CGFloat(hours.count - (isLastHour ? 0 : 1)) * hourHeight + 20 * u {
             ZStack(alignment: .topLeading) {
                 Rectangle().fill(LT.Color.accent)
                     .frame(width: width - 68 * u, height: 2)

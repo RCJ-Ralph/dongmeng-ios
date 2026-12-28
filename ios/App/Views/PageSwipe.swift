@@ -11,8 +11,10 @@ import UIKit
 
 extension View {
     /// 左右滑翻页。`step`：往左滑 1（下一页），往右滑 -1。`offset` 是拖动中跟手的位移，交给 statsSlide。
-    func pageSwipe(offset: Binding<CGFloat>, onTurn: @escaping (_ step: Int) -> Void) -> some View {
+    /// `isOn`：被别的一层盖着时关掉。手势挂在窗口上，`allowsHitTesting` 管不到它。
+    func pageSwipe(isOn: Bool = true, offset: Binding<CGFloat>, onTurn: @escaping (_ step: Int) -> Void) -> some View {
         horizontalPan(
+            isOn: isOn,
             onChanged: { _, dx in offset.wrappedValue = StatsSwipe.offset(dx, blocked: false) },
             onEnded: { dx in
                 offset.wrappedValue = 0
@@ -22,9 +24,9 @@ extension View {
     }
 
     /// 底层：横向拖动的起点（这个视图自己的坐标）和横向位移；松手或被取消时 onEnded（取消时位移是 0）。
-    func horizontalPan(onChanged: @escaping (_ start: CGPoint, _ dx: CGFloat) -> Void,
+    func horizontalPan(isOn: Bool = true, onChanged: @escaping (_ start: CGPoint, _ dx: CGFloat) -> Void,
                        onEnded: @escaping (_ dx: CGFloat) -> Void) -> some View {
-        background(PageSwipeProbe(onChanged: onChanged, onEnded: onEnded))
+        background(PageSwipeProbe(isOn: isOn, onChanged: onChanged, onEnded: onEnded))
     }
 }
 
@@ -96,6 +98,7 @@ enum PageSwipeEdge {
 }
 
 private struct PageSwipeProbe: UIViewRepresentable {
+    var isOn: Bool
     var onChanged: (CGPoint, CGFloat) -> Void
     var onEnded: (CGFloat) -> Void
 
@@ -110,6 +113,7 @@ private struct PageSwipeProbe: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ProbeView, context: Context) {
+        context.coordinator.isOn = isOn
         context.coordinator.onChanged = onChanged
         context.coordinator.onEnded = onEnded
         context.coordinator.probe = view
@@ -143,6 +147,7 @@ private struct PageSwipeProbe: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onChanged: (CGPoint, CGFloat) -> Void = { _, _ in }
         var onEnded: (CGFloat) -> Void = { _ in }
+        var isOn = true
         weak var probe: UIView?
         /// 这块内容所在页面控制器的根视图；触摸到的视图要在它里面（盖在上面的弹层、别的页面不算）。
         private weak var scope: UIView?
@@ -204,6 +209,10 @@ private struct PageSwipeProbe: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard isOn else {
+                trace("recv off")
+                return false
+            }
             guard let probe, probe.window != nil else {
                 trace("recv noprobe")
                 return false

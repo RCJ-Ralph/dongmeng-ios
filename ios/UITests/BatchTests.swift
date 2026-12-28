@@ -142,13 +142,13 @@ final class BatchTests: XCTestCase {
             shoot("full-\(row)")
             XCTAssertFalse(entry.exists && entry.isHittable, "\(row)：没进去")
             let close = part(app, "plans.close")
-            if close.exists { close.tap() } else { part(app, "settings.back").tap() }
+            if close.exists { close.tap() } else if part(app, "settings.back").exists { part(app, "settings.back").tap() } else { app.navigationBars.buttons.firstMatch.tap() }
         }
     }
 
     /// 单向的问候语在空白正中：胶囊几行、面板开没开、专注，都按规则让位。面对面不动。
     func testGreetingSitsInTheMiddle() {
-        for (cards, rows) in [("0", 0), ("3", 1), ("5", 2), ("9", 3)] {
+        for (cards, rows) in [("0", 0), ("3", 1), ("5", 1), ("6", 2), ("9", 3)] {
             let app = open(["-LTScreen", "main", "-LTCards", cards, "-LTPanelIdle", "120", "-LTSpeechLanguages", "all"])
             let words = part(app, "greeting")
             XCTAssertTrue(words.waitForExistence(timeout: 30))
@@ -181,16 +181,28 @@ final class BatchTests: XCTestCase {
         shoot("month-start")
         XCTAssertEqual(month.label, "2026年12月")
         XCTAssertTrue(part(app, "archive.date.5").isSelected)
+        // 标题写哪个月，露出来的就是哪个月：1 号一直在第一行，列也对。
+        let first = part(app, "archive.date.1"), line = first.frame.midY, cell = app.frame.width / 7
+        XCTAssertLessThan(line, part(app, "archive.date.7").frame.midY)
+        func atRest(_ column: Int, _ name: String) {
+            // 放大的动画还在走时先等它停。
+            for _ in 0..<12 where abs(first.frame.midY - line) > 1.5 { Thread.sleep(forTimeInterval: 0.5) }
+            XCTAssertEqual(first.frame.midY, line, accuracy: 1.5, "\(name)：1 号不在第一行")
+            XCTAssertEqual(first.frame.midX, (CGFloat(column) + 0.5) * cell, accuracy: 4, "\(name)：1 号不在星期\(column + 1)")
+        }
+        atRest(1, "一打开")
         let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 300))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .default, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
         shoot("month-pulled")
         XCTAssertEqual(month.label, "2026年11月", "往下拉到上个月")
+        atRest(6, "往下拉到上个月")
         let up = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 560))
         up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .default, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(month.label, "2026年12月", "往上推回来")
-        for name in ["2026.12", "2026.3", "2026.11"] {
+        atRest(1, "往上推回来")
+        for (name, column) in [("2026.12", 1), ("2026.3", 6), ("2026.11", 6)] {
             part(app, "archive.year").tap()
             let cell = part(app, "archive.year.month.\(name)")
             XCTAssertTrue(cell.waitForExistence(timeout: 10), name)
@@ -200,12 +212,90 @@ final class BatchTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.5)
             shoot("month-\(name)")
             XCTAssertEqual(month.label, name.replacingOccurrences(of: ".", with: "年") + "月")
+            atRest(column, name)
         }
         part(app, "archive.year").tap()
         Thread.sleep(forTimeInterval: 1.5)
         part(app, "archive.year.back").tap()
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(month.label, "2026年11月", "点返回，回到原来的月")
+    }
+
+    private func slide(_ app: XCUIApplication, _ x: CGFloat, _ y: CGFloat, by move: CGVector, _ speed: XCUIGestureVelocity = .default) {
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(move), withVelocity: speed, thenHoldForDuration: 0)
+    }
+
+    /// 年历里从右边那一列起手左右滑换年，底下的月历不跟着翻：点返回还是原来的月。
+    func testYearSwipesLeaveTheMonthAlone() {
+        let app = open(["-LTScreen", "history", "-LTRich", "YES"])
+        let month = part(app, "archive.month")
+        XCTAssertTrue(month.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(month.label, "2026年12月")
+        part(app, "archive.year").tap()
+        for year in [2026, 2027] {
+            let cell = part(app, "archive.year.month.\(year).12")
+            XCTAssertTrue(cell.waitForExistence(timeout: 10), "\(year)")
+            Thread.sleep(forTimeInterval: 1.5)
+            slide(app, cell.frame.maxX - 4, cell.frame.midY, by: CGVector(dx: -90, dy: 0))
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertTrue(part(app, "archive.year.title.\(year + 1)").exists, "滑到 \(year + 1) 年")
+        }
+        part(app, "archive.year.back").tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(month.label, "2026年12月", "点返回，还是原来的月")
+    }
+
+    /// 在下面的记录上横着滑：上面不翻月，也不打开记录。
+    func testSwipingRecordsKeepsTheMonth() {
+        let app = open(["-LTScreen", "history", "-LTRich", "YES"])
+        let month = part(app, "archive.month")
+        XCTAssertTrue(month.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 3)
+        // 十二月五行，日期格到最后一行为止；记录在它下面。
+        let y = part(app, "archive.date.31").frame.maxY + 90
+        XCTAssertLessThan(y, app.frame.height - 60)
+        for move in [CGFloat(-140), 140] {
+            slide(app, 200, y, by: CGVector(dx: move, dy: 0))
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertTrue(month.exists, "没有打开记录")
+            XCTAssertEqual(month.label, "2026年12月", "滑 \(move)")
+        }
+        // 日期格上照旧换月。
+        slide(app, 300, 300, by: CGVector(dx: -140, dy: 0))
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(month.label, "2027年1月")
+    }
+
+    /// 换月的路上接着上下滚：停下来时，标题那个月的日期格就在眼前。
+    func testScrollingRightAfterATurnKeepsTitleAndDays() {
+        let app = open(["-LTScreen", "history", "-LTRich", "YES"])
+        let month = part(app, "archive.month")
+        XCTAssertTrue(month.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 3)
+        for move in [CGFloat(260), -260, 120] {
+            slide(app, 300, 300, by: CGVector(dx: -140, dy: 0), .fast)
+            slide(app, 200, 330, by: CGVector(dx: 0, dy: move), .fast)
+            Thread.sleep(forTimeInterval: 2.5)
+            let day = part(app, "archive.date.8")
+            XCTAssertTrue(day.exists, "\(month.label)")
+            XCTAssertGreaterThan(day.frame.minY, month.frame.maxY, "\(month.label)：日期格不在眼前")
+            XCTAssertLessThan(day.frame.maxY, app.frame.height * 0.6, "\(month.label)：日期格不在眼前")
+        }
+    }
+
+    /// 23 点以后「现在」那条线还在。只拍图，人来看。
+    func testNowLineLateAtNight() {
+        for time in ["23:05", "23:40"] {
+            let app = open(["-LTScreen", "archive-day", "-LTNow", time])
+            XCTAssertTrue(part(app, "archive.day.pages").waitForExistence(timeout: 30))
+            Thread.sleep(forTimeInterval: 2)
+            for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("now-\(time.prefix(2))\(time.suffix(2))")
+            app.terminate()
+        }
     }
 
     /// 历史列表、月历下面的记录条、长按和左滑。只拍图，人来看；行为在 InteractionTests 里查。
@@ -220,7 +310,8 @@ final class BatchTests: XCTestCase {
                 row.swipeLeft()
                 Thread.sleep(forTimeInterval: 1)
                 shoot("list-swiped")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+                // 往回滑收起来：点别处会点到别的记录，进了详情。
+                row.swipeRight()
                 Thread.sleep(forTimeInterval: 1)
                 row.press(forDuration: 1.2)
                 Thread.sleep(forTimeInterval: 1.5)
