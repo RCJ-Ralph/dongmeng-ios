@@ -12,20 +12,21 @@ struct ArchiveYearView: View {
     let initialYear: Int
     var onBack: () -> Void
     var open: (ArchiveRoute) -> Void
-    /// 点了某个月（传月初）。
-    var onPick: (Date) -> Void
+    /// 点了某个月：月初，和它那块迷你日期左上角这会儿在屏幕哪里（`ArchiveZoom.space`）。
+    var onPick: (Date, CGPoint) -> Void
 
     /// 最上面是哪一年：只用来决定打开时停在哪。
     @State private var top: Int?
     /// 屏幕中间偏上是哪一年：「今天」键按它决定是滚回今年，还是进这个月。
     @State private var shownYear: Int
     @State private var swipe = SwipeGuard()
+    @State private var paper = Paper()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
 
     init(store: HistoryStore, initialYear: Int, onBack: @escaping () -> Void, open: @escaping (ArchiveRoute) -> Void,
-         onPick: @escaping (Date) -> Void) {
+         onPick: @escaping (Date, CGPoint) -> Void) {
         self.store = store
         self.initialYear = initialYear
         self.onBack = onBack
@@ -35,7 +36,16 @@ struct ArchiveYearView: View {
         _shownYear = State(initialValue: initialYear)
     }
 
+    /// 那一长条年历的顶边这会儿在哪，点某个月时算它在屏幕上的位置。只记着，不触发重画。
+    private final class Paper { var top: CGFloat = 0 }
+
     private var calendar: Calendar { ArchiveData.calendar }
+
+    private func pick(_ month: Date) {
+        let page = CGFloat(calendar.component(.year, from: month) - (initialYear - 100)) * YearPage.height(u)
+        let days = YearPage.days(calendar.component(.month, from: month), u)
+        onPick(month, CGPoint(x: days.x, y: paper.top + page + days.y))
+    }
 
     var body: some View {
         let recordDays = store.archive.days, today = store.now
@@ -45,7 +55,7 @@ struct ArchiveYearView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(first...(initialYear + 100), id: \.self) { year in
-                        YearPage(year: year, today: today, recordDays: recordDays) { if swipe.allowsTap { onPick($0) } }
+                        YearPage(year: year, today: today, recordDays: recordDays) { if swipe.allowsTap { pick($0) } }
                             .equatable()
                             .frame(height: height, alignment: .top)
                     }
@@ -56,19 +66,26 @@ struct ArchiveYearView: View {
                 .onGeometryChange(for: Int.self) { proxy in
                     first + Int(((300 - proxy.frame(in: .scrollView).minY) / height).rounded(.down))
                 } action: { shownYear = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ArchiveZoom.space)).minY } action: { [paper] in paper.top = $0 }
             }
             .scrollPosition(id: $top, anchor: .top)
             .scrollIndicators(.hidden)
-            .overlay(alignment: .bottom) { ArchiveBottomFade() }
-            .overlay(alignment: .bottomLeading) { todayButton(scroll) }
+            .modifier(ZoomPart(kind: .year))
+            .overlay(alignment: .bottom) { ArchiveBottomFade().modifier(ZoomPart(kind: .yearKeys)) }
+            .overlay(alignment: .bottomLeading) { todayButton(scroll).modifier(ZoomPart(kind: .yearKeys)) }
         }
         .edgeHeader(.archive(u, keyCenter)) {
             ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.year.back", onBack: onBack) {
                 ArchiveListKeys(open: open)
             }
+            .modifier(ZoomPart(kind: .yearKeys))
         }
-        .background(LT.Color.page.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        // 从屏幕左边划也回月历，和别的页面一样。
+        .overlay(alignment: .leading) {
+            Color.clear.frame(width: 16).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.width > 50 { onBack() } })
+                .accessibilityHidden(true)
+        }
     }
 
     /// 「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。不在今年时滚到今年，已经在今年就回到这个月的月历。
@@ -77,7 +94,7 @@ struct ArchiveYearView: View {
             let today = store.now
             let thisYear = calendar.component(.year, from: today)
             if shownYear == thisYear {
-                onPick(ArchiveData.monthStart(today))
+                pick(ArchiveData.monthStart(today))
             } else {
                 go(to: thisYear, scroll)
             }
@@ -90,7 +107,7 @@ struct ArchiveYearView: View {
 }
 
 /// 一整年：年份、分隔线、12 个月。每年一样高。
-private struct YearPage: View, Equatable {
+struct YearPage: View, Equatable {
     let year: Int
     let today: Date
     let recordDays: Set<Date>
@@ -102,8 +119,13 @@ private struct YearPage: View, Equatable {
         a.year == b.year && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.recordDays == b.recordDays
     }
 
+    /// 某个月那块迷你日期（不含「N月」）在这一页里的位置，放大缩小时从这里长出来。
+    static func days(_ month: Int, _ u: CGFloat) -> CGPoint {
+        CGPoint(x: (26 + CGFloat((month - 1) % 3) * 167) * u, y: (29 + 55 + 17 + 29 + CGFloat((month - 1) / 3) * 198 + 22 * 1.2 + 7) * u + 1)
+    }
+
     /// 年份 29 + 55，分隔线 17 + 1pt，月份上面 29，四行各 198，到下一年再留 40。
-    static func height(_ u: CGFloat) -> CGFloat { (29 + 55 + 17 + 29 + 4 * 198 + 40) * u + 1 }
+    static func height(_ u: CGFloat) -> CGFloat { 962 * u + 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

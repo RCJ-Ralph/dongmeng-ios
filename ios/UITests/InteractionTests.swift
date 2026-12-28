@@ -177,6 +177,8 @@ final class InteractionTests: XCTestCase {
         // 存档全屏打开；截图模式的历史是示例数据：有一条改过标题的。
         XCTAssertTrue(app.buttons["港口提货"].waitForExistence(timeout: 4))
         app.buttons["archive.close"].tap()
+        // 从菜单进去的，回到菜单（2026-12-28 Ralph 定）。
+        closeMenu(app)
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         XCTAssertEqual(greeting.label, Self.morning)
     }
@@ -429,7 +431,7 @@ final class InteractionTests: XCTestCase {
         let ongoing = app.buttons["menu.ongoing"]
         XCTAssertTrue(ongoing.waitForExistence(timeout: 8))
         XCTAssertEqual(ongoing.label, "英语")
-        XCTAssertEqual(ongoing.value as? String, "正在进行")
+        XCTAssertEqual(ongoing.value as? String, "正在录音")
         ongoing.tap()
         XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.buttons["solo.menu"].isHittable)
@@ -682,6 +684,7 @@ final class InteractionTests: XCTestCase {
         let month = app.descendants(matching: .any)["archive.month"]
         XCTAssertTrue(month.waitForExistence(timeout: 4))
         XCTAssertEqual(month.label, "2026年3月")
+        waitUntilTappable()
 
         // 再进年视图，返回键回月历，月份不变。
         app.buttons["archive.year"].tap()
@@ -698,7 +701,7 @@ final class InteractionTests: XCTestCase {
         app.launch()
         let month = app.descendants(matching: .any)["archive.month"]
         let back = app.buttons["archive.month.today"]
-        let today = app.buttons["archive.date.5"]
+        let today = app.buttons["archive.date.5"].firstMatch
         XCTAssertTrue(month.waitForExistence(timeout: 8))
         XCTAssertFalse(back.exists, "就在这个月，不用回")
 
@@ -3808,9 +3811,7 @@ final class InteractionTests: XCTestCase {
         waitUntilTappable()
         app.buttons["archive.close"].tap()
         XCTAssertTrue(month.waitForNonExistence(timeout: 10))
-        waitUntilTappable()
-        app.buttons["solo.menu"].tap()
-        XCTAssertTrue(panel.waitForExistence(timeout: 10))
+        XCTAssertTrue(panel.waitForExistence(timeout: 10), "从菜单进去的，回到菜单")
         let archive = app.descendants(matching: .any)["menu.archive"].firstMatch
         for _ in 0..<4 where !archive.isHittable { app.swipeDown() }
         waitUntilTappable()
@@ -3854,8 +3855,8 @@ final class InteractionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 8)
             key.tap()
             XCTAssertTrue(key.waitForNonExistence(timeout: 10), page)
-            // 从设置出来先回到菜单，菜单也盖着主屏；关掉菜单才算回来。
-            if page == "menu.account" { closeMenu(app) }
+            // 从哪一页出来都先回到菜单，菜单也盖着主屏；关掉菜单才算回来（2026-12-28 Ralph 定）。
+            closeMenu(app)
             XCTAssertTrue(text.waitForExistence(timeout: 5), "\(page)：回来还要看得到")
             XCTAssertEqual(text.label, "录音已保存到本机", page)
             XCTAssertTrue(text.waitForNonExistence(timeout: 20), "\(page)：看过了自己消失")
@@ -3942,6 +3943,7 @@ final class InteractionTests: XCTestCase {
         waitUntilTappable()
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        closeMenu(app)
         // 开过菜单，胶囊已经收成圆，点一下才展开。
         let circle = app.buttons["capsule.notice.circle"], action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(circle.waitForExistence(timeout: 10))

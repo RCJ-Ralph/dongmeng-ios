@@ -282,6 +282,17 @@ public struct ModeSwitch: Equatable, Sendable {
         return goesBack ? min(count, held) : max(count, held)
     }
 
+    /// 从 `before` 走到这一帧，有没有打出新的字。删字、空格、标点不算；两边同时打也只算一下。
+    public func hasTyped(since before: ModeSwitch, in scene: Scene) -> Bool {
+        guard !scene.isCalm else { return false }
+        return Place.allCases.contains { place in
+            // 每一边只在自己露着的时候算：切过去时旧的那句在删。
+            guard (place == .solo ? scene.greetsSolo : scene.greetsFace), isFace == (place != .solo) else { return false }
+            let old = before.letters(place, in: scene), new = letters(place, in: scene)
+            return new > old && (old..<new).contains { !self[place].rhythm.quiet.contains($0) }
+        }
+    }
+
     private func share(_ place: Place) -> Double {
         if place == .solo { return solo }
         if !isFace { return face }

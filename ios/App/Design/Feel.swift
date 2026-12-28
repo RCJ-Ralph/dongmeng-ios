@@ -21,6 +21,8 @@ enum FeelLevel {
     static let tick: CGFloat = 0.6
     /// 轻：点模式键、停下、展开。原来是 light。
     static let light: CGFloat = 0.9
+    /// 问候语打字，每个字一下：和登录页第一句一样重。
+    static let typing = launch(0.3)
     /// 登录页、开场的力度写在时间表里（0.3–1）：最轻的从 0.58 起，1 还是 1。
     static func launch(_ strength: Double) -> CGFloat { 0.4 + 0.6 * strength }
 }

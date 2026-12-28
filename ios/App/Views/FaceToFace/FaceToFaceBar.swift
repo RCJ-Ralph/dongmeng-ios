@@ -179,6 +179,8 @@ struct FaceToFaceBar: View {
                 .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                // 见 `PanelBending`：过渡绑在「面板开没开」上。
+                .animation(LT.Motion.panel(reduceMotion).delay(isRound && !reduceMotion ? capsules?.headStart ?? 0 : 0), value: isRound)
         }
         .sensoryFeedback(.ltLight, trigger: modeTicks)
         .task(id: idleKey) {

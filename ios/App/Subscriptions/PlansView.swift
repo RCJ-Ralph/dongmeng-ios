@@ -87,7 +87,7 @@ struct PlansView: View {
             .zIndex(1)
         }
         .padding(.horizontal, LT.margin)
-        .padding(.top, 8)
+        .padding(.top, ArchiveTopBarMetrics.topPadding)
     }
 
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {

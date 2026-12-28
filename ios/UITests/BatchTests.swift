@@ -104,6 +104,110 @@ final class BatchTests: XCTestCase {
         shoot("custom-back")
     }
 
+    /// 从菜单进去的几页，返回都回到菜单，不是主屏。
+    func testPagesFromMenuGoBackToMenu() {
+        let app = open(["-LTScreen", "side-menu", "-LTRich", "YES"])
+        let key = part(app, "menu.close")
+        XCTAssertTrue(key.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 2)
+        for (row, close) in [("menu.archive", "archive.close"), ("menu.projects", "projects.close"), ("menu.account", "settings.close")] {
+            part(app, row).tap()
+            let back = part(app, close)
+            XCTAssertTrue(back.waitForExistence(timeout: 10), row)
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("full-\(row)")
+            // 全屏：关闭键都在同一行，中心离屏幕顶 82。
+            XCTAssertEqual(back.frame.midY, 82, accuracy: 1.5, row)
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 10), row)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(key.exists && key.isHittable, "\(row)：要回到菜单")
+        }
+        shoot("back-in-menu")
+    }
+
+    /// 设置里的每一页都是整屏，返回一层层退。
+    func testSettingsPagesAreFullScreen() {
+        let app = open(["-LTScreen", "side-menu"])
+        let account = part(app, "menu.account")
+        XCTAssertTrue(account.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 2)
+        account.tap()
+        for row in ["settings.profile", "settings.custom", "settings.security", "settings.about", "settings.subscription"] {
+            let entry = part(app, row)
+            XCTAssertTrue(entry.waitForExistence(timeout: 10), row)
+            Thread.sleep(forTimeInterval: 1)
+            entry.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("full-\(row)")
+            XCTAssertFalse(entry.exists && entry.isHittable, "\(row)：没进去")
+            let close = part(app, "plans.close")
+            if close.exists { close.tap() } else { part(app, "settings.back").tap() }
+        }
+    }
+
+    /// 单向的问候语在空白正中：胶囊几行、面板开没开、专注，都按规则让位。面对面不动。
+    func testGreetingSitsInTheMiddle() {
+        for (cards, rows) in [("0", 0), ("3", 1), ("5", 2), ("9", 3)] {
+            let app = open(["-LTScreen", "main", "-LTCards", cards, "-LTPanelIdle", "120", "-LTSpeechLanguages", "all"])
+            let words = part(app, "greeting")
+            XCTAssertTrue(words.waitForExistence(timeout: 30))
+            Thread.sleep(forTimeInterval: 2)
+            let size = app.frame.size, sy = size.height / 852, bar = size.height - 151 * size.width / 393
+            let room: CGFloat = rows == 0 ? 0 : CGFloat(rows) * 52 - 8 + 12
+            XCTAssertEqual(words.frame.midY, (59 * sy + bar - room) / 2, accuracy: 6, "\(cards) 张卡")
+            shoot("greeting-\(cards)")
+            if cards == "9" {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 2, dy: size.height - 117)).tap()
+                Thread.sleep(forTimeInterval: 2)
+                shoot("greeting-dial")
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 2, dy: 200)).tap()
+                Thread.sleep(forTimeInterval: 2)
+            }
+            part(app, "solo.zoom").tap()
+            Thread.sleep(forTimeInterval: 2)
+            shoot("greeting-focus-\(cards)")
+            XCTAssertLessThan(words.frame.midY, size.height / 2, "专注时不低于屏幕正中")
+            app.terminate()
+        }
+    }
+
+    /// 月历上下滚换月，标题跟着换；年历和月历互相放大缩小，录像看。
+    func testMonthsScrollAndZoomWithYear() {
+        let app = open(["-LTScreen", "history", "-LTRich", "YES"])
+        let month = part(app, "archive.month")
+        XCTAssertTrue(month.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 3)
+        shoot("month-start")
+        XCTAssertEqual(month.label, "2026年12月")
+        XCTAssertTrue(part(app, "archive.date.5").isSelected)
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 300))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: .default, thenHoldForDuration: 0.1)
+        Thread.sleep(forTimeInterval: 2)
+        shoot("month-pulled")
+        XCTAssertEqual(month.label, "2026年11月", "往下拉到上个月")
+        let up = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 200, dy: 560))
+        up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .default, thenHoldForDuration: 0.1)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(month.label, "2026年12月", "往上推回来")
+        for name in ["2026.12", "2026.3", "2026.11"] {
+            part(app, "archive.year").tap()
+            let cell = part(app, "archive.year.month.\(name)")
+            XCTAssertTrue(cell.waitForExistence(timeout: 10), name)
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("year-\(name)")
+            cell.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            shoot("month-\(name)")
+            XCTAssertEqual(month.label, name.replacingOccurrences(of: ".", with: "年") + "月")
+        }
+        part(app, "archive.year").tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        part(app, "archive.year.back").tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(month.label, "2026年11月", "点返回，回到原来的月")
+    }
+
     /// 历史列表、月历下面的记录条、长按和左滑。只拍图，人来看；行为在 InteractionTests 里查。
     func testArchivePictures() {
         for screen in ["history", "archive-list", "archive-year", "archive-search"] {
