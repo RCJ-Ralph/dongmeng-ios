@@ -112,7 +112,7 @@ import LiveTransCore
         ticker = FrameTicker { [weak self] dt in
             guard let self else { return false }
             var next = whole
-            Probe.phase = next.isTurning ? "切换" : ModeSwitch.Place.allCases.contains { next.letters($0, in: scene) > 0 && next.withoutBlink != next } ? "闪" : "打字"
+            Probe.phase = next.isTurning ? "切换" : ModeSwitch.Place.allCases.contains { next.letters($0, in: self.scene) > 0 && next.withoutBlink != next } ? "闪" : "打字"
             Probe.count("帧")
             let moves = next.step(dt, in: scene)
             apply(next)
