@@ -97,7 +97,7 @@ import LiveTransCore
         glideEnd?.cancel()
         glide = animation
         glideEnd = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil, !Task.isCancelled else { return }
             self?.glide = nil
             ended()
         }
@@ -114,7 +114,7 @@ import LiveTransCore
         rest?.cancel()
         rest = Task { @MainActor [weak self] in
             repeat {
-                guard (try? await Task.sleep(for: .milliseconds(110))) != nil else { return }
+                guard (try? await Task.sleep(for: .milliseconds(110))) != nil, !Task.isCancelled else { return }
             } while self?.isMoving == true
             rested()
         }
@@ -188,6 +188,7 @@ struct SplitSnap: ScrollTargetBehavior {
     let inset: CGFloat
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let from = target.rect.minY
         var aligned = target
         ViewAlignedScrollTargetBehavior().updateTarget(&aligned, context: context)
         // `rect` 从第一句顶上量起，还是把顶部留白也算在里面，看系统对齐到一句开头时落在哪，认出来就记住。
@@ -201,6 +202,10 @@ struct SplitSnap: ScrollTargetBehavior {
             }
         }
         let shift = roll.snapShift
+        defer {
+            DiagWatch.say(String(format: "停靠 照惯性 %.1f 结果 %.1f 速度 %.2f 抬手时 %.1f", from, target.rect.minY, context.velocity.dy,
+                                 (roll.rows.first.map { $0.y - $0.top } ?? 0) + inset))
+        }
         if let y = roll.settle(at: target.rect.minY + shift, inset: inset, large: large) {
             target.rect.origin.y = y - shift
         } else {
@@ -365,8 +370,18 @@ struct SubtitleStyle: ViewModifier {
         self.lineHeight = lineHeight
         let isChinese = language == .chinese
         font = isChinese ? LTFont.hanFixed(size, han) : LTFont.soraFixed(size, sora)
-        let name = isChinese ? han.name : sora.name
-        natural = UIFont(name: name, size: size)?.lineHeight ?? lineHeight
+        natural = Self.natural(isChinese ? han.name : sora.name, size) ?? lineHeight
+    }
+
+    /// 字体自带的行高：一共就那么几种字号，滑动时每行每帧都要，记下来不重复造字体。
+    private static let naturals = NSCache<NSString, NSNumber>()
+
+    private static func natural(_ name: String, _ size: CGFloat) -> CGFloat? {
+        let key = "\(name) \(size)" as NSString
+        if let known = naturals.object(forKey: key) { return CGFloat(known.doubleValue) }
+        guard let height = UIFont(name: name, size: size)?.lineHeight else { return nil }
+        naturals.setObject(NSNumber(value: Double(height)), forKey: key)
+        return height
     }
 
     static func lineHeight(text: String, isLarge: Bool) -> CGFloat {

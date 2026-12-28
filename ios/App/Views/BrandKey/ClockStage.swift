@@ -41,7 +41,7 @@ import LiveTransCore
         if input.since != nil, still == nil, left > 0 {
             // 满 100 分钟多一位数，键跟着变宽。
             widening = Task { @MainActor [weak self] in
-                guard (try? await Task.sleep(for: .seconds(left))) != nil, let self else { return }
+                guard (try? await Task.sleep(for: .seconds(left))) != nil, !Task.isCancelled, let self else { return }
                 goal.isWide = true
                 run()
             }
@@ -147,6 +147,8 @@ struct PanelClock: View {
                             .accessibilityIdentifier(isFace ? "f2f.clock" : "solo.clock")
                     }
                     .transition(.identity)
+                    .onAppear { DiagWatch.say("计时 出现") }
+                    .onDisappear { DiagWatch.say("计时 拿掉") }
                 }
             }
             .position(x: FaceToFaceLayout.pageWidth / 2 * unit, y: RecordClock.panelY(dial: dial) * unit)
@@ -217,9 +219,7 @@ struct RecordRim: View {
             } else if reduceMotion {
                 rim
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
-                    rim.opacity(Breathing.opacity(at: context.date.timeIntervalSince(litSince)))
-                }
+                SystemLoop(loops: [.breathing(since: litSince)]) { rim }
             }
         }
         .allowsHitTesting(false)
