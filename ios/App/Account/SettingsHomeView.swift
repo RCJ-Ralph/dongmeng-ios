@@ -22,7 +22,7 @@ struct SettingsHomeView: View {
 
     private typealias L = SettingsMetrics
 
-    enum Destination: Hashable { case profile, security, about }
+    enum Destination: Hashable { case profile, custom, security, about }
 
     var body: some View {
         GeometryReader { proxy in
@@ -30,8 +30,8 @@ struct SettingsHomeView: View {
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
-                        header(u)
                         accountCard(u)
+                            .edgeBlurred()
                             // 关闭键底 → 账户卡顶 26。
                             .padding(.top, 26 * u)
                         SettingsSection(title: "账户") {
@@ -52,6 +52,15 @@ struct SettingsHomeView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.usage")
+                        }
+                        SettingsSection(title: "翻译") {
+                            NavigationLink(value: Destination.custom) {
+                                SettingsRow(title: "自定义", value: app.preferences.current.startMode == .faceToFace ? "面对面" : "单向翻译",
+                                            valueIcon: AnyView(ModeIcon(isFaceToFace: app.preferences.current.startMode == .faceToFace, color: LT.Color.secondary, lineWidth: 1.6)),
+                                            icon: AnyView(FigmaIcon.sliders()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.custom")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -79,12 +88,15 @@ struct SettingsHomeView: View {
                     }
                     .frame(width: proxy.size.width, alignment: .leading)
                 }
+                // 标题和关闭键停在顶上，内容从后面滑过去，和二级页一样。
+                .edgeHeader(EdgeLine(y: (L.closeTop + L.close) * u, unit: u)) { header(u) }
                 .environment(\.settingsUnit, u)
                 .background(LT.Color.page)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Destination.self) { destination in
                     switch destination {
                     case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
+                    case .custom: CustomPage(store: app.preferences)
                     case .security: AccountSecurityPage(model: model)
                     case .about: AppAboutPage()
                     }
@@ -95,6 +107,8 @@ struct SettingsHomeView: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(LT.Color.page)
         .task { await model.refresh() }
+        // 在这里买成了套餐，「订阅」「用量」两行跟着换。
+        .onChange(of: app.planChanges) { _, _ in Task { await model.refresh() } }
         .fullScreenCover(isPresented: $showUsage) {
             NavigationStack {
                 AccountUsagePage(model: model)
@@ -123,7 +137,7 @@ struct SettingsHomeView: View {
 
     private func askToLogout() {
         leaving = false
-        if let lost = app.history.unsynced { showLosing(lost) } else { confirmLogout = true }
+        if let lost = app.history.unsynced(onScreen: app.translator.unsavedCount) { showLosing(lost) } else { confirmLogout = true }
     }
 
     /// 弹窗自己淡入淡出，不要系统那下从底部滑上来。
@@ -177,13 +191,11 @@ struct SettingsHomeView: View {
                 .frame(width: 43 * u, height: 43 * u)
                 .padding(.leading, 15 * u)
                 VStack(alignment: .leading, spacing: 2 * u) {
-                    Text(email)
-                        .font(LTFont.hanFixed(L.title * u))
+                    ProjectText.mixed(email, size: L.title * u, latin: true)
                         .foregroundStyle(LT.Color.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    Text(subtitle)
-                        .font(LTFont.hanFixed(15 * u))
+                    ProjectText.mixed(subtitle, size: 15 * u, latin: true)
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(1)
                 }
