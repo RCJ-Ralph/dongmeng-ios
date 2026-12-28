@@ -1,8 +1,8 @@
 import SwiftUI
 import LiveTransCore
 
-/// 说话时话筒的蓝边。锁住以后 30 秒没人说话，就从正上方往两边慢慢收短，开始收的时候轻轻震一下，收完就结束；
-/// 途中又有人说话，恢复整圈（2026-12-26 Ralph 定）。
+/// 说话时话筒的蓝边。锁住以后 30 秒没人说话，就从正上方往两边慢慢收短，收完就结束；
+/// 途中又有人说话，恢复整圈（2026-12-26 Ralph 定）。收短时不震，真正结束那一下才震，在 `MainView`（2026-12-28 Ralph 定）。
 struct TalkLight: View {
     var isEnding = false
     /// 1pt 画板长度在屏幕上的长度。
@@ -18,7 +18,6 @@ struct TalkLight: View {
         .animation(isEnding ? .timingCurve(0.25, 0, 0.75, 0.75, duration: TalkTurn.ending)
                             : .spring(response: 0.5, dampingFraction: 1), value: isEnding)
         .allowsHitTesting(false)
-        .sensoryFeedback(trigger: isEnding) { _, ending in ending ? .impact(weight: .light) : nil }
     }
 
     /// 粗细和光晕跟录音键的 `EdgeLight` 一样。
