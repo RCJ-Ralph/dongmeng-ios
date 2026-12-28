@@ -62,6 +62,39 @@ enum PageSwipeTrace {
 }
 #endif
 
+/// 这次触摸已经认成左右滑：松手时手指底下的按钮也会收到一下点击，这时不算点（单日页同一个原因）。
+/// 不用 @State 的值：变了也不用重画整个月历。
+@MainActor
+final class SwipeGuard {
+    private var isMoving = false
+    private var endedAt = Date.distantPast
+
+    /// 跟手位移照旧交给外面，顺便记下在不在滑。
+    func watching(_ offset: Binding<CGFloat>) -> Binding<CGFloat> {
+        Binding(get: { offset.wrappedValue }, set: { value in
+            if value != 0 {
+                self.isMoving = true
+            } else if self.isMoving {
+                self.isMoving = false
+                self.endedAt = Date()
+            }
+            offset.wrappedValue = value
+        })
+    }
+
+    /// 真的是点了一下。
+    var allowsTap: Bool {
+        let allows = !isMoving && Date().timeIntervalSince(endedAt) > 0.35
+        PageSwipeTrace.note(allows ? "tap open" : "tap blocked")
+        return allows
+    }
+}
+
+/// 贴着屏幕左边起手的一条留给系统的「滑回上一页」，不翻页。
+enum PageSwipeEdge {
+    static let width: CGFloat = 24
+}
+
 private struct PageSwipeProbe: UIViewRepresentable {
     var onChanged: (CGPoint, CGFloat) -> Void
     var onEnded: (CGFloat) -> Void
@@ -160,6 +193,10 @@ private struct PageSwipeProbe: UIViewRepresentable {
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let probe, probe.window != nil else {
                 trace("recv noprobe")
+                return false
+            }
+            guard touch.location(in: nil).x >= PageSwipeEdge.width else {
+                trace("recv edge")
                 return false
             }
             guard probe.bounds.contains(touch.location(in: probe)) else {
