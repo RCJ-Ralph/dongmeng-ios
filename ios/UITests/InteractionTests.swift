@@ -2121,6 +2121,100 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
+    // MARK: - 用量和统计的加载（2026-12-28 Ralph：照画板做）
+
+    private func openUsage(_ screen: String, _ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+        app.launch()
+        return app
+    }
+
+    private func wait(_ element: XCUIElement, _ format: String, _ text: String, timeout: TimeInterval, _ message: String) {
+        let done = expectation(for: NSPredicate(format: format, text), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed, message)
+    }
+
+    /// 用量页：等的时候、到了、取不到，「查看详细统计」都在同一个位置。
+    func testUsageKeepsItsPlaceWhileLoading() {
+        var tops: [CGFloat] = []
+        for fails in [false, true] {
+            let app = openUsage("account-usage", ["-LTUsageWait", "20", "-LTWaitFails", fails ? "YES" : "NO"])
+            let details = app.descendants(matching: .any)["usage.details"].firstMatch
+            let summary = app.descendants(matching: .any)["account.usageSummary"].firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertTrue(summary.label.contains("正在加载"), summary.label)
+            tops.append(details.frame.minY)
+            if fails {
+                XCTAssertTrue(app.staticTexts["usage.failed"].waitForExistence(timeout: 45))
+                save(app, "usage-failed.png")
+            } else {
+                save(app, "usage-loading.png")
+                wait(summary, "label CONTAINS %@", "小时", timeout: 45, "数据到了要换成时长")
+                save(app, "usage-loaded.png")
+            }
+            tops.append(details.frame.minY)
+            app.terminate()
+        }
+        for top in tops { XCTAssertEqual(top, tops[0], accuracy: 0.5, "\(tops)") }
+    }
+
+    /// 统计页翻到没取过的一周：等的时候「常用语言」还在、点不动，到了换成新数字，位置不变。
+    func testStatsKeepOldWeekUntilTheNewOneArrives() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "25"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        let title = app.descendants(matching: .any)["stats.navTitle"].firstMatch
+        let languages = app.staticTexts["常用语言"].firstMatch
+        let row = app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let old = headline.label, top = languages.frame.minY, spot = row.frame
+        app.buttons["上一周"].tap()
+        XCTAssertEqual(title.label, "上周")
+        wait(headline, "label CONTAINS %@", "正在加载", timeout: 4, "旁白不读旧数字")
+        XCTAssertTrue(languages.exists)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-waiting.png")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).tap()
+        XCTAssertTrue(headline.label.contains("正在加载"), "要在数据到之前点")
+        XCTAssertFalse(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 1.5), "等的时候点不动")
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 45, "数据到了要换")
+        XCTAssertTrue(headline.label.contains("分钟"), headline.label)
+        XCTAssertNotEqual(headline.label, old)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-arrived.png")
+        row.tap()
+        XCTAssertTrue(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 6))
+    }
+
+    /// 连着快翻两周：后翻的先到，先翻的那周晚到也不会盖上来。
+    func testStatsFlippingTwoWeeksDoesNotMix() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "20"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        let started = Date()
+        app.buttons["上一周"].tap()
+        app.buttons["上一周"].tap()
+        XCTAssertTrue(app.staticTexts["常用语言"].exists)
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 40, "再上一周要到")
+        let shown = headline.label
+        Thread.sleep(forTimeInterval: max(0, 24 - Date().timeIntervalSince(started)))
+        XCTAssertEqual(headline.label, shown, "晚到的上一周盖上来了")
+        app.buttons["下一周"].tap()
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 4, "上一周已经取过，马上换")
+        XCTAssertNotEqual(headline.label, shown)
+    }
+
+    /// 取不到：旧数字不留。
+    func testStatsDropOldNumbersWhenTheWeekFails() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "6", "-LTWaitFails", "YES"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["上一周"].tap()
+        wait(headline, "label CONTAINS %@", "—", timeout: 20, "取不到就写「—」")
+        XCTAssertFalse(app.staticTexts["常用语言"].exists)
+        save(app, "usage-stats-failed.png")
+    }
+
     // MARK: - 打开 App（2026-12-27 Ralph 定）
 
     /// 登录着打开：开场放完直接是主页，底部是一条，话筒点得到。

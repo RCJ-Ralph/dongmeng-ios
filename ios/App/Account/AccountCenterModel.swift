@@ -84,6 +84,16 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     private var hasShownUsage = false
 
     func loadUsage(isRefresh: Bool = false) async {
+        #if DEBUG
+        if api == nil, usage == .idle {
+            usage = .loading
+            let late = await Self.fetch { () async throws -> [AccountUsageItem] in
+                try await PreviewWait.hold(PreviewWait.seconds("LTUsageWait"))
+                return Self.previewSource.usageItems()
+            }
+            usage = Self.settle(usage, late)
+        }
+        #endif
         guard let api else { return }
         if isRefresh || !hasShownUsage || stats.isOutdated(now: Date()) { stats.reset(now: Date()) }
         hasShownUsage = true
@@ -213,6 +223,9 @@ final class AccountCenterModel: ObservableObject, Identifiable {
             CloudDevice(id: "d7", installId: "6d5c4b55-linux", platform: "linux", model: "Ubuntu", virtual: "utm",
                         lastSeenAt: now.addingTimeInterval(-30 * 86_400), createdAt: now.addingTimeInterval(-32 * 86_400)),
         ])
+        #if DEBUG
+        if PreviewWait.seconds("LTUsageWait") > 0 { return }
+        #endif
         usage = .loaded(Self.previewSource.usageItems())
     }
 }

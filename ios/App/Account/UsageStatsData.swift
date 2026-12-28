@@ -90,6 +90,20 @@ struct LiveUsageStatsSource: UsageStatsSource {
     }
 }
 
+#if DEBUG
+/// 界面测试用：示例数据晚几秒才到，或者到点了取不到。
+/// `-LTStatsWait 10`：上一周 10 秒、再上一周 5 秒，后翻的先到。`-LTUsageWait 6`：用量页的会话列表。加 `-LTWaitFails YES` 就取不到。
+enum PreviewWait {
+    static func seconds(_ key: String) -> Double { UserDefaults.standard.double(forKey: key) }
+
+    static func hold(_ seconds: Double) async throws {
+        guard seconds > 0 else { return }
+        try await Task.sleep(for: .seconds(seconds))
+        if UserDefaults.standard.bool(forKey: "LTWaitFails") { throw URLError(.timedOut) }
+    }
+}
+#endif
+
 /// 画布的示例数据，逐项照 `StatsWeek.dc.html`、`LangDetail.dc.html` 的生成器：同一个线性同余种子、同样的取数顺序。
 /// 今天是 2026-12-16，往前 371 天；12 月 1 日以前的会话没有语言（「未记录」）。
 struct PreviewUsageStatsSource: UsageStatsSource {
@@ -149,6 +163,12 @@ struct PreviewUsageStatsSource: UsageStatsSource {
         let last = calendar.startOfDay(for: end)
         let from = calendar.date(byAdding: .day, value: -(days - 1), to: last)!
         let after = calendar.date(byAdding: .day, value: 1, to: last)!
+        #if DEBUG
+        if previousDays != nil {
+            let back = calendar.dateComponents([.day], from: last, to: Self.now(calendar: calendar)).day ?? 0
+            if back > 0 { try await PreviewWait.hold(PreviewWait.seconds("LTStatsWait") / (back > 7 ? 2 : 1)) }
+        }
+        #endif
         var slice = UsageSlice(from: from, days: Array(repeating: 0, count: days), hours: Array(repeating: 0, count: 24), pairs: [])
         var pairs: [LangPair: UsageSlice.Pair] = [:]
         for session in all where session.start >= from && session.start < after {

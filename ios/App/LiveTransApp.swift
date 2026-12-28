@@ -157,7 +157,7 @@ struct RootView: View {
             case let screen? where screen.hasPrefix("side-menu-"): MenuScreenshot(screen: screen)
             case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
             case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
-            case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
+            case "account-usage": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountUsagePage(model: model) } }
             // 用量统计（画布 C 版）：周、日（今天）、语言对详情周 / 日（中文 → 英语）。示例数据和画布同一个种子。
             // HeldAccountCenter 只建一次 model：RootView 重算 body 时换了 store，页面的 .task(id:) 不会重跑，截图会是空的。
             case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats) } }
