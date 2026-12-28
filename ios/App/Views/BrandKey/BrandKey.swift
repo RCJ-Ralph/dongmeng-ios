@@ -282,6 +282,8 @@ struct KeyHint: View {
 
     var body: some View {
         ZStack {
+            // 撑住大小：拿掉以后淡出的那圈还留在键上。
+            Color.clear
             if let color {
                 ZStack {
                     Capsule(style: .circular).strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)

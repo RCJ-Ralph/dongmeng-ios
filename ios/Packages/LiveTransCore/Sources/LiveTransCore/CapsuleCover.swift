@@ -5,7 +5,7 @@ public enum CapsuleCover {
     /// 圆键的中心在 `CapsuleStage.edge` 右边多少。正中间那一点还是在 `edge` 上淡完，和原来一样。
     public static let center: CGFloat = 33
     /// 从淡完到全亮多长。
-    public static let fade: CGFloat = 20
+    public static let fade: CGFloat = 34
     /// 离圆键中心多远开始淡。
     public static let reach = center + fade
 
