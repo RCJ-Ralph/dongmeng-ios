@@ -3375,6 +3375,101 @@ final class InteractionTests: XCTestCase {
         XCTFail(message + "；" + keys.joined(separator: "；"))
     }
 
+    private func seven(_ arguments: [String], skipsLogin: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = arguments + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        return app
+    }
+
+    /// 左滑删卡：慢慢拖、停住、一下甩到底。
+    func testSevenSwipe() {
+        let app = seven(["-LTScreen", "custom", "-LTCards", "4"])
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: 250, thenHoldForDuration: 0.6)
+        Thread.sleep(forTimeInterval: 1.5)
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: 90, dy: 0)), withVelocity: 600, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 1.5)
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(cards.count, 3)
+    }
+
+    /// 添加窗口：慢慢拉一点放手，再一下甩下去。
+    func testSevenAdd() {
+        let app = seven(["-LTScreen", "custom-add", "-LTCards", "3"])
+        let save = app.descendants(matching: .any)["custom.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        let at = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.145))
+        at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: 250, thenHoldForDuration: 0.4)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(save.exists, "慢慢拉一点会弹回去")
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 260)), withVelocity: 2200, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(save.exists, "甩下去就关")
+    }
+
+    /// 登录着放完开场进来的人，退出登录时淡到登录页。
+    func testSevenSignOut() {
+        let app = seven(["-skipLogin", "-LTOpening", "-LTOpenSettings"])
+        let leave = app.descendants(matching: .any)["settings.logout"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        leave.tap()
+        let alert = app.alerts["确认退出登录"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 4))
+        alert.buttons["退出登录"].tap()
+        XCTAssertTrue(app.buttons["通过 Apple 继续"].waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// 进出专注，两种模式。
+    func testSevenFocus() {
+        let solo = seven(["-LTScreen", "solo-lines-7"])
+        XCTAssertTrue(solo.buttons["solo.zoom"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        solo.buttons["solo.zoom"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(solo.buttons["solo.zoom"].label, "退出专注")
+        solo.buttons["solo.zoom"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        let face = seven(["-LTScreen", "f2f-lines-7", "-LTKeyIdle", "30"])
+        let more = face.buttons["f2f.more"], zoom = face.buttons["f2f.key.zoom"]
+        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        for _ in 0..<2 {
+            more.tap()
+            XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+            Thread.sleep(forTimeInterval: 0.6)
+            zoom.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+    }
+
+    /// 满 12 张点 ＋，滚到底。
+    func testSevenFull() {
+        let app = seven(["-LTScreen", "custom", "-LTCards", "12"])
+        let add = app.buttons["custom.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        add.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// 详细统计「日」：点周图里的另一天。
+    func testSevenStats() {
+        let app = seven(["-LTScreen", "usage-stats-day"])
+        Thread.sleep(forTimeInterval: 8)
+        for x in [0.2, 0.45, 0.2] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.33)).tap()
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+    }
+
     /// 点商标键展开缩放、菜单两个小键，隔 12；再点、点别处、久了没人碰都会收起。
     func testBrandKeyFansOut() {
         let app = openFace("main-f2f")
@@ -3622,100 +3717,4 @@ extension XCUIElement {
         }
         typeText(text)
     }
-        XCTFail(message + "；" + keys.joined(separator: "；"))
-    }
-
-    private func seven(_ arguments: [String], skipsLogin: Bool = false) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = arguments + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
-        return app
-    }
-
-    /// 左滑删卡：慢慢拖、停住、一下甩到底。
-    func testSevenSwipe() {
-        let app = seven(["-LTScreen", "custom", "-LTCards", "4"])
-        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
-        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
-        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: 250, thenHoldForDuration: 0.6)
-        Thread.sleep(forTimeInterval: 1.5)
-        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: 90, dy: 0)), withVelocity: 600, thenHoldForDuration: 0)
-        Thread.sleep(forTimeInterval: 1.5)
-        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertEqual(cards.count, 3)
-    }
-
-    /// 添加窗口：慢慢拉一点放手，再一下甩下去。
-    func testSevenAdd() {
-        let app = seven(["-LTScreen", "custom-add", "-LTCards", "3"])
-        let save = app.descendants(matching: .any)["custom.save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        let at = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.145))
-        at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: 250, thenHoldForDuration: 0.4)
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(save.exists, "慢慢拉一点会弹回去")
-        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 260)), withVelocity: 2200, thenHoldForDuration: 0)
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertFalse(save.exists, "甩下去就关")
-    }
-
-    /// 登录着放完开场进来的人，退出登录时淡到登录页。
-    func testSevenSignOut() {
-        let app = seven(["-skipLogin", "-LTOpening", "-LTOpenSettings"])
-        let leave = app.descendants(matching: .any)["settings.logout"]
-        XCTAssertTrue(leave.waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        leave.tap()
-        let alert = app.alerts["确认退出登录"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 4))
-        alert.buttons["退出登录"].tap()
-        XCTAssertTrue(app.buttons["通过 Apple 继续"].waitForExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 1.5)
-    }
-
-    /// 进出专注，两种模式。
-    func testSevenFocus() {
-        let solo = seven(["-LTScreen", "solo-lines-7"])
-        XCTAssertTrue(solo.buttons["solo.zoom"].waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        solo.buttons["solo.zoom"].tap()
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertEqual(solo.buttons["solo.zoom"].label, "退出专注")
-        solo.buttons["solo.zoom"].tap()
-        Thread.sleep(forTimeInterval: 1.5)
-        let face = seven(["-LTScreen", "f2f-lines-7", "-LTKeyIdle", "30"])
-        let more = face.buttons["f2f.more"], zoom = face.buttons["f2f.key.zoom"]
-        XCTAssertTrue(more.waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        for _ in 0..<2 {
-            more.tap()
-            XCTAssertTrue(zoom.waitForExistence(timeout: 4))
-            Thread.sleep(forTimeInterval: 0.6)
-            zoom.tap()
-            Thread.sleep(forTimeInterval: 1.5)
-        }
-    }
-
-    /// 满 12 张点 ＋，滚到底。
-    func testSevenFull() {
-        let app = seven(["-LTScreen", "custom", "-LTCards", "12"])
-        let add = app.buttons["custom.add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 20))
-        Thread.sleep(forTimeInterval: 2)
-        add.tap()
-        Thread.sleep(forTimeInterval: 1.5)
-    }
-
-    /// 详细统计「日」：点周图里的另一天。
-    func testSevenStats() {
-        let app = seven(["-LTScreen", "usage-stats-day"])
-        Thread.sleep(forTimeInterval: 8)
-        for x in [0.2, 0.45, 0.2] {
-            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.33)).tap()
-            Thread.sleep(forTimeInterval: 1.2)
-        }
 }
