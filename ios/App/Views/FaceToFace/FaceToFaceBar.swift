@@ -15,7 +15,7 @@ struct FaceToFaceBar: View {
     @Binding var editing: DialSide?
     /// 语言转盘停在哪，商标键跟着它转。
     let spin: DialSpin
-    /// 进专注时面板往下沉，话筒变成长条留下来；往下划收成一条的面板也能进（2026-12-27 做进 App）。
+    /// 进专注时面板往下沉，话筒变成长条留下来（2026-12-27 做进 App）。
     let keys: KeyStage
     /// 单向专注时录音键拉长，里面装着录音时间。
     let clocks: ClockStage
@@ -56,9 +56,8 @@ struct FaceToFaceBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
     @GestureState private var isTouchingDial = false
-    /// 手指正把面板往下划。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
-    @GestureState private var isSinking = false
     @State private var modeTicks = 0
+    @Environment(\.capsuleStage) private var capsules
     /// 从弧形开始的这一次：语言环先藏着，点开才长出来，压回一条以后复位。
     @State private var hidesRing: Bool
 
@@ -128,7 +127,7 @@ struct FaceToFaceBar: View {
     private var panelProgress: CGFloat {
         #if DEBUG || PREVIEW_BYPASS
         // 截图用：`-LTPanelProgress 0.4` 停在变形的半路。
-        if let still = Self.stillProgress { return still }
+        if let still = Self.stillProgress ?? MotionStill.current?.bend { return still }
         #endif
         return isRound ? 1 : 0
     }
@@ -201,7 +200,7 @@ struct FaceToFaceBar: View {
         }
         .task(id: isRound) {
             // 压平的途中语言环一直藏着，压完再复位，下次点开直接带着语言环展开。
-            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil, !Task.isCancelled else { return }
             hidesRing = false
         }
     }
@@ -246,10 +245,6 @@ struct FaceToFaceBar: View {
                 .modifier(MicShift(lock: lock, unit: u))
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
-        .onChange(of: isSinking) { _, sinking in
-            // 正常松手时等 `onEnded` 先走。
-            if !sinking { DispatchQueue.main.async { keys.endSink(isCancelled: true) } }
-        }
     }
 
     /// 单向进专注时，录音键的中心挪到左边距 16、和话筒同一行。
@@ -274,26 +269,15 @@ struct FaceToFaceBar: View {
             .accessibilityHidden(true)
     }
 
-    /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
-    /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
+    /// 只有点一下：展开转盘。往哪边划都不做事（2026-12-27 Ralph 把往下划进专注、左右划换卡都去掉了）。
+    /// 不用系统的「点」：它容许手指挪 45 左右，慢慢划一小段会被当成点。
     private func press(_ u: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($isSinking) { _, sinking, _ in sinking = true }
-            .onChanged { value in
-                let move = value.translation
-                guard keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
-                keys.sink(by: (move.height - Self.sinkSlop) / u)
-            }
             .onEnded { value in
-                if keys.fan.isDragging {
-                    keys.endSink(isCancelled: false)
-                } else if hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
-                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
-                }
+                guard hypot(value.translation.width, value.translation.height) < 8 else { return }
+                expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
             }
     }
-
-    private static let sinkSlop: CGFloat = 8
 
     /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
     private func dial(board: CGSize) -> some View {
@@ -411,6 +395,8 @@ struct FaceToFaceBar: View {
             }
             .buttonStyle(LTPressStyle())
             .disabled(!canRecord)
+            // 整枚一起变淡；几层各自变淡叠起来，圈会比圆心亮。
+            .compositingGroup()
             .opacity(canRecord ? 1 : 0.38)
             .animation(.easeOut(duration: 0.3), value: canRecord)
             .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
@@ -475,10 +461,11 @@ struct FaceToFaceBar: View {
         }
     }
 
+    /// 上面有胶囊时等它们先让开 0.15 秒。
     private func expand(_ side: DialSide) {
         guard languagesEnabled else { return }
         modeTicks += 1
-        withAnimation(LT.Motion.panel(reduceMotion)) { editing = side }
+        withAnimation(LT.Motion.panel(reduceMotion).delay(!reduceMotion ? capsules?.headStart ?? 0 : 0)) { editing = side }
     }
 }
 
@@ -591,6 +578,7 @@ struct DimmedMic: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .compositingGroup()
             .opacity(isActive ? 0.38 : 1)
             .animation(.easeOut(duration: 0.2), value: isActive)
     }
