@@ -284,10 +284,10 @@ final class TranslationController: ObservableObject {
         previewTalk = Task { [weak self] in
             var index = 0
             while true {
-                guard (try? await Task.sleep(for: .seconds(1.5))) != nil, let self else { return }
+                guard (try? await Task.sleep(for: .seconds(1.5))) != nil, !Task.isCancelled, let self else { return }
                 let id = UUID()
                 waitingID = id
-                guard (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(0.8))) != nil, !Task.isCancelled else { return }
                 let (_, near, far) = Self.boardLines[11 - index % 12]
                 waitingID = nil
                 transcript = SubtitleTranscript(lines: lines + [Line(id: id, source: near, translation: far, completedAt: Date())])
@@ -550,9 +550,9 @@ final class TranslationController: ObservableObject {
         } else if api == nil, previewsTurns {
             // 预览里没有声音，当成一直没人说话。
             previewQuiet = Task { [weak self] in
-                guard (try? await Task.sleep(for: .seconds(Self.previewQuietSeconds))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(Self.previewQuietSeconds))) != nil, !Task.isCancelled else { return }
                 self?.isTalkEnding = true
-                guard (try? await Task.sleep(for: .seconds(TalkTurn.ending))) != nil else { return }
+                guard (try? await Task.sleep(for: .seconds(TalkTurn.ending))) != nil, !Task.isCancelled else { return }
                 self?.setMicrophone(side, pressed: false, source: "", target: "")
             }
         }
@@ -624,7 +624,7 @@ final class TranslationController: ObservableObject {
     private func limitConnecting() {
         connectLimit?.cancel()
         connectLimit = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(20))) != nil, let self, phase == .connecting else { return }
+            guard (try? await Task.sleep(for: .seconds(20))) != nil, !Task.isCancelled, let self, phase == .connecting else { return }
             fail(URLError(.timedOut))
         }
     }
@@ -720,7 +720,7 @@ final class TranslationController: ObservableObject {
             return
         }
         reopening = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self else { return }
             resume(retryAfter: Array(delays.dropFirst()))
         }
     }

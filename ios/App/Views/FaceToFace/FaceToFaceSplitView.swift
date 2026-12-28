@@ -197,7 +197,7 @@ private struct SplitHalf: View {
         }
         .task(id: isTalking) {
             // 和出现占位句同一个时间，误碰不会把人拉回来。
-            guard isTalking, (try? await Task.sleep(for: .seconds(TalkTurn.minimum))) != nil else { return }
+            guard isTalking, (try? await Task.sleep(for: .seconds(TalkTurn.minimum))) != nil, !Task.isCancelled else { return }
             talkTicks += 1
         }
         .onChange(of: talkTicks) { _, _ in

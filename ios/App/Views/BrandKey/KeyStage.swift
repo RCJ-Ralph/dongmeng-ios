@@ -146,7 +146,7 @@ import LiveTransCore
         idle?.cancel()
         guard isOpen, !isHolding, !isStill, !UIAccessibility.isVoiceOverRunning else { return }
         idle = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil, !Task.isCancelled else { return }
             self?.close()
         }
     }
@@ -182,7 +182,7 @@ import LiveTransCore
         guard isOpen else { return turn() }
         close()
         swap = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, !Task.isCancelled, let self else { return }
             turn()
         }
     }
@@ -212,7 +212,7 @@ import LiveTransCore
         holding?.cancel()
         guard !isOpen else { return }
         holding = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, !Task.isCancelled, let self else { return }
             hasSlid = true
             hold()
         }
