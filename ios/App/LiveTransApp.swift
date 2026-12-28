@@ -5,6 +5,8 @@ import LiveTransCore
 struct LiveTransApp: App {
     @StateObject private var app = AppModel()
 
+    init() { GreetingWarm.begin() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -32,6 +34,23 @@ enum LaunchScreen {
 
     /// 测试用：一进主屏底部就是弧形。
     static var opensArc: Bool { ProcessInfo.processInfo.arguments.contains("-LTArc") }
+
+    /// 截图用（`-LTScroll 120`）：最上面那一页往上滑这么多，看顶边的玻璃。
+    static func scrollIfAsked() {
+        #if DEBUG
+        let away = UserDefaults.standard.double(forKey: "LTScroll")
+        guard away > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            func all(_ view: UIView) -> [UIScrollView] { (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap(all) }
+            let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            var top = windows.first?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            let views = top.map { all($0.view) } ?? []
+            guard let view = views.filter({ $0.window != nil && $0.bounds.height > 200 }).max(by: { $0.bounds.height < $1.bounds.height }) else { return }
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: view.contentOffset.y + away), animated: false)
+        }
+        #endif
+    }
 
     /// 截图用（`-LTDrawn`）：第一帧画出来以后留个记号，脚本看到了再拍。
     static func markDrawn() {
@@ -92,6 +111,12 @@ struct RootView: View {
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             case "email": EmailLoginView()
             case "main": MainView(translator: screenshotTranslator)
+            // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
+            case "main-cards": MainView(translator: screenshotTranslator)
+            case "main-f2f-cards": MainView(translator: screenshotTranslator, faceToFace: true)
+            // `custom-swipe-44`：第二张左滑到 44 停住。
+            case let screen? where screen == "custom" || screen.hasPrefix("custom-swipe-"): NavigationStack { CustomPage(store: app.preferences) }
+            case "custom-add", "custom-full": NavigationStack { CustomPage(store: app.preferences, isAdding: forcedScreen == "custom-add") }
             case "main-arc": MainView(translator: screenshotTranslator, arc: true)
             case "main-dial": MainView(translator: screenshotTranslator, opensDial: true)
             case let screen? where screen.hasPrefix("main-switch-"):
@@ -132,7 +157,7 @@ struct RootView: View {
             case let screen? where screen.hasPrefix("side-menu-"): MenuScreenshot(screen: screen)
             case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
             case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
-            case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
+            case "account-usage": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountUsagePage(model: model) } }
             // 用量统计（画布 C 版）：周、日（今天）、语言对详情周 / 日（中文 → 英语）。示例数据和画布同一个种子。
             // HeldAccountCenter 只建一次 model：RootView 重算 body 时换了 store，页面的 .task(id:) 不会重跑，截图会是空的。
             case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats) } }
@@ -179,7 +204,10 @@ struct RootView: View {
                 LaunchFlow(isLoggedIn: app.isLoggedIn)
             }
         }
-        .onAppear { LaunchScreen.markDrawn() }
+        .onAppear {
+            LaunchScreen.markDrawn()
+            LaunchScreen.scrollIfAsked()
+        }
         // 登录后取价格和当前订阅，并开始监听续订等外部交易。
         .task(id: app.isLoggedIn) {
             #if DEBUG || PREVIEW_BYPASS
@@ -189,6 +217,7 @@ struct RootView: View {
                 await app.rememberOwner()
                 // 换新手机登录后，菜单里的最近记录不用等打开存档才出来。
                 Task { await app.history.sync() }
+                Task { await app.preferences.sync() }
                 await app.subscriptions.start()
             }
         }
@@ -235,7 +264,7 @@ private struct BoardScreenshot: View {
             talking: isOver ? nil : parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
             recording: parts.contains("rec"),
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
-            grows: parts.contains("grow")))
+            grows: parts.contains("grow"), waits: parts.contains("wait")))
         opensDial = parts.contains("dial")
         lock = moment.map { TalkLock(showing: parts.contains("far") ? .far : .near, at: $0) }
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
