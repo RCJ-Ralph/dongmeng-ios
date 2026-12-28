@@ -67,8 +67,6 @@ enum FaceToFaceLayout {
     /// 一条和转盘是同一个画面连续变形，见 `PanelFace`、`PanelBend`。
     /// 展开后语言名胶囊顶在 551.6，字幕到这里为止。
     static let panelTop: CGFloat = 540
-    /// 收起时，点左边这么宽改我方语言，其余改对方语言。
-    static let panelSourceWidth: CGFloat = 110
     /// 展开后这么多秒没人碰就缩回去。
     static let panelIdle: Double = 4
 
