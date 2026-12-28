@@ -87,6 +87,8 @@ struct SideMenuPanel: View {
         var recents: [HistorySessionRecord] = []
         /// 最近用过的项目，默认展开。
         var latest: String?
+        /// 列表里有哪些、排成什么样。删掉、移走、同步来一条时，靠它让下面的行平滑补上来。
+        var order: [String] { projects.flatMap { [$0.project.id] + $0.sessions.map(\.id) } + recents.map(\.id) }
     }
 
     private var listing: Listing {
@@ -221,6 +223,7 @@ struct SideMenuPanel: View {
                 .frame(width: L.panelWidth * unit, alignment: .leading)
                 .padding(.bottom, (L.listBottom + (menu.isSearching ? 250 : 0)) * unit)
                 .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: sifted)
+                .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: listing.order)
                 .background { ScrollSense(menu: menu, unit: unit) }
             }
             .coordinateSpace(.named(ScrollSense.space))
@@ -334,7 +337,7 @@ struct SideMenuPanel: View {
                 OngoingDot(unit: unit)
                     .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
                     .modifier(MenuRise(menu: menu, part: .row, id: Self.ongoingID, unit: unit))
-                    .edgeBlurred()
+                    .edgeBlurredWhole()
                     .padding(.trailing, L.right * unit)
                     .allowsHitTesting(false)
             }
@@ -502,14 +505,16 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
                     .padding(.leading, 8 * unit)
             }
             .modifier(MenuRise(menu: menu, part: .row, id: id, unit: unit))
-            .padding(.horizontal, L.glowOut * unit)
-            .frame(width: (L.panelWidth - left - right + L.glowOut * 2) * unit, height: height * unit)
+            .padding(.leading, L.glowOut * unit)
+            // 右边有箭头的行，字让开箭头，底还是和别的行一样长（2026-12-28 Ralph：「是不是也是要整个突出」）。
+            .padding(.trailing, (L.glowOut + right - L.right) * unit)
+            .frame(width: (L.panelWidth - left - L.right + L.glowOut * 2) * unit, height: height * unit)
         }
         .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
         .edgeBlurred()
         .modifier(MenuHold(items: held, asks: asks, unit: unit) { lifted })
         .padding(.leading, (left - L.glowOut) * unit)
-        .padding(.trailing, max(0, right - L.glowOut) * unit)
+        .padding(.trailing, max(0, L.right - L.glowOut) * unit)
     }
 
     /// 长按浮起来的那一条：比原来那一行靠右 2，右边伸出侧栏 22，图标和字往右让 12、放大一点，字和菜单里的字对齐。
@@ -713,7 +718,6 @@ private struct OngoingDot: View {
         }
         .frame(width: 8 * unit, height: 8 * unit)
         .accessibilityHidden(true)
-        .preference(key: HoldsSystemView.self, value: true)
     }
 }
 

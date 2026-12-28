@@ -80,9 +80,23 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     /// 最多 `usagePageLimit` 页（2000 次会话），免得重度用户一进页面就发一长串请求。
     static let usagePageLimit = 40
 
-    func loadUsage() async {
+    /// 统计页取过的留着：从它返回时用量页又出来一次，这时清掉，正在滑走的统计页会先变空。
+    private var hasShownUsage = false
+
+    func loadUsage(isRefresh: Bool = false) async {
+        #if DEBUG
+        if api == nil, usage == .idle {
+            usage = .loading
+            let late = await Self.fetch { () async throws -> [AccountUsageItem] in
+                try await PreviewWait.hold(PreviewWait.seconds("LTUsageWait"))
+                return Self.previewSource.usageItems()
+            }
+            usage = Self.settle(usage, late)
+        }
+        #endif
         guard let api else { return }
-        stats.reset(now: Date())
+        if isRefresh || !hasShownUsage || stats.isOutdated(now: Date()) { stats.reset(now: Date()) }
+        hasShownUsage = true
         if usage.value == nil { usage = .loading }
         let windowStart = UsageHeatmap.windowStart(now: Date())
         let latest = await Self.fetch { () async throws -> [AccountUsageItem] in
@@ -182,14 +196,15 @@ final class AccountCenterModel: ObservableObject, Identifiable {
 
     private func fillPreview() {
         let now = Self.previewNow // 截图里日期固定
-        user = .loaded(CloudUser(id: "preview", username: "preview", email: "preview@example.com", role: "user"))
+        let name = DemoLibrary.isOn ? "linxiaoyu" : "preview"
+        user = .loaded(CloudUser(id: "preview", username: name, email: "\(name)@example.com", role: "user"))
         overview = .loaded(AccountOverview(
-            username: "preview",
+            username: name,
             // 试用正好 3 天：开始于 22 小时前（画布用量页同样的数，已用 31%），设置首页显示「2 天剩余」。
             entitlement: .init(kind: "trial", startsAt: now.addingTimeInterval(-22 * 3_600), expiresAt: now.addingTimeInterval(50 * 3_600),
                                active: true, remainingSeconds: 50 * 3_600),
             usage: .init(audioSeconds: 4_920, sessionCount: 6, lastUsedAt: now.addingTimeInterval(-3_600))))
-        identity = .loaded(AccountIdentity(username: "preview", email: "preview@example.com", maskedPhone: nil))
+        identity = .loaded(AccountIdentity(username: name, email: "\(name)@example.com", maskedPhone: nil))
         // 和 Figma 登录设备 21:853 同一组设备（城市不显示，后端不按 IP 查位置）。
         devices = .loaded([
             CloudDevice(id: "d1", installId: installId, platform: "ios", model: "iPhone 16 Pro", appVersion: "1.0",
@@ -208,6 +223,9 @@ final class AccountCenterModel: ObservableObject, Identifiable {
             CloudDevice(id: "d7", installId: "6d5c4b55-linux", platform: "linux", model: "Ubuntu", virtual: "utm",
                         lastSeenAt: now.addingTimeInterval(-30 * 86_400), createdAt: now.addingTimeInterval(-32 * 86_400)),
         ])
+        #if DEBUG
+        if PreviewWait.seconds("LTUsageWait") > 0 { return }
+        #endif
         usage = .loaded(Self.previewSource.usageItems())
     }
 }

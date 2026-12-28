@@ -28,8 +28,10 @@ final class FaceToFaceSession {
         let source: String
         let target: String
         var socket: ConversationSocket
-        /// 断过线，已经用录下的声音重连过一次。
-        var retried = false
+        /// 断线、人多、服务重启，各试了几次、等了多久。
+        var retry = TurnRetry()
+        /// 握手被拒绝，已经换过一份授权。
+        var hasChangedGrant = false
         /// 有一句翻完了，或者开始念了：再从头来会重复，断线就不重连。
         var hasResult = false
         /// 上一次为什么没成；重连以后还是不行，就按这句提示。
@@ -79,7 +81,7 @@ final class FaceToFaceSession {
             // 安静一分钟后麦克风会关掉，开始录音时重新打开。
             if archive != nil, enabled, inputVisible { startInput() }
             restIfQuiet()
-            if archive == nil, !inputVisible { microphone.suspend() }
+            if archive == nil, !inputVisible { closeInput() }
         }
     }
     private var timeline = ConversationTimeline()
@@ -115,6 +117,12 @@ final class FaceToFaceSession {
     private var closed: (() -> Void)?
     /// 收尾时锁屏、切走，也要把这几秒走完。
     private var hold: BackgroundHold?
+    /// 说完就锁屏、切走，等这几句翻完。
+    private var tail: BackgroundHold?
+    /// 话筒停了又没开成，隔一会儿再试。
+    private var reopen = ReopenPlan()
+    private var reopening: Task<Void, Never>?
+    private var reopenHold: BackgroundHold?
     private var backgrounding: NSObjectProtocol?
     /// 收尾时定好放进哪个项目。
     private var project: HistoryStore.ReservedProject?
@@ -128,6 +136,7 @@ final class FaceToFaceSession {
         self.recorder = recorder
         self.settle = settle
         microphone = ConversationMicrophone(recorder: recorder)
+        microphone.onOpen = { [weak self] in self?.endReopening() }
         player.onRest = { [weak self] in self?.releaseAudio() }
         backgrounding = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
                                                                object: nil, queue: .main) { [weak self] _ in
@@ -139,6 +148,7 @@ final class FaceToFaceSession {
     private func releaseAudio() {
         guard !stopped, !recorder.isOn, turns.isEmpty, !player.isPlaying, player.isResting,
               UIApplication.shared.applicationState == .background else { return }
+        endReopening()
         microphone.rest()
     }
 
@@ -195,24 +205,79 @@ final class FaceToFaceSession {
             guard let self, !stopped else { return }
             // 电话、闹钟占着麦克风：对话和录音都留着，等它结束再接着收。
             if microphone.isInterrupted {
-                guard let recording else { return }
-                complete(recording.id)
-                onError?("麦克风正被占用，通话或闹钟结束后再说一次")
+                // 挂断以后重新数次数。后台时间先不还：电话很短的话，挂断了还接得上。
+                reopening?.cancel()
+                reopening = nil
+                reopen = ReopenPlan()
+                reportTaken()
                 return
             }
+            if microphone.hasOpened, reopenLater(after: error) { return }
             stop()
             onError?(AppModel.describe(error))
         })
+    }
+
+    private func reportTaken() {
+        guard let recording else { return }
+        complete(recording.id)
+        onError?("麦克风正被占用，通话或闹钟结束后再说一次")
+    }
+
+    /// 刚挂电话、刚插拔耳机时，话筒常常要过一会儿才开得了：对话和录音都留着，再试几次。false 是真的不行了。
+    private func reopenLater(after error: Error) -> Bool {
+        let inBackground = UIApplication.shared.applicationState == .background
+        switch reopen.next(isTaken: AudioSessionSetup.isTaken(error), inBackground: inBackground) {
+        case .retry(let delay):
+            if inBackground, reopenHold == nil { reopenHold = BackgroundHold { [weak self] in self?.reopenHold = nil } }
+            reopening?.cancel()
+            reopening = Task { [weak self] in
+                guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self, !stopped else { return }
+                microphone.retry()
+            }
+            return true
+        case .wait:
+            // 回到主屏、再按话筒、占着的那个结束，都会重新打开。
+            endReopening()
+            if !inBackground { reportTaken() }
+            return true
+        case .fail:
+            return false
+        }
+    }
+
+    private func endReopening() {
+        reopening?.cancel()
+        reopening = nil
+        reopen = ReopenPlan()
+        reopenHold?.release()
+        reopenHold = nil
+    }
+
+    private func closeInput() {
+        endReopening()
+        microphone.suspend()
+    }
+
+    /// 还有话没翻完就切走了：没在录音时系统几秒后会停掉 App，先占着，翻完就放。
+    private func keepTail(_ wanted: Bool) {
+        if wanted {
+            if tail == nil { tail = BackgroundHold { [weak self] in self?.tail = nil } }
+        } else {
+            tail?.release()
+            tail = nil
+        }
     }
 
     func setInputVisible(_ visible: Bool) {
         guard !stopped, inputVisible != visible else { return }
         inputVisible = visible
         if !visible, let held { release(held) }
+        keepTail(!visible && hasPending)
         guard enabled else { return }
         if visible { startInput() }
         // 录音开着时，切到别的 App、锁屏都接着录。
-        else if !recorder.isOn { microphone.suspend() }
+        else if !recorder.isOn { closeInput() }
         restIfQuiet()
     }
 
@@ -222,7 +287,7 @@ final class FaceToFaceSession {
         rest = Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled, let self, !stopped, held == nil, archive == nil else { return }
-            microphone.suspend()
+            closeInput()
         }
     }
 
@@ -398,10 +463,29 @@ final class FaceToFaceSession {
                 // 已经取消的不算失败：不盖掉真正的原因，也不动后来的那次申请。
                 guard let self, !stopped, !Task.isCancelled else { return }
                 opening = nil
-                let pending = turns.values.filter { $0.authorization == nil }
-                for turn in pending { complete(turn.id) }
-                onError?(AppModel.describe(error))
+                // 服务正在重启：等着的句子声音都还在，隔几秒再申请，和连不上时一样最多等 20 秒。等够了的那句才提示。
+                var delay: TimeInterval?, hasLost = false
+                for turn in turns.values where turn.authorization == nil {
+                    if TurnRetry.isComingBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
+                        delay = min(next, delay ?? next)
+                    } else {
+                        complete(turn.id)
+                        hasLost = true
+                    }
+                }
+                if hasLost || delay == nil { onError?(AppModel.describe(error)) }
+                if let delay { requestAuthorization(after: delay) }
             }
+        }
+    }
+
+    private func requestAuthorization(after delay: TimeInterval) {
+        reportWaiting()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            // 这一会儿里可能已经申请到了，或者等着的句子都没了。
+            guard let self, !stopped, usableAuthorization == nil, turns.values.contains(where: { $0.authorization == nil }) else { return }
+            requestAuthorization()
         }
     }
 
@@ -447,8 +531,8 @@ final class FaceToFaceSession {
             // 不认这份授权：以后也不用它了。
             let isRefused = code == AgentProtocol.invalidAuthorization
             if isRefused, let used = turn.authorization, authorization === used { authorization = nil }
-            // 上游自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。
-            if isRefused || AgentProtocol.isUpstreamDrop(code: code, message: message) {
+            // 上游没连上、自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。用的人太多就隔几秒再试。
+            if TurnRetry.cause(code: code, message: message) != nil {
                 turn.refusal = AgentProtocol.errorText(code: code, message: message)
                 if reconnect(turn, after: AgentProtocolError(code)) { return }
             }
@@ -575,27 +659,33 @@ final class FaceToFaceSession {
     }
 
     /// 一句话中途断线（换了网络、信号闪断）：声音都还在，换一条连接从头再翻一次，不用请人重说。
-    /// 上游自己断开也一样。只试一次；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
+    /// 上游自己断开也一样。只试一次，用的人太多、服务正在重启时最多等 20 秒；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
     private func reconnect(_ turn: Turn, after error: Error) -> Bool {
-        guard !stopped, !turn.retried, !turn.hasResult, let old = turn.authorization,
+        guard !stopped, !turn.hasResult, let old = turn.authorization,
               !(error is TurnAudioBuffer.BufferError) else { return false }
         let code = (error as? URLError)?.code
         guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
-        turn.retried = true
+        let reason = (error as? AgentProtocolError)?.description
+        let cause: TurnRetry.Cause
+        if let reason { cause = TurnRetry.cause(code: reason) ?? .dropped }
+        else if code == .badServerResponse || code == .cannotConnectToHost { cause = .unreachable }
+        else { cause = .dropped }
+        guard let delay = turn.retry.next(cause, at: Date()) else { return false }
         turn.socket = makeSocket(turn.id, buffer: turn.socket.recording())
         turn.authorization = nil
         old.characters -= turn.characters
         turn.characters = 0
         timeline.restart(turn.id)
         onLines?(timeline.shown)
-        // 握手就被拒绝：多半是这份授权用不了了，换一份。
-        if code == .badServerResponse, authorization === old { authorization = nil }
+        // 握手就被拒绝：可能是这份授权用不了了，换一份；刚换过还被拒绝，就是服务还没起来，不再换。
+        if code == .badServerResponse, !turn.hasChangedGrant {
+            turn.hasChangedGrant = true
+            if authorization === old { authorization = nil }
+        }
         retireIfUnused(old)
         reportWaiting()
-        // 服务正在重启，马上再连多半还没好。
-        let isRestarting = (error as? AgentProtocolError)?.description == AgentProtocol.serviceRestarting
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(isRestarting ? 2 : 0.4))
+            try? await Task.sleep(for: .seconds(delay))
             guard let self, turns[turn.id] === turn, turn.authorization == nil else { return }
             if let authorization = usableAuthorization {
                 connect(turn, using: authorization)
@@ -626,6 +716,7 @@ final class FaceToFaceSession {
         // 没等到文字的占位句在这里消失。
         onLines?(timeline.shown)
         if isClosing, !stopped, turns.isEmpty { finishClosing() }
+        if turns.isEmpty { keepTail(false) }
         releaseAudio()
     }
 
@@ -641,6 +732,7 @@ final class FaceToFaceSession {
         stopped = true
         held = nil
         rest?.cancel()
+        endReopening()
         opening?.cancel()
         opening = nil
         for id in Array(turns.keys) { complete(id) }

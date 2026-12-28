@@ -84,6 +84,7 @@ struct HistoryView: View {
             Button("清空", role: .destructive) {
                 store.commitDeletion()
                 store.deleteAll()
+                Feel.deleted()
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -155,12 +156,14 @@ struct HistoryView: View {
             return
         }
         store.rename(session.id, to: titleDraft)
+        Feel.saved()
         renaming = nil
     }
 
     /// 先从列表里拿掉，5 秒后真删；期间点「撤销」就放回来，点开别的记录看也不影响。
     private func scheduleDeletion(_ session: HistorySessionRecord) {
         store.scheduleDeletion(session, after: undoSeconds)
+        Feel.deleted()
         AccessibilityNotification.Announcement(undoText(session) + "，可以撤销").post()
     }
 }

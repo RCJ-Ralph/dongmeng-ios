@@ -527,7 +527,7 @@ struct ArchiveMonthView: View {
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
                         .edgeBlurred()
                         .pageSwipe(offset: $dragOffset) { turnMonth($0, from: month) }
-                    DayRecordList(day: day, entries: entries, note: store.cloudNote, open: open)
+                    DayRecordList(day: day, entries: entries, note: store.cloudNote, turns: [pickedDay, shownMonth], open: open)
                         .padding(.top, 11 * u)
                         .padding(.bottom, 120 * u)
                 }
@@ -682,6 +682,8 @@ struct DayRecordList: View {
     let entries: ArchiveIndex
     /// 云端还没拉下来时，代替「没有记录」。
     var note: String? = nil
+    /// 自己选的哪天、翻到的哪个月：这个变了才震。云端同步过来、默认选中的那天跟着变，不震。
+    var turns: [Date?] = []
     var open: (ArchiveRoute) -> Void
     @Environment(\.archiveUnit) private var u
 
@@ -712,7 +714,7 @@ struct DayRecordList: View {
             .transition(.opacity)
         }
         .animation(.easeOut(duration: 0.18), value: day)
-        .sensoryFeedback(.selection, trigger: day)
+        .sensoryFeedback(.selection, trigger: turns)
     }
 }
 
@@ -872,6 +874,8 @@ private struct ArchiveDayPage: View {
     /// 这次触摸已经认成左右滑：松手时日程块上的按钮也会收到一下点击（SwiftUI 的按钮手势和窗口上的
     /// 横向拖动同时识别，取消触摸也拦不住，CI 49768158618 / 49771627130 滑完都打开了记录），这时不开记录。
     @State private var swiping = false
+    /// 只在第一次进来时滚到有记录的钟点，看完一条回来还停在原处。
+    @State private var hasShown = false
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
@@ -888,6 +892,8 @@ private struct ArchiveDayPage: View {
             }
             .scrollIndicators(.hidden)
             .onAppear {
+                guard !hasShown else { return }
+                hasShown = true
                 let hour = entries.first.map { ArchiveData.calendar.component(.hour, from: $0.start) - 1 } ?? 8
                 proxy.scrollTo("hour-\(min(max(hour, 0), 23))", anchor: .top)
             }
@@ -917,6 +923,9 @@ private struct WeekStrip: View {
     var turn: StatsPageTurn
     var pick: (Date) -> Void
     @State private var dragOffset: CGFloat = 0
+    /// 刚滑过：松手时手指底下的那一天不算点。
+    @State private var swipedAt = Date.distantPast
+    @GestureState private var isDragging = false
     @Namespace private var circle
     @Environment(\.archiveUnit) private var u
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -939,7 +948,10 @@ private struct WeekStrip: View {
             HStack(spacing: 0) {
                 ForEach(week, id: \.self) { date in
                     let selected = calendar.isDate(date, inSameDayAs: day)
-                    Button { pick(date) } label: {
+                    Button {
+                        guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
+                        pick(date)
+                    } label: {
                         Text("\(calendar.component(.day, from: date))")
                             .font(LTFont.soraFixed(22 * u))
                             .foregroundStyle(selected ? LT.Color.onLight
@@ -970,11 +982,21 @@ private struct WeekStrip: View {
         .padding(.top, 22 * u)
         .padding(.bottom, 14 * u)
         .contentShape(Rectangle())
+        .onChange(of: isDragging) { _, isDragging in
+            guard !isDragging else { return }
+            // 滑到一半被系统打断，等不到松手，日期行自己回来。
+            Task {
+                try? await Task.sleep(for: .seconds(0.08))
+                if !self.isDragging, dragOffset != 0 { dragOffset = 0 }
+            }
+        }
         .simultaneousGesture(DragGesture(minimumDistance: 12)
+            .updating($isDragging) { _, isDragging, _ in isDragging = true }
             .onChanged { value in
                 // 贴着屏幕左边起手的是返回上一页。
                 guard value.startLocation.x >= PageSwipeEdge.width, StatsSwipe.isHorizontal(value) else { return }
                 dragOffset = StatsSwipe.offset(value.translation.width, blocked: false)
+                swipedAt = Date()
             }
             .onEnded { value in
                 let moved = dragOffset != 0
@@ -1194,6 +1216,8 @@ struct ArchiveRecordView: View {
     @State private var titleDraft = ""
     @State private var titleError: String?
     @State private var confirmDelete = false
+    /// 在这一页点了删除：退场的途中还画着它，不闪出「已删除」。在别处删掉的不算。
+    @State private var leaving: HistorySessionRecord?
     @State private var moving = false
     /// 只拿着，不看它：播放时一秒变十次，跟着变的只有播放器那一块。
     @StateObject private var held = HeldPlayback()
@@ -1207,7 +1231,7 @@ struct ArchiveRecordView: View {
     private static let transcriptId = "archive.record.transcript"
 
     var body: some View {
-        if let session = store.library.session(sessionId) {
+        if let session = store.library.session(sessionId) ?? leaving {
             let project = store.library.project(session.projectId)
             let entry = ArchiveData.entry(session, project: project)
             ScrollViewReader { scroll in
@@ -1222,7 +1246,18 @@ struct ArchiveRecordView: View {
             .edgeHeader(.archive(u, keyCenter)) {
                 ArchiveTopBar(backLabel: ArchiveData.monthDay(entry.start), backAccessibility: "返回",
                               backId: "archive.record.back", onBack: onBack) {
+                    // 确认弹窗挂在「…」上：iOS 26 的气泡指着它挂的地方，挂在整页上会指到页面中间。
                     moreMenu(session)
+                        .confirmationDialog("删除“\(entry.title)”？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                            Button("删除会话", role: .destructive) {
+                                leaving = session
+                                store.delete(sessionId)
+                                Feel.deleted()
+                                onBack()
+                            }
+                        } message: {
+                            Text(HistoryFormat.deletionNote(session))
+                        }
                 }
             }
             .background(LT.Color.page.ignoresSafeArea())
@@ -1233,14 +1268,6 @@ struct ArchiveRecordView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 if let titleError { Text(titleError) }
-            }
-            .confirmationDialog("删除“\(entry.title)”？", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("删除会话", role: .destructive) {
-                    store.delete(sessionId)
-                    onBack()
-                }
-            } message: {
-                Text(HistoryFormat.deletionNote(session))
             }
             .sheet(isPresented: $moving) { MoveToProjectSheet(store: store, sessionId: sessionId) }
             .onAppear { store.prepareAudio(sessionId) }
@@ -1269,6 +1296,7 @@ struct ArchiveRecordView: View {
             Button("移到项目", systemImage: "folder") { moving = true }
             ShareLink(item: HistoryExport.text(session)) { Label("分享会话", systemImage: "square.and.arrow.up") }
             Button(store.isRecording(sessionId) ? "正在录音，停下后再删" : "删除会话", systemImage: "trash", role: .destructive) {
+                Feel.readyToDelete()
                 confirmDelete = true
             }
             .disabled(store.isRecording(sessionId))
@@ -1391,5 +1419,6 @@ struct ArchiveRecordView: View {
             return
         }
         store.rename(sessionId, to: titleDraft)
+        Feel.saved()
     }
 }

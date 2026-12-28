@@ -473,13 +473,15 @@ struct ProjectPage: View {
     /// 从「重命名」进来的：直接光标落在名称上。
     @State private var renaming = false
     @State private var confirmDelete = false
+    /// 在这一页点了删除：退场的途中还画着它和它的记录，不闪出「已删除」。在别处删掉的不算。
+    @State private var leaving: (project: HistoryProject, records: [ArchiveEntry])?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
         Group {
-            if let project = store.library.project(projectId) {
-                page(project)
+            if let (project, records) = found ?? leaving {
+                page(project, records)
             } else {
                 VStack(spacing: 0) {
                     ProjectTopBar {
@@ -499,12 +501,16 @@ struct ProjectPage: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    private var found: (project: HistoryProject, records: [ArchiveEntry])? {
+        guard let project = store.library.project(projectId) else { return nil }
+        return (project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
+    }
+
     private var backKey: some View {
         ArchiveCircleKey(label: "返回", id: "project.back", action: { dismiss() }) { FigmaIcon.chevronLeft() }
     }
 
-    private func page(_ project: HistoryProject) -> some View {
-        let records = store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) }
+    private func page(_ project: HistoryProject, _ records: [ArchiveEntry]) -> some View {
         let barBottom = projectBarBottom(u)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -561,7 +567,19 @@ struct ProjectPage: View {
                 }
                 .accessibilityElement(children: .combine)
             } trailing: {
+                // 确认弹窗挂在「…」上，iOS 26 的气泡才指着它。
                 moreMenu
+                    .confirmationDialog("删除这个项目？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("删除项目", role: .destructive) {
+                            leaving = (project, records)
+                            store.deleteProject(projectId)
+                            Feel.deleted()
+                            dismiss()
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("里面的 \(records.count) 条记录不会删除，会回到侧边菜单的「最近使用」。项目的颜色和默认语言会一起删除。")
+                    }
             }
         }
         .sheet(isPresented: $editing) {
@@ -569,15 +587,6 @@ struct ProjectPage: View {
         }
         .sheet(isPresented: $renaming) {
             ProjectEditorSheet(store: store, project: project, startsWithName: true) { _ in }
-        }
-        .confirmationDialog("删除这个项目？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除项目", role: .destructive) {
-                store.deleteProject(projectId)
-                dismiss()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("里面的 \(records.count) 条记录不会删除，会回到侧边菜单的「最近使用」。项目的颜色和默认语言会一起删除。")
         }
     }
 
@@ -588,7 +597,10 @@ struct ProjectPage: View {
             Button("颜色", systemImage: "folder") { editing = true }
             Button("默认语言", systemImage: "character.bubble") { editing = true }
             Divider()
-            Button("删除项目", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            Button("删除项目", systemImage: "trash", role: .destructive) {
+                Feel.readyToDelete()
+                confirmDelete = true
+            }
         } label: {
             ProjectSheetIcon.ellipsis()
                 .frame(width: 26 * u, height: 26 * u)
@@ -983,6 +995,7 @@ struct MoveToProjectSheet: View {
                             ProjectText.mixed(project.name, size: 21 * u).foregroundStyle(LT.Color.text)
                         } action: {
                             store.move(sessionId, to: project.id)
+                            Feel.saved()
                             dismiss()
                         }
                     }
@@ -1003,6 +1016,7 @@ struct MoveToProjectSheet: View {
                             Text("移出项目").foregroundStyle(LT.Color.text)
                         } action: {
                             store.move(sessionId, to: nil)
+                            Feel.saved()
                             dismiss()
                         }
                     }
@@ -1022,6 +1036,7 @@ struct MoveToProjectSheet: View {
         .sheet(isPresented: $creating) {
             ProjectEditorSheet(store: store, project: nil) { project in
                 store.move(sessionId, to: project.id)
+                Feel.saved()
                 dismiss()
             }
         }

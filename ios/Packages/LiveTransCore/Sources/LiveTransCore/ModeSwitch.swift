@@ -299,7 +299,18 @@ public struct ModeSwitch: Equatable, Sendable {
 
     /// 这一句的光标有多亮。同一时刻只会有线或者光标，不会一起出现。
     public func caret(_ place: Place, in scene: Scene) -> Double {
-        if isTyping(place, in: scene) { return 1 }
+        isTyping(place, in: scene) ? 1 : blink(place)
+    }
+
+    /// 不算光标闪到哪：打完以后只有光标还在闪，别的都不用跟着它重画。
+    public var withoutBlink: ModeSwitch {
+        var next = self
+        for place in Place.allCases { next[place].blink = nil }
+        return next
+    }
+
+    /// 打完以后光标闪到有多亮，没在闪是 0。
+    public func blink(_ place: Place) -> Double {
         guard isStill, let blink = self[place].blink else { return 0 }
         let x = blink / Self.blinkTime
         switch x {

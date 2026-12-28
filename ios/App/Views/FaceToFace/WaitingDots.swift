@@ -9,9 +9,11 @@ struct WaitingDots: View {
     var body: some View {
         HStack(spacing: 6 * unit) {
             ForEach(0..<3, id: \.self) { index in
-                LoopDot(color: LT.Color.icon, loops: reduceMotion ? [] : [Self.loop(index)])
-                    .frame(width: 6 * unit, height: 6 * unit)
-                    .opacity(reduceMotion ? 0.6 : 1)
+                SystemSpot {
+                    LoopDot(color: LT.Color.icon, loops: reduceMotion ? [] : [Self.loop(index)])
+                        .opacity(reduceMotion ? 0.6 : 1)
+                }
+                .frame(width: 6 * unit, height: 6 * unit)
             }
         }
         .accessibilityElement(children: .ignore)

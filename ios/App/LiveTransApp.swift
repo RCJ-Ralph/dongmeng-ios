@@ -5,6 +5,8 @@ import LiveTransCore
 struct LiveTransApp: App {
     @StateObject private var app = AppModel()
 
+    init() { GreetingWarm.begin() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -155,7 +157,7 @@ struct RootView: View {
             case let screen? where screen.hasPrefix("side-menu-"): MenuScreenshot(screen: screen)
             case "account-security": NavigationStack { AccountSecurityPage(model: app.makeAccountCenter()) }
             case "account-devices": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountDevicesPage(model: model) } }
-            case "account-usage": NavigationStack { AccountUsagePage(model: app.makeAccountCenter()) }
+            case "account-usage": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { AccountUsagePage(model: model) } }
             // 用量统计（画布 C 版）：周、日（今天）、语言对详情周 / 日（中文 → 英语）。示例数据和画布同一个种子。
             // HeldAccountCenter 只建一次 model：RootView 重算 body 时换了 store，页面的 .task(id:) 不会重跑，截图会是空的。
             case "usage-stats": HeldAccountCenter(app.makeAccountCenter()) { model in NavigationStack { UsageStatsPage(store: model.stats) } }
@@ -262,7 +264,7 @@ private struct BoardScreenshot: View {
             talking: isOver ? nil : parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
             recording: parts.contains("rec"),
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
-            grows: parts.contains("grow")))
+            grows: parts.contains("grow"), waits: parts.contains("wait")))
         opensDial = parts.contains("dial")
         lock = moment.map { TalkLock(showing: parts.contains("far") ? .far : .near, at: $0) }
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first

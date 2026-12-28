@@ -48,6 +48,8 @@ import LiveTransCore
     /// 多久没人碰了。
     @ObservationIgnored private var resting = 0.0
     @ObservationIgnored private let feel = LaunchFeel()
+    /// 落到话筒之前又预备过一次。
+    @ObservationIgnored private var isPrimed = false
 
     /// 1 是 393 宽的画板上的 1。
     var unit: CGFloat { size.width / LoginShow.Layout.width }
@@ -94,8 +96,16 @@ import LiveTransCore
 
     // MARK: 走起来
 
+    /// 屏幕上有几层在用它：从邮箱页很快返回时，新的一层先出来，旧的一层随后才消失，不能跟着旧的停。
+    @ObservationIgnored private var layers = 0
+
     func start() {
-        guard !isStill, ticker == nil, !isOver else { return }
+        layers += 1
+        run()
+    }
+
+    private func run() {
+        guard !isStill, layers > 0, ticker == nil, !isOver else { return }
         feel.prepare()
         ticker = FrameTicker { [weak self] dt in MainActor.assumeIsolated { self?.tick(dt) ?? false } }
         if scene != .home, !show.isCalm, lean == nil { lean = LeanSensor() }
@@ -103,6 +113,11 @@ import LiveTransCore
 
     /// 被别的页面盖住时停下，回来接着走。
     func stop() {
+        layers = max(0, layers - 1)
+        if layers == 0 { pause() }
+    }
+
+    private func pause() {
         ticker = nil
         lean = nil
     }
@@ -117,6 +132,11 @@ import LiveTransCore
             show.step(step)
             rest -= step
         }
+        // 预备一次只管一两秒，落到话筒在 2 秒，快到时再预备一次。
+        if scene == .home, !isPrimed, show.time > 1.5 {
+            isPrimed = true
+            feel.prepare()
+        }
         for touch in show.takeTouches() { feel.play(touch) }
         if !texts.isEmpty {
             measure(show.frame.line.phrase)
@@ -129,7 +149,7 @@ import LiveTransCore
         lean?.isSlow = pace == .slow
         // 减弱动态效果时停着不动的登录页不用一直算，碰它、登录时再走。
         if isOver || show.isCalm && show.isResting && !texts.contains(where: { $0 == nil }) {
-            stop()
+            pause()
             return false
         }
         return true
@@ -171,18 +191,25 @@ import LiveTransCore
         // 减弱动态效果时没有逐帧的动画，马上换。
         if show.isCalm {
             publish()
-            start()
+            run()
         }
     }
 
+    var isCalm: Bool { show.isCalm }
     func skip() { change { $0.skip() } }
     func rub(_ point: CGPoint) { change { $0.rub(x: point.x / unit, y: point.y / unit) } }
     func lift() { change { $0.lift() } }
     func tap(_ point: CGPoint) { change { $0.tap(x: point.x / unit, y: point.y / unit) } }
     func drag(_ distance: CGFloat) { change { $0.drag(distance / unit) } }
     func swipe(_ distance: CGFloat) { change { $0.swipe(distance / unit) } }
-    func beginSignIn() { change { $0.beginSignIn() } }
-    func succeed() { change { $0.succeed() } }
+    func beginSignIn() {
+        feel.prepare()
+        change { $0.beginSignIn() }
+    }
+    func succeed() {
+        feel.prepare(isSigningIn: true)
+        change { $0.succeed() }
+    }
     func fail() { change { $0.fail() } }
 }
 
@@ -287,15 +314,16 @@ private final class LeanSensor {
     }
 }
 
-/// 手里的感觉：打字、摸到点时轻轻的，撞上、落下时重一点，登录成功用系统的「成功」。
+/// 手里的感觉：摸到点时轻轻的，撞上、打完、落下时重一点，登录成功用系统的「成功」。
 @MainActor private final class LaunchFeel {
     private let light = UIImpactFeedbackGenerator(style: .light)
     private let medium = UIImpactFeedbackGenerator(style: .medium)
     private let notice = UINotificationFeedbackGenerator()
 
-    func prepare() {
+    func prepare(isSigningIn: Bool = false) {
         light.prepare()
         medium.prepare()
+        if isSigningIn { notice.prepare() }
     }
 
     func play(_ touch: LoginShow.Touch) {
@@ -303,10 +331,10 @@ private final class LeanSensor {
         case .success:
             // 系统的「成功」自己就是两下。
             if touch.strength < 1 { notice.notificationOccurred(.success) }
-        case .letter, .dot, .gather:
+        case .dot:
             light.impactOccurred(intensity: touch.strength)
             light.prepare()
-        case .hit, .typed, .mark, .phrase, .press, .collapse, .land:
+        case .hit, .typed, .mark, .phrase, .press, .land:
             medium.impactOccurred(intensity: touch.strength)
             medium.prepare()
         }

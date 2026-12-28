@@ -33,7 +33,7 @@ final class AppModel: ObservableObject {
             planEnding = nil
         }
     }
-    /// 这一期套餐用了百分之多少，给状态胶囊的用量提醒用。后端还没有用量接口，现在一直是 nil，不提醒。
+    /// 这一期套餐用了百分之多少，给状态胶囊的用量提醒用。还没查到、没有套餐时是 nil，不提醒。
     @Published private(set) var usedPercent: Int? = AppModel.testPercent
     /// 套餐或试用剩不到一天。
     @Published private(set) var planEnding: PlanEnding?
@@ -228,6 +228,10 @@ final class AppModel: ObservableObject {
             guard isLoggedIn, api.signedInUserID == owner else { return }
             lacksQuota = quota == nil
             usedPercent = quota?.usedPercent
+        } catch let error as CloudAPIError where error.statusCode == 403 && error.code == "no_entitlement" {
+            // 套餐到期了：旧数字不能再留着。断网这些照旧保留。
+            guard isLoggedIn, api.signedInUserID == owner else { return }
+            usedPercent = nil
         } catch {}
     }
 

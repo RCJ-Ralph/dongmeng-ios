@@ -28,7 +28,7 @@ public final class HistorySync {
     private nonisolated static let suspectLimit = 3
 
     private let now: () -> Date
-    /// 服务器有没有部署项目（迁移 000020）：nil 还不知道，带 projects=1 拉取成功才算有。
+    /// 服务器有没有部署项目（迁移 000021）：nil 还不知道，带 projects=1 拉取成功才算有。
     /// 没有时项目只存本机，项目操作留在待上传队列里，等服务器支持了再推。
     private var projectsSupported: Bool?
     /// 上次说放不下是什么时候。不存盘：重开 App 会再试一次。

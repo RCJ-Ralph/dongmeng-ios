@@ -28,6 +28,7 @@ import LiveTransCore
     @ObservationIgnored private var isStill = false
     @ObservationIgnored private var held: SubtitleTranscript.Side?
     @ObservationIgnored private var reveal: Task<Void, Never>?
+    @ObservationIgnored private var resets: [SubtitleTranscript.Side: Task<Void, Never>] = [:]
 
     /// 滑这么远就锁上。
     static let reach: CGFloat = 44
@@ -124,9 +125,10 @@ import LiveTransCore
     func begin(_ side: SubtitleTranscript.Side) {
         end()
         held = side
+        resets[side]?.cancel()
         self[side] = Face()
         reveal = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(0.35))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(0.35))) != nil, !Task.isCancelled else { return }
             self?[side].isOut = true
         }
     }
@@ -162,9 +164,10 @@ import LiveTransCore
     private func retreat(_ side: SubtitleTranscript.Side) {
         guard self[side].isOut else { return }
         self[side].isOut = false
-        // 藏好以后再复位，下次出来是没锁的样子。
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(0.5))
+        // 藏好以后再复位，下次出来是没锁的样子。很快又按了一次的，前一次的复位作废。
+        resets[side]?.cancel()
+        resets[side] = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(0.5))) != nil, !Task.isCancelled else { return }
             guard let self, held != side, !self[side].isOut else { return }
             self[side] = Face()
         }

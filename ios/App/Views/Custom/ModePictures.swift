@@ -7,6 +7,8 @@ struct ModePictures: View {
     let onPick: (TranslationPreferences.StartMode) -> Void
     @Environment(\.settingsUnit) private var u
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 只有自己点的才震；别的手机上改了、同步过来的不震。
+    @State private var picks = 0
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -21,12 +23,16 @@ struct ModePictures: View {
                 .accessibilityHidden(true)
         }
         .frame(width: SettingsMetrics.cardWidth * u, height: 206 * u, alignment: .topLeading)
-        .sensoryFeedback(.selection, trigger: mode)
+        .sensoryFeedback(.selection, trigger: picks)
     }
 
     private func choice(_ choice: TranslationPreferences.StartMode, title: String) -> some View {
         let isOn = choice == mode
-        return Button { if !isOn { onPick(choice) } } label: {
+        return Button {
+            guard !isOn else { return }
+            picks += 1
+            onPick(choice)
+        } label: {
             VStack(spacing: 0) {
                 Color.clear.frame(width: 158 * u, height: 140 * u)
                 HStack(spacing: 7 * u) {
@@ -60,6 +66,7 @@ private struct ModePressStyle: ButtonStyle {
     let isFace: Bool
     let isOn: Bool
     let unit: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
@@ -71,8 +78,9 @@ private struct ModePressStyle: ButtonStyle {
                 .background(shape.fill(LT.Color.modePicture))
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Color(hex: 0x2C2C2A), lineWidth: 1))
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(.timingCurve(0.2, 0.8, 0.3, 1, duration: 0.28), value: configuration.isPressed)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .opacity(configuration.isPressed && reduceMotion ? 0.8 : 1)
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : .timingCurve(0.2, 0.8, 0.3, 1, duration: 0.28), value: configuration.isPressed)
         }
     }
 }

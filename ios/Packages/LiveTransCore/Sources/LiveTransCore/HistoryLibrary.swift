@@ -451,8 +451,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         if includesProjects, !outbox.contains(where: { $0.kind == .sessionProject && $0.sessionId == sessionId }) {
             sessions[index].projectId = remote.projectId.flatMap { projectTombstones.contains($0) ? nil : $0 }
         }
+        // 标题也一样。不比两边的时间：手机的钟快几分钟，别处刚改的就一直不显示。
         if let title = remote.title, let updated = remote.titleUpdatedAt,
-           sessions[index].titleUpdatedAt.map({ updated > $0 }) ?? true {
+           !outbox.contains(where: { $0.kind == .titlePatch && $0.sessionId == sessionId }) {
             sessions[index].title = title
             sessions[index].titleUpdatedAt = updated
         }

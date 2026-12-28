@@ -3,7 +3,7 @@ import LiveTransCore
 
 /// 菜单里长按一条记录或一个项目，弹出几件能做的事（2026-12-28 Ralph 定，样子参照 ChatGPT：被按的那一行浮起来，菜单贴着它）。
 /// 弹出、压暗、震动都是系统的长按菜单。删除、改标题、移动都走 `HistoryStore`，联网后同步到云端。
-@Observable final class MenuErrand {
+@MainActor @Observable final class MenuErrand {
     struct Moving: Identifiable { let id: String }
 
     /// 正在处理的那一条、那个项目。弹窗收走时字还在，所以不清。
@@ -27,11 +27,13 @@ import LiveTransCore
     func delete(_ session: HistorySessionRecord) {
         record = session
         isDeleting = true
+        Feel.readyToDelete()
     }
 
     func delete(_ project: HistoryProject) {
         self.project = project
         isDeletingProject = true
+        Feel.readyToDelete()
     }
 
     func saveTitle(to history: HistoryStore) {
@@ -43,6 +45,7 @@ import LiveTransCore
             return
         }
         history.rename(record.id, to: title)
+        Feel.saved()
     }
 }
 
@@ -87,19 +90,24 @@ struct MenuAsk {
 
 extension MenuErrand {
     func asks(_ session: HistorySessionRecord, in history: HistoryStore) -> MenuAsk {
-        let isAsked = isDeleting && record?.id == session.id
+        let isAsked = { self.isDeleting && self.record?.id == session.id }
+        // 先读一次，变了这一行才会跟着重画；弹窗每次问的都是现在，不是建这一行时的。
+        _ = isAsked()
         return MenuAsk(title: "删除会话？", verb: "删除会话", note: HistoryFormat.deletionNote(session),
-                isPresented: Binding { isAsked } set: { if !$0 { self.isDeleting = false } }) {
+                isPresented: Binding { isAsked() } set: { if !$0 { self.isDeleting = false } }) {
             history.delete(session.id)
+            Feel.deleted()
         }
     }
 
     func asks(_ project: HistoryProject, in history: HistoryStore) -> MenuAsk {
         let kept = history.library.sessions(inProject: project.id).count
-        let isAsked = isDeletingProject && self.project?.id == project.id
+        let isAsked = { self.isDeletingProject && self.project?.id == project.id }
+        _ = isAsked()
         return MenuAsk(title: "删除项目？", verb: "删除项目", note: kept > 0 ? "里面的 \(kept) 条记录会保留。" : nil,
-                       isPresented: Binding { isAsked } set: { if !$0 { self.isDeletingProject = false } }) {
+                       isPresented: Binding { isAsked() } set: { if !$0 { self.isDeletingProject = false } }) {
             history.deleteProject(project.id)
+            Feel.deleted()
         }
     }
 }

@@ -30,8 +30,7 @@ struct SoloSubtitles: View {
     @State private var topID: UUID?
     /// 用大字的那一句，滚动停下后才换；nil 是最新一句。
     @State private var largeID: UUID?
-    @State private var scrubStart: Double?
-    @State private var scrubLead: CGFloat = 0
+    @State private var scrubStart: SplitScrub?
     @GestureState private var isScrubbing = false
     @State private var glideTicks = 0
     @State private var restTicks = 0
@@ -112,7 +111,13 @@ struct SoloSubtitles: View {
         #endif
         .onChange(of: rows.first?.id) { _, latest in
             // 正在看最新一句就跟着走；往回看时不动，只亮小点。
-            guard followsLatest || !rows.contains(where: { $0.id == topID }) else { return }
+            let isReading = rows.contains { $0.id == topID }
+            guard followsLatest || !isReading else { return }
+            // 手指正拖着定位条：位置由手定，新的一句先记成没看过。
+            if scrubStart != nil, isReading {
+                followsLatest = false
+                return
+            }
             followsLatest = true
             seenID = latest
             glide(to: 0, duration: 0.46)
@@ -154,13 +159,11 @@ struct SoloSubtitles: View {
         let large = rows.contains { $0.id == largeID } ? largeID : rows.first?.id
         let largeIndex = rows.firstIndex { $0.id == large } ?? 0
         let top = topIndex, base = self.base
-        let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.count + $0.translation.count) })
+        let stamp = SplitRoll.stamp(rows.lazy.map { ($0.id, $0.source.utf8.count + $0.translation.utf8.count) })
         return ScrollView {
             VStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(rows.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     let gap = (index == largeIndex ? L.gapAbove : index == largeIndex - 1 ? L.gapBelow : 0) * sy
-                    // 等译文的三个点是系统画的，着色器画不出来，这一句先不虚（它总在最底下）。
-                    let hasDots = index == 0 && isBusy && line.translation.isEmpty
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
                             isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
                         .padding(.bottom, gap)
@@ -169,14 +172,18 @@ struct SoloSubtitles: View {
                         .transition(.opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.42)))
                         .padding(EdgeRoom.out)
                         .visualEffect { content, proxy in
-                            let frame = proxy.frame(in: .named("roll")).insetBy(dx: EdgeRoom.side, dy: EdgeRoom.height)
                             // 滑到顶栏后面的字，越靠上越虚。滚动区是倒着的：这一块的头在屏幕上是底边。早就滑出屏幕的不用虚。
                             let glass = proxy.frame(in: .global), veil = EdgeVeil.subtitles
-                            let isOn = !hasDots && glass.minY + EdgeRoom.height < veil.end * sy && glass.maxY > 0
+                            let isOn = glass.minY + EdgeRoom.height < veil.end * sy && glass.maxY > 0
+                            return content.edgeBlur(veil, start: glass.maxY, isFlipped: true, unit: sy, isOn: isOn)
+                        }
+                        // 等译文的三个点。
+                        .systemSpots()
+                        .visualEffect { content, proxy in
+                            let frame = proxy.frame(in: .named("roll")).insetBy(dx: EdgeRoom.side, dy: EdgeRoom.height)
                             // 往底下滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
                             let gone = min(max(0, (inset - frame.minY) / max(frame.height, 1)), 1)
                             return content
-                                .edgeBlur(veil, start: glass.maxY, isFlipped: true, unit: sy, isOn: isOn)
                                 .blur(radius: gone > 0.03 ? 3 * gone : 0)
                                 .opacity(gone > 0.03 ? 1 - gone : 1)
                         }
@@ -193,7 +200,7 @@ struct SoloSubtitles: View {
             // 只有一句、又很长时，也要能翻到开头。
             .padding(.bottom, rows.count > 1 ? height - L.lastLine * sy
                      : (rows.first.map { SubtitleSize.isLong($0.translation) } == true ? (L.fade + L.longLine) * sy : 0))
-            .background { ScrollViewFinder { roll.scrollView = $0 } }
+            .background { ScrollViewFinder(roll: roll) }
         }
         .contentMargins(.top, inset, for: .scrollContent)
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
@@ -208,10 +215,14 @@ struct SoloSubtitles: View {
     /// 每排一次版、每滚一帧都会来。
     private func rolled(_ spots: [SplitRowSpot], _ stamp: Int) {
         roll.long = long
+        let before = roll.rows
         roll.rows = spots.sorted { $0.y < $1.y }
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
-           roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        if roll.holds(stamp, reading: topID), let topID, scrubStart != nil || !followsLatest, roll.glide == nil {
+            if scrubStart != nil || roll.isMoving {
+                if roll.nudge(from: before, reading: topID) { return }
+            } else if roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        }
         guard let place = roll.place(inset: L.inset * sy) else { return }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。
         guard roll.glide == nil, scrubStart == nil, rows.contains(where: { $0.id == place.id }) else { return }
@@ -303,16 +314,15 @@ struct SoloSubtitles: View {
                     guard abs(move.height) > 4, abs(move.height) > abs(move.width) else { return }
                     beginScrub()
                 }
-                guard let start = scrubStart else { return }
                 let rows = self.rows
-                let position = bar.position(from: start, draggedBy: Double(-move.height))
+                guard let scrub = scrubStart, let (start, position) = scrub.position(draggedBy: Double(-move.height), in: rows.map(\.id)) else { return }
                 let index = Int(position)
                 guard rows.indices.contains(index) else { return }
                 let before = topID
                 show(rows[index].id, position - Double(index))
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
-                let lead = scrubLead * max(0, 1 - abs(position - start))
+                let lead = scrub.lead * max(0, 1 - abs(position - start))
                 if !roll.scrub(to: rows[index].id, fraction: position - Double(index), lead: lead) {
                     roll.proxy?.scrollTo(rows[index].id, anchor: .top)
                 }
@@ -339,8 +349,9 @@ struct SoloSubtitles: View {
                 show(place.id, place.fraction)
             }
         }
-        scrubStart = Double(base) + roll.fraction
-        scrubLead = rows.indices.contains(base) ? roll.lead(id: rows[base].id, fraction: roll.fraction, inset: inset) : 0
+        guard rows.indices.contains(base) else { return }
+        let id = rows[base].id
+        scrubStart = SplitScrub(id: id, fraction: roll.fraction, lead: roll.lead(id: id, fraction: roll.fraction, inset: inset), bar: bar)
     }
 
     private func endScrub() {
@@ -441,10 +452,10 @@ private struct SoloRow: View {
     let sx: CGFloat
     let sy: CGFloat
 
-    private var isLong: Bool { SubtitleSize.isLong(line.translation) }
-    private var lineHeight: CGFloat { isLarge ? (isLong ? 23 : 26) : 20 }
-
     var body: some View {
+        // 只有正在看的那一句要分长短；滑动时每行每帧都会重算，不多数一遍字。
+        let isLong = isLarge && SubtitleSize.isLong(line.translation)
+        let lineHeight: CGFloat = isLarge ? (isLong ? 23 : 26) : 20
         let distance = abs(Double(index - base) - roll.fraction)
         let weight = max(0, 1 - distance)
         VStack(alignment: .leading, spacing: 0) {

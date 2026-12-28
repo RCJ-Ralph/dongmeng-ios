@@ -35,6 +35,8 @@ struct CardDeck: View {
     @State private var liftTicks = 0
     @State private var slotTicks = 0
     @State private var deleteTicks = 0
+    /// 左滑过了松手就删的那条线。
+    @State private var farTicks = 0
 
     private struct Lift: Equatable {
         let key: String
@@ -46,13 +48,32 @@ struct CardDeck: View {
         let key: String
         let start: CGFloat
         var x: CGFloat
-        var isFar: Bool { x < -190 }
+        var isFar: Bool { x < Self.far }
+        /// 已经震过了：要往回退 8 才算退出来，停在线上手抖不反复震。删不删只看 `isFar`。
+        var isPast = false
+
+        static let far: CGFloat = -190
+
+        /// 刚滑过线时返回 true。
+        mutating func pull(to x: CGFloat) -> Bool {
+            self.x = x
+            let was = isPast
+            isPast = x < Self.far + (was ? 8 : 0)
+            return isPast && !was
+        }
     }
+
+    /// 每张卡这一刻横着画到哪，不触发重画：还在弹的时候手按上来，从这里接着跟。
+    @State private var drawn = Drawn()
+
+    private final class Drawn { var x: [String: CGFloat] = [:] }
 
     private struct Gone: Equatable, Identifiable {
         let pair: CardPair
         let slot: Int
         var x: CGFloat
+        /// 减弱动态效果：不飞走，原地淡掉。
+        var isFaded = false
         var id: String { pair.key }
     }
 
@@ -71,6 +92,8 @@ struct CardDeck: View {
         ZStack(alignment: .topLeading) {
             ForEach(gone) { item in
                 card(item.pair, slot: item.slot, x: item.x).allowsHitTesting(false).accessibilityHidden(true)
+                    .opacity(item.isFaded ? 0 : 1)
+                    .animation(.easeOut(duration: 0.2), value: item.isFaded)
             }
             ForEach(Array(order.enumerated()), id: \.element.key) { slot, pair in
                 card(pair, slot: slot, x: offset(pair.key))
@@ -95,7 +118,7 @@ struct CardDeck: View {
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
         .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)
         .sensoryFeedback(.selection, trigger: slotTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: swipe?.isFar == true) { _, isFar in isFar }
+        .sensoryFeedback(.impact(weight: .light), trigger: farTicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
@@ -144,6 +167,7 @@ struct CardDeck: View {
         let y = hasRisen ? (isLifted ? pulled((lifted?.start ?? 0) + move.height) : rest) : height - 26 + CGFloat(slot) * 10
         let level = flying?.key == pair.key ? flying?.level ?? 0 : Double(slot * 10 + (isLifted ? 5 : 0))
         return Springing(value: x) { x in
+            let _ = (drawn.x[pair.key] = x)
             ZStack(alignment: .topLeading) {
                 if x < -0.5 {
                     DeleteBlob(pull: -x, center: slot > 0 ? 30 : 84, paper: Color(hex: CardArt.palette(CardArt.language(of: pair)).paper))
@@ -155,13 +179,14 @@ struct CardDeck: View {
             .clipShape(SwipeWindow(isCut: x < -0.5 && slot > 0 && !isLifted, unit: u))
             .edgeBlurred()
         }
-        .animation(.interpolatingSpring(stiffness: 320, damping: 32), value: x)
+        // 手指按着时就在手指底下，松手才弹。
+        .animation(swipe?.key == pair.key ? nil : reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 320, damping: 32), value: x)
         .scaleEffect(isUp ? 1.02 : isPressed ? 0.992 : hasRisen ? 1 : 0.965)
         .rotationEffect(.degrees(isLifted ? move.width * 0.22 * 0.028 : 0))
         .offset(x: move.width * 0.22 * u, y: y * u)
         .animation(isLifted ? .interactiveSpring(response: 0.12, dampingFraction: 0.9) : settle(slot, flies: flying?.key == pair.key), value: y)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
         .zIndex(level)
         .transition(.identity)
     }
@@ -269,13 +294,14 @@ struct CardDeck: View {
         guard let key = key(at: point) else { return }
         pressed = nil
         if open != key { open = nil }
-        swipe = Swipe(key: key, start: open == key ? -64 : 0, x: open == key ? -64 : 0)
+        let start = drawn.x[key] ?? (open == key ? -64 : 0)
+        swipe = Swipe(key: key, start: start, x: start)
     }
 
     private func swipeMoved(_ distance: CGFloat) {
         guard var next = swipe else { return }
         let x = next.start + distance / u
-        next.x = x > 0 ? x * 0.12 : x
+        if next.pull(to: x > 0 ? x * 0.12 : x) { farTicks += 1 }
         swipe = next
     }
 
@@ -283,25 +309,28 @@ struct CardDeck: View {
         guard let last = swipe else { return }
         swipe = nil
         if last.isFar {
-            remove(last.key, from: last.x)
+            // 滑过线那下已经震过了。
+            remove(last.key, from: last.x, isFelt: false)
         } else {
             open = last.x < -32 ? last.key : nil
         }
     }
 
-    private func remove(_ key: String, from x: CGFloat = -64) {
+    private func remove(_ key: String, from x: CGFloat = -64, isFelt: Bool = true) {
         guard order.count > 1, let slot = order.firstIndex(where: { $0.key == key }) else { return }
-        deleteTicks += 1
+        if isFelt { deleteTicks += 1 }
         open = nil
         let pair = order[slot]
         gone.append(Gone(pair: pair, slot: slot, x: x))
         onRemove(pair)
         DispatchQueue.main.async {
-            if let index = gone.firstIndex(where: { $0.id == key }) { gone[index].x = -430 }
+            guard let index = gone.firstIndex(where: { $0.id == key }) else { return }
+            if reduceMotion { gone[index].isFaded = true } else { gone[index].x = -430 }
         }
         Task {
             try? await Task.sleep(for: .seconds(0.45))
             gone.removeAll { $0.id == key }
+            drawn.x[key] = nil
         }
     }
 }

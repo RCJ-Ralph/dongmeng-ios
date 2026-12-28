@@ -40,6 +40,8 @@ import LiveTransCore
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var from: CGFloat = 0
     @ObservationIgnored private var speed: CGFloat = 0
+    /// 拖着的时候在一半的哪边。
+    @ObservationIgnored private var wasPast = false
     @ObservationIgnored private var last: (share: CGFloat, at: CFTimeInterval) = (0, 0)
 
     /// 一进来就开着，截图用。
@@ -132,6 +134,7 @@ import LiveTransCore
         if !isShown { begin(from: y, seen: seen) }
         if !flow.isDragging { grab() }
         from = flow.share
+        wasPast = from > 0.5
         self.speed = speed
         last = (from, now)
         if !isDragged { isDragged = true }
@@ -147,7 +150,6 @@ import LiveTransCore
     /// `share`：从认出拖动那一刻起，手指又走了几分之几个整程。
     func drag(by share: CGFloat, at now: TimeInterval) {
         guard isDragged else { return }
-        let before = flow.share
         var next = flow
         next.drag(to: from + share)
         if now - last.at > 0.004 {
@@ -155,7 +157,12 @@ import LiveTransCore
             last = (from + share, now)
         }
         apply(next)
-        if (before - 0.5) * (flow.share - 0.5) < 0 { halfTicks += 1 }
+        // 停在一半手抖不反复震：走出中间那一小段才算过去了。
+        let isPast = flow.share > 0.5
+        if isPast != wasPast, abs(flow.share - 0.5) > 0.05 {
+            wasPast = isPast
+            halfTicks += 1
+        }
         run()
     }
 

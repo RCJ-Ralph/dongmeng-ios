@@ -397,7 +397,7 @@ import LiveTransCore
         guard hero != nil else { return }
         landing = Task { [weak self] in
             // 面板压平要这么久，之后换回真的那一枚。
-            guard (try? await Task.sleep(for: .seconds(0.62))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(0.62))) != nil, !Task.isCancelled, let self else { return }
             dropHero()
         }
     }
@@ -620,7 +620,7 @@ import LiveTransCore
         guard canDrift else { return stopDrift() }
         guard drift == .none, drifting == nil else { return }
         drifting = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.rest))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.rest))) != nil, !Task.isCancelled, let self else { return }
             guard canDrift else {
                 drifting = nil
                 return
@@ -628,7 +628,7 @@ import LiveTransCore
             drift = .ramp(share: 0, sign: 1)
             run()
             ticker?.pace = .relaxed
-            guard (try? await Task.sleep(for: .seconds(Self.span))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.span))) != nil, !Task.isCancelled else { return }
             settleDrift()
             drift = .ramp(share: 1, sign: -1)
             run()

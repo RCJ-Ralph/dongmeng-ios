@@ -129,12 +129,17 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.outbox.first?.sessionId, "keep")
     }
 
-    func testOlderRemoteTitleDoesNotOverrideNewerLocalTitle() throws {
+    /// 改了还没推上去时以本机为准；推上去以后听云端的，手机的钟快了也一样。
+    func testPendingTitleWinsUntilPushed() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
         library.rename("s", to: "本机标题", at: t0.addingTimeInterval(100))
         library.apply(try page(#"{"changes":[{"cursor":3,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","title":"旧标题","title_updated_at":"2026-12-06T00:00:50Z"}}],"next_cursor":3,"has_more":false}"#))
         XCTAssertEqual(library.session("s")?.title, "本机标题")
+        library.acknowledge(library.outbox)
+        // 本机记的改名时间比真的晚了一小时。
+        library.rename("s", to: "钟快的手机改的", at: t0.addingTimeInterval(3600))
+        library.acknowledge(library.outbox)
         library.apply(try page(#"{"changes":[{"cursor":4,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","title":"新标题","title_updated_at":"2026-12-06T00:10:00Z"}}],"next_cursor":4,"has_more":false}"#))
         XCTAssertEqual(library.session("s")?.title, "新标题")
     }

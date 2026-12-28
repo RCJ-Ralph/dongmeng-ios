@@ -192,11 +192,15 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             ("zh", "en", "这批货为什么延迟了？", "Why has this shipment been delayed?", at(8, 12)),
             ("zh", "en", "海关最近查得比较严。", "Customs inspections have been stricter recently.", at(8, 25)),
         ], title: "港口提货")
-        add("preview-port", .solo, start: at(9, 5), [
+        var portTurns = [
             ("zh", "en", "船期确认了吗？", "Has the sailing schedule been confirmed?", at(9, 6)),
             ("en", "zh", "The vessel arrives on Thursday morning.", "船周四上午到港。", at(9, 30)),
             ("zh", "en", "那我们周四下午去提柜。", "Then we will pick up the container on Thursday afternoon.", at(9, 50)),
-        ], title: "港口到货时间确认")
+        ]
+        #if DEBUG || PREVIEW_BYPASS
+        if DemoLibrary.isOn { portTurns = DemoLibrary.port.map { ($0.from, $0.to, $0.source, $0.translation, at(9, 5 + $0.minute)) } }
+        #endif
+        add("preview-port", .solo, start: at(9, 5), portTurns, title: "港口到货时间确认")
         add("preview-customs", .solo, start: at(10, 40), [
             ("zh", "ja", "报关单还缺一份原产地证明。", "通関書類には原産地証明書がもう一部必要です。", at(11, 0)),
         ], title: "清关文件准备")
@@ -216,6 +220,21 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             for id in ["preview-solo", "preview-port", "preview-customs"] { store.library.move(id, to: port.id) }
             for id in ["preview-sample", "preview-quote"] { store.library.move(id, to: sample.id) }
         }
+        #if DEBUG || PREVIEW_BYPASS
+        if DemoLibrary.isOn {
+            let projects = DemoLibrary.projects.map {
+                store.library.createProject(name: $0.name, color: $0.color, sourceLanguage: "zh", targetLanguage: $0.target)?.id
+            }
+            for (index, talk) in DemoLibrary.talks.enumerated() {
+                guard let start = Calendar.current.date(from: DateComponents(year: 2026, month: talk.month, day: talk.day,
+                                                                             hour: talk.hour, minute: talk.minute)) else { continue }
+                add("demo-\(index)", talk.isFace ? .faceToFace : .solo, start: start, [
+                    ("zh", talk.target, talk.source, talk.translation, start.addingTimeInterval(TimeInterval(talk.length * 60))),
+                ], title: talk.title)
+                if let project = talk.project.flatMap({ projects[$0] }) { store.library.move("demo-\(index)", to: project) }
+            }
+        }
+        #endif
         // 「港口到货时间确认」带一段 12 秒的示例录音。
         let sample = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(9, 5))
         if let files = store.recordings {
@@ -502,7 +521,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     func update(_ change: (inout HistoryLibrary) -> Void) {
-        change(&library)
+        var next = library
+        change(&next)
+        // 没变化就不通知、不写盘；上次没写成的趁这次补上。
+        guard next != library || saveFailed else { return }
+        library = next
         renewLiveRecording()
         persist()
     }

@@ -283,6 +283,27 @@ final class ModeSwitchTests: XCTestCase {
         XCTAssertEqual(value.letters(.solo, in: scene), Self.english.count)
     }
 
+    /// 打完以后只有光标还在变：别的都读不带闪烁的那一份，一帧也不用重画（2026-12-28）。
+    func testOnlyTheCaretChangesWhileBlinking() {
+        var value = makeSwitch()
+        value.type(.solo)
+        while value.caret(.solo, in: scene) == 1, value.blink(.solo) == 0 { _ = value.step(1.0 / 60, in: scene) }
+        let still = value.withoutBlink
+        XCTAssertEqual(still.caret(.solo, in: scene), 0)
+        XCTAssertEqual(still.letters(.solo, in: scene), Self.chinese.count)
+        var lights = 0, light = value.blink(.solo), frames = 0
+        while value.step(1.0 / 60, in: scene), frames < 200 {
+            frames += 1
+            XCTAssertEqual(value.withoutBlink, still, "第 \(frames) 帧")
+            XCTAssertEqual(value.blink(.solo), value.caret(.solo, in: scene))
+            if value.blink(.solo) != light { lights += 1 }
+            light = value.blink(.solo)
+        }
+        XCTAssertGreaterThan(frames, 80)
+        // 亮着、灭着的时候光标也不用画。
+        XCTAssertLessThan(lights, 32)
+    }
+
     func testCaretBlinksOnceThenRests() {
         var value = makeSwitch()
         value.type(.solo)

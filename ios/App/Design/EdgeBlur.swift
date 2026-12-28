@@ -102,30 +102,54 @@ extension EnvironmentValues {
     }
 }
 
-/// 里面有系统画的东西（呼吸的点、转圈），着色器画不出来，那一行改用整行一样的虚化。
-struct HoldsSystemView: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+/// 系统画的小东西（呼吸的点、转圈）着色器画不出来：放在会虚化的那一块里，不管虚不虚，都会变成一块黄底红圈的占位图。
+/// 所以那一块里只留位置（`SystemSpot`），由外面（`systemSpots()`）画上去，自己整个一样虚。
+struct SystemSpot<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Color.clear.anchorPreference(key: SystemSpots.self, value: .bounds) { [.init(bounds: $0, content: AnyView(content))] }
+    }
+}
+
+private struct SystemSpots: PreferenceKey {
+    struct Spot {
+        let bounds: Anchor<CGRect>
+        let content: AnyView
+    }
+
+    static var defaultValue: [Spot] { [] }
+    static func reduce(value: inout [Spot], nextValue: () -> [Spot]) { value += nextValue() }
+}
+
+/// 整个一样虚，不分高低：小点、转圈这么小，看不出差别。
+private struct EdgeBlurredWhole: ViewModifier {
+    @Environment(\.edgeLine) private var line
+
+    func body(content: Content) -> some View {
+        let line = line ?? .away
+        content.visualEffect { content, proxy in
+            let y = (proxy.frame(in: .named(EdgeLine.space)).midY - line.y) / line.unit
+            return content.blur(radius: y > -130 ? EdgeVeil.pages.blur(at: y) * line.unit : 0)
+        }
+    }
 }
 
 private struct EdgeBlurred: ViewModifier {
     let isWanted: Bool
     @Environment(\.edgeLine) private var line
-    @State private var holdsSystemView = false
 
     func body(content: Content) -> some View {
-        let line = isWanted ? self.line ?? .away : .away, isWhole = holdsSystemView
+        let line = isWanted ? self.line ?? .away : .away
         content
-            .onPreferenceChange(HoldsSystemView.self) { holdsSystemView = $0 }
             .padding(EdgeRoom.out)
             .visualEffect { content, proxy in
                 let frame = proxy.frame(in: .named(EdgeLine.space)), start = frame.minY - line.y, veil = EdgeVeil.pages
                 // 停着的时候第一行离边还有一点，不算碰到。滑出屏幕的也不算。
                 let isOn = start + EdgeRoom.height < (veil.end - 10) * line.unit && frame.maxY - line.y > -130 * line.unit
-                return content
-                    .edgeBlur(veil, start: start, unit: line.unit, isOn: isOn && !isWhole)
-                    .blur(radius: isOn && isWhole ? veil.blur(at: (start + frame.height / 2) / line.unit) * line.unit : 0)
+                return content.edgeBlur(veil, start: start, unit: line.unit, isOn: isOn)
             }
+            .systemSpots()
             .padding(EdgeRoom.back)
     }
 }
@@ -158,6 +182,30 @@ struct EdgeShade: View {
 extension View {
     /// 列表里的一行：滑到顶上那排键后面时，按高度渐变地虚掉。
     func edgeBlurred(_ isWanted: Bool = true) -> some View { modifier(EdgeBlurred(isWanted: isWanted)) }
+
+    /// 单独一个系统画的小东西滑到边上：不过着色器。
+    func edgeBlurredWhole() -> some View { modifier(EdgeBlurredWhole()) }
+
+    /// 把里面 `SystemSpot` 留的位置画上。放在着色器外面。
+    func systemSpots() -> some View {
+        overlayPreferenceValue(SystemSpots.self) { spots in
+            if !spots.isEmpty {
+                GeometryReader { proxy in
+                    ForEach(Array(spots.enumerated()), id: \.offset) { _, spot in
+                        let frame = proxy[spot.bounds]
+                        spot.content
+                            .edgeBlurredWhole()
+                            .frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
+        }
+        .transformPreference(SystemSpots.self) { $0.removeAll() }
+    }
 
     /// 用系统导航栏的页面：导航栏不铺底，内容从键后面滑过去。
     func edgeBar(_ unit: CGFloat, isShaded: Bool = true) -> some View { modifier(EdgeBar(unit: unit, isShaded: isShaded)) }

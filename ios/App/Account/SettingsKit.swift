@@ -165,6 +165,17 @@ struct SettingsDetailRow: View {
     }
 }
 
+/// 卡片里的转圈，居中。
+struct CardSpinner: View {
+    var body: some View {
+        SystemSpot { ProgressView().tint(LT.Color.secondary) }
+            .frame(width: 20, height: 20)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement()
+            .accessibilityLabel("正在加载")
+    }
+}
+
 /// 卡片里的提示文字（加载中、空、出错）。
 struct SettingsNote: View {
     var text: String?
@@ -179,8 +190,7 @@ struct SettingsNote: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity)
-                    .preference(key: HoldsSystemView.self, value: true)
+                CardSpinner()
             }
         }
         .padding(.horizontal, M.iconX * u)

@@ -86,8 +86,9 @@ final class AgentProtocolTests: XCTestCase {
             XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: "something new"))
         }
         // 再接也一样的：配置、鉴权、额度、参数不对。
-        for (code, message) in [("QWEN_CONFIGURATION_MISSING", "translation service is unavailable"), ("QWEN_CONNECT_FAILED", "translation service is unavailable"),
-                                ("INVALID_START", "invalid start"), ("TRANSLATION_AUTH_UNAVAILABLE", ""), ("UNKNOWN", "翻译服务错误。")] {
+        for (code, message) in [("QWEN_CONFIGURATION_MISSING", "translation service is unavailable"), ("QWEN_SESSION_REJECTED", "translation service is unavailable"),
+                                ("QWEN_SESSION_FORMAT_MISMATCH", "translation service is unavailable"),
+                                ("INVALID_START", "invalid start"), ("UNKNOWN", "翻译服务错误。")] {
             XCTAssertFalse(AgentProtocol.isUpstreamDrop(code: code, message: message), code)
         }
     }
@@ -97,6 +98,53 @@ final class AgentProtocolTests: XCTestCase {
         let event = try AgentProtocol.parse(#"{"type":"error","code":"QWEN_SESSION_LIMIT","message":"translation session reached its time limit"}"#)
         guard case let .error(code, message) = event else { return XCTFail("Expected an error event") }
         XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: message))
+    }
+
+    private let unavailable = "translation service is unavailable"
+
+    /// 翻译服务连翻译引擎时网络闪了一下：声音留着，马上再试一次就好。
+    func testConnectFailureIsTriedOnceMore() {
+        XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: "QWEN_CONNECT_FAILED", message: unavailable))
+        var retry = TurnRetry()
+        XCTAssertEqual(TurnRetry.cause(code: "QWEN_CONNECT_FAILED", message: unavailable).flatMap { retry.next($0, at: Date()) }, 0.4)
+    }
+
+    /// 刚连上就被断开，也一样。
+    func testSessionUpdateFailureIsTriedOnceMore() {
+        XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: "QWEN_SESSION_UPDATE_FAILED", message: unavailable))
+        var retry = TurnRetry()
+        XCTAssertEqual(TurnRetry.cause(code: "QWEN_SESSION_UPDATE_FAILED", message: unavailable).flatMap { retry.next($0, at: Date()) }, 0.4)
+    }
+
+    /// 第二次还不行就不试了，提示的字和以前一样。
+    func testSecondConnectFailureIsShownAsBefore() throws {
+        for (first, second) in [("QWEN_CONNECT_FAILED", "QWEN_CONNECT_FAILED"), ("QWEN_SESSION_UPDATE_FAILED", "QWEN_CONNECT_FAILED"),
+                                ("QWEN_CONNECT_FAILED", "QWEN_SESSION_UPDATE_FAILED")] {
+            var retry = TurnRetry()
+            XCTAssertNotNil(retry.next(try XCTUnwrap(TurnRetry.cause(code: first, message: unavailable)), at: Date()))
+            XCTAssertNil(retry.next(try XCTUnwrap(TurnRetry.cause(code: second, message: unavailable)), at: Date()))
+            XCTAssertEqual(AgentProtocol.errorText(code: second, message: unavailable), "翻译服务启动失败\n\(second)")
+            XCTAssertEqual(AgentProtocol.errorText(code: second, message: "something new"), "出错了，请重试\n\(second)")
+        }
+    }
+
+    /// 被拒绝、没配好、格式不对：再试也一样，直接提示。
+    func testRejectedSessionIsNotTriedAgain() {
+        for code in ["QWEN_SESSION_REJECTED", "QWEN_CONFIGURATION_MISSING", "QWEN_SESSION_FORMAT_MISMATCH"] {
+            XCTAssertNil(TurnRetry.cause(code: code, message: unavailable), code)
+            XCTAssertEqual(AgentProtocol.errorText(code: code, message: unavailable), "翻译服务启动失败\n\(code)")
+        }
+    }
+
+    /// 别的码该算哪一种，和以前一样。
+    func testRetryCauses() {
+        XCTAssertEqual(TurnRetry.cause(code: "SERVER_BUSY"), .busy)
+        XCTAssertEqual(TurnRetry.cause(code: "QWEN_RATE_LIMITED"), .busy)
+        XCTAssertEqual(TurnRetry.cause(code: AgentProtocol.serviceRestarting), .startingUp)
+        XCTAssertEqual(TurnRetry.cause(code: AgentProtocol.authorizationUnavailable), .startingUp)
+        XCTAssertEqual(TurnRetry.cause(code: AgentProtocol.invalidAuthorization), .dropped)
+        XCTAssertEqual(TurnRetry.cause(code: "QWEN_CONNECTION_CLOSED"), .dropped)
+        XCTAssertNil(TurnRetry.cause(code: "INVALID_START", message: "invalid start"))
     }
 
     /// 服务重启算上游断开，换了说明也认得；人太多是另一回事，过几秒再试。
@@ -111,6 +159,19 @@ final class AgentProtocolTests: XCTestCase {
             XCTAssertEqual(AgentProtocol.errorText(code: code, message: "使用的人太多，请稍后再试"), "使用的人太多，请稍后再试")
         }
         XCTAssertFalse(AgentProtocol.isUpstreamDrop(code: AgentProtocol.invalidAuthorization, message: "translation session authorization failed"))
+    }
+
+    /// 说话途中 Cloud 停了几秒：和重启一样接回去，接不上时的提示不变。
+    func testCloudOutageReconnectsLikeARestart() throws {
+        let code = AgentProtocol.authorizationUnavailable
+        for message in ["", "x", "translation session authorization is unavailable"] {
+            XCTAssertTrue(AgentProtocol.isUpstreamDrop(code: code, message: message))
+            XCTAssertEqual(AgentProtocol.errorText(code: code, message: message), "服务暂时不可用\nTRANSLATION_AUTH_UNAVAILABLE")
+        }
+        XCTAssertTrue(AgentProtocol.isStartingUp(code: code))
+        XCTAssertTrue(AgentProtocol.isStartingUp(code: AgentProtocol.serviceRestarting))
+        XCTAssertFalse(AgentProtocol.isStartingUp(code: "QWEN_CONNECTION_CLOSED"))
+        XCTAssertFalse(AgentProtocol.isBusy(code: code))
     }
 
     func testRejectsUnknownAndInvalid() {
