@@ -36,9 +36,19 @@ final class SubscriptionStore: ObservableObject {
     @Published private(set) var busy = false
     @Published var message: String?
 
+    /// 买成、恢复、续订了：套餐到期时间和用量也要再问一次。
+    var onChange: (() -> Void)?
+
     private let api: CloudAPIClient?
     private var userID: UUID?
     private var updates: Task<Void, Never>?
+    /// 换账户时加一：上一个人的请求回来晚了就作废。
+    private var epoch = 0
+    /// 查方案时取的号，和已经显示的那次的号：先查的后回来，不盖掉新的。
+    private var statusTicket = 0
+    private var shownTicket = 0
+    /// 正在交给后端的交易：同一笔又来一次，等前面那次的结果，不交两遍。
+    private var submitting: [UInt64: Task<PurchaseSubmission, Error>] = [:]
 
     init(api: CloudAPIClient?) {
         self.api = api
@@ -61,13 +71,45 @@ final class SubscriptionStore: ObservableObject {
                 }
             }
         }
-        if let user = try? await api.me() { userID = UUID(uuidString: user.id) }
+        let epoch = self.epoch
+        if let user = try? await api.me(), epoch == self.epoch { userID = UUID(uuidString: user.id) }
         await loadProducts()
-        if let current = try? await api.currentSubscription() { status = current }
+        await refreshStatus()
+    }
+
+    /// 只重新读一次当前方案；没读到就留着原来的。
+    func refreshStatus() async {
+        guard let api else { return }
+        let epoch = self.epoch
+        statusTicket += 1
+        let ticket = statusTicket
+        guard let current = try? await api.currentSubscription(), epoch == self.epoch, ticket > shownTicket else { return }
+        shownTicket = ticket
+        if status != current { status = current }
+    }
+
+    /// 刚交上去的购买带回来的方案：比之前发出去还没回来的查询都新。
+    private func show(_ subscription: CloudSubscription) {
+        statusTicket += 1
+        shownTicket = statusTicket
+        status = subscription
+        onChange?()
+    }
+
+    /// 付了钱但没报上去的，再报一次。系统只在打开 App 时重发，打开方案页时也补一次。
+    func submitUnfinished() async {
+        guard api != nil else { return }
+        for await pending in Transaction.unfinished {
+            // 正在购买或恢复：那边自己会报。
+            guard !busy, !Task.isCancelled else { return }
+            await handle(pending, isBackground: true)
+        }
     }
 
     /// 换人登录：上一个人的编号和方案不留。
     func reset() {
+        epoch += 1
+        submitting = [:]
         userID = nil
         status = .free
         message = nil
@@ -91,6 +133,10 @@ final class SubscriptionStore: ObservableObject {
     /// 点了还没有价格的方案：再取一次，还是没有就说明原因。
     func retryProduct(plan: CloudSubscription.Plan, period: Period) async {
         guard !busy else { return }
+        #if DEBUG || PREVIEW_BYPASS
+        // 模拟器里没有商品：界面测试点一下就当作付完款、后端认了。
+        if TestServer.isOn { return show(TestServer.shared.buy(plan)) }
+        #endif
         busy = true
         defer { busy = false }
         await loadProducts()
@@ -105,9 +151,10 @@ final class SubscriptionStore: ObservableObject {
         guard !busy else { return }
         busy = true
         defer { busy = false }
+        let epoch = self.epoch
         do {
             // 登录后没取到编号的，付款前再取一次，这笔才记得到对的人。
-            if userID == nil, let user = try? await api?.me() { userID = UUID(uuidString: user.id) }
+            if userID == nil, let user = try? await api?.me(), epoch == self.epoch { userID = UUID(uuidString: user.id) }
             var options: Set<Product.PurchaseOption> = []
             if let userID { options.insert(.appAccountToken(userID)) }
             switch try await product.purchase(options: options) {
@@ -130,6 +177,7 @@ final class SubscriptionStore: ObservableObject {
         guard !busy, let api else { return }
         busy = true
         defer { busy = false }
+        let epoch = self.epoch
         do {
             try await AppStore.sync()
             var signed: [String] = []
@@ -140,8 +188,11 @@ final class SubscriptionStore: ObservableObject {
                 message = "没有找到可以恢复的购买"
                 return
             }
+            // 后台正在补报的先等它报完。
+            for running in submitting.values { _ = try? await running.value }
             let result = try await api.submitPurchases(signedTransactions: Array(signed.prefix(20)))
-            status = result.subscription
+            guard epoch == self.epoch else { return }
+            show(result.subscription)
             message = result.subscription.plan == .free ? "没有找到可以恢复的购买" : "已恢复 \(result.subscription.plan.displayName) 订阅"
         } catch StoreKitError.userCancelled {
             // 自己关掉了 Apple 的登录框，不算出错。
@@ -157,14 +208,32 @@ final class SubscriptionStore: ObservableObject {
             return
         }
         guard let api else { return }
+        let epoch = self.epoch
         do {
-            let result = try await api.submitPurchases(signedTransactions: [verification.jwsRepresentation])
-            status = result.subscription
+            let result = try await submit(verification.jwsRepresentation, id: transaction.id, to: api)
+            if epoch == self.epoch { show(result.subscription) }
+            if result.applied == 0, result.skipped > 0 {
+                // 后端没认这一笔（没登记这个商品或环境）：不 finish，等它开好了再报。
+                if !isBackground, epoch == self.epoch { message = "服务器还没开启 App 内购买" }
+                return
+            }
             await transaction.finish()
         } catch {
-            // 不 finish：下次启动 Transaction.updates 会再给一次，后端恢复后自动补开通。
-            if !isBackground { message = AppModel.describe(error) }
+            // 不 finish：下次启动或打开方案页会再报一次，后端恢复后自动补开通。
+            if !isBackground, epoch == self.epoch { message = AppModel.describe(error) }
         }
+    }
+
+    /// 放在自己的任务里：关掉方案页不会把报到一半的打断。
+    private func submit(_ signed: String, id: UInt64, to api: CloudAPIClient) async throws -> PurchaseSubmission {
+        if let running = submitting[id] { return try await running.value }
+        let epoch = self.epoch
+        let task = Task { () async throws -> PurchaseSubmission in
+            defer { if epoch == self.epoch { self.submitting[id] = nil } }
+            return try await api.submitPurchases(signedTransactions: [signed])
+        }
+        submitting[id] = task
+        return try await task.value
     }
 }
 
