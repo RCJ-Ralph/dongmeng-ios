@@ -1444,13 +1444,14 @@ private struct SavedTimer: Equatable {
     let isShown: Bool
 }
 
-/// 按住商标键：长出缩放键轻轻震一下，进出专注软软震一下（2026-12-28 Ralph 定）。
+/// 按住商标键：长出缩放键、推到位各轻轻震一下，哪一下该震见 `PushFeel`。
 private struct KeyFeel: ViewModifier {
     let keys: KeyStage
 
     func body(content: Content) -> some View {
         content
             .sensoryFeedback(.impact(weight: .light), trigger: keys.growTicks)
+            .sensoryFeedback(.impact(weight: .light), trigger: keys.placeTicks)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: keys.focusTicks)
     }
 }
