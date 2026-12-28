@@ -19,6 +19,8 @@ enum CardArt {
     /// 还没写字的底：字重新写一遍的那半秒垫在下面。
     static func blank(_ language: String) -> UIImage? { image("card-blank-\(language)") }
     static func mini(_ language: String) -> UIImage? { image("card-mini-\(language)") }
+    /// 胶囊里叠在后面、探出一截的那张：问候语缩小，放在露出来的上面一条。
+    static func back(_ language: String) -> UIImage? { image("card-back-\(language)") }
 
     /// 解好码的图留着，滑动时不现解；内存紧张时系统会自己清。
     private static let cache: NSCache<NSString, UIImage> = {

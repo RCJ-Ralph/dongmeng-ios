@@ -69,7 +69,7 @@ struct UsageLangDetailPage: View {
                 }
             }
         }
-        .sensoryFeedback(.selection, trigger: "\(monday.timeIntervalSince1970)-\(at.timeIntervalSince1970)-\(selected?.timeIntervalSince1970 ?? 0)")
+        .sensoryFeedback(.ltTick, trigger: "\(monday.timeIntervalSince1970)-\(at.timeIntervalSince1970)-\(selected?.timeIntervalSince1970 ?? 0)")
         .task(id: weekStart) {
             await store.loadWeek(weekStart)
             await store.loadSessions(week: weekStart, pair: pair)
@@ -172,7 +172,7 @@ struct UsageLangDetailPage: View {
                               growKey: "\(monday.timeIntervalSince1970)-\(loaded)-\(turn.n)",
                               grow: turn.dir == 0) { index in
             guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
-            withAnimation(.easeOut(duration: 0.24)) { selected = selected == days[index] ? nil : days[index] }
+            withAnimation(LT.Motion.appear) { selected = selected == days[index] ? nil : days[index] }
             curveN += 1
         }
         .accessibilityElement(children: .contain)
@@ -384,7 +384,7 @@ private struct SlotCurve: View {
         DispatchQueue.main.async {
             withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.7)) { drawn = 1 }
             withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.6).delay(0.1)) { risen = 1 }
-            withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32).delay(0.56)) { popped = 1 }
+            withAnimation(LT.Motion.shift.delay(0.56)) { popped = 1 }
         }
     }
 }

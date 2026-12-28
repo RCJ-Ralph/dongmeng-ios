@@ -87,7 +87,7 @@ struct PlansView: View {
             .zIndex(1)
         }
         .padding(.horizontal, LT.margin)
-        .padding(.top, 8)
+        .padding(.top, ArchiveTopBarMetrics.topPadding)
     }
 
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {
@@ -244,7 +244,7 @@ struct PlansView: View {
                 .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule(style: .circular))
                 .overlay { if buttonIsCurrent { Capsule(style: .circular).strokeBorder(LT.Color.divider, lineWidth: 1.5) } }
                 // 滑到另一张卡，按钮的字和底一起淡着换。
-                .animation(.easeOut(duration: 0.2), value: buttonTitle)
+                .animation(LT.Motion.quick, value: buttonTitle)
                 .contentShape(Capsule(style: .circular))
             }
             .buttonStyle(.plain)

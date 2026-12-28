@@ -171,7 +171,7 @@ enum StatsMotion {
     static let faint = 0.32
     static let faintAfter = 0.15
     /// 柱子长出来、进度条：快起慢停。
-    static let grow = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.42)
+    static let grow = LT.Motion.stage
     /// 数字滚动、分段滑块、松手回位：不回弹的弹簧，接得上手指的速度。
     static let settle = Animation.spring(duration: 0.35, bounce: 0)
     /// 拖动时跟手。
@@ -284,12 +284,12 @@ struct StatsWeekChart: View {
                     highlightBox
                         .offset(x: CGFloat(index) * column * u)
                         .opacity(index == highlight ? 1 : 0)
-                        .animation(.easeOut(duration: 0.2), value: highlight)
+                        .animation(LT.Motion.quick, value: highlight)
                 }
             } else if let highlight {
                 highlightBox
                     .offset(x: CGFloat(highlight) * column * u)
-                    .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32), value: highlight)
+                    .animation(LT.Motion.shift, value: highlight)
             }
             axisLabel(StatsFormat.axis(top), y: -10)
                 .opacity(average == 0 || averageY > 18 ? 1 : 0)

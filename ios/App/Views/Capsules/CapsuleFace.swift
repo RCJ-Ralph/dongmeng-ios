@@ -31,13 +31,20 @@ struct CardCapsule: Hashable {
 enum CapsuleFace {
     static let height = CapsuleFlow.height
     private static let leading: CGFloat = 13, trailing: CGFloat = 16
+    /// 两张手牌：后面是起始语言，前面是目标语言（2026-12-28 Ralph 定）。
+    /// 胶囊还是一张小卡时那么大：两张都挤在原来那 56 宽里。
     private static let art = CGSize(width: 56, height: 26.06)
+    /// 后面那张往上探出胶囊约 4。图四边都多画这么多，正中和胶囊对齐，摆的时候不缩放。
+    static let spill: CGFloat = 6
     private static let gap: CGFloat = 9
     private static let arrow: CGFloat = 13, arrowGap: CGFloat = 4
     static let button: CGFloat = 28
     private static let buttonTrailing: CGFloat = 9
 
     private static let font = UIFont(name: LTFont.HanWeight.medium.name, size: 14) ?? .systemFont(ofSize: 14, weight: .medium)
+
+    /// 字的顶从哪画起。这款字体上面留的空比下面多，按整行居中会偏低；汉字和大写字母的正中都在基线往上 0.376 个字高。
+    private static let textTop = height / 2 + 0.376 * font.pointSize - font.ascender
 
     private struct Key: Hashable {
         let capsule: CardCapsule
@@ -113,7 +120,8 @@ enum CapsuleFace {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+        return UIGraphicsImageRenderer(size: CGSize(width: size.width + 2 * spill, height: size.height + 2 * spill), format: format).image { context in
+            context.cgContext.translateBy(x: spill, y: spill)
             if !isBare {
                 plate(isOn: isOn).setFill()
                 UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2).fill()
@@ -129,23 +137,40 @@ enum CapsuleFace {
 
             if !capsule.isUsable { context.cgContext.setAlpha(0.38) }
             let picture = CGRect(x: leading, y: (height - art.height) / 2, width: art.width, height: art.height)
-            if let mini = CardArt.mini(CardArt.language(of: capsule.pair)) {
-                mini.draw(in: picture)
-            } else {
-                UIColor(rgb: 0x3A3A3A).setFill()
-                UIBezierPath(roundedRect: picture, cornerRadius: 6).fill()
-            }
+            // 两张合成一层再变淡，前面那张不会透出后面的。
+            context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+            drawCard(CardArt.back(capsule.pair.sourceLanguage), CGRect(x: picture.minX - 3, y: picture.minY - 10.9, width: 46, height: 23), turn: -6,
+                     shadow: CGSize(width: 0, height: 0.6), context.cgContext)
+            drawCard(CardArt.mini(CardArt.language(of: capsule.pair)), CGRect(x: picture.minX + 6.5, y: picture.minY + 4.1, width: 50, height: 23.27), turn: 3,
+                     shadow: CGSize(width: -0.6, height: -0.4), context.cgContext)
+            context.cgContext.endTransparencyLayer()
             let color = isOn ? UIColor.white : UIColor(rgb: 0xCFCDC6)
             let (from, to) = names(capsule)
             var x = picture.maxX + gap
             let first = text(from, color), second = text(to, color)
-            first.draw(at: CGPoint(x: x, y: (height - first.size().height) / 2))
+            first.draw(at: CGPoint(x: x, y: textTop))
             x += ceil(first.size().width) + arrowGap
             drawArrows(at: CGRect(x: x, y: (height - arrow) / 2, width: arrow, height: arrow), color.withAlphaComponent(0.6), context.cgContext)
             x += arrow + arrowGap
-            second.draw(at: CGPoint(x: x, y: (height - second.size().height) / 2))
+            second.draw(at: CGPoint(x: x, y: textTop))
             if capsule.hasButton { drawButton(buttonFrame(width: size.width), isDone: capsule.style == .justSaved) }
         }
+    }
+
+    /// 歪着放的一张小卡，底下一圈淡影子，把两张分开。
+    private static func drawCard(_ image: UIImage?, _ frame: CGRect, turn degrees: CGFloat, shadow: CGSize, _ context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: frame.midX, y: frame.midY)
+        context.rotate(by: degrees * .pi / 180)
+        context.setShadow(offset: shadow, blur: 2.4, color: UIColor.black.withAlphaComponent(0.6).cgColor)
+        let box = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+        if let image {
+            image.draw(in: box)
+        } else {
+            UIColor(rgb: 0x3A3A3A).setFill()
+            UIBezierPath(roundedRect: box, cornerRadius: 5.4).fill()
+        }
+        context.restoreGState()
     }
 
     /// 和面板里的互换图标同一个。

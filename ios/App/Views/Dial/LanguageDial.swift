@@ -58,7 +58,7 @@ struct LanguageDial: View {
     private var activeLanguage: DialLanguage {
         switch editing {
         case .source: source
-        case .target, nil: target
+        case .target, .neither, nil: target
         }
     }
 
@@ -81,8 +81,8 @@ struct LanguageDial: View {
                     if value.translation == .zero { touch.began() }
                 })
         }
-        .sensoryFeedback(.selection, trigger: selectionTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: swapTicks)
+        .sensoryFeedback(.ltTick, trigger: selectionTicks)
+        .sensoryFeedback(.ltLight, trigger: swapTicks)
         .onChange(of: isDragging) { _, dragging in
             if !dragging { endRingDrag() }
         }
@@ -373,6 +373,11 @@ struct LanguageDial: View {
         ringDrag = state
         guard state.moved >= Self.tapThreshold else { return }
         touch.moved()
+        if editing == .neither {
+            aim()
+            state.side = .target
+            ringDrag = state
+        }
         switch state.ring {
         case .language:
             // 手指顺时针转多少度，语言名就顺时针转多少度，也就是选中转角减少这么多。
@@ -458,7 +463,14 @@ struct LanguageDial: View {
         }
     }
 
+    /// 没点过哪一边就直接转、直接选：改的是右边，这一刻亮起来。
+    private func aim() {
+        guard editing == .neither else { return }
+        withAnimation(openMotion) { editing = .target }
+    }
+
     private func nudge(by step: Int) {
+        aim()
         let start = Int(position.rounded()) + step
         guard let next = DialLanguage.enabledIndex(from: start, direction: step, enabled: enabledLanguages) else { return }
         withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(next) }
@@ -467,6 +479,7 @@ struct LanguageDial: View {
 
     private func select(_ language: DialLanguage) {
         guard languagesEnabled, language.isEnabled(in: enabledLanguages) else { return }
+        aim()
         let index = DialLanguage.index(of: language)
         withAnimation(LT.Motion.letter(reduceMotion)) { position = nearest(index) }
         if !apply(index: index) { selectionTicks += 1 }
@@ -476,6 +489,7 @@ struct LanguageDial: View {
         guard languagesEnabled else { return }
         // 弧形上点字母：语言环长出来，看得到选中了哪种。
         if editing == nil { withAnimation(openMotion) { editing = .target } }
+        aim()
         let letter = Character(UnicodeScalar(65 + normalizedLetter(index))!)
         // 空字母落回当前语言所在的字母时保持不动；落到别的字母照常选那个字母下的第一种。
         let landed = DialLanguage.first(startingAt: letter, enabled: enabledLanguages, current: activeLanguage)
@@ -503,7 +517,7 @@ struct LanguageDial: View {
             guard language != source else { return false }
             if language == target { swap(); return true }
             source = language
-        case .target, nil:
+        case .target, .neither, nil:
             guard language != target else { return false }
             if language == source { swap(); return true }
             target = language

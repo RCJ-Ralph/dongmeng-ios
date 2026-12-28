@@ -97,8 +97,8 @@ struct SoloSubtitles: View {
             }
         }
         .frame(width: L.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.3), value: rows.count > 1)
-        .sensoryFeedback(.selection, trigger: scrubTicks)
+        .animation(LT.Motion.appear, value: rows.count > 1)
+        .sensoryFeedback(.ltTick, trigger: scrubTicks)
         .onAppear { seenID = rows.first?.id }
         #if DEBUG || PREVIEW_BYPASS
         .task {
@@ -273,7 +273,7 @@ struct SoloSubtitles: View {
                     unseenDot(bar).transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.25), value: hasUnseen)
+            .animation(LT.Motion.appear, value: hasUnseen)
             .contentShape(Rectangle())
             .gesture(scrub(bar))
             .accessibilityElement()

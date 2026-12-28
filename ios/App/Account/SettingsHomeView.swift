@@ -103,9 +103,7 @@ struct SettingsHomeView: View {
                 }
             }
         }
-        // 拖动条用系统的：固定在弹窗顶上，推进二级页（个人资料、安全…）也一直在；用量是全屏打开的，不在这个弹窗里，提示下拉能关掉整个设置（Ralph 2026-12-16：每页都加）。
-        .presentationDragIndicator(.visible)
-        .presentationBackground(LT.Color.page)
+        // 整个设置全屏打开，下级页在里面往左推（2026-12-28 Ralph：「每一个下级界面都弄成全屏显示」）。
         .task { await model.refresh() }
         // 在这里买成了套餐，「订阅」「用量」两行跟着换。
         .onChange(of: app.planChanges) { _, _ in Task { await model.refresh() } }
@@ -116,8 +114,8 @@ struct SettingsHomeView: View {
             }
             .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showPlans) {
-            PlansView(store: app.subscriptions, onClose: { showPlans = false })
+        .fullScreenCover(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }
         // 数据跟着弹窗一起给：分成「开没开」和「内容」两个状态时，打开的那一下内容还是空的，盖着一层什么都没有。
         .fullScreenCover(item: $unsynced, onDismiss: { if leaving { logout() } }) { unsynced in
@@ -152,7 +150,7 @@ struct SettingsHomeView: View {
         Task { await app.logout() }
     }
 
-    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）
+    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17
 
     private func header(_ u: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {

@@ -266,7 +266,7 @@ private struct BrandKeyFace: View {
                     RecordRim()
                         .opacity(Double(max(clock.rim, menuRim)))
                         .opacity(isLit ? 1 : 0)
-                        .animation(.easeOut(duration: 0.3), value: isLit)
+                        .animation(LT.Motion.appear, value: isLit)
                     KeyTime(clocks: clocks, reveal: pill, leading: 40, opacity: clock.time)
                 }
             }
@@ -292,7 +292,7 @@ struct KeyHint: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: color)
+        .animation(LT.Motion.quick, value: color)
         .allowsHitTesting(false)
     }
 }

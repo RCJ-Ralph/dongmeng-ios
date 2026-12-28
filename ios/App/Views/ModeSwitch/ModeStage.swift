@@ -26,6 +26,10 @@ import LiveTransCore
     @ObservationIgnored private var waits: [ModeSwitch.Place: Task<Void, Never>] = [:]
     @ObservationIgnored private var layouts: [ModeSwitch.Place: (key: GreetingLayout.Key, layout: GreetingLayout)] = [:]
     @ObservationIgnored private var ticker: FrameTicker?
+    /// 主屏露着：打字时每个字轻轻震一下（2026-12-28 Ralph 定，和登录页第一句一样）。
+    @ObservationIgnored var feelsTyping = false
+    @ObservationIgnored private let feel = UIImpactFeedbackGenerator(style: .medium)
+    @ObservationIgnored private var sinceTap = 1.0
     /// 截图用：停在切换的第几帧。
     @ObservationIgnored private let stillFrames: Int?
     var stillTime: Double? { stillFrames.map { Double($0) / 60 } }
@@ -157,10 +161,21 @@ import LiveTransCore
             guard let self else { return false }
             var next = whole
             let moves = next.step(dt, in: scene)
+            tap(next, dt)
             apply(next)
             if !moves { ticker = nil }
             return moves
         }
+    }
+
+    /// 打得快的时候两下之间至少隔 0.05 秒，不糊成一片。
+    private func tap(_ next: ModeSwitch, _ dt: Double) {
+        sinceTap += dt
+        guard feelsTyping, sinceTap >= 0.05, next.hasTyped(since: whole, in: scene) else { return }
+        sinceTap = 0
+        feel.impactOccurred(intensity: FeelLevel.typing)
+        feel.prepare()
+        TypingTaps.count += 1
     }
 
     private func freeze() {
@@ -171,6 +186,9 @@ import LiveTransCore
         apply(next)
     }
 }
+
+/// 界面测试看不到震动，只数震了几下。
+enum TypingTaps { static var count = 0 }
 
 /// 切换每动一帧，只重画里面这一小块。
 struct ModeMoving<Content: View>: View {

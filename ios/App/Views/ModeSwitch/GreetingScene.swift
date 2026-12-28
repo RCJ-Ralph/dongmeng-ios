@@ -19,6 +19,8 @@ struct GreetingScene: View {
     /// 底栏鼓成转盘多少、语言环长出来多少：正中那句始终在剩下的地方居中。
     let progress: CGFloat
     let ring: CGFloat
+    /// 翻译卡胶囊连同底下的空一共占多高，几行就多高；没有是 0。单位是点。
+    let capsules: CGFloat
     /// 进了专注，中线和我方那半边一起往下。
     let keys: KeyStage
     let sx: CGFloat
@@ -36,7 +38,9 @@ struct GreetingScene: View {
         static let lineHeight: CGFloat = 42
         static let nameHeight: CGFloat = 44
         static let nameSize: CGFloat = 15
-        static let soloY: CGFloat = 426
+        /// 单向那句上面从状态栏底下算起；进了专注，下面到那两枚键的顶上。
+        static let soloTop: CGFloat = 59
+        static let focusBottom: CGFloat = 777
     }
 
     /// 这一处画着的那一句。换了语言，新的在后台排好才换过来；旁白读的一直是新的。
@@ -53,10 +57,14 @@ struct GreetingScene: View {
         .init(text: greeting.text, language: greeting.language, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
     }
 
-    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中；进了专注往下 38。
+    /// 单向那句的中心：始终在空白的正中（2026-12-28 Ralph 定）。上面从状态栏算起，下面到胶囊、面板、专注时那两枚键，
+    /// 谁在上面算谁：胶囊多一行、转盘鼓起来，它就让上去。字的中心比行框的中心低 1.5，扣掉。
     private var soloY: CGFloat {
-        let open = max(0, progress) * min(1, ring)
-        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open + 38 * keys.focus
+        let up = max(0, progress)
+        let resting = FaceToFaceLayout.barTop - capsules / sy
+        let dial = 593 - 41 * min(1, ring)
+        let bottom = resting + (dial - resting) * up
+        return (L.soloTop + bottom + (L.focusBottom - bottom) * keys.focus) / 2 - 1.5
     }
 
     var body: some View {
@@ -108,6 +116,8 @@ struct GreetingScene: View {
             .animation(.easeOut(duration: 0.28), value: isShown)
             .opacity(scene.isCalm ? turn.soloOpacity : 1)
             .offset(x: L.leading * sx, y: soloY * sy - layout.height / 2)
+            // 加了卡、删了卡，胶囊多一行少一行：慢慢挪过去。
+            .animation(LT.Motion.settle(reduceMotion, 0.46), value: capsules)
             .allowsHitTesting(false)
     }
 

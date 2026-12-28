@@ -5,13 +5,14 @@ final class RingTests: XCTestCase {
     func testBlueEdgeFadesOnTheKey() throws {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "main-f2f", "-LTEdgeLeave", "4", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main-f2f", "-LTEdgeLeave", "15", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         for id in ["f2f.mic.far", "f2f.mic.near"] {
             let mic = app.buttons[id]
             XCTAssertTrue(mic.waitForExistence(timeout: 30))
             Thread.sleep(forTimeInterval: 2)
             let key = mic.frame
+            // 松手以后测试工具自己要等 App 静下来，最久见过 7 秒才截到第一张，所以淡出要放得比它慢。
             mic.press(forDuration: 1)
             var most = 0, stray = 0
             for shot in 0..<6 {
@@ -28,7 +29,8 @@ final class RingTests: XCTestCase {
             }
             XCTAssertGreaterThan(most, 200, "\(id)：没截到正在淡掉的蓝边，这次不算数")
             XCTAssertLessThan(stray, 60, "\(id)：蓝边跑到键外面去了")
-            Thread.sleep(forTimeInterval: 5)
+            // 上一只的蓝边放慢到 15 秒，等它全淡完再按下一只。
+            Thread.sleep(forTimeInterval: 25)
         }
     }
 

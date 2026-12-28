@@ -10,6 +10,21 @@ final class CapsuleCoverTests: XCTestCase {
         XCTAssertEqual(CapsuleCover.alpha(x: -22, y: 0), 1)
     }
 
+    /// 换到面对面、换回来：淡出一直比商标键先一步，键背后看不到胶囊；越长越大、越来越深；长好就是平时那条圆弧，不跳。
+    func testBloomLeadsTheKey() {
+        XCTAssertEqual(CapsuleCover.bloom(0).depth, 0)
+        XCTAssertEqual(CapsuleCover.bloom(1).size, 1, accuracy: 1e-9)
+        XCTAssertEqual(CapsuleCover.bloom(1).depth, 1, accuracy: 1e-9)
+        var last = CapsuleCover.bloom(0)
+        for step in 1...100 {
+            let key = Double(step) / 100, now = CapsuleCover.bloom(key)
+            XCTAssertGreaterThanOrEqual(now.size, last.size)
+            XCTAssertGreaterThanOrEqual(now.depth, last.depth)
+            XCTAssertGreaterThanOrEqual(now.depth, CGFloat(ModeSwitch.soft(key, 0.1, 0.65)) - 1e-9)
+            last = now
+        }
+    }
+
     /// 圆心对准最左边那枚键：平时是商标键，展开后是菜单键。
     func testCenterFollowsTheLeftmostKey() {
         XCTAssertEqual(CapsuleCover.key(fan: 0, notice: 0), 355)

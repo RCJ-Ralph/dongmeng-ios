@@ -120,7 +120,7 @@ public struct LoginShow: Sendable {
     /// 手机震一下。
     public struct Touch: Equatable, Sendable {
         public enum Kind: String, Sendable {
-            case hit = "撞成一点", typed = "打完"
+            case hit = "撞成一点", letter = "打字", typed = "打完"
             case dot = "摸到一个孔", mark = "点标志", phrase = "换语言"
             case press = "按下登录", success = "登录成功", land = "落到话筒"
         }
@@ -709,6 +709,12 @@ public struct LoginShow: Sendable {
         if isErasing {
             letters = rhythm.left(at: max(0, (rest - 0.16) / erasing))
             caret = 1
+        }
+        let characters = Array(phrase.text)
+        // 只有打开后的第一句：冒出一个字轻震一下，空格和最后一个字不震（最后一下留给「打完」）。
+        if index != frame.line.phrase || letters != frame.line.letters, z < 5, z > 0, letters > 0, letters < n, !isErasing,
+           time >= fastUntil, beat == 0, letters <= characters.count, characters[letters - 1] != " " {
+            touch(.letter, 0.3)
         }
         line.phrase = index
         line.letters = letters

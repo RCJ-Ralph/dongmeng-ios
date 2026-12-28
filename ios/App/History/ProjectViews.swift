@@ -163,14 +163,14 @@ extension View {
     }
 }
 
-// MARK: - 弹层外壳（侧边菜单「项目」）
+// MARK: - 外壳（侧边菜单「项目」）
 
 enum ProjectRoute: Hashable {
     case project(String)
     case record(String)
 }
 
-/// 侧边菜单「项目」或分组标题打开的弹层：自带导航栈，项目列表 → 项目页 → 记录详情。
+/// 侧边菜单「项目」或分组标题打开，全屏（2026-12-28 Ralph 定）：自带导航栈，项目列表 → 项目页 → 记录详情。
 struct ProjectsScreen: View {
     @ObservedObject var store: HistoryStore
     /// 正在翻译或录音：录音不能回放，会打断收音。
@@ -212,12 +212,8 @@ struct ProjectsScreen: View {
             }
             .environment(\.archiveUnit, u)
             .environment(\.archiveMicBusy, micBusy)
-            // 弹层里没有状态栏：顶部键中心在面板顶下 51（原稿 25 + 52 / 2），记录详情也跟着放这里。
-            .environment(\.archiveKeyCenter, 51 * u)
         }
         .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
-        .presentationBackground(LT.Color.page)
         .task { await store.sync() }
     }
 
@@ -227,7 +223,7 @@ struct ProjectsScreen: View {
     }
 }
 
-/// 项目弹层顶部栏（10:168）：左右各一个圆键，中间标题。键 44pt、边距 16pt，中心在面板顶下 51。
+/// 项目几页的顶部栏（10:168）：左右各一个圆键，中间标题。键 44pt、边距 16pt，中心和存档同一行。
 private struct ProjectTopBar<Leading: View, Title: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var title: Title
@@ -248,16 +244,16 @@ private struct ProjectTopBar<Leading: View, Title: View, Trailing: View>: View {
         }
         .frame(height: ArchiveTopBarMetrics.key)
         .padding(.horizontal, ArchiveTopBarMetrics.inset)
-        .padding(.top, 51 * u - ArchiveTopBarMetrics.key / 2)
+        .padding(.top, ArchiveTopBarMetrics.topPadding)
     }
 }
 
-/// 顶部栏底（键的下缘）离面板顶多远；下面内容按原稿坐标减去它。
+/// 原稿面板里键的下缘；下面内容按原稿坐标减去它，离键多远不变。
 private func projectBarBottom(_ u: CGFloat) -> CGFloat { 51 * u + ArchiveTopBarMetrics.key / 2 }
 
 private extension EdgeLine {
     /// 项目两页：键的下缘。这两页的 `u` 是屏宽 / 532。
-    static func projects(_ u: CGFloat) -> EdgeLine { EdgeLine(y: projectBarBottom(u), unit: u * 532 / 393) }
+    static func projects(_ u: CGFloat) -> EdgeLine { EdgeLine(y: ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key, unit: u * 532 / 393) }
 }
 
 /// 列表行（3:50 / 21:11263）按下：不缩放，底色变 #2A2A29，0.15s。
@@ -265,7 +261,7 @@ private struct ProjectRowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? LT.Color.pressed : Color.clear)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(LT.Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -416,7 +412,7 @@ struct ProjectListPage: View {
         .scrollIndicators(.hidden)
         .edgeHeader(.projects(u)) {
             ProjectTopBar {
-                // 21:14478 左上是圆形返回键（‹），点了关弹层。
+                // 21:14478 左上是圆形返回键（‹），点了回菜单。
                 ArchiveCircleKey(label: "关闭", id: "projects.close", action: onClose) { FigmaIcon.chevronLeft() }
             } title: {
                 Text("项目")
@@ -858,7 +854,7 @@ struct ProjectEditorSheet: View {
                 }
             }
         }
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.25), value: color)
+        .animation(LT.Motion.shift, value: color)
     }
 
     /// 语言卡片（21:14628）：我说 / 对方说，点开选语言。

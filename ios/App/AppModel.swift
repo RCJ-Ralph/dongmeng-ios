@@ -218,9 +218,10 @@ final class AppModel: ObservableObject {
         if let owner, owner.lowercased() != user {
             translator.forget()
             history.discardLocal()
-            preferences.reset()
+            preferences.leave(owner: owner.lowercased(), shelf: .standard)
         }
         if owner != user { UserDefaults.standard.set(user, forKey: Self.ownerKey) }
+        preferences.enter(owner: user, shelf: .standard)
     }
 
     /// 本机马上退出，不等服务器：网络卡着时也不会停在主屏。
@@ -235,7 +236,9 @@ final class AppModel: ObservableObject {
         #endif
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
-        preferences.reset()
+        // 翻译卡按账户收在这台手机里：再登录同一个账户还在，换人登录看不到。
+        let owner = api.signedInUserID ?? UserDefaults.standard.string(forKey: Self.ownerKey)
+        preferences.leave(owner: owner?.lowercased(), shelf: .standard)
         let old = await api.forgetTokens()
         let later = translator.forget()
         history.discardLocal()

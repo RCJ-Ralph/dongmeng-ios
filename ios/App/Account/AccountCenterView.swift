@@ -65,8 +65,8 @@ struct AccountUsagePage: View {
         .task { await load() }
         .task { await app.refreshPlanTable() }
         .refreshable { await load(isRefresh: true) }
-        .sheet(isPresented: $showPlans) {
-            PlansView(store: app.subscriptions, onClose: { showPlans = false })
+        .fullScreenCover(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }
         // 买完回来，本期用量跟着换。
         .onChange(of: app.planChanges) { Task { await model.refresh() } }

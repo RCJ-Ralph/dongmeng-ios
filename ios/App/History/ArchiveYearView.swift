@@ -1,9 +1,10 @@
 import SwiftUI
 
 // 存档 · 年视图（Figma 20:6332）：月历上的年份胶囊进来。
-// 顶部栏同月历（返回、列表、搜索）；橙色大字年份 + 分隔线；12 个月三列四行，
+// 顶部栏同月历（返回、列表、搜索）；一年接一年上下滚，和苹果日历一样（2026-12-28 Ralph 定）。
+// 每一年：橙色大字年份 + 分隔线；12 个月三列四行，
 // 每个月是「N月」+ 迷你日期（21 一格，周一开头）：有记录的白字，没有的暗字，今天是橙色圆底。
-// 点某个月回月历并换到那个月（原型 40:17810）；左右滑换年；左下「今天」回到今年。
+// 点某个月回月历并换到那个月（原型 40:17810）；左右滑也换年；左下「今天」回到今年。
 // 尺寸按 532 原稿乘 archiveUnit。
 
 struct ArchiveYearView: View {
@@ -11,114 +12,158 @@ struct ArchiveYearView: View {
     let initialYear: Int
     var onBack: () -> Void
     var open: (ArchiveRoute) -> Void
-    /// 点了某个月（传月初）。
-    var onPick: (Date) -> Void
+    /// 点了某个月：月初，和它那块迷你日期左上角这会儿在屏幕哪里（`ArchiveZoom.space`）。
+    var onPick: (Date, CGPoint) -> Void
 
-    @State private var shownYear: Int?
-    @State private var turn = StatsPageTurn()
-    @State private var dragOffset: CGFloat = 0
+    /// 最上面是哪一年：只用来决定打开时停在哪。
+    @State private var top: Int?
+    /// 屏幕中间偏上是哪一年：「今天」键按它决定是滚回今年，还是进这个月。
+    @State private var shownYear: Int
     @State private var swipe = SwipeGuard()
+    @State private var paper = Paper()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
 
+    init(store: HistoryStore, initialYear: Int, onBack: @escaping () -> Void, open: @escaping (ArchiveRoute) -> Void,
+         onPick: @escaping (Date, CGPoint) -> Void) {
+        self.store = store
+        self.initialYear = initialYear
+        self.onBack = onBack
+        self.open = open
+        self.onPick = onPick
+        _top = State(initialValue: initialYear)
+        _shownYear = State(initialValue: initialYear)
+    }
+
+    /// 那一长条年历的顶边这会儿在哪，点某个月时算它在屏幕上的位置。只记着，不触发重画。
+    private final class Paper { var top: CGFloat = 0 }
+
     private var calendar: Calendar { ArchiveData.calendar }
 
+    private func pick(_ month: Date) {
+        let page = CGFloat(calendar.component(.year, from: month) - (initialYear - 100)) * YearPage.height(u)
+        let days = YearPage.days(calendar.component(.month, from: month), u)
+        onPick(month, CGPoint(x: days.x, y: paper.top + page + days.y))
+    }
+
     var body: some View {
-        let year = shownYear ?? initialYear
-        let recordDays = store.archive.days
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header(year).edgeBlurred()
-                YearGrid(year: year, today: store.now, recordDays: recordDays) { if swipe.allowsTap { onPick($0) } }
-                    .equatable()
-                    .id(year)
-                    .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-                    .edgeBlurred()
-                    .padding(.top, 29 * u)
-                    .padding(.bottom, 120 * u)
+        let recordDays = store.archive.days, today = store.now
+        // 前后各一百年，用到才画。
+        let first = initialYear - 100, height = YearPage.height(u)
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(first...(initialYear + 100), id: \.self) { year in
+                        YearPage(year: year, today: today, recordDays: recordDays) { if swipe.allowsTap { pick($0) } }
+                            .equatable()
+                            .frame(height: height, alignment: .top)
+                    }
+                }
+                .scrollTargetLayout()
+                .pageSwipe(offset: swipe.watching(.constant(0))) { step in go(to: shownYear + step, scroll) }
+                // 每一年一样高，滚到哪一年直接算得出来；只有换了一年才通知。
+                .onGeometryChange(for: Int.self) { proxy in
+                    first + Int(((300 - proxy.frame(in: .scrollView).minY) / height).rounded(.down))
+                } action: { shownYear = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ArchiveZoom.space)).minY } action: { [paper] in paper.top = $0 }
             }
-            .pageSwipe(offset: swipe.watching($dragOffset)) { step in go(to: year + step, from: year) }
+            .scrollPosition(id: $top, anchor: .top)
+            .scrollIndicators(.hidden)
+            .modifier(ZoomPart(kind: .year))
+            .overlay(alignment: .bottom) { ArchiveBottomFade().modifier(ZoomPart(kind: .yearKeys)) }
+            .overlay(alignment: .bottomLeading) { todayButton(scroll).modifier(ZoomPart(kind: .yearKeys)) }
         }
-        .scrollIndicators(.hidden)
-        .overlay(alignment: .bottom) { ArchiveBottomFade() }
-        .overlay(alignment: .bottomLeading) { todayButton(year) }
         .edgeHeader(.archive(u, keyCenter)) {
             ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.year.back", onBack: onBack) {
                 ArchiveListKeys(open: open)
             }
+            .modifier(ZoomPart(kind: .yearKeys))
         }
-        .background(LT.Color.page.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        // 从屏幕左边划也回月历，和别的页面一样。
+        .overlay(alignment: .leading) {
+            Color.clear.frame(width: 16).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.width > 50 { onBack() } })
+                .accessibilityHidden(true)
+        }
     }
 
-    /// 年份标题（20:6374）：Sora SemiBold 48 橙色，下面一条分隔线。
-    private func header(_ year: Int) -> some View {
-        VStack(alignment: .leading, spacing: 17 * u) {
-            // verbatim：插 Int 会加千位分隔符（2,026）。
-            Text(verbatim: "\(year)")
-                .font(LTFont.soraFixed(48 * u, .semibold))
-                .foregroundStyle(LT.Color.accent)
-                .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(year)))
-                .animation(.easeOut(duration: 0.3), value: year)
-                .frame(height: 55 * u, alignment: .leading)
-                .padding(.leading, 4 * u)
-                .accessibilityLabel(Text(verbatim: "\(year)年"))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("archive.year.title")
-                .accessibilityAction(named: "上一年") { go(to: year - 1, from: year) }
-                .accessibilityAction(named: "下一年") { go(to: year + 1, from: year) }
-            LT.Color.hairline.frame(height: 1)
-        }
-        .padding(.horizontal, 22 * u)
-        .padding(.top, 29 * u)
-    }
-
-    /// 「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。不在今年时换到今年，已经在今年就回到这个月的月历。
-    private func todayButton(_ year: Int) -> some View {
+    /// 「今天」（20:7263）：82×52 胶囊，高度和顶部键一样按 44pt。不在今年时滚到今年，已经在今年就回到这个月的月历。
+    private func todayButton(_ scroll: ScrollViewProxy) -> some View {
         ArchiveTodayKey(id: "archive.year.today") {
             let today = store.now
             let thisYear = calendar.component(.year, from: today)
-            if year == thisYear {
-                onPick(ArchiveData.monthStart(today))
+            if shownYear == thisYear {
+                pick(ArchiveData.monthStart(today))
             } else {
-                go(to: thisYear, from: year)
+                go(to: thisYear, scroll)
             }
         }
     }
 
-    private func go(to year: Int, from current: Int) {
-        guard year != current else { return }
-        turn.bump(year > current ? -1 : 1)
-        shownYear = year
+    private func go(to year: Int, _ scroll: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) { scroll.scrollTo(year, anchor: .top) }
     }
 }
 
-/// 12 个月：三列（147 宽，间隔 20），每季度一行（行距 198）。
-private struct YearGrid: View, Equatable {
+/// 一整年：年份、分隔线、12 个月。每年一样高。
+struct YearPage: View, Equatable {
     let year: Int
     let today: Date
     let recordDays: Set<Date>
     var onPick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
 
-    /// 左右滑时整块只是挪位置，三百多个日期不用重画。
-    nonisolated static func == (a: YearGrid, b: YearGrid) -> Bool {
+    /// 滚动时只是挪位置，三百多个日期不用重画。
+    nonisolated static func == (a: YearPage, b: YearPage) -> Bool {
         a.year == b.year && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.recordDays == b.recordDays
     }
 
+    /// 某个月那块迷你日期（不含「N月」）在这一页里的位置，放大缩小时从这里长出来。
+    static func days(_ month: Int, _ u: CGFloat) -> CGPoint {
+        CGPoint(x: (26 + CGFloat((month - 1) % 3) * 167) * u, y: (29 + 55 + 17 + 29 + CGFloat((month - 1) / 3) * 198 + 22 * 1.2 + 7) * u + 1)
+    }
+
+    /// 年份 29 + 55，分隔线 17 + 1pt，月份上面 29，四行各 198，到下一年再留 40。
+    static func height(_ u: CGFloat) -> CGFloat { 962 * u + 1 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<4, id: \.self) { quarter in
-                HStack(alignment: .top, spacing: 20 * u) {
-                    ForEach(1...3, id: \.self) { column in
-                        MiniMonth(year: year, month: quarter * 3 + column, today: today, recordDays: recordDays, onPick: onPick)
+            header.edgeBlurred()
+            // 12 个月：三列（147 宽，间隔 20），每季度一行（行距 198）。
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(0..<4, id: \.self) { quarter in
+                    HStack(alignment: .top, spacing: 20 * u) {
+                        ForEach(1...3, id: \.self) { column in
+                            MiniMonth(year: year, month: quarter * 3 + column, today: today, recordDays: recordDays, onPick: onPick)
+                        }
                     }
+                    .frame(height: 198 * u, alignment: .top)
                 }
-                .frame(height: 198 * u, alignment: .top)
             }
+            .padding(.leading, 26 * u)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .edgeBlurred()
+            .padding(.top, 29 * u)
         }
-        .padding(.leading, 26 * u)
+    }
+
+    /// 年份标题（20:6374）：Sora SemiBold 48 橙色，下面一条分隔线。
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 17 * u) {
+            // verbatim：插 Int 会加千位分隔符（2,026）。
+            Text(verbatim: "\(year)")
+                .font(LTFont.soraFixed(48 * u, .semibold))
+                .foregroundStyle(LT.Color.accent)
+                .frame(height: 55 * u, alignment: .leading)
+                .padding(.leading, 4 * u)
+                .accessibilityLabel(Text(verbatim: "\(year)年"))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("archive.year.title.\(year)")
+            LT.Color.hairline.frame(height: 1)
+        }
+        .padding(.horizontal, 22 * u)
+        .padding(.top, 29 * u)
     }
 }
 
@@ -138,13 +183,11 @@ private struct MiniMonth: View {
         let count = calendar.range(of: .day, in: .month, for: start)?.count ?? 30
         // 周一开头：这个月 1 号前面空几格。
         let lead = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
-        let today = calendar.startOfDay(for: self.today)
         let isCurrent = calendar.isDate(start, equalTo: today, toGranularity: .month)
-        let days: [Int?] = Array(repeating: nil, count: lead) + (1...count).map { Optional($0) }
-        let weeks = stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<min($0 + 7, days.count)]) }
-        let recorded = (1...count).filter { day in
+        let todayNumber = isCurrent ? calendar.component(.day, from: today) : nil
+        let recorded = Set((1...count).filter { day in
             calendar.date(byAdding: .day, value: day - 1, to: start).map { recordDays.contains($0) } ?? false
-        }.count
+        })
 
         Button { onPick(start) } label: {
             VStack(alignment: .leading, spacing: 7 * u) {
@@ -156,40 +199,34 @@ private struct MiniMonth: View {
                 .foregroundStyle(isCurrent ? LT.Color.accent : LT.Color.title)
                 .frame(height: 22 * 1.2 * u)
                 .padding(.leading, 3 * u)
-                VStack(alignment: .leading, spacing: 1 * u) {
-                    ForEach(weeks.indices, id: \.self) { index in
-                        HStack(spacing: 0) {
-                            ForEach(weeks[index].indices, id: \.self) { slot in
-                                cell(weeks[index][slot], start: start, today: today)
-                            }
-                        }
-                    }
-                }
+                days(count: count, lead: lead, today: todayNumber, recorded: recorded)
             }
             .frame(width: 147 * u, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(LTPressStyle())
         // 不加 accessibilityElement(children: .ignore)：那会把按钮包成普通元素，丢掉按钮身份（CI 49740023045 找不到 archive.year.month.12）。
-        .accessibilityLabel(Text(verbatim: recorded == 0 ? "\(month)月，没有记录" : "\(month)月，\(recorded) 天有记录"))
+        .accessibilityLabel(Text(verbatim: "\(year)年\(month)月，" + (recorded.isEmpty ? "没有记录" : "\(recorded.count) 天有记录")))
         .accessibilityHint("打开这个月的月历")
-        .accessibilityIdentifier("archive.year.month.\(month)")
+        .accessibilityIdentifier("archive.year.month.\(year).\(month)")
     }
 
-    /// 迷你日期（20:6325 / 20:6327）：21 一格，Sora SemiBold 13，字距 0.5。
-    @ViewBuilder private func cell(_ day: Int?, start: Date, today: Date) -> some View {
-        if let day, let date = calendar.date(byAdding: .day, value: day - 1, to: start) {
-            let isToday = date == today
-            Text(verbatim: "\(day)")
-                .font(LTFont.soraFixed(13 * u, .semibold))
-                .tracking(0.5 * u)
-                .foregroundStyle(isToday ? LT.Color.onLight : recordDays.contains(date) ? LT.Color.title : LT.Color.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(width: 21 * u, height: 21 * u)
-                .background(Circle().fill(isToday ? LT.Color.accent : .clear))
-        } else {
-            Color.clear.frame(width: 21 * u, height: 21 * u)
+    /// 迷你日期（20:6325 / 20:6327）：21 一格，周与周之间 1，Sora SemiBold 13，字距 0.5。
+    /// 一个月画成一块，不是三十个字各占一个视图：上下滚时一年接一年地冒出来，省着点。
+    private func days(count: Int, lead: Int, today: Int?, recorded: Set<Int>) -> some View {
+        let cell = 21 * u, line = 22 * u, weeks = (lead + count + 6) / 7
+        return Canvas { context, _ in
+            for day in 1...count {
+                let slot = lead + day - 1
+                let box = CGRect(x: CGFloat(slot % 7) * cell, y: CGFloat(slot / 7) * line, width: cell, height: cell)
+                if day == today { context.fill(Path(ellipseIn: box), with: .color(LT.Color.accent)) }
+                context.draw(Text(verbatim: "\(day)")
+                    .font(LTFont.soraFixed(13 * u, .semibold))
+                    .tracking(0.5 * u)
+                    .foregroundStyle(day == today ? LT.Color.onLight : recorded.contains(day) ? LT.Color.title : LT.Color.muted),
+                    at: CGPoint(x: box.midX, y: box.midY))
+            }
         }
+        .frame(width: 7 * cell, height: CGFloat(weeks) * line - u)
     }
 }

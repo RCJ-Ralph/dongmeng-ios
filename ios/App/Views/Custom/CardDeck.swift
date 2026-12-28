@@ -117,10 +117,10 @@ struct CardDeck: View {
                 .zIndex(1000)
         }
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
-        .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)
-        .sensoryFeedback(.selection, trigger: slotTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: farTicks)
-        .sensoryFeedback(.impact(weight: .medium), trigger: deleteTicks)
+        .sensoryFeedback(.ltStrong, trigger: liftTicks)
+        .sensoryFeedback(.ltTick, trigger: slotTicks)
+        .sensoryFeedback(.ltLight, trigger: farTicks)
+        .sensoryFeedback(.ltStrong, trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
             hasRisen = LaunchScreen.name != nil || reduceMotion
@@ -198,7 +198,8 @@ struct CardDeck: View {
         // 离让位的那一格越远，晚一点点再动；刚打开时从上到下一张张升。
         let wait: Double
         if isRising {
-            wait = 0.1 + Double(slot) * 0.045
+            // 从底下升上来走得远，按平时那根弹簧会冲过头，盖住上面的「翻译卡」：这一下收得紧些，到了就停。
+            return .interpolatingSpring(stiffness: 300, damping: 34).delay(0.1 + Double(slot) * 0.045)
         } else if let key = lifted?.key ?? flying?.key, let to = order.firstIndex(where: { $0.key == key }) {
             wait = min(0.09, Double(abs(slot - to)) * 0.022)
         } else {

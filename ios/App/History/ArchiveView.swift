@@ -202,6 +202,15 @@ struct ArchiveScreen: View {
     @State private var pickedDay: Date?
     /// 时间轴里最后看的那天，搜索页的月历也跟着选。
     @State private var viewedDay: ViewedDay?
+    /// 年历盖在月历上面，两边互相放大、缩小。
+    @State private var zoom = ArchiveZoom()
+    /// 正看着年历。
+    @State private var isYear = false
+    /// 年历那一层还在：缩放走完才拿掉。
+    @State private var showsYear = false
+    @State private var yearShown = 0
+    @State private var yearAsked = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     /// 直接打开某一页的，一出来就是那一页，不先闪一下月历。
@@ -219,13 +228,21 @@ struct ArchiveScreen: View {
             _shownMonth = State(initialValue: ArchiveData.monthStart(session.createdAt))
             _pickedDay = State(initialValue: ArchiveData.calendar.startOfDay(for: session.createdAt))
         }
+        if case .year(let year) = first {
+            first = nil
+            _zoom = State(initialValue: ArchiveZoom(progress: 0))
+            _isYear = State(initialValue: true)
+            _showsYear = State(initialValue: true)
+            _yearShown = State(initialValue: year)
+        }
         _path = State(initialValue: first.map { [$0] } ?? [])
     }
 
     var body: some View {
         GeometryReader { geo in
+            let u = max(geo.size.width, 320) / 532
             NavigationStack(path: $path) {
-                ArchiveMonthView(store: store, shownMonth: $shownMonth, pickedDay: $pickedDay, onClose: onClose, open: open)
+                calendars(u, safeTop: geo.safeAreaInsets.top)
                     .navigationDestination(for: ArchiveRoute.self) { route in
                         switch route {
                         case .day(let day):
@@ -238,20 +255,21 @@ struct ArchiveScreen: View {
                             }, onBack: { leave(route) }, open: open)
                         case .record(let id):
                             ArchiveRecordView(store: store, sessionId: id, onBack: { leave(route) })
-                        case .year(let year):
-                            ArchiveYearView(store: store, initialYear: year, onBack: { leave(route) }, open: open) { month in
+                        // 年历不往里推，见 `calendars`。
+                        case .year: EmptyView()
+                        case .list:
+                            HistoryView(store: store, onBack: { leave(route) }, open: open) { month in
                                 shownMonth = month
                                 pickedDay = nil
-                                leave(route)
+                                (isYear, showsYear, zoom.progress) = (false, false, 1)
+                                path.removeAll()
                             }
-                        case .list:
-                            HistoryView(store: store)
                         case .search(let query):
                             ArchiveSearchView(store: store, initialQuery: query, viewedDay: viewedDay, onClose: { closeSearch(route) }, open: open)
                         }
                     }
             }
-            .environment(\.archiveUnit, max(geo.size.width, 320) / 532)
+            .environment(\.archiveUnit, u)
             .environment(\.archiveMicBusy, micBusy)
         }
         #if DEBUG || PREVIEW_BYPASS
@@ -278,7 +296,68 @@ struct ArchiveScreen: View {
 
     /// 连点两下只进一页。
     private func open(_ route: ArchiveRoute) {
+        if case .year(let year) = route { return openYear(year) }
         if path.last != route { path.append(route) }
+    }
+
+    // MARK: 月历和年历
+
+    private func calendars(_ u: CGFloat, safeTop: CGFloat) -> some View {
+        // 顶栏的下缘，两页的内容都从这里开始。
+        let head = safeTop + max(75 * u, ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key)
+        // 大标题（字高 1.448 倍）、星期行下面，就是日期格。
+        let grid = CGPoint(x: 0, y: head + (56 - 0.19 * 34 + 1.448 * 34 + 22 + 31) * u + 1)
+        return ZStack {
+            ArchiveMonthView(store: store, shownMonth: $shownMonth, pickedDay: $pickedDay, isCovered: isYear, onClose: onClose, open: open)
+                .allowsHitTesting(!isYear)
+                .accessibilityHidden(isYear)
+            if showsYear {
+                ArchiveYearView(store: store, initialYear: yearShown, onBack: { closeYear(at: nil, head: head, grid: grid, u) }, open: open) { month, days in
+                    shownMonth = month
+                    pickedDay = nil
+                    closeYear(at: days, head: head, grid: grid, u)
+                }
+                .id(yearShown)
+                .allowsHitTesting(isYear)
+                .accessibilityHidden(!isYear)
+                .transition(.identity)
+            }
+        }
+        .environment(\.archiveZoom, zoom)
+        .coordinateSpace(.named(ArchiveZoom.space))
+        .background(LT.Color.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: yearAsked) { _, _ in
+            let key = MonthKey.of(shownMonth ?? store.now), days = YearPage.days(key % 12 + 1, u)
+            zoom.center = ArchiveZoom.center(days: CGPoint(x: days.x, y: head + days.y), grid: grid, unit: u)
+            // 年历先排好一帧再动，第一帧不卡在路上。
+            DispatchQueue.main.async { move(toYear: true) }
+        }
+    }
+
+    private func openYear(_ year: Int) {
+        guard !isYear else { return }
+        yearShown = year
+        showsYear = true
+        isYear = true
+        yearAsked += 1
+    }
+
+    /// `days`：点的那一格在哪；没点哪个月就回正看着的那个月，它不在这一屏时从正中放大。
+    private func closeYear(at days: CGPoint?, head: CGFloat, grid: CGPoint, _ u: CGFloat) {
+        guard isYear else { return }
+        if let days { zoom.center = ArchiveZoom.center(days: days, grid: grid, unit: u) }
+        // 月历先跳到那个月，再开始放大。
+        DispatchQueue.main.async { move(toYear: false) }
+    }
+
+    private func move(toYear: Bool) {
+        withAnimation(reduceMotion ? LT.Motion.quick : ArchiveZoom.motion) {
+            zoom.progress = toYear ? 0 : 1
+        } completion: {
+            if !isYear { showsYear = false }
+        }
+        isYear = toYear
     }
 
     /// 搜索页的关闭键：从侧边菜单直接进来的（搜索页是第一页）关掉整个存档，回主界面；从存档里进来的退一页。
@@ -314,7 +393,7 @@ struct ArchiveMonthTitle: View {
         ProjectText.mixed("\(month)月", size: 34 * u, han: .bold, sora: .semibold)
             .foregroundStyle(LT.Color.text)
             .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(month)))
-            .animation(.easeOut(duration: 0.3), value: month)
+            .animation(LT.Motion.appear, value: month)
             .padding(.top, (top - 0.19 * 34) * u)
     }
 }
@@ -493,100 +572,7 @@ struct ArchiveLanguageTag: View {
     }
 }
 
-// MARK: - 月视图（20:1445）
-
-struct ArchiveMonthView: View {
-    @ObservedObject var store: HistoryStore
-    @Binding var shownMonth: Date?
-    @Binding var pickedDay: Date?
-    var onClose: () -> Void
-    var open: (ArchiveRoute) -> Void
-
-    /// 换月的动画和拖动，和用量页同一套。
-    @State private var turn = StatsPageTurn()
-    @State private var dragOffset: CGFloat = 0
-    @State private var swipe = SwipeGuard()
-    @Environment(\.archiveKeyCenter) private var keyCenter
-    @Environment(\.archiveUnit) private var u
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var calendar: Calendar { ArchiveData.calendar }
-    private static let top = "archive.month.top"
-
-    var body: some View {
-        let entries = store.archive
-        // 进来是这个月、选中今天（2026-12-26 Ralph 定）。
-        let month = shownMonth ?? ArchiveData.monthStart(store.now)
-        let year = calendar.component(.year, from: month)
-        let day = pickedDay.flatMap { calendar.isDate($0, equalTo: month, toGranularity: .month) ? $0 : nil }
-            ?? ArchiveData.defaultDay(in: month, today: store.now, entries: entries.entries)
-        let away = !calendar.isDate(store.now, equalTo: month, toGranularity: .month)
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ArchiveMonthTitle(month: calendar.component(.month, from: month), top: 56)
-                        .padding(.leading, 26 * u)
-                        .padding(.bottom, 22 * u)
-                        .accessibilityIdentifier("archive.month")
-                        // verbatim：本地化字符串里插 Int 会加千位分隔符（读成「2,026年」）。
-                        .accessibilityLabel(Text(verbatim: "\(year)年\(calendar.component(.month, from: month))月"))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityAction(named: "上个月") { turnMonth(-1, from: month) }
-                        .accessibilityAction(named: "下个月") { turnMonth(1, from: month) }
-                        .edgeBlurred()
-                    MonthGrid(month: month, today: store.now, selected: day, entries: entries,
-                              open: { if swipe.allowsTap { open($0) } }) { if swipe.allowsTap { pickedDay = $0 } }
-                        .equatable()
-                        .id(month)
-                        .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-                        .edgeBlurred()
-                        .pageSwipe(offset: swipe.watching($dragOffset)) { turnMonth($0, from: month) }
-                    DayRecordList(day: day, entries: entries, note: store.cloudNote, turns: [pickedDay, shownMonth], open: open)
-                        .padding(.top, 11 * u)
-                        .padding(.bottom, 120 * u)
-                }
-                .id(Self.top)
-            }
-            .scrollIndicators(.hidden)
-            .overlay(alignment: .bottom) { ArchiveBottomFade() }
-            // 翻到别的月才有「今天」（画板 MonthBackToday），不用一个月一个月滑回来。
-            .overlay(alignment: .bottomLeading) {
-                ZStack {
-                    if away {
-                        ArchiveTodayKey(id: "archive.month.today") { goToday(from: month, proxy) }
-                            .accessibilityHint("回到这个月，选中今天")
-                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.94)))
-                    }
-                }
-                .animation(.easeOut(duration: 0.26), value: away)
-            }
-        }
-        .edgeHeader(.archive(u, keyCenter)) {
-            ArchiveTopBar(backAccessibility: "关闭存档", backId: "archive.close", onBack: onClose) {
-                ArchiveListKeys(open: open)
-                ArchivePeriodCapsule(text: "\(year)", accessibility: "\(year)年", hint: "查看全年", id: "archive.year") {
-                    open(.year(year))
-                }
-            }
-        }
-        .background(LT.Color.page.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private func turnMonth(_ step: Int, from month: Date) {
-        turn.bump(-step)
-        shownMonth = calendar.date(byAdding: .month, value: step, to: month)
-    }
-
-    /// 回到这个月、选中今天，页面滚回最上面。从以前的月回来，新内容从右边进；从以后的月回来，从左边进。
-    private func goToday(from month: Date, _ proxy: ScrollViewProxy) {
-        let target = ArchiveData.monthStart(store.now)
-        turn.bump(target > month ? -1 : 1)
-        shownMonth = target
-        pickedDay = nil
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.26)) { proxy.scrollTo(Self.top, anchor: .top) }
-    }
-}
+// MARK: - 日期格，月视图在 ArchiveMonthView.swift
 
 /// 星期行 + 每周一行日期格（76×76），周与周之间分隔线。
 /// 点一天是选中，再点一次选中的那天进它的时间轴。
@@ -595,13 +581,16 @@ struct MonthGrid: View, Equatable {
     let today: Date
     let selected: Date?
     let entries: ArchiveIndex
+    var showsWeekdays = true
+    /// 月视图里前后几个月都在，正看着的那个月以外，标识前面加上年月。
+    var tag = ""
     var open: (ArchiveRoute) -> Void
     var pick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
 
     /// 左右滑时整块只是挪位置，里面不用重画。
     nonisolated static func == (a: MonthGrid, b: MonthGrid) -> Bool {
-        a.month == b.month && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.selected == b.selected && a.entries == b.entries
+        a.month == b.month && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.selected == b.selected && a.tag == b.tag && a.entries == b.entries
     }
 
     private var calendar: Calendar { ArchiveData.calendar }
@@ -611,18 +600,7 @@ struct MonthGrid: View, Equatable {
         let leading = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
         let rows = (leading + days + 6) / 7
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(Array(["一", "二", "三", "四", "五", "六", "日"].enumerated()), id: \.offset) { index, name in
-                    Text(name)
-                        .font(LTFont.hanFixed(13 * u, .bold))
-                        .foregroundStyle(index >= 5 ? LT.Color.chevron : LT.Color.archiveSecondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 31 * u)
-                }
-            }
-            // 每一天自己会读星期几。
-            .accessibilityHidden(true)
-            Rectangle().fill(LT.Color.hairline).frame(height: 1)
+            if showsWeekdays { WeekdayRow() }
             ForEach(0..<rows, id: \.self) { row in
                 HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { column in
@@ -630,7 +608,7 @@ struct MonthGrid: View, Equatable {
                         if number >= 1, number <= days,
                            let date = calendar.date(byAdding: .day, value: number - 1, to: month) {
                             let isSelected = selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-                            DayCell(date: date, number: number, isToday: calendar.isDate(date, inSameDayAs: today),
+                            DayCell(date: date, number: number, tag: tag, isToday: calendar.isDate(date, inSameDayAs: today),
                                     isSelected: isSelected,
                                     colors: entries.on(date).map(\.color),
                                     action: { if isSelected { open(.day(date)) } else { pick(date) } })
@@ -648,6 +626,7 @@ struct MonthGrid: View, Equatable {
 private struct DayCell: View {
     let date: Date
     let number: Int
+    let tag: String
     let isToday: Bool
     let isSelected: Bool
     let colors: [Color]
@@ -664,7 +643,7 @@ private struct DayCell: View {
                                      : (isToday ? LT.Color.accent : (colors.isEmpty ? LT.Color.chevron : LT.Color.text)))
                     .frame(width: 40 * u, height: 40 * u)
                     .background(Circle().fill(LT.Color.accent).opacity(isSelected ? 1 : 0))
-                    .animation(.easeOut(duration: 0.18), value: isSelected)
+                    .animation(LT.Motion.quick, value: isSelected)
                 if !colors.isEmpty {
                     // 记录色条：当天每次翻译一段，最多六段。
                     HStack(spacing: 0) {
@@ -682,7 +661,7 @@ private struct DayCell: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(LTPressStyle())
-        .accessibilityIdentifier("archive.date.\(number)")
+        .accessibilityIdentifier("archive.date.\(tag)\(number)")
         .accessibilityLabel(ArchiveData.spokenDay(date, isToday: isToday) + (colors.isEmpty ? "" : "，\(colors.count) 次翻译"))
         .accessibilityHint(isSelected ? "再点一次看这天的时间轴" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -727,63 +706,74 @@ struct DayRecordList: View {
             .id(day)
             .transition(.opacity)
         }
-        .animation(.easeOut(duration: 0.18), value: day)
-        .sensoryFeedback(.selection, trigger: turns)
+        .animation(LT.Motion.quick, value: day)
+        .sensoryFeedback(.ltTick, trigger: turns)
     }
 }
 
-/// 记录条（20:1411）：色条、模式图标（画板 MonthKind）、标题、时长 | 语言标签、开始时间。
+/// 记录条（画板第 26 条，2026-12-28 换上；原来是 20:1411）：色条、模式图标（画板 MonthKind）、标题、右上角开始时间，
+/// 下面时长 | 语言标签，最底一条线。月历下面、历史列表、搜索结果共用。
 struct ArchiveRecordRow: View {
     let entry: ArchiveEntry
     /// 搜索结果里，标题下面带出命中的那一句（画板 SearchLine）：多一行 25，行距 4，整条高 29。
     var hit: HistorySearchHit? = nil
+    /// 正在录的这一条：时长换成「进行中」。
+    var isLive = false
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14 * u) {
-            Capsule(style: .circular).fill(entry.color).frame(width: 4 * u, height: (hit == nil ? 60 : 89) * u)
-            VStack(alignment: .leading, spacing: 16 * u) {
-                VStack(alignment: .leading, spacing: 4 * u) {
-                    HStack(spacing: 9 * u) {
-                        if entry.kind != .synced {
-                            ModeIcon(isFaceToFace: entry.kind == .faceToFace).frame(width: 24 * u, height: 24 * u)
-                        }
-                        Text(entry.listTitle)
-                            .font(LTFont.hanFixed(21 * u, .medium))
-                            .tracking(-0.2)
-                            .foregroundStyle(LT.Color.text)
-                            .lineLimit(1)
+        HStack(alignment: .top, spacing: 13.5 * u) {
+            Capsule(style: .circular).fill(entry.color).frame(width: 4.75 * u, height: (hit == nil ? 54 : 83) * u)
+            VStack(alignment: .leading, spacing: 4 * u) {
+                HStack(spacing: 9 * u) {
+                    if entry.kind != .synced {
+                        ModeIcon(isFaceToFace: entry.kind == .faceToFace).frame(width: 24 * u, height: 24 * u)
                     }
-                    if let hit {
-                        (Text(verbatim: hit.before) + Text(verbatim: hit.match).foregroundStyle(LT.Color.accent) + Text(verbatim: hit.after))
-                            .font(LTFont.hanFixed(17 * u, .medium))
-                            .foregroundStyle(LT.Color.archiveSecondary)
-                            .lineLimit(1)
-                            .frame(height: 25 * u)
-                    }
-                    HStack(spacing: 10 * u) {
+                    Text(entry.listTitle)
+                        .font(LTFont.hanFixed(21 * u, .medium))
+                        .tracking(-0.2)
+                        .foregroundStyle(LT.Color.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 8 * u)
+                    Text(ArchiveData.time(entry.start))
+                        .font(LTFont.soraFixed(21 * u))
+                        .foregroundStyle(LT.Color.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .offset(y: 1)
+                }
+                .frame(height: 30.5 * u)
+                if let hit {
+                    (Text(verbatim: hit.before) + Text(verbatim: hit.match).foregroundStyle(LT.Color.accent) + Text(verbatim: hit.after))
+                        .font(LTFont.hanFixed(17 * u, .medium))
+                        .foregroundStyle(LT.Color.archiveSecondary)
+                        .lineLimit(1)
+                        .frame(height: 25 * u)
+                }
+                HStack(spacing: 10 * u) {
+                    if isLive {
+                        Text("进行中").font(LTFont.hanFixed(13 * u, .medium)).foregroundStyle(LT.Color.accent)
+                    } else {
                         HStack(spacing: 0) {
                             Text("\(entry.minutes)").font(LTFont.soraFixed(13 * u, .semibold)).tracking(0.5)
                             Text(" 分钟").font(LTFont.hanFixed(13 * u, .medium))
                         }
                         .foregroundStyle(LT.Color.archiveSecondary)
-                        Rectangle().fill(LT.Color.disabled).frame(width: 1.5, height: 13 * u)
-                        HStack(spacing: 6 * u) {
-                            ForEach(entry.codes.prefix(3), id: \.self) { ArchiveLanguageTag(code: $0) }
-                        }
-                        Spacer(minLength: 8 * u)
-                        Text(ArchiveData.time(entry.start))
-                            .font(LTFont.soraFixed(19 * u))
-                            .foregroundStyle(LT.Color.value)
+                    }
+                    Rectangle().fill(LT.Color.disabled).frame(width: 1.5, height: 13 * u)
+                    HStack(spacing: 6 * u) {
+                        ForEach(entry.codes.prefix(3), id: \.self) { ArchiveLanguageTag(code: $0) }
                     }
                 }
-                Rectangle().fill(LT.Color.hairline).frame(height: 1)
+                .frame(height: 24 * u)
             }
-            .padding(.top, 3 * u)
+            .offset(y: -2.2 * u)
         }
-        .padding(.top, 12 * u)
-        .padding(.horizontal, 22 * u)
+        .padding(.top, 15.4 * u)
+        .padding(.horizontal, 27 * u)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: (hit == nil ? 85 : 114) * u, alignment: .top)
+        .overlay(alignment: .bottom) { LT.Color.hairline.frame(height: 1).padding(.horizontal, 16.25 * u) }
         .contentShape(Rectangle())
     }
 }
@@ -822,7 +812,7 @@ struct ArchiveDayView: View {
                 .tracking(-0.1)
                 .foregroundStyle(LT.Color.title)
                 .contentTransition(.opacity)
-                .animation(.easeOut(duration: 0.18), value: day)
+                .animation(LT.Motion.quick, value: day)
                 .padding(.top, 15 * u)
                 .padding(.bottom, 12 * u)
                 .accessibilityAddTraits(.isHeader)
@@ -839,7 +829,7 @@ struct ArchiveDayView: View {
                         .font(LTFont.hanFixed(13 * u, .bold))
                         .foregroundStyle(LT.Color.accentLight)
                         .contentTransition(.opacity)
-                        .animation(.easeOut(duration: 0.18), value: entries.count)
+                        .animation(LT.Motion.quick, value: entries.count)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 12 * u)
@@ -1035,12 +1025,17 @@ struct ArchiveTimeline: View {
     @Environment(\.archiveUnit) private var u
 
     private var hourHeight: CGFloat { 64 * u }
+    /// 最后一条线那一行：日程块再短也有 47 高，伸到线下面的，这一行跟着长，块不掉到外面去。
+    private var lastRow: CGFloat {
+        let bottom = placed.map { $0.top + $0.height }.max() ?? 0
+        return max(20 * u, bottom + 10 * u - CGFloat(hours.count - 1) * hourHeight)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(hours), id: \.self) { hour in
                 HourRow(hour: hour, trailing: ruleInset * u)
-                    .frame(height: hour == hours.upperBound ? 20 * u : hourHeight, alignment: .top)
+                    .frame(height: hour == hours.upperBound ? lastRow : hourHeight, alignment: .top)
                     .id("hour-\(hour)")
             }
         }
@@ -1180,7 +1175,7 @@ private struct EventBlock: View {
                 .accessibilityValue(entry.spoken(ArchiveData.range(entry)))
                 .accessibilityIdentifier("archive.event.\(entry.id)")
         } else {
-            block.accessibilityElement(children: .combine)
+            block.accessibilityElement(children: .combine).accessibilityIdentifier("record.event")
         }
     }
 
@@ -1330,7 +1325,7 @@ struct ArchiveRecordView: View {
                          _ scroll: ScrollViewProxy) -> some View {
         let calendar = ArchiveData.calendar
         let first = calendar.component(.hour, from: entry.start)
-        // 跨过午夜的会话，小时间轴画到当天 23 时为止（区间下界不能大于上界）。
+        // 23 点多的、跨过午夜的，画到 24 时这条线。
         let last = calendar.isDate(entry.end, inSameDayAs: entry.start) ? calendar.component(.hour, from: entry.end) : 23
         return VStack(alignment: .leading, spacing: 0) {
             Text(entry.title)
@@ -1382,7 +1377,7 @@ struct ArchiveRecordView: View {
             }
 
             ArchiveTimeline(day: calendar.startOfDay(for: entry.start), entries: [entry],
-                            hours: max(first - 1, 0)...min(last + 1, 23), width: 488 * u, ruleInset: 22)
+                            hours: max(first - 1, 0)...min(last + 1, 24), width: 488 * u, ruleInset: 22)
                 .padding(.vertical, 18 * u)
                 .background(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous).fill(LT.Color.card))
                 .edgeBlurred()
