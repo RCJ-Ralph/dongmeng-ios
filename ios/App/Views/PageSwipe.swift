@@ -62,6 +62,11 @@ enum PageSwipeTrace {
 }
 #endif
 
+/// 贴着屏幕左边起手的一条留给系统的「滑回上一页」，不翻页。
+enum PageSwipeEdge {
+    static let width: CGFloat = 24
+}
+
 private struct PageSwipeProbe: UIViewRepresentable {
     var onChanged: (CGPoint, CGFloat) -> Void
     var onEnded: (CGFloat) -> Void
@@ -160,6 +165,10 @@ private struct PageSwipeProbe: UIViewRepresentable {
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let probe, probe.window != nil else {
                 trace("recv noprobe")
+                return false
+            }
+            guard touch.location(in: nil).x >= PageSwipeEdge.width else {
+                trace("recv edge")
                 return false
             }
             guard probe.bounds.contains(touch.location(in: probe)) else {
