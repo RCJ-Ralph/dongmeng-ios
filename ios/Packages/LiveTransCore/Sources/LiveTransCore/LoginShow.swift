@@ -223,6 +223,10 @@ public struct LoginShow: Sendable {
 
     /// 开场放完了，页面上的东西可以点了。
     public var isOpen: Bool { scene != .home && time >= 1.9 }
+    /// 登录页自己慢慢动着，没人碰、也没在登录。
+    public var isResting: Bool {
+        scene != .home && time >= 2.6 && signIn == nil && !finger.isOn && finger.strength < 0.01 && pulled == nil && abs(pull) < 0.1
+    }
     public var isSigningIn: Bool { signIn != nil && signIn?.failed == nil }
     /// 主页已经完全接上，这一层可以拿掉。
     public var isOver: Bool {
