@@ -32,7 +32,8 @@ enum CapsuleFace {
     static let height = CapsuleFlow.height
     private static let leading: CGFloat = 13, trailing: CGFloat = 16
     /// 两张手牌：后面是起始语言，前面是目标语言（2026-12-28 Ralph 定）。
-    private static let art = CGSize(width: 64, height: 26.06)
+    /// 胶囊还是一张小卡时那么大：两张都挤在原来那 56 宽里。
+    private static let art = CGSize(width: 56, height: 26.06)
     /// 后面那张往上探出胶囊约 4。图四边都多画这么多，正中和胶囊对齐，摆的时候不缩放。
     static let spill: CGFloat = 6
     private static let gap: CGFloat = 9
@@ -135,9 +136,9 @@ enum CapsuleFace {
             let picture = CGRect(x: leading, y: (height - art.height) / 2, width: art.width, height: art.height)
             // 两张合成一层再变淡，前面那张不会透出后面的。
             context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-            drawCard(CardArt.back(capsule.pair.sourceLanguage), CGRect(x: picture.minX - 1, y: picture.minY - 11.2, width: 46, height: 23), turn: -4,
+            drawCard(CardArt.back(capsule.pair.sourceLanguage), CGRect(x: picture.minX - 3, y: picture.minY - 11.2, width: 46, height: 23), turn: -4,
                      shadow: CGSize(width: 0, height: 0.6), context.cgContext)
-            drawCard(CardArt.mini(CardArt.language(of: capsule.pair)), CGRect(x: picture.minX + 11, y: picture.minY + 3.6, width: 53, height: 24.66), turn: 2,
+            drawCard(CardArt.mini(CardArt.language(of: capsule.pair)), CGRect(x: picture.minX + 6.5, y: picture.minY + 4.2, width: 50, height: 23.27), turn: 2,
                      shadow: CGSize(width: -0.6, height: -0.4), context.cgContext)
             context.cgContext.endTransparencyLayer()
             let color = isOn ? UIColor.white : UIColor(rgb: 0xCFCDC6)
