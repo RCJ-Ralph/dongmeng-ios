@@ -157,7 +157,7 @@ final class CapsuleBand: UIView {
 
     private func coverRight(from top: CGFloat, height: CGFloat, push: CGFloat) {
         if cover.contents == nil || cover.contentsScale != scale { drawCover() }
-        let left = stage.edge + push + CapsuleCover.center - CapsuleCover.reach
+        let left = CapsuleCover.key(fan: stage.follow.fan, notice: stage.follow.notice, page: flow.page) + push - CapsuleCover.reach
         cover.frame = CGRect(x: left, y: top, width: max(CapsuleCover.reach + 1, bounds.width - left), height: height)
     }
 

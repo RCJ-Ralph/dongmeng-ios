@@ -15,12 +15,4 @@ for i in 1 2 3; do
 grep -hE "^RING|Test Case.*(passed|failed)|error: -" results/ring.log | cut -c1-300
 xcrun xcresulttool export attachments --path "results/ring$i.xcresult" --output-path screenshots/ring > /dev/null 2>&1
 rm -rf results/*.xcresult
-if [ "$PART" = new ]; then
-  A=com.livetrans.ios
-  xcrun simctl install "$U" build/Build/Products/Debug-iphonesimulator/LiveTrans.app
-  for n in 1 2 3 4; do
-    xcrun simctl launch --terminate-running-process "$U" $A -LTScreen main-f2f-cards -LTCards 8 -AppleLanguages "($([ $n -gt 2 ] && echo en || echo zh-Hans))" > /dev/null; sleep $((8 + n * 3))
-    xcrun simctl io "$U" screenshot "screenshots/arc-$n.png" > /dev/null 2>&1
-  done
-fi
 exit $s

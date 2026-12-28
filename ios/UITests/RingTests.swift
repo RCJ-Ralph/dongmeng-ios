@@ -32,6 +32,26 @@ final class RingTests: XCTestCase {
         }
     }
 
+    /// 面对面那一行胶囊在圆键旁边淡掉的边是圆弧；商标键展开后绕着菜单键。只拍图，人来看。
+    func testCapsulesFadeAroundTheKey() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-f2f-cards", "-LTCards", "8", "-LTKeyIdle", "60", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let more = app.buttons["f2f.more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        for state in ["closed", "open"] {
+            if state == "open" { more.tap() }
+            for shot in 0..<4 {
+                Thread.sleep(forTimeInterval: 2)
+                let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                picture.name = "arc-\(state)-\(shot)"
+                picture.lifetime = .keepAlways
+                add(picture)
+            }
+        }
+        XCTAssertTrue(app.buttons["f2f.key.menu"].exists, "展开后左边是菜单键")
+    }
+
     /// 键附近有多少蓝色的点：落在键上（连光晕）的，和跑到外面的。
     private func blue(_ shot: XCUIScreenshot, on key: CGRect, screen: CGRect) throws -> (on: Int, off: Int) {
         let image = try XCTUnwrap(shot.image.cgImage)

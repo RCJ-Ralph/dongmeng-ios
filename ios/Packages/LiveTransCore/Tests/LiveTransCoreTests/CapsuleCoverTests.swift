@@ -4,10 +4,18 @@ import XCTest
 final class CapsuleCoverTests: XCTestCase {
     /// 正中间在原来的地方淡完；圆键底下和右边一直盖着。
     func testMiddleEndsAtTheEdge() {
-        XCTAssertEqual(CapsuleCover.alpha(x: -CapsuleCover.center, y: 0), 1)
+        XCTAssertEqual(CapsuleCover.alpha(x: -CapsuleCover.clear, y: 0), 1)
         XCTAssertEqual(CapsuleCover.alpha(x: -CapsuleCover.reach, y: 0), 0)
         XCTAssertEqual(CapsuleCover.alpha(x: 40, y: 22), 1)
         XCTAssertEqual(CapsuleCover.alpha(x: -22, y: 0), 1)
+    }
+
+    /// 圆心对准最左边那枚键：平时是商标键，展开后是菜单键。
+    func testCenterFollowsTheLeftmostKey() {
+        XCTAssertEqual(CapsuleCover.key(fan: 0, notice: 0), 355)
+        XCTAssertEqual(CapsuleCover.key(fan: 1, notice: 0), 299)
+        XCTAssertEqual(CapsuleCover.key(fan: 0, notice: 1), 299)
+        XCTAssertEqual(CapsuleCover.key(fan: 0, notice: 0) - CapsuleCover.clear, CapsuleYield.edge(fan: 0, notice: 0))
     }
 
     /// 边是弧：上下两头比中间更靠近圆键，上下对称，离圆键中心一样远的地方一样淡。
