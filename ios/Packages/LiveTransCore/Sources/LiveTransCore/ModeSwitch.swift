@@ -282,6 +282,17 @@ public struct ModeSwitch: Equatable, Sendable {
         return goesBack ? min(count, held) : max(count, held)
     }
 
+    /// 从 `before` 走到这一帧，有没有打出新的字。删字、空格、标点不算；两边同时打也只算一下。
+    public func hasTyped(since before: ModeSwitch, in scene: Scene) -> Bool {
+        guard !scene.isCalm else { return false }
+        return Place.allCases.contains { place in
+            // 每一边只在自己露着的时候算：切过去时旧的那句在删。
+            guard (place == .solo ? scene.greetsSolo : scene.greetsFace), isFace == (place != .solo) else { return false }
+            let old = before.letters(place, in: scene), new = letters(place, in: scene)
+            return new > old && (old..<new).contains { !self[place].rhythm.quiet.contains($0) }
+        }
+    }
+
     private func share(_ place: Place) -> Double {
         if place == .solo { return solo }
         if !isFace { return face }
@@ -342,9 +353,9 @@ public struct ModeSwitch: Equatable, Sendable {
         return scene.greetsFace ? Self.soft(face, 0.3, 0.9) : 0
     }
 
-    /// 面对面的商标键：键先在原地长出来，十九个点再从正中旋着散开（`KeyMark`），切回来倒着走。
-    public func keyOpacity(isCalm: Bool) -> Double { Self.soft(isCalm ? progress : key, 0.04, 0.32) }
-    public func keyScale(isCalm: Bool) -> Double { isCalm ? 1 : 0.6 + 0.4 * Self.soft(key, 0.04, 0.5) }
+    /// 面对面的商标键：等那里的胶囊化开（`CapsuleCover.bloom`），键在原地慢慢长出来，十九个点再从正中旋着散开（`KeyMark`），切回来倒着走。
+    public func keyOpacity(isCalm: Bool) -> Double { Self.soft(isCalm ? progress : key, 0.1, 0.65) }
+    public func keyScale(isCalm: Bool) -> Double { isCalm ? 1 : 0.6 + 0.4 * Self.soft(key, 0.1, 0.9) }
     /// 点散开到哪了，直接给 `KeyMark`。
     public func keyBloom(isCalm: Bool) -> Double { isCalm ? 1 : max(0, min(1, key)) }
 

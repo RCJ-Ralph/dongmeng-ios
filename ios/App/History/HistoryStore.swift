@@ -200,7 +200,10 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         #if DEBUG || PREVIEW_BYPASS
         if DemoLibrary.isOn { portTurns = DemoLibrary.port.map { ($0.from, $0.to, $0.source, $0.translation, at(9, 5 + $0.minute)) } }
         #endif
-        add("preview-port", .solo, start: at(9, 5), portTurns, title: "港口到货时间确认")
+        // 界面测试用 `-LTRecordAt 23:59` 换个钟点。
+        let given = (UserDefaults.standard.string(forKey: "LTRecordAt") ?? "").split(separator: ":").compactMap { Int($0) }
+        let time = given.count == 2 ? given : [9, 5]
+        add("preview-port", .solo, start: at(time[0], time[1]), portTurns, title: "港口到货时间确认")
         add("preview-customs", .solo, start: at(10, 40), [
             ("zh", "ja", "报关单还缺一份原产地证明。", "通関書類には原産地証明書がもう一部必要です。", at(11, 0)),
         ], title: "清关文件准备")
@@ -297,9 +300,9 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         var hasRecordings: Bool
     }
 
-    /// 还有文字没同步时，退出登录前要说清楚；都同步了是 nil。
-    var unsynced: Unsynced? {
-        let turns = library.unsyncedTurnCount
+    /// 还有文字没同步时，退出登录前要说清楚；都同步了是 nil。`onScreen`：主屏上翻好了、还没存进来的句数，也会丢。
+    func unsynced(onScreen: Int) -> Unsynced? {
+        let turns = library.unsyncedTurnCount + onScreen
         return turns > 0 ? Unsynced(turns: turns, hasRecordings: library.hasRecordings || liveRecording != nil) : nil
     }
 

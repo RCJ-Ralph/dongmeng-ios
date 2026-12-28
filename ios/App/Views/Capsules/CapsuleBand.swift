@@ -6,15 +6,15 @@ import LiveTransCore
 final class CapsuleBand: UIView {
     private let stage: CapsuleStage
     private let content = CALayer()
-    /// 面对面右边的渐隐：用页面底色盖住，不用遮罩，少一次离屏绘制。
-    private let cover = CAGradientLayer()
+    /// 面对面右边的渐隐，顺着旁边的圆键弯：一张画好的页面底色盖住，不用遮罩，少一次离屏绘制。
+    private let cover = CALayer()
+    private var coverScale: CGFloat = 0
     private var rows: [(layer: CALayer, chips: [CALayer])] = []
     /// 切换模式的路上画的那些枚，和 `stage.merge.items` 一一对应。
     private let mix = CALayer()
     private var mixed: [CALayer] = []
     private var pressed: CALayer?
     private var items: [String: CapsuleElement] = [:]
-    private static let fade: CGFloat = 34
 
     var scale: CGFloat { max(1, traitCollection.displayScale) }
 
@@ -25,10 +25,6 @@ final class CapsuleBand: UIView {
         backgroundColor = .clear
         layer.addSublayer(content)
         layer.addSublayer(mix)
-        let page = UIColor(rgb: 0x151515)
-        cover.colors = [page.withAlphaComponent(0).cgColor, page.cgColor, page.cgColor]
-        cover.startPoint = CGPoint(x: 0, y: 0.5)
-        cover.endPoint = CGPoint(x: 1, y: 0.5)
         cover.isHidden = true
         layer.addSublayer(cover)
         stage.band = self
@@ -91,6 +87,7 @@ final class CapsuleBand: UIView {
                 let chips = (0..<flow.rows[row].count).map { place in
                     let chip = CALayer(), box = flow.frame(row, place)
                     chip.contentsScale = scale
+                    chip.contentsGravity = .center
                     chip.frame = CGRect(x: box.minX - start, y: box.minY, width: box.width, height: box.height)
                     line.addSublayer(chip)
                     return chip
@@ -132,6 +129,7 @@ final class CapsuleBand: UIView {
             mixed = merge.items.map { item in
                 let chip = CALayer()
                 chip.contentsScale = scale
+                chip.contentsGravity = .center
                 chip.anchorPoint = .zero
                 chip.bounds = CGRect(x: 0, y: 0, width: item.width, height: CapsuleFlow.height)
                 chip.contents = CapsuleFace.image(stage.capsules[item.card], isOn: item.card == stage.selected, scale: scale).cgImage
@@ -153,17 +151,46 @@ final class CapsuleBand: UIView {
                 highest = min(highest, spot.y)
                 chip.position = CGPoint(x: spot.x + push, y: floor + spot.y)
             }
-            // 渐隐跟着卡一起落下来，正落着的那枚不会只盖住下半截。
-            cover.isHidden = merge.cover == 0
-            cover.opacity = Float(merge.cover)
-            coverRight(from: floor + highest, height: CapsuleFlow.height - highest, push: push)
+            // 渐隐从商标键那里长开，跟着卡一起落下来，正落着的那枚不会只盖住下半截。
+            let bloom = CapsuleCover.bloom(stage.keyGrowth())
+            cover.isHidden = bloom.depth == 0
+            cover.opacity = Float(bloom.depth)
+            coverRight(from: floor + highest, height: CapsuleFlow.height - highest, push: push, size: bloom.size)
         }
     }
 
-    private func coverRight(from top: CGFloat, height: CGFloat, push: CGFloat) {
-        let left = stage.edge + push - Self.fade, width = max(Self.fade + 1, bounds.width - left)
-        cover.frame = CGRect(x: left, y: top, width: width, height: height)
-        cover.locations = [0, NSNumber(value: Double(Self.fade / width)), 1]
+    private func coverRight(from top: CGFloat, height: CGFloat, push: CGFloat, size: CGFloat = 1) {
+        if coverScale != scale { drawCover() }
+        // 图只画一张，长到几成大就按几成贴，中间拉长的地方不变。
+        cover.contentsScale = scale / size
+        let reach = CapsuleCover.reach * size
+        let left = CapsuleCover.key(fan: stage.follow.fan, notice: stage.follow.notice, page: flow.page) + push - reach
+        cover.frame = CGRect(x: left, y: top - CapsuleFace.spill, width: max(reach + 1, bounds.width - left), height: height + 2 * CapsuleFace.spill)
+    }
+
+    /// 最中间那一行和最右边那一列可以拉长：切换模式时几行还没落下来，盖的地方高一些，两头还是圆的。
+    private func drawCover() {
+        let wide = Int((CapsuleCover.reach * scale).rounded(.up)) + 1, high = Int(((CapsuleFlow.height + 2 * CapsuleFace.spill) * scale).rounded()) | 1
+        let ink = 21.0
+        var bytes = [UInt8](repeating: 0, count: wide * high * 4)
+        for y in 0..<high {
+            for x in 0..<wide {
+                let alpha = CapsuleCover.alpha(x: (CGFloat(x) + 0.5) / scale - CapsuleCover.reach,
+                                               y: (CGFloat(y) + 0.5 - CGFloat(high) / 2) / scale)
+                let at = (y * wide + x) * 4, shade = UInt8((ink * alpha).rounded())
+                bytes[at] = shade
+                bytes[at + 1] = shade
+                bytes[at + 2] = shade
+                bytes[at + 3] = UInt8((255 * alpha).rounded())
+            }
+        }
+        guard let data = CGDataProvider(data: Data(bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        cover.contents = CGImage(width: wide, height: high, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: wide * 4, space: space,
+                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: data,
+                                 decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        coverScale = scale
+        cover.contentsCenter = CGRect(x: Double(wide - 1) / Double(wide), y: Double(high / 2) / Double(high),
+                                      width: 1 / Double(wide), height: 1 / Double(high))
     }
 
     private static let closing = CAMediaTimingFunction(controlPoints: 0.3, 0.8, 0.3, 1)
@@ -197,6 +224,7 @@ final class CapsuleBand: UIView {
         plate.borderColor = edge.color.cgColor
         face.frame = chip.bounds
         face.contentsScale = scale
+        face.contentsGravity = .center
         face.contents = CapsuleFace.image(stage.capsules[card], isOn: isOn, scale: scale, isBare: true).cgImage
         mark.position.x = CapsuleFace.buttonFrame(width: width).minX
         mark.bounds = CGRect(x: 0, y: 0, width: 0, height: side)
@@ -489,7 +517,7 @@ struct CapsuleFlight: View {
                     .opacity(Double(min(1, max(0, (e - 0.4) / 0.35))))
             }
             .frame(width: width, height: height)
-            .clipShape(Capsule())
+            .clipShape(HandClip(spill: CapsuleFace.spill * (1 - e)))
             .position(x: mix(from.x, to.x, e), y: mix(from.y, to.y, e))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -497,6 +525,17 @@ struct CapsuleFlight: View {
     }
 
     private func mix(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat { a + (b - a) * x }
+}
+
+/// 胶囊的形状，左上让出探出去的那张小卡；落到指针上时收齐。
+private struct HandClip: Shape {
+    let spill: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let capsule = Path(roundedRect: rect, cornerRadius: rect.height / 2)
+        guard spill > 0 else { return capsule }
+        return capsule.union(Path(CGRect(x: rect.minX + 6, y: rect.minY - spill, width: min(64, rect.width / 2), height: rect.height / 2 + spill)))
+    }
 }
 
 /// 胶囊正落在指针上：转盘自己的圆牌先藏起来，不叠两枚。

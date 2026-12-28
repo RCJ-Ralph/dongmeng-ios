@@ -117,10 +117,10 @@ struct CardDeck: View {
                 .zIndex(1000)
         }
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
-        .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)
-        .sensoryFeedback(.selection, trigger: slotTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: farTicks)
-        .sensoryFeedback(.impact(weight: .medium), trigger: deleteTicks)
+        .sensoryFeedback(.ltStrong, trigger: liftTicks)
+        .sensoryFeedback(.ltTick, trigger: slotTicks)
+        .sensoryFeedback(.ltLight, trigger: farTicks)
+        .sensoryFeedback(.ltStrong, trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
             hasRisen = LaunchScreen.name != nil || reduceMotion
@@ -198,7 +198,8 @@ struct CardDeck: View {
         // 离让位的那一格越远，晚一点点再动；刚打开时从上到下一张张升。
         let wait: Double
         if isRising {
-            wait = 0.1 + Double(slot) * 0.045
+            // 从底下升上来走得远，按平时那根弹簧会冲过头，盖住上面的「翻译卡」：这一下收得紧些，到了就停。
+            return .interpolatingSpring(stiffness: 300, damping: 34).delay(0.1 + Double(slot) * 0.045)
         } else if let key = lifted?.key ?? flying?.key, let to = order.firstIndex(where: { $0.key == key }) {
             wait = min(0.09, Double(abs(slot - to)) * 0.022)
         } else {
@@ -533,9 +534,9 @@ private struct DeckTouch: UIViewRepresentable {
     }
 }
 
-/// 左右滑卡片。系统的位移从「认出是滑动」那一点才开始数，滑得快或手机正忙时，前面那一大段就丢了：
+/// 左右滑卡片、翻月历和日程。系统的位移从「认出是滑动」那一点才开始数，滑得快或手机正忙时，前面那一大段就丢了：
 /// 手指明明滑过了删除线，松手卡片却弹回去。这里从手指按下的地方量。
-private final class CardSwipe: UIPanGestureRecognizer {
+final class CardSwipe: UIPanGestureRecognizer {
     /// 按下的地方，按这叠卡片的坐标。
     private(set) var start = CGPoint.zero
     private var finger: UITouch?

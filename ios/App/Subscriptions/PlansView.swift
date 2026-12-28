@@ -8,6 +8,8 @@ import LiveTransCore
 struct PlansView: View {
     @ObservedObject var store: SubscriptionStore
     var onClose: () -> Void = {}
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.planTable) private var table
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var period: SubscriptionStore.Period = .monthly
     /// 自己点过月付、年付：方案晚到时不再替他换。
@@ -40,6 +42,7 @@ struct PlansView: View {
         }
         .onChange(of: store.status.productId) { _, _ in showOwnedPeriod() }
         .task { await store.loadProductsIfNeeded() }
+        .task { await app.refreshPlanTable() }
         .task {
             await store.refreshStatus()
             await store.submitUnfinished()
@@ -84,7 +87,7 @@ struct PlansView: View {
             .zIndex(1)
         }
         .padding(.horizontal, LT.margin)
-        .padding(.top, 8)
+        .padding(.top, ArchiveTopBarMetrics.topPadding)
     }
 
     private func periodButton(_ value: SubscriptionStore.Period, title: String) -> some View {
@@ -155,7 +158,7 @@ struct PlansView: View {
                 .lineLimit(2).minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
                 .accessibilityIdentifier(plan == current ? "plan.summary" : "plan.summary.\(plan.rawValue)")
-            MembershipCard(plan: plan, isCurrent: store.status.plan == plan)
+            MembershipCard(plan: plan, allowance: table.allowance(plan), isCurrent: store.status.plan == plan)
                 .padding(.top, 14)
         }
     }
@@ -182,14 +185,15 @@ struct PlansView: View {
         }
     }
 
-    /// 设计稿原文。
+    /// 设计稿原文，数字从 `planTable` 来。
     private func summary(_ plan: CloudSubscription.Plan) -> String {
         let billing = period == .monthly ? "按月付费" : "按年付费"
         let equivalent = monthlyEquivalent(plan).map { "折合 \($0) / 月 · " } ?? ""
+        let allowance = table.allowance(plan)
+        let credits = allowance == .unlimited ? allowance.text : "每月 " + allowance.text
         switch plan {
-        case .free: return "每月 30 Credits 实时翻译，永久免费"
-        case .pro: return "\(equivalent)\(billing) · 每月 300 Credits · 离线语言包"
-        case .max: return "\(equivalent)\(billing) · 每月 1200 Credits · 离线语言包"
+        case .free: return credits + (allowance == .unlimited ? "" : " ") + "实时翻译，永久免费"
+        case .pro, .max: return "\(equivalent)\(billing) · \(credits) · 离线语言包"
         }
     }
 
@@ -240,7 +244,7 @@ struct PlansView: View {
                 .background(buttonIsCurrent ? Color.clear : (buttonIsPrimary ? LT.Color.primaryButton : LT.Color.pressed), in: Capsule(style: .circular))
                 .overlay { if buttonIsCurrent { Capsule(style: .circular).strokeBorder(LT.Color.divider, lineWidth: 1.5) } }
                 // 滑到另一张卡，按钮的字和底一起淡着换。
-                .animation(.easeOut(duration: 0.2), value: buttonTitle)
+                .animation(LT.Motion.quick, value: buttonTitle)
                 .contentShape(Capsule(style: .circular))
             }
             .buttonStyle(.plain)
@@ -327,6 +331,7 @@ struct PlansView: View {
 /// 会员卡（组件「会员卡 · 竖版」）：卡面插画来自设计稿，文字用代码绘制。
 struct MembershipCard: View {
     let plan: CloudSubscription.Plan
+    let allowance: PlanTable.Allowance
     var isCurrent = false
 
     private var image: String {
@@ -337,14 +342,6 @@ struct MembershipCard: View {
         }
     }
 
-    private var credits: String {
-        switch plan {
-        case .free: return "30 Credits"
-        case .pro: return "300 Credits"
-        case .max: return "1200 Credits"
-        }
-    }
-
     var body: some View {
         Image(image)
             .resizable()
@@ -352,8 +349,10 @@ struct MembershipCard: View {
             .overlay(alignment: .topTrailing) {
                 VStack(alignment: .trailing, spacing: 0) {
                     // 卡面文字按定稿用 Sora。
-                    Text(credits).font(LTFont.soraFixed(22, .semibold))
-                    Text("per month").font(LTFont.soraFixed(12))
+                    Text(allowance.text)
+                        .font(allowance == .unlimited ? LTFont.hanFixed(22, .bold) : LTFont.soraFixed(22, .semibold))
+                        .accessibilityIdentifier("plan.card.\(plan.rawValue)")
+                    if allowance != .unlimited { Text("per month").font(LTFont.soraFixed(12)) }
                     if plan != .free {
                         Rectangle().fill(.white.opacity(0.35)).frame(width: 84, height: 1).padding(.vertical, 9)
                         Text("Offline").font(LTFont.soraFixed(22, .semibold))

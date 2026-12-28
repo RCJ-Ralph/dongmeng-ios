@@ -179,8 +179,10 @@ struct FaceToFaceBar: View {
                 .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                // 见 `PanelBending`：过渡绑在「面板开没开」上。
+                .animation(LT.Motion.panel(reduceMotion).delay(isRound && !reduceMotion ? capsules?.headStart ?? 0 : 0), value: isRound)
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
+        .sensoryFeedback(.ltLight, trigger: modeTicks)
         .task(id: idleKey) {
             // 用旁白时不自动缩回，免得正在听的控件消失。
             guard isRound, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
@@ -193,7 +195,7 @@ struct FaceToFaceBar: View {
         }
         .onChange(of: isExpanded) { _, expanded in
             guard expanded, hidesRing || arc else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+            withAnimation(reduceMotion ? nil : LT.Motion.appear) {
                 hidesRing = false
                 arc = false
             }
@@ -272,11 +274,19 @@ struct FaceToFaceBar: View {
     /// 只有点一下：展开转盘。往哪边划都不做事（2026-12-27 Ralph 把往下划进专注、左右划换卡都去掉了）。
     /// 不用系统的「点」：它容许手指挪 45 左右，慢慢划一小段会被当成点。
     private func press(_ u: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0)
             .onEnded { value in
                 guard hypot(value.translation.width, value.translation.height) < 8 else { return }
-                expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
+                expand(side(at: CGPoint(x: value.startLocation.x / u, y: value.startLocation.y / u + L.barTop)))
             }
+    }
+
+    /// 底栏上点在哪种语言的名字上，就是改那一边；点别处只是展开，两边都不亮。
+    private func side(at point: CGPoint) -> DialSide {
+        guard abs(point.y - L.codeCenterY) < 22 else { return .neither }
+        if point.x < L.codeLeading + 2 * L.codePadding + PanelFace.nameWidth(source.displayName) + 8 { return .source }
+        if point.x > L.codeTrailing - 2 * L.codePadding - PanelFace.nameWidth(target.displayName) - 8 { return .target }
+        return .neither
     }
 
     /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
@@ -294,9 +304,7 @@ struct FaceToFaceBar: View {
             .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($isTouchingDial) { _, touching, _ in touching = true })
             // 弧形上字母、代码以外的地方也能点开；它们自己的点按优先。
-            .gesture(SpatialTapGesture().onEnded { tap in
-                expand(tap.location.x < L.panelSourceWidth * board.width / L.pageWidth ? .source : .target)
-            }, including: isExpanded ? .subviews : .all)
+            .gesture(TapGesture().onEnded { expand(.neither) }, including: isExpanded ? .subviews : .all)
     }
 
     // MARK: - 按键
@@ -369,7 +377,7 @@ struct FaceToFaceBar: View {
         .disabled(modeLocked && !isCurrent)
         .allowsHitTesting(!isCurrent)
         .opacity(dimsOtherMode && !isCurrent ? 0.38 : 1)
-        .animation(.easeOut(duration: 0.2), value: dimsOtherMode)
+        .animation(LT.Motion.quick, value: dimsOtherMode)
         .accessibilityAddTraits(isCurrent ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 
@@ -398,7 +406,7 @@ struct FaceToFaceBar: View {
             // 整枚一起变淡；几层各自变淡叠起来，圈会比圆心亮。
             .compositingGroup()
             .opacity(canRecord ? 1 : 0.38)
-            .animation(.easeOut(duration: 0.3), value: canRecord)
+            .animation(LT.Motion.appear, value: canRecord)
             .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
             .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
             .modifier(ClockValue(clocks: clocks, isOn: isRecording && !isFace && keys.isFocused))
@@ -580,7 +588,7 @@ struct DimmedMic: ViewModifier {
         content
             .compositingGroup()
             .opacity(isActive ? 0.38 : 1)
-            .animation(.easeOut(duration: 0.2), value: isActive)
+            .animation(LT.Motion.quick, value: isActive)
     }
 }
 

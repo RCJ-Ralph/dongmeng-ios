@@ -23,7 +23,7 @@ struct ModePictures: View {
                 .accessibilityHidden(true)
         }
         .frame(width: SettingsMetrics.cardWidth * u, height: 206 * u, alignment: .topLeading)
-        .sensoryFeedback(.selection, trigger: picks)
+        .sensoryFeedback(.ltTick, trigger: picks)
     }
 
     private func choice(_ choice: TranslationPreferences.StartMode, title: String) -> some View {

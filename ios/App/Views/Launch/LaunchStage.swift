@@ -33,6 +33,8 @@ import LiveTransCore
     private(set) var isOpen = false
     private(set) var isSigningIn = false
     private(set) var isOver = false
+    /// 橙点落到话筒上了：问候语、顶上的键、翻译卡胶囊从这一刻一起出来，一起停。
+    private(set) var isLanded = false
     /// 每一句怎么排。第一句马上量，别的在开场里一帧量一句，打开时不用等。
     @ObservationIgnored private var texts: [LoginText?] = []
     private(set) var layout = LoginShow.Layout()
@@ -181,6 +183,7 @@ import LiveTransCore
         set(\.home, show.isOver ? .settled : frame.home)
         set(\.isHomeShown, home != nil)
         set(\.isOver, show.isOver)
+        set(\.isLanded, show.isOver || (frame.home?.greeting ?? 0) > 0)
     }
 
     // MARK: 手指、登录
@@ -316,8 +319,8 @@ private final class LeanSensor {
 
 /// 手里的感觉：摸到点时轻轻的，撞上、打完、落下时重一点，登录成功用系统的「成功」。
 @MainActor private final class LaunchFeel {
-    private let light = UIImpactFeedbackGenerator(style: .light)
-    private let medium = UIImpactFeedbackGenerator(style: .medium)
+    private let light = UIImpactFeedbackGenerator(style: .medium)
+    private let medium = UIImpactFeedbackGenerator(style: .heavy)
     private let notice = UINotificationFeedbackGenerator()
 
     func prepare(isSigningIn: Bool = false) {
@@ -331,11 +334,11 @@ private final class LeanSensor {
         case .success:
             // 系统的「成功」自己就是两下。
             if touch.strength < 1 { notice.notificationOccurred(.success) }
-        case .dot:
-            light.impactOccurred(intensity: touch.strength)
+        case .letter, .dot:
+            light.impactOccurred(intensity: FeelLevel.launch(touch.strength))
             light.prepare()
         case .hit, .typed, .mark, .phrase, .press, .land:
-            medium.impactOccurred(intensity: touch.strength)
+            medium.impactOccurred(intensity: FeelLevel.launch(touch.strength))
             medium.prepare()
         }
     }

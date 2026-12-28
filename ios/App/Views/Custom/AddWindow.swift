@@ -91,7 +91,7 @@ import LiveTransCore
     private func settle(_ side: Int, _ stop: CGFloat, _ speed: CGFloat) {
         let distance = stop - turn[side]
         guard !UIAccessibility.isReduceMotionEnabled else {
-            withAnimation(.easeOut(duration: 0.2)) { turn[side] = stop }
+            withAnimation(LT.Motion.quick) { turn[side] = stop }
             return
         }
         let start = abs(distance) > 0.01 ? Double(max(-30, min(30, speed / distance))) : 0
@@ -183,7 +183,7 @@ struct AddWindow: View {
                 .frame(width: 393 * u)
                 .position(x: 196.5 * u, y: 194 * u)
                 .opacity(note != nil && !isSaving && open > 0.95 ? 1 : 0)
-                .animation(.easeOut(duration: 0.18), value: note)
+                .animation(LT.Motion.quick, value: note)
         }
         .font(LTFont.hanFixed(12 * u))
         .foregroundStyle(LT.Color.secondary)
@@ -251,7 +251,7 @@ private struct PairPreview: View {
                 .transition(reduceMotion ? .opacity : .asymmetric(
                     insertion: .offset(y: 46 * u).combined(with: .scale(scale: 0.96)).combined(with: .opacity)
                         .animation(.timingCurve(0.2, 0.9, 0.25, 1, duration: 0.38)),
-                    removal: .offset(y: -10 * u).combined(with: .scale(scale: 0.95)).combined(with: .opacity).animation(.easeOut(duration: 0.26))))
+                    removal: .offset(y: -10 * u).combined(with: .scale(scale: 0.95)).combined(with: .opacity).animation(LT.Motion.appear)))
         }
         .onAppear { first = pair.key }
         .animation(.easeOut(duration: 0.38), value: pair.sourceLanguage + pair.targetLanguage)
@@ -259,7 +259,7 @@ private struct PairPreview: View {
 }
 
 /// 正常松手时 `onEnded` 先走；等一小会儿它还没来，才算被系统打断。
-@MainActor private func afterCancel(_ act: @escaping @MainActor () -> Void) {
+@MainActor func afterCancel(_ act: @escaping @MainActor () -> Void) {
     Task {
         try? await Task.sleep(for: .seconds(0.08))
         act()
@@ -295,7 +295,7 @@ private struct WheelView: View {
             }
             .frame(width: Self.width * u, height: pose.height * u)
             // 手指拨着转过一格才震，刚碰到、松手不算。
-            .sensoryFeedback(.selection, trigger: first) { _, _ in start != nil }
+            .sensoryFeedback(.ltTick, trigger: first) { _, _ in start != nil }
         }
         .contentShape(Rectangle())
         .gesture(drag)

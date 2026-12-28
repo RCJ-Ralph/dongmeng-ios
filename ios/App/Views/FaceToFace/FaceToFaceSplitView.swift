@@ -170,7 +170,7 @@ private struct SplitHalf: View {
             }
         }
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
-        .sensoryFeedback(.selection, trigger: scrubTicks)
+        .sensoryFeedback(.ltTick, trigger: scrubTicks)
         .onAppear { seenID = texts.first?.id }
         #if DEBUG || PREVIEW_BYPASS
         .task {
