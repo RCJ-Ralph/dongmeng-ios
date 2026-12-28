@@ -136,9 +136,9 @@ enum CapsuleFace {
             let picture = CGRect(x: leading, y: (height - art.height) / 2, width: art.width, height: art.height)
             // 两张合成一层再变淡，前面那张不会透出后面的。
             context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
-            drawCard(CardArt.back(capsule.pair.sourceLanguage), CGRect(x: picture.minX - 3, y: picture.minY - 11.2, width: 46, height: 23), turn: -4,
+            drawCard(CardArt.back(capsule.pair.sourceLanguage), CGRect(x: picture.minX - 3, y: picture.minY - 10.9, width: 46, height: 23), turn: -6,
                      shadow: CGSize(width: 0, height: 0.6), context.cgContext)
-            drawCard(CardArt.mini(CardArt.language(of: capsule.pair)), CGRect(x: picture.minX + 6.5, y: picture.minY + 4.2, width: 50, height: 23.27), turn: 2,
+            drawCard(CardArt.mini(CardArt.language(of: capsule.pair)), CGRect(x: picture.minX + 6.5, y: picture.minY + 4.1, width: 50, height: 23.27), turn: 3,
                      shadow: CGSize(width: -0.6, height: -0.4), context.cgContext)
             context.cgContext.endTransparencyLayer()
             let color = isOn ? UIColor.white : UIColor(rgb: 0xCFCDC6)
