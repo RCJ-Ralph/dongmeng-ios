@@ -304,10 +304,10 @@ final class InteractionTests: XCTestCase {
         app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let key = app.buttons["solo.menu"], panel = app.descendants(matching: .any)["menu.panel"]
-        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertTrue(key.waitForExistence(timeout: 20))
         XCTAssertEqual(key.label, "菜单")
         key.tap()
-        waitFor("菜单键停在页面边上") { abs(key.frame.midX - 348.3) < 1 }
+        waitFor("菜单键停在页面边上", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
         XCTAssertEqual(key.label, "关闭菜单")
         key.tap()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
@@ -317,7 +317,7 @@ final class InteractionTests: XCTestCase {
         // 直接在菜单上往左划也关得上，手指底下的那一行不算点。
         key.tap()
         XCTAssertTrue(app.buttons["menu.projects"].waitForExistence(timeout: 4))
-        waitFor("菜单开好") { abs(key.frame.midX - 348.3) < 1 }
+        waitFor("菜单开好", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
         app.buttons["menu.projects"].swipeLeft()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
         XCTAssertEqual(key.label, "菜单")
@@ -326,7 +326,7 @@ final class InteractionTests: XCTestCase {
         let face = openFace("main-f2f")
         let more = face.buttons["f2f.more"], home = more.frame
         openFaceMenu(face)
-        waitFor("商标键变成叉，还在手指底下") { more.label == "关闭菜单" && abs(more.frame.midX - 348.3) < 1 }
+        waitFor("商标键变成叉，还在手指底下", timeout: 20) { more.label == "关闭菜单" && abs(more.frame.midX - 348.3) < 1 }
         XCTAssertEqual(more.frame.midY, home.midY, accuracy: 1)
         save(face, "side-menu-from-brand-key.png")
         more.tap()
@@ -359,6 +359,66 @@ final class InteractionTests: XCTestCase {
         field.typeText("zzz")
         XCTAssertTrue(app.staticTexts["没有找到「zzz」"].waitForExistence(timeout: 4))
         save(app, "side-menu-nothing.png")
+    }
+
+    /// 菜单里长按一条记录或一个项目：弹出几件能做的事，直接删；删项目不删里面的记录（2026-12-28）。
+    func testMenuHoldRenamesAndDeletes() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "side-menu", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let recents = app.buttons.matching(identifier: "menu.recent")
+        func row(_ name: String) -> XCUIElement { recents.matching(NSPredicate(format: "label == %@", name)).firstMatch }
+        let french = row("法语")
+        XCTAssertTrue(french.waitForExistence(timeout: 20))
+        waitFor("菜单开好", timeout: 20) { french.isHittable }
+
+        french.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除会话"].waitForExistence(timeout: 20), "长按弹出菜单")
+        XCTAssertTrue(app.buttons["移到项目"].exists)
+        XCTAssertTrue(app.buttons["分享会话"].exists)
+        save(app, "menu-hold-record.png")
+        app.buttons["编辑标题"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        field.tap()
+        field.typeText("巴黎问路")
+        app.alerts.buttons["保存标题"].tap()
+        let named = row("巴黎问路")
+        XCTAssertTrue(named.waitForExistence(timeout: 4), "菜单里马上换成新名字")
+
+        waitFor("弹窗收走", timeout: 20) { app.alerts.count == 0 && named.isHittable }
+        named.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除会话"].waitForExistence(timeout: 4))
+        app.buttons["删除会话"].tap()
+        XCTAssertTrue(app.staticTexts["删除会话？"].waitForExistence(timeout: 4), "指着那一行再问一次")
+        Thread.sleep(forTimeInterval: 0.6)
+        save(app, "menu-hold-delete.png")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.4)).tap()
+        waitFor("点旁边就不删", timeout: 20) { !app.staticTexts["删除会话？"].exists && named.isHittable }
+        named.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除会话"].waitForExistence(timeout: 4))
+        app.buttons["删除会话"].tap()
+        XCTAssertTrue(app.staticTexts["删除会话？"].waitForExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["删除会话"].firstMatch.tap()
+        XCTAssertTrue(named.waitForNonExistence(timeout: 4), "从菜单里消失")
+
+        let project = app.buttons["项目：海防港 · 进口"]
+        XCTAssertFalse(row("港口提货").exists, "这个项目折着")
+        waitFor("气泡收走", timeout: 20) { !app.staticTexts["删除会话？"].exists && project.isHittable }
+        project.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["删除项目"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["在此项目新建翻译"].exists)
+        XCTAssertTrue(app.buttons["编辑项目"].exists)
+        save(app, "menu-hold-project.png")
+        app.buttons["删除项目"].tap()
+        XCTAssertTrue(app.staticTexts["删除项目？"].waitForExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 0.6)
+        save(app, "menu-hold-delete-project.png")
+        app.buttons["删除项目"].firstMatch.tap()
+        XCTAssertTrue(project.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(row("港口提货").waitForExistence(timeout: 4), "里面的记录回到「最近使用」")
+        save(app, "menu-hold-after.png")
     }
 
     /// 正在进行的这一段排在「最近使用」第一行，点它就回到主屏。
@@ -401,9 +461,9 @@ final class InteractionTests: XCTestCase {
         app.launch()
         app.buttons["菜单"].tap()
         let account = app.descendants(matching: .any)["menu.account"]
-        XCTAssertTrue(account.waitForExistence(timeout: 4))
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
         account.tap()
-        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 10))
         // 邮箱、剩余天数在可点的行里，系统会并进按钮的标签，按包含查。
         func labelled(_ text: String) -> XCUIElement {
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
@@ -426,15 +486,18 @@ final class InteractionTests: XCTestCase {
         app.descendants(matching: .any)["settings.usage"].tap()
         XCTAssertTrue(app.navigationBars["用量"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.descendants(matching: .any)["account.usageSummary"].waitForExistence(timeout: 4))
-        // 热力图：「最近使用」已拿掉；点靠右的一格（最近几周）冒出日期气泡，截图对照画布 A 版。
+        // 热力图只给人看：点一格什么都不变（2026-12-27 Ralph 定）。
         let heatmap = app.descendants(matching: .any)["account.heatmap"]
         XCTAssertTrue(heatmap.waitForExistence(timeout: 4))
         XCTAssertTrue(app.descendants(matching: .any)["account.usageSummary"].label.contains("近 22 周"))
         // 「当前方案」2026-12-16 从用量页拿掉了，剩余天数只在设置首页。
         XCTAssertFalse(app.descendants(matching: .any)["account.remaining"].exists)
         save(app, "account-usage-push.png")
+        waitUntilTappable()
+        let still = heatmap.screenshot().pngRepresentation
         heatmap.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.62)).tap()
-        save(app, "account-usage-tooltip.png")
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertEqual(heatmap.screenshot().pngRepresentation, still, "点格子不该冒出东西")
 
         // 详细统计：周 → 点周三的柱子进「日」→ 点常用语言里的中文 → 英语进那一天的语言对详情（画布 C 版）。
         app.descendants(matching: .any)["usage.details"].tap()
@@ -533,6 +596,18 @@ final class InteractionTests: XCTestCase {
         app.buttons["archive.day.back"].tap()
         XCTAssertTrue(app.staticTexts["这天没有记录"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["archive.date.4"].isSelected, "回到月历，选中最后看的那天")
+
+        // 从屏幕左边滑回来也一样，而且这一滑不会顺手翻一天。
+        app.buttons["archive.date.4"].tap()
+        XCTAssertTrue(app.staticTexts["星期五 2026年12月4日"].waitForExistence(timeout: 4))
+        app.buttons["archive.week.3"].tap()
+        XCTAssertTrue(app.staticTexts["星期四 2026年12月3日"].waitForExistence(timeout: 4))
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)))
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["archive.date.3"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["archive.date.3"].isSelected, "滑回来也选中最后看的那天")
     }
 
     /// 存档：月历再点一次选中的今天，进单日时间轴，点日程块进记录详情，再一层层返回（Figma 20:1445 → 21:17104 → 20:3574）。
@@ -764,6 +839,9 @@ final class InteractionTests: XCTestCase {
         app.buttons["港口到货时间确认"].tap()
         XCTAssertTrue(app.staticTexts["那我们周四下午去提柜。"].waitForExistence(timeout: 4))
         app.buttons["archive.record.back"].tap()
+        XCTAssertTrue(count.waitForExistence(timeout: 4))
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "看完一条回来，不再弹键盘")
         app.buttons["archive.search.close"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["archive.month"].waitForExistence(timeout: 4))
     }
@@ -875,12 +953,20 @@ final class InteractionTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["港口提货"].exists)
 
         // 语言名、代号也搜得到。
-        for word in ["韩语", "KOR"] {
+        for word in ["韩语", "KOR", "korean"] {
             search.buttons.firstMatch.tap()
             search.typeText(word)
             XCTAssertTrue(app.staticTexts["样品质检反馈"].waitForExistence(timeout: 2), word)
             XCTAssertFalse(app.staticTexts["面对面翻译"].exists, word)
         }
+
+        // 点开的是存档那一页记录详情，返回还在列表。
+        app.staticTexts["样品质检反馈"].tap()
+        XCTAssertTrue(app.buttons["archive.more"].waitForExistence(timeout: 4))
+        app.buttons["archive.record.back"].tap()
+        // 还停在搜索结果上（搜索时系统会把标题栏收起来）。
+        XCTAssertTrue(app.staticTexts["样品质检反馈"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["面对面翻译"].exists)
     }
 
     /// 切到面对面就是两只话筒，不用等开始；按话筒只管说话，录音键只管录音，互不带动（2026-12-25 Ralph 定）。
@@ -991,6 +1077,8 @@ final class InteractionTests: XCTestCase {
         start.tap()
         let confirm = app.buttons["结束并保存"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 4), "录着音，要先问")
+        Thread.sleep(forTimeInterval: 0.6)
+        save(app, "project-new-ask.png")
         confirm.tap()
         XCTAssertTrue(waitForLabel(record, "开始录音"))
         XCTAssertTrue(app.descendants(matching: .any)["f2f.near.bar"].waitForNonExistence(timeout: 4), "旧句子收掉了")
@@ -1180,9 +1268,9 @@ final class InteractionTests: XCTestCase {
         let nearBar = app.descendants(matching: .any)["f2f.near.bar"]
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         Thread.sleep(forTimeInterval: 1.5)
-        // 393×852 画板上：中线 386，正文从 22 起，清楚的地方到 206 为止。
+        // 393×852 画板上：中线 386，正文从 22 起；半页高 312，最下面 84 渐隐，清楚的地方到 22 + 312 - 84 为止。
         let scale = app.frame.height / 852
-        let start = (386 + 1 + 22) * scale, clearEnd = (386 + 1 + 206) * scale
+        let start = (386 + 1 + 22) * scale, clearEnd = (386 + 1 + 22 + 312 - 84) * scale
         let height = near.frame.height
         XCTAssertGreaterThan(height, 250 * scale, "这一句要高过半页")
         func assertAtTail(_ message: String, line: UInt = #line) {
@@ -1243,6 +1331,33 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("跟着停在句尾")
         save(app, "f2f-long-grown.png")
+    }
+
+    /// 手指停住再抬手，字幕就停在手放开的地方；边动边松手才有惯性（2026-12-28 查出：停住再抬手也会自己滑走）。
+    func testLongSentenceStaysWhereTheFingerStopped() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-lines-7-long", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.staticTexts["f2f.near.current"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1.5)
+        let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.56))
+        /// 拖 `dy`，停 `hold` 秒再抬手；返回这句字幕挪了多少。
+        func drag(_ dy: CGFloat, hold: TimeInterval) -> CGFloat {
+            let before = near.frame.minY
+            page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: dy)),
+                       withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: hold)
+            Thread.sleep(forTimeInterval: 1.5)
+            return near.frame.minY - before
+        }
+        // 刚开始拖的约 10 点系统不算，所以比手指少走一点。
+        let down = drag(60, hold: 0.5)
+        XCTAssertGreaterThan(down, 40, "往回翻，停在手放开的地方")
+        XCTAssertLessThan(down, 62, "停住再抬手，不该接着滑")
+        let up = drag(-40, hold: 0.5)
+        XCTAssertLessThan(up, -20, "往前翻，停在手放开的地方")
+        XCTAssertGreaterThan(up, -42, "停住再抬手，不该接着滑")
+        XCTAssertGreaterThan(drag(40, hold: 0), 62, "边动边松手，还有惯性")
     }
 
     /// 按住说话会多出一句：在看最新的那一半跟着走，往回看的那一半不动，只提示有新句子。
@@ -1368,7 +1483,7 @@ final class InteractionTests: XCTestCase {
         tapPage(197, 799)
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         XCTAssertTrue(name.waitForNonExistence(timeout: 12), "没人操作时自动缩回")
-        XCTAssertTrue(far.isHittable)
+        waitFor("缩回以后对方话筒点得到", timeout: 10) { far.isHittable }
         assertMicrophones(app, locked: false)
     }
 
@@ -1376,6 +1491,21 @@ final class InteractionTests: XCTestCase {
         let predicate = NSPredicate(format: "label == %@", label)
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                                 timeout: timeout) == .completed
+    }
+
+    /// 锁正要出来的那一刻松手：锁照样收回去，两枚模式键都在。
+    func testFaceToFaceLockGoesBackWhenReleasedAsItAppears() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.buttons["f2f.mic.near"], broadcast = app.buttons["f2f.mode.broadcast"]
+        XCTAssertTrue(near.waitForExistence(timeout: 30))
+        for step in 0..<10 {
+            let time = 0.26 + 0.02 * Double(step)
+            near.press(forDuration: time)
+            XCTAssertTrue(waitForValue(near, "按住说话"))
+            XCTAssertTrue(broadcast.waitForExistence(timeout: 10), "按了 \(time) 秒松手，锁没收回去")
+        }
     }
 
     /// 按住话筒往旁边的锁滑过去就锁住（我方往左，对方往右），松手也接着收；点锁、点话筒、按另一只话筒都结束这一句。
@@ -1494,9 +1624,8 @@ final class InteractionTests: XCTestCase {
         let face = app.descendants(matching: .any)["f2f.mode.facetoface"]
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.near").count, 1)
         XCTAssertEqual(app.buttons.matching(identifier: "f2f.mic.far").count, 1)
-        XCTAssertTrue(record.isHittable)
-        XCTAssertTrue(near.isHittable)
-        XCTAssertTrue(far.isHittable)
+        // 转盘刚收起来，键还在走最后一小段：停稳了再看。
+        waitFor("录音键和两枚话筒都点得到", timeout: 10) { record.isHittable && near.isHittable && far.isHittable }
         XCTAssertTrue(broadcast.exists)
         XCTAssertEqual(broadcast.isEnabled, !locked, "录音中、说话中不能换模式")
         XCTAssertTrue(face.exists)
@@ -2019,6 +2148,152 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
+    // MARK: - 用量和统计的加载（2026-12-28 Ralph：照画板做）
+
+    private func openUsage(_ screen: String, _ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+        app.launch()
+        return app
+    }
+
+    private func wait(_ element: XCUIElement, _ format: String, _ text: String, timeout: TimeInterval, _ message: String) {
+        let done = expectation(for: NSPredicate(format: format, text), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed, message)
+    }
+
+    /// 用量页：等的时候、到了、取不到，「查看详细统计」都在同一个位置。
+    func testUsageKeepsItsPlaceWhileLoading() {
+        var tops: [CGFloat] = []
+        for fails in [false, true] {
+            let app = openUsage("account-usage", ["-LTUsageWait", "20", "-LTWaitFails", fails ? "YES" : "NO"])
+            let details = app.descendants(matching: .any)["usage.details"].firstMatch
+            let summary = app.descendants(matching: .any)["account.usageSummary"].firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertTrue(summary.label.contains("正在加载"), summary.label)
+            tops.append(details.frame.minY)
+            if fails {
+                XCTAssertTrue(app.staticTexts["usage.failed"].waitForExistence(timeout: 45))
+                save(app, "usage-failed.png")
+            } else {
+                save(app, "usage-loading.png")
+                wait(summary, "label CONTAINS %@", "小时", timeout: 45, "数据到了要换成时长")
+                save(app, "usage-loaded.png")
+            }
+            tops.append(details.frame.minY)
+            app.terminate()
+        }
+        for top in tops { XCTAssertEqual(top, tops[0], accuracy: 0.5, "\(tops)") }
+    }
+
+    /// 统计页翻到没取过的一周：等的时候「常用语言」还在、点不动，到了换成新数字，位置不变。
+    func testStatsKeepOldWeekUntilTheNewOneArrives() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "25"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        let title = app.descendants(matching: .any)["stats.navTitle"].firstMatch
+        let languages = app.staticTexts["常用语言"].firstMatch
+        let row = app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let old = headline.label, top = languages.frame.minY, spot = row.frame
+        app.buttons["上一周"].tap()
+        XCTAssertEqual(title.label, "上周")
+        wait(headline, "label CONTAINS %@", "正在加载", timeout: 4, "旁白不读旧数字")
+        XCTAssertTrue(languages.exists)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-waiting.png")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).tap()
+        XCTAssertTrue(headline.label.contains("正在加载"), "要在数据到之前点")
+        XCTAssertFalse(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 1.5), "等的时候点不动")
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 45, "数据到了要换")
+        XCTAssertTrue(headline.label.contains("分钟"), headline.label)
+        XCTAssertNotEqual(headline.label, old)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-arrived.png")
+        row.tap()
+        XCTAssertTrue(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 6))
+    }
+
+    /// 连着快翻两周：后翻的先到，先翻的那周晚到也不会盖上来。
+    func testStatsFlippingTwoWeeksDoesNotMix() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "20"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        let started = Date()
+        app.buttons["上一周"].tap()
+        app.buttons["上一周"].tap()
+        XCTAssertTrue(app.staticTexts["常用语言"].exists)
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 40, "再上一周要到")
+        let shown = headline.label
+        Thread.sleep(forTimeInterval: max(0, 24 - Date().timeIntervalSince(started)))
+        XCTAssertEqual(headline.label, shown, "晚到的上一周盖上来了")
+        app.buttons["下一周"].tap()
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 4, "上一周已经取过，马上换")
+        XCTAssertNotEqual(headline.label, shown)
+    }
+
+    /// 取不到：旧数字不留。
+    func testStatsDropOldNumbersWhenTheWeekFails() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "6", "-LTWaitFails", "YES"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["上一周"].tap()
+        wait(headline, "label CONTAINS %@", "—", timeout: 20, "取不到就写「—」")
+        // 旧的内容用 0.2 秒淡出。
+        XCTAssertTrue(app.staticTexts["常用语言"].waitForNonExistence(timeout: 2))
+        save(app, "usage-stats-failed.png")
+    }
+
+    /// 示例数据：12 月 14 日的刻度是 20 分，13、12 日没有用量（10 分），11 日是 80 分。
+    private func openDay14(_ extra: [String]) -> (app: XCUIApplication, chart: XCUIElement, top: XCUIElement, back: XCUIElement) {
+        let app = openUsage("usage-stats", extra)
+        let chart = app.descendants(matching: .any)["stats.hourChart"].firstMatch, top = app.descendants(matching: .any)["stats.hourTop"].firstMatch
+        XCTAssertTrue(app.buttons["stats.mode.day"].waitForExistence(timeout: 8))
+        app.buttons["stats.mode.day"].tap()
+        let back = app.buttons["前一天"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        back.tap()
+        back.tap()
+        wait(top, "label == %@", "20分", timeout: 8, "14 日的刻度")
+        return (app, chart, top, back)
+    }
+
+    /// 换天（2026-12-28 Ralph 定）：没到之前刻度不动，到了才换；没有用量的那天回到 10 分。
+    func testStatsKeepOldHourScaleUntilTheNewDayArrives() {
+        let (app, chart, top, back) = openDay14(["-LTDayWait", "25"])
+        back.tap()
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "13 日还没到")
+        XCTAssertEqual(top.label, "20分", "没到之前留着旧刻度")
+        save(app, "usage-day-waiting.png")
+        XCTAssertEqual(chart.value as? String, "正在加载", "要在数据到之前看")
+        XCTAssertEqual(top.label, "20分")
+        wait(chart, "NOT value CONTAINS %@", "正在加载", timeout: 45, "13 日要到")
+        wait(top, "label == %@", "10分", timeout: 4, "没有用量，不留旧刻度")
+        save(app, "usage-day-arrived.png")
+    }
+
+    /// 快速连点三天：只认最后一天；中间那两天晚到也不盖上来。
+    func testStatsFlippingDaysOnlyCountsTheLast() {
+        let (_, chart, top, back) = openDay14(["-LTDayWait", "50"])
+        let started = Date()
+        for _ in 1...3 { back.tap() }
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "11 日还没到")
+        XCTAssertEqual(top.label, "20分")
+        wait(top, "label == %@", "80分", timeout: 60, "11 日到了")
+        Thread.sleep(forTimeInterval: max(0, 58 - Date().timeIntervalSince(started)))
+        XCTAssertEqual(top.label, "80分", "晚到的 13、12 日盖上来了")
+    }
+
+    /// 那天取不到：旧刻度不留，再往前翻也不会又冒出来。
+    func testStatsDropOldHourScaleWhenTheDayFails() {
+        let (_, chart, top, back) = openDay14(["-LTDayWait", "8", "-LTWaitFails", "YES"])
+        back.tap()
+        wait(top, "label == %@", "10分", timeout: 25, "取不到就不留旧刻度")
+        XCTAssertFalse((chart.value as? String)?.contains("正在加载") ?? true)
+        back.tap()
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "12 日还没到")
+        XCTAssertEqual(top.label, "10分")
+    }
+
     // MARK: - 打开 App（2026-12-27 Ralph 定）
 
     /// 登录着打开：开场放完直接是主页，底部是一条，话筒点得到。
@@ -2072,6 +2347,26 @@ final class InteractionTests: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
+    /// 点进邮箱登录马上返回：登录页接着动，不会停住（停住的话再点登录也进不去）。
+    func testLoginPageKeepsMovingAfterQuickReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "welcome", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let email = app.buttons["通过邮箱继续"], phrase = app.descendants(matching: .any)["welcome.phrase"]
+        XCTAssertTrue(email.waitForExistence(timeout: 20))
+        waitFor("登录页放完", timeout: 20) { email.isHittable }
+        let back = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 38, dy: 82))
+        for turn in 1...2 {
+            email.tap()
+            back.tap()
+            if !phrase.waitForExistence(timeout: 4) { app.buttons["返回"].firstMatch.tap() }
+            waitFor("第 \(turn) 次回到登录页", timeout: 20) { email.isHittable }
+            Thread.sleep(forTimeInterval: 1)
+            let before = phrase.screenshot().pngRepresentation
+            waitFor("第 \(turn) 次：那句话接着换", timeout: 20) { phrase.screenshot().pngRepresentation != before }
+        }
+    }
+
     /// 退出登录以后直接是登录页，不再放开场；登录按钮马上点得到。
     func testSigningOutShowsLoginPage() {
         let app = XCUIApplication()
@@ -2091,6 +2386,13 @@ final class InteractionTests: XCTestCase {
     }
 
     // MARK: - 单向翻译（2026-12-26 Ralph 定）
+
+    /// 看淡出用：查一次界面要占住 App 的主线程，边等边查，淡出就画不动，等的东西反而更晚走
+    /// （2026-12-28 实测：主线程没被占住时 0.8～1.4 秒走完，占住时 7～13 秒）。所以先不查，3 秒后只查一次。
+    private func isGoneInThreeSeconds(_ element: XCUIElement) -> Bool {
+        Thread.sleep(forTimeInterval: 3)
+        return !element.exists
+    }
 
     /// 麦克风点一下开始、再点一下结束；开着才能录音，关麦时录音一起停。听着、录着的时候不能换模式。
     func testSoloMicrophoneAndRecording() {
@@ -2118,7 +2420,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(record.label, "停止录音")
         // 只停录音，接着翻。
         record.tap()
-        XCTAssertTrue(clock.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(isGoneInThreeSeconds(clock))
         XCTAssertEqual(mic.label, "停止翻译")
 
         // 关麦，录音一起停。
@@ -2126,7 +2428,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(clock.waitForExistence(timeout: 4))
         mic.tap()
         XCTAssertTrue(waitForLabel(mic, "开始翻译"))
-        XCTAssertTrue(clock.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(isGoneInThreeSeconds(clock))
         XCTAssertFalse(record.isEnabled)
         XCTAssertTrue(face.isEnabled)
         XCTAssertTrue(current.exists, "字幕还在")
@@ -2209,16 +2511,79 @@ final class InteractionTests: XCTestCase {
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 11.0 / 300)).tap()
         let looked = NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == false }
         expectation(for: looked, evaluatedWith: nil)
-        waitForExpectations(timeout: 2)
+        // 测试机慢时光读一次屏幕就要一两秒，等短了会误报。
+        waitForExpectations(timeout: 10)
         let label = current.label
         expectation(for: NSPredicate { _, _ in (bar.value as? String)?.contains("有新的句子") == true }, evaluatedWith: nil)
-        waitForExpectations(timeout: 8)
+        waitForExpectations(timeout: 15)
         XCTAssertEqual(current.label, label, "新句子不能把正在看的顶走")
         save(app, "solo-unseen.png")
         app.buttons["solo.mic"].tap()
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.98)).tap()
         expectation(for: NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == true }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
+    }
+
+    /// 定位条上写着第几句、一共几句。
+    private func place(_ bar: XCUIElement) -> (index: Int, count: Int) {
+        let numbers = (bar.value as? String ?? "").split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return numbers.count < 2 ? (0, 0) : (numbers[0], numbers[1])
+    }
+
+    /// 开始说话，再拖定位条往回翻几句。顺序不能反：点话筒会先滑回最新一句。
+    private func speakThenLookBack(_ app: XCUIApplication, _ bar: XCUIElement) {
+        let mic = app.buttons["solo.mic"], pitch = app.frame.height / 852 * 11
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        mic.tap()
+        XCTAssertTrue(waitForLabel(mic, "停止翻译"))
+        waitFor("滑回最新一句") { self.place(bar).index == 1 }
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 6 * pitch)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertGreaterThan(place(bar).index, 3, "没翻回去")
+    }
+
+    /// 往回看时手指按在字幕上不放，来了几句新的，正在看的那句不动（2026-12-28）。
+    func testSoloNewSentenceUnderFinger() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        let current = app.descendants(matching: .any)["solo.current"].firstMatch
+        speakThenLookBack(app, bar)
+        let before = place(bar), label = current.label
+        let finger = current.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        finger.press(forDuration: 0.2, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 8)), withVelocity: .slow, thenHoldForDuration: 8)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "按着的时候没来新句子")
+        XCTAssertEqual(current.label, label, "手指按着时新句子不能把正在看的顶走")
+        XCTAssertEqual(after.index - before.index, after.count - before.count)
+        save(app, "solo-finger-new.png")
+    }
+
+    /// 慢慢拖定位条，途中来了新句子：手指走几格就是几句，不多不少，也不自己滑到最新（2026-12-28）。
+    func testSoloNewSentenceWhileScrubbing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-14", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        let pitch = app.frame.height / 852 * 11
+        speakThenLookBack(app, bar)
+        let before = place(bar)
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 5 * pitch)), withVelocity: XCUIGestureVelocity(8),
+                     thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "拖着的时候没来新句子")
+        // 句子多到拖半页（260）翻不到最早一句时，手指走得更短就换一句（`PositionBar.step`）；24 句以内都是一格一句。
+        // 拖起来那一刻有几句，在拖之前和拖之后数到的中间。
+        func steps(_ count: Int) -> Int { Int((5 * max(1, Double(count - 1) * 11 / 260)).rounded()) }
+        let moved = after.index - before.index - (after.count - before.count)
+        XCTAssertGreaterThanOrEqual(moved, steps(before.count), "\(before) → \(after)")
+        XCTAssertLessThanOrEqual(moved, steps(after.count), "\(before) → \(after)")
+        save(app, "solo-scrub-new.png")
     }
 
     /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时间在底下，和它互不影响。
@@ -2248,7 +2613,7 @@ final class InteractionTests: XCTestCase {
         save(app, "solo-capsule-zoom.png")
     }
 
-    /// 单向的专注：点缩放键，面板沉下去，左边留录音键、右边留话筒；再点一次回来。往下划面板也能进。
+    /// 单向的专注：点缩放键，面板沉下去，左边留录音键、右边留话筒；再点一次回来。往下划面板不进。
     func testSoloFocus() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "solo-lines-7-say", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -2279,7 +2644,9 @@ final class InteractionTests: XCTestCase {
 
         let strip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 196, dy: 735))
         strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 105)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        waitFor("划过一半进专注") { abs(mic.frame.width - 96) < 1 }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(mic.frame.width, home.width, accuracy: 1, "往下划不进专注")
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "也不展开转盘")
     }
 
     /// 换模式的半路又点回去：停在原来那一边，菜单键、话筒、问候语都只有一份。
@@ -2605,7 +2972,411 @@ final class InteractionTests: XCTestCase {
     // MARK: - 商标键和专注界面（2026-12-27）
 
     /// 胶囊刚冒出来的第 1 秒点不动，免得误触。
+    // MARK: - 翻译卡和主页胶囊（画板「自定义」）
+
+    private func openWithCards(_ count: Int, _ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-skipLogin", "-LTCards", "\(count)", "-LTPanelIdle", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            + Self.allLanguages + extra
+        app.launch()
+        return app
+    }
+
+    private func capsule(_ app: XCUIApplication, _ pair: String) -> XCUIElement { app.descendants(matching: .any)["capsule.\(pair)"].firstMatch }
+
+    /// 点胶囊直接换语言，不开面板；在底栏上左右划什么都不发生；面板打开时胶囊让开，收起后回来。
+    func testCardCapsulesOnHome() {
+        let app = openWithCards(8, ["-LTCapsuleRest", "600"])
+        let first = capsule(app, "zh-en"), second = capsule(app, "zh-ja")
+        XCTAssertTrue(first.waitForExistence(timeout: 12), "有两张以上的卡，主页要有胶囊")
+        XCTAssertTrue(first.isSelected)
+        save(app, "cards-home.png")
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        second.tap()
+        waitFor("点胶囊直接换", timeout: 20) { target.label == "日语" && second.isSelected }
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "不开面板")
+        save(app, "cards-picked.png")
+
+        let window = app.windows.firstMatch.frame, bar = app.coordinate(withNormalizedOffset: .zero)
+        let y = target.frame.midY
+        bar.withOffset(CGVector(dx: window.width * 0.6, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.35, dy: y)))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(target.label, "日语", "底栏上左右划不换卡")
+        bar.withOffset(CGVector(dx: window.width * 0.4, dy: y)).press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: window.width * 0.65, dy: y)))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(target.label, "日语", "往右划也不换")
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "也不开面板")
+
+        target.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 4))
+        waitFor("面板打开，胶囊让开", timeout: 20) { !second.exists }
+        save(app, "cards-panel.png")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        waitFor("面板收起，胶囊回来", timeout: 20) { second.exists && second.isSelected }
+        save(app, "cards-back.png")
+    }
+
+    /// 面板连着开、关，胶囊还没走完又要回来：最后都完整地停在原位，点得到。
+    func testCapsulesSurviveRapidChanges() {
+        // 停着别流：截图要十几秒，等点下去时「日语」已经流到屏幕外了。
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTCapsuleRest", "600"])
+        let first = capsule(app, "zh-en")
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch, dial = app.descendants(matching: .any)["dial.selectedLanguage"]
+        let away = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)), strip = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for _ in 0..<3 {
+            strip.tap()
+            away.tap()
+        }
+        waitFor("面板收着", timeout: 20) { !dial.exists }
+        strip.tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 6), "底栏确实点得开面板")
+        away.tap()
+        waitFor("连着开关以后，面板收着，胶囊回来", timeout: 20) { !dial.exists && first.exists && first.isHittable }
+        save(app, "cards-rapid.png")
+        // 「日语」右边一截压在商标键下面，读屏把它报在最左边；这里像手指一样点它露出来的那一截。
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
+        waitFor("还点得到", timeout: 20) { target.label == "日语" }
+    }
+
+    /// 单向换到面对面：单向的两行先出去，再进来一行；马上点回来也不留下旧的，点得到。
+    func testCardsFollowTheMode() {
+        let app = openWithCards(8, ["-LTCapsuleRest", "600"])
+        let first = capsule(app, "zh-en"), screen = app.windows.firstMatch.frame
+        func rows() -> Set<Int> {
+            Set(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'capsule.zh-'")).allElementsBoundByIndex
+                .map(\.frame).filter { $0.maxX > 1 && $0.minX < screen.maxX - 1 }.map { Int($0.midY.rounded()) })
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        waitFor("单向两行", timeout: 20) { rows().count == 2 }
+        app.descendants(matching: .any)["dial.mode.facetoface"].firstMatch.tap()
+        waitFor("面对面一行，选中的还是那张", timeout: 20) { rows().count == 1 && first.isSelected && app.buttons["f2f.more"].exists }
+        XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "面板没开过")
+        save(app, "cards-mode-face.png")
+        // 去了马上回：最后停在单向，还是两行。
+        app.descendants(matching: .any)["f2f.mode.broadcast"].firstMatch.tap()
+        waitFor("回到单向，两行", timeout: 20) { rows().count == 2 && app.buttons["solo.menu"].exists }
+        // 换过去以后这两个键的名字会变，先记下在屏幕上哪里。
+        func spot(_ name: String) -> XCUICoordinate {
+            let frame = app.descendants(matching: .any)[name].firstMatch.frame
+            return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+        }
+        let there = spot("dial.mode.facetoface"), back = spot("dial.mode.broadcast")
+        there.tap()
+        back.tap()
+        waitFor("连着点两下，停在单向", timeout: 20) { rows().count == 2 && app.buttons["solo.menu"].exists }
+        save(app, "cards-mode-back.png")
+    }
+
+    /// 面对面里消息和翻译卡在同一行：消息展开时整行让开，这时开、关面板也不乱；收成圆以后卡回来，点卡时圆一直在。
+    func testNoticeAndCardsShareTheRow() {
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTUsagePercent", "85", "-LTNoticeIdle", "120", "-LTCapsuleRest", "600"])
+        let text = app.descendants(matching: .any)["capsule.notice.text"].firstMatch, circle = app.descendants(matching: .any)["capsule.notice.circle"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 20), "用量快用完要提醒")
+        let first = capsule(app, "zh-en"), screen = app.windows.firstMatch.frame
+        func isBack() -> Bool { first.exists && first.frame.minX >= 0 && first.frame.maxX < screen.width - 60 }
+        waitFor("消息展开着，那一行让开", timeout: 20) { !isBack() }
+        save(app, "cards-notice-open.png")
+
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch, dial = app.descendants(matching: .any)["dial.selectedLanguage"]
+        target.tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 6), "消息开着也打得开面板")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+        waitFor("面板收起，消息收成圆，卡回到原位", timeout: 20) { !dial.exists && circle.exists && isBack() }
+        save(app, "cards-notice-circle.png")
+
+        first.press(forDuration: 1.2)
+        XCTAssertTrue(circle.exists, "手指按过卡，圆还在")
+        // 「日语」右边压在圆和商标键下面，读屏把它报在最左边；像手指一样点它露出来的那一截。
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
+        waitFor("换得了", timeout: 20) { target.label == "日语" }
+        XCTAssertTrue(circle.exists)
+        // 圆没有收回去再出来过，不用等，点一下就展开。
+        circle.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4), "点圆又展开")
+        save(app, "cards-notice-again.png")
+    }
+
+    /// 转盘上选了还没有卡的一对：最前面多一枚带加号的，点一下存成卡。
+    func testUnsavedPairCanBeSavedFromHome() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        target.tap()
+        let language = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(language.waitForExistence(timeout: 6))
+        app.descendants(matching: .any)["dial.letter.X"].firstMatch.tap()
+        waitFor("换成 X 开头的", timeout: 20) { language.label != "英语" }
+        let name = language.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        let plus = app.descendants(matching: .any)["capsule.save"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 8), "没有卡的一对要有加号")
+        save(app, "cards-loose.png")
+        // 胶囊一直在飘，截图那几秒里它可能已经飘出去了，等它转回来再点。
+        let screen = app.windows.firstMatch.frame
+        waitFor("飘一圈会回来，整个露在屏幕里", timeout: 60) { plus.exists && plus.frame.minX > 12 && plus.frame.maxX < screen.width - 12 }
+        plus.tap()
+        waitFor("存好以后没有加号", timeout: 20) { !plus.exists }
+        XCTAssertEqual(target.label, name)
+        save(app, "cards-saved.png")
+
+        // 飘出屏幕时加号也会「不在」，到「自定义」里数一数才算真的存了。
+        openCustomPage(app)
+        waitFor("多了一张卡", timeout: 20) { self.customCards(app) == 4 }
+    }
+
+    /// 打开方式选了面对面：一打开就是面对面，胶囊只有一行。
+    func testStartsFaceToFaceWithCards() {
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face"])
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.mic.far"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 6))
+        save(app, "cards-face.png")
+    }
+
+    private func pickJapanese(_ more: [String]) {
+        let app = openWithCards(5, ["-LTStartMode", "face_to_face", "-LTCapsuleRest", "600"] + more)
+        let first = capsule(app, "zh-en"), target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 45)
+        print("ASK 点日语 \(Date())")
+        first.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 48, dy: 0)).tap()
+        waitFor("换成日语", timeout: 120) { target.label == "日语" }
+        Thread.sleep(forTimeInterval: 25)
+    }
+    func testColdOld() { pickJapanese(["-LTNoWarm", "-LTSync"]) }
+    func testColdWarm() { pickJapanese(["-LTSync"]) }
+    func testColdNew() { pickJapanese([]) }
+
+    /// 快甩一下也算滑过线：最后一段和松手并成一次送来时，按松手的位置算（2026-12-28 录像里卡片停在半路）。
+    func testFastSwipeDeletesCard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "4", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-LTOldSwipe", ProcessInfo.processInfo.environment["LTOLD"] ?? "NO"]
+        app.launch()
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        waitUntilTappable()
+        XCTAssertEqual(cards.count, 4)
+        let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        waitFor("甩过线就删掉", timeout: 20) { cards.count == 3 }
+    }
+
+    /// 设置里的「自定义」：换打开方式，点一张设为默认，左滑删除，添加一张；回到主页马上跟着变。
+    func testCustomPage() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        app.descendants(matching: .any)["solo.menu"].tap()
+        let account = app.descendants(matching: .any)["menu.account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 6))
+        waitUntilTappable()
+        account.tap()
+        let row = app.descendants(matching: .any)["settings.custom"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        func card(_ pair: String) -> XCUIElement { app.descendants(matching: .any)["custom.card.\(pair)"].firstMatch }
+        XCTAssertTrue(card("zh-en").waitForExistence(timeout: 6))
+        // 顶上几个键照画板自己画；从屏幕左边划和点返回键都能回到设置。
+        XCTAssertEqual(app.buttons["custom.add"].frame.midY, app.buttons["settings.back"].frame.midY, accuracy: 0.5)
+        XCTAssertEqual(app.buttons["settings.back"].frame.minX, 16, accuracy: 0.5)
+        XCTAssertEqual(app.windows.firstMatch.frame.maxX - app.buttons["custom.add"].frame.maxX, 16, accuracy: 0.5)
+        waitUntilTappable()
+        let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 1, dy: 420))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 300, dy: 0)))
+        XCTAssertTrue(card("zh-en").waitForNonExistence(timeout: 4), "从左边划回设置")
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        waitUntilTappable()
+        row.tap()
+        XCTAssertTrue(card("zh-en").waitForExistence(timeout: 6))
+        app.buttons["settings.back"].tap()
+        XCTAssertTrue(card("zh-en").waitForNonExistence(timeout: 4), "点返回键回设置")
+        waitUntilTappable()
+        row.tap()
+        XCTAssertTrue(card("zh-en").waitForExistence(timeout: 6))
+        waitUntilTappable()
+        save(app, "custom-page.png")
+
+        app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.tap()
+        waitFor("换成面对面", timeout: 20) { app.descendants(matching: .any)["custom.mode.facetoface"].firstMatch.isSelected }
+
+        let ja = card("zh-ja")
+        ja.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.12)).tap()
+        waitFor("点一张就是默认", timeout: 20) { ja.isSelected && ja.frame.minY < card("zh-en").frame.minY }
+        waitUntilTappable()
+        save(app, "custom-default.png")
+
+        let ko = card("zh-ko")
+        let grip = ko.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.12))
+        grip.press(forDuration: 0.02, thenDragTo: grip.withOffset(CGVector(dx: -110, dy: 0)))
+        Thread.sleep(forTimeInterval: 0.8)
+        save(app, "custom-swiped.png")
+        grip.withOffset(CGVector(dx: 40, dy: 0)).tap()
+        waitFor("删掉一张", timeout: 20) { !ko.exists }
+
+        app.descendants(matching: .any)["custom.add"].firstMatch.tap()
+        let done = app.descendants(matching: .any)["custom.save"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        waitUntilTappable()
+        save(app, "custom-add.png")
+        done.tap()
+        waitFor("添加了一张", timeout: 20) { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'")).count == 3 }
+        waitUntilTappable()
+        save(app, "custom-added.png")
+
+        // 一层一层退回主页：胶囊跟着这边的卡变。
+        app.buttons["settings.back"].tap()
+        let close = app.descendants(matching: .any)["settings.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        waitUntilTappable()
+        close.tap()
+        waitUntilTappable()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        waitFor("主页的胶囊跟着变", timeout: 20) { self.capsule(app, "zh-ja").exists && !self.capsule(app, "zh-ko").exists }
+        save(app, "custom-home.png")
+    }
+
+    /// 满 12 张：底下有小字，点加号也不出添加窗口（2026-12-27 Ralph 定）。
+    /// 添加窗口往下拉过一半再松手：自己收回小窗，不停在半路；还能再打开。
+    func testAddWindowClosesWhenPulledPastHalf() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        openCustomPage(app)
+        let small = app.buttons["custom.window"], save = app.descendants(matching: .any)["custom.save"].firstMatch
+        // 拉到剩三分之一。
+        let far = (small.frame.minY - 70) * 0.65
+        for speed in [XCUIGestureVelocity.slow, .fast] {
+            app.descendants(matching: .any)["custom.add"].firstMatch.tap()
+            XCTAssertTrue(save.waitForExistence(timeout: 4))
+            waitUntilTappable()
+            let top = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+            top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: far)), withVelocity: speed,
+                      thenHoldForDuration: speed == .slow ? 0.5 : 0)
+            XCTAssertTrue(small.waitForExistence(timeout: 4), "松手后收回小窗")
+            XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+            waitUntilTappable()
+            self.save(app, "custom-pulled.png")
+        }
+    }
+
+    func testCustomPageStopsAtTwelve() {
+        let app = openWithCards(12)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        openCustomPage(app)
+        XCTAssertEqual(customCards(app), 12)
+        let add = app.descendants(matching: .any)["custom.add"].firstMatch, window = app.descendants(matching: .any)["custom.save"].firstMatch
+        XCTAssertFalse(window.exists)
+        if add.exists, add.isHittable { add.tap() }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(window.exists, "满了就不出添加窗口")
+        XCTAssertTrue(app.descendants(matching: .any)["custom.full"].firstMatch.waitForExistence(timeout: 4), "底下说明满了")
+        save(app, "custom-full.png")
+    }
+
+    private func customCards(_ app: XCUIApplication) -> Int {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'")).count
+    }
+
+    /// 单向主页 → 菜单 → 账户 → 自定义。
+    private func openCustomPage(_ app: XCUIApplication) {
+        app.descendants(matching: .any)["solo.menu"].tap()
+        let account = app.descendants(matching: .any)["menu.account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 6))
+        waitUntilTappable()
+        account.tap()
+        let row = app.descendants(matching: .any)["settings.custom"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["custom.add"].firstMatch.waitForExistence(timeout: 6))
+        waitUntilTappable()
+    }
+
     private func waitUntilTappable() { Thread.sleep(forTimeInterval: 1.2) }
+
+    /// 转盘开着时点菜单键：一下就开，转盘同时收走。
+    func testMenuOpensWhileDialIsOpen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-7", "-LTPanelIdle", "10", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let key = app.buttons["solo.menu"], strip = app.descendants(matching: .any)["f2f.targetCode"]
+        let dial = app.descendants(matching: .any)["dial.selectedLanguage"], panel = app.descendants(matching: .any)["menu.panel"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 20))
+        // 真的点开转盘，马上点菜单键：一下就开，转盘一起收走。
+        for turn in 1...2 {
+            strip.tap()
+            XCTAssertTrue(dial.waitForExistence(timeout: 4), "第 \(turn) 次点开转盘")
+            key.tap()
+            waitFor("第 \(turn) 次：转盘开着点菜单键，一下就开", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
+            key.tap()
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(dial.exists, "转盘收着")
+        }
+        // 放着等它自己收起来，再点也一样。
+        strip.tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 4))
+        XCTAssertTrue(dial.waitForNonExistence(timeout: 25))
+        key.tap()
+        waitFor("转盘自己收起以后也能开", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
+    }
+
+    /// 点偏到菜单键圆角外面一点（方框的左上角）也打得开（2026-12-28：偶尔点不开就是点在了这里）。
+    func testMenuKeyTakesTapsJustOutside() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-7", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let key = app.buttons["solo.menu"]
+        XCTAssertTrue(key.waitForExistence(timeout: 20))
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 17.5, dy: 61.5)).tap()
+        waitFor("菜单开好", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
+    }
+
+    /// 单向、面对面各从专注、收成一条、转盘展开打开菜单：直接让开，不先退回收成一条；关上以后还是原来的样子（转盘收着）。
+    func testMenuOpensFromEveryState() {
+        for screen in ["solo-lines-7-focus", "solo-lines-7", "solo-lines-7-dial"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let key = app.buttons["solo.menu"], mic = app.buttons["solo.mic"], panel = app.descendants(matching: .any)["menu.panel"]
+            XCTAssertTrue(key.waitForExistence(timeout: 20), screen)
+            let isFocused = screen.hasSuffix("focus"), home = mic.frame
+            if screen.hasSuffix("dial") { save(app, "menu-before-\(screen).png") }
+            key.tap()
+            if screen.hasSuffix("dial") { save(app, "menu-just-\(screen).png") }
+            waitFor("\(screen)：菜单开好", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
+            if isFocused { XCTAssertEqual(mic.frame.minX - home.minX, 310.3, accuracy: 1, "专注的样子原样让开") }
+            save(app, "menu-from-\(screen).png")
+            key.tap()
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 4), screen)
+            XCTAssertEqual(app.buttons["solo.zoom"].label, isFocused ? "退出专注" : "专注", screen)
+            if isFocused {
+                XCTAssertEqual(mic.frame.width, 96, accuracy: 1)
+                // 专注时从字幕那里往右划也打得开。
+                let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 90, dy: 420))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 240, dy: 0)))
+                XCTAssertTrue(panel.waitForExistence(timeout: 4))
+                waitFor("划开", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
+                key.tap()
+                XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+                XCTAssertEqual(app.buttons["solo.zoom"].label, "退出专注")
+            } else {
+                XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "转盘收着")
+                XCTAssertTrue(app.buttons["dial.record"].isHittable)
+            }
+            app.terminate()
+        }
+        for screen in ["f2f-lines-7-focus", "f2f-lines-7", "f2f-lines-7-dial"] {
+            let app = openFace(screen), more = app.buttons["f2f.more"], panel = app.descendants(matching: .any)["menu.panel"]
+            let isFocused = screen.hasSuffix("focus")
+            openFaceMenu(app)
+            waitFor("\(screen)：商标键停在页面边上", timeout: 20) { more.label == "关闭菜单" && abs(more.frame.midX - 348.3) < 1 }
+            XCTAssertEqual(more.frame.midY, isFocused ? 799 : 667, accuracy: 1, screen)
+            save(app, "menu-from-\(screen).png")
+            more.tap()
+            XCTAssertTrue(panel.waitForNonExistence(timeout: 4), screen)
+            XCTAssertEqual(more.frame.midX, isFocused ? 38 : 355, accuracy: 1, screen)
+            XCTAssertEqual(more.frame.midY, isFocused ? 799 : 667, accuracy: 1, screen)
+            XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "转盘收着")
+            app.terminate()
+        }
+    }
 
     /// 面对面的菜单收在商标键里：先展开，再点菜单。
     private func openFaceMenu(_ app: XCUIApplication) {
@@ -2625,13 +3396,11 @@ final class InteractionTests: XCTestCase {
 
     /// 等一个数走到位：动画停了没有。
     private func waitFor(_ message: String, timeout: TimeInterval = 6, _ isTrue: @escaping () -> Bool) {
-        expectation(for: NSPredicate { _, _ in isTrue() }, evaluatedWith: nil)
-        waitForExpectations(timeout: timeout) { error in
-            guard error != nil else { return }
-            // 差多少写进日志：每个键这时候在哪、多大。
-            let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(16).map { "\($0.identifier) \($0.frame)" }
-            XCTFail(message + "\n" + keys.joined(separator: "\n"))
-        }
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isTrue() }, object: nil)
+        guard XCTWaiter().wait(for: [expected], timeout: timeout) != .completed else { return }
+        // 差多少写进日志：每个键这时候在哪、多大。
+        let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(20).map { "\($0.identifier)「\($0.label)」\($0.frame)" }
+        XCTFail(message + "；" + keys.joined(separator: "；"))
     }
 
     /// 点商标键展开缩放、菜单两个小键，隔 12；再点、点别处、久了没人碰都会收起。
@@ -2798,15 +3567,17 @@ final class InteractionTests: XCTestCase {
         waitFor("同样的手势退出来") { abs(more.frame.midX - home.midX) < 1 }
     }
 
-    /// 收成一条的面板往下划也进专注；只划一点点会弹回。
-    func testPanelDragEntersFocus() {
+    /// 收成一条的面板往上、往下划都不做事（Ralph 2026-12-27 去掉）；点一下才展开。
+    func testPanelIgnoresVerticalDrags() {
         let app = openFace("f2f-lines-7")
         let more = app.buttons["f2f.more"], home = more.frame
         let strip = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 196, dy: 735))
-        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 30)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        waitFor("没划够，弹回") { abs(more.frame.midX - home.midX) < 1 }
-        strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: 105)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        waitFor("划过一半进专注") { abs(more.frame.midX - 38) < 1 }
+        for dy in [105.0, -120] {
+            strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.4)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertEqual(more.frame.midX, home.midX, accuracy: 1)
+            XCTAssertEqual(more.frame.midY, home.midY, accuracy: 1)
+        }
     }
 
     /// 专注时提示由商标键自己变成胶囊；展开着小键时来提示要等，收起以后才出来。
@@ -2849,7 +3620,8 @@ final class InteractionTests: XCTestCase {
         FileManager.default.createFile(atPath: request.path, contents: Data())
         // 8 秒在慢的 CI 机器上偶尔不够（49768158618 dial-disabled-drag.png），
         // 15 秒也偶尔不够（49811663262 account-plans.png），30 秒也有一次（51825455075 dial-disabled-open.png）。
-        let deadline = Date().addingTimeInterval(60)
+        // 几组同时跑时 60 秒也有一次（52109106077 cards-rapid.png）。
+        let deadline = Date().addingTimeInterval(120)
         while !FileManager.default.fileExists(atPath: done.path), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }

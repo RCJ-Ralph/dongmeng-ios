@@ -6,6 +6,9 @@ import Foundation
 /// 切到面对面：正中那句问候语一个字一个字删掉，剩下的光标弯下去躺平、分成两截往两边跑，身后留下分隔线，
 /// 跑到头各拐一个弯，变成两边那两句的光标，再打出两句问候语。切回来倒着走。
 /// 半路再点一次，从眼前写到的那个字接着删、接着打，不跳。
+///
+/// 节奏（2026-12-27 Ralph 定）：白圈跟手先到，其余一起落定。删字、跑线压紧，打字的顿挫留着；两句各按自己的快慢打，
+/// 字少的最多放慢 15%、最多晚 0.15 秒开口，两边的光标一起收。翻译卡（`CapsuleMerge`）也停在那时候。
 public struct ModeSwitch: Equatable, Sendable {
     /// 三句问候语：单向正中那句，面对面我方、对方那句。
     public enum Place: Int, CaseIterable, Sendable {
@@ -84,22 +87,51 @@ public struct ModeSwitch: Equatable, Sendable {
         set { sentences[place.rawValue] = newValue }
     }
 
-    /// 对方那句比我方晚 0.1 秒开始。
-    private var bothTime: Double { max(self[.near].rhythm.duration, self[.far].rhythm.duration + 0.1) }
+    /// 切换时打字：比平时快一点，长句压到半秒，短句也不一闪而过。
+    private static func typing(_ duration: Double, least: Double) -> Double { max(least, min(0.5, 0.85 * duration)) }
+    private static func deleting(_ count: Int, isFace: Bool) -> Double {
+        isFace ? min(0.15, 0.09 + 0.006 * Double(count)) : min(0.16, 0.09 + 0.005 * Double(count))
+    }
+    private static let pause = 0.02, lineTime = 0.34
+
+    /// 两句里长的那句打多久。
+    private var bothTime: Double { max(self[.near].rhythm.duration, self[.far].rhythm.duration) }
+    private var faceTyping: Double { Self.typing(bothTime, least: 0.36) }
+    /// 两句一起打的时候，这一句晚多少开口、占几成。
+    private func pace(for place: Place) -> (wait: Double, part: Double) {
+        let part = bothTime > 0 ? min(1, 1.15 * self[place].rhythm.duration / bothTime) : 1
+        return (min(1 - part, 0.15 / faceTyping), part)
+    }
+    /// 这一句打出了 `share`，两句一起是走到了哪。
+    private func whole(_ place: Place, at share: Double) -> Double {
+        let own = pace(for: place)
+        return share >= 1 ? 1 : own.wait + share * own.part
+    }
+
+    /// 从头切到 `isFace` 那一边，到最后一个字打出来要多久。翻译卡照它走。
+    public func turnTime(toFace isFace: Bool) -> Double {
+        if isFace { return Self.deleting(self[.solo].rhythm.count, isFace: true) + Self.pause + Self.lineTime + faceTyping }
+        let count = max(self[.near].rhythm.count, self[.far].rhythm.count)
+        return Self.deleting(count, isFace: false) + Self.lineTime + Self.typing(self[.solo].rhythm.duration, least: 0.3)
+    }
 
     // MARK: - 动作
 
     /// 换了一句问候语。`types`：从头打出来，只在这一句正显示着、没在切换时有用。
     public mutating func say(_ rhythm: TypingRhythm, at place: Place, types: Bool) {
+        let changes = self[place].rhythm.count > 0
         self[place].rhythm = rhythm
         self[place].held = nil
-        if types { type(place) }
+        if types { type(place, after: changes ? Self.changeTime : 0) }
     }
 
+    /// 换了一句：旧的先淡掉，这么久以后才打新的第一个字。
+    public static let changeTime = 0.14
+
     /// 把这一句从头打一遍。
-    public mutating func type(_ place: Place) {
+    public mutating func type(_ place: Place, after wait: Double = 0) {
         guard isStill, isFace == (place != .solo) else { return }
-        self[place].own = 0
+        self[place].own = -wait / max(self[place].rhythm.duration, 0.01)
         self[place].blink = nil
     }
 
@@ -117,8 +149,8 @@ public struct ModeSwitch: Equatable, Sendable {
         let nearSeen = seen[Place.near.rawValue], farSeen = seen[Place.far.rawValue], centerSeen = seen[Place.solo.rawValue]
         if next {
             solo = center.rhythm.progress(left: centerSeen)
-            face = min(near.rhythm.progress(written: nearSeen) * near.rhythm.duration,
-                       farSeen > 0 ? 0.1 + far.rhythm.progress(written: farSeen) * far.rhythm.duration : 0) / bothTime
+            // 打到哪了，取走得慢的那句；多出来的字 `held` 留着。
+            face = min(whole(.near, at: near.rhythm.progress(written: nearSeen)), whole(.far, at: far.rhythm.progress(written: farSeen)))
         } else {
             solo = center.rhythm.progress(written: centerSeen)
             face = max(near.rhythm.progress(left: nearSeen), far.rhythm.progress(left: farSeen))
@@ -155,7 +187,7 @@ public struct ModeSwitch: Equatable, Sendable {
             var rest = dt
             while rest > 0 {
                 let h = min(rest, Self.tick)
-                Self.pull(&progress, &speed, to: goal, response: 0.5, damping: 1, h)
+                Self.pull(&progress, &speed, to: goal, response: 0.75, damping: 1, h)
                 Self.pull(&ring, &ringSpeed, to: goal, response: 0.44, damping: 0.8, h)
                 Self.pull(&key, &keySpeed, to: goal, response: isFace ? 0.9 : 0.55, damping: 1, h)
                 rest -= Self.tick
@@ -177,8 +209,9 @@ public struct ModeSwitch: Equatable, Sendable {
             for place in Place.allCases { self[place].own = 1 }
             return
         }
-        let soloCount = Double(self[.solo].rhythm.count)
-        let faceCount = Double(max(self[.near].rhythm.count, self[.far].rhythm.count))
+        let soloCount = self[.solo].rhythm.count
+        let faceCount = max(self[.near].rhythm.count, self[.far].rhythm.count)
+        let soloTyping = Self.typing(self[.solo].rhythm.duration, least: 0.3), faceTyping = self.faceTyping
         var rest = dt
         while rest > 0 {
             let h = min(rest, Self.tick)
@@ -187,24 +220,24 @@ public struct ModeSwitch: Equatable, Sendable {
             if !scene.greetsSolo { solo = 1 - goal }
             if !scene.greetsFace { face = goal }
             if isFace {
-                solo = Self.approach(solo, 0, h / min(0.28, 0.13 + 0.011 * soloCount))
+                solo = Self.approach(solo, 0, h / Self.deleting(soloCount, isFace: true))
                 if solo > 0 || line > 0 { beat = 0 }
                 if solo == 0 {
-                    var goes = progress > 0.55
+                    var goes = progress > 0.3
                     if scene.greetsSolo {
                         goes = line > 0
                         if !goes {
                             beat += h
-                            goes = beat > 0.045
+                            goes = beat > Self.pause
                         }
                     }
-                    if goes { line = Self.approach(line, 1, h / 0.52) }
+                    if goes { line = Self.approach(line, 1, h / Self.lineTime) }
                 }
-                if line == 1 { face = Self.approach(face, 1, h / bothTime) }
+                if line == 1 { face = Self.approach(face, 1, h / faceTyping) }
             } else {
-                face = Self.approach(face, 0, h / min(0.26, 0.13 + 0.009 * faceCount))
-                if face == 0, scene.greetsFace || progress < 0.45 { line = Self.approach(line, 0, h / 0.48) }
-                if line == 0 { solo = Self.approach(solo, 1, h / self[.solo].rhythm.duration) }
+                face = Self.approach(face, 0, h / Self.deleting(faceCount, isFace: false))
+                if face == 0, scene.greetsFace || progress < 0.7 { line = Self.approach(line, 0, h / Self.lineTime) }
+                if line == 0 { solo = Self.approach(solo, 1, h / soloTyping) }
             }
         }
         guard isStill else { return }
@@ -252,8 +285,8 @@ public struct ModeSwitch: Equatable, Sendable {
     private func share(_ place: Place) -> Double {
         if place == .solo { return solo }
         if !isFace { return face }
-        let time = face * bothTime, duration = self[place].rhythm.duration
-        return max(0, min(1, (place == .near ? time : time - 0.1) / duration))
+        let own = pace(for: place)
+        return max(0, min(1, (face - own.wait) / own.part))
     }
 
     /// 光标正跟着这一句走。
@@ -261,13 +294,23 @@ public struct ModeSwitch: Equatable, Sendable {
         if scene.isCalm { return false }
         if isStill { return self[place].own < 1 && isFace == (place != .solo) }
         if place == .solo { return scene.greetsSolo && line == 0 && solo < 1 }
-        guard scene.greetsFace, line == 1, face < 1 else { return false }
-        return place == .far || !isFace || face * bothTime < self[.near].rhythm.duration + 0.05
+        return scene.greetsFace && line == 1 && face < 1
     }
 
     /// 这一句的光标有多亮。同一时刻只会有线或者光标，不会一起出现。
     public func caret(_ place: Place, in scene: Scene) -> Double {
-        if isTyping(place, in: scene) { return 1 }
+        isTyping(place, in: scene) ? 1 : blink(place)
+    }
+
+    /// 不算光标闪到哪：打完以后只有光标还在闪，别的都不用跟着它重画。
+    public var withoutBlink: ModeSwitch {
+        var next = self
+        for place in Place.allCases { next[place].blink = nil }
+        return next
+    }
+
+    /// 打完以后光标闪到有多亮，没在闪是 0。
+    public func blink(_ place: Place) -> Double {
         guard isStill, let blink = self[place].blink else { return 0 }
         let x = blink / Self.blinkTime
         switch x {
@@ -290,7 +333,7 @@ public struct ModeSwitch: Equatable, Sendable {
     }
 
     /// 单向的字幕有多亮：先淡完，新的才浮出来。
-    public var soloOpacity: Double { 1 - Self.soft(progress, 0, 0.42) }
+    public var soloOpacity: Double { 1 - Self.soft(progress, 0, 0.3) }
     /// 面对面的字幕有多亮。
     public var faceOpacity: Double { Self.soft(progress, 0.4, 0.95) }
     /// 两边语言名有多亮。

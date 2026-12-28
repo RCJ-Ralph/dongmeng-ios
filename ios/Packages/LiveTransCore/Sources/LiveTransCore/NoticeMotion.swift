@@ -89,6 +89,8 @@ public struct NoticeMotion: Equatable, Sendable {
 
     /// 从菜单键里挤出来多少。
     public var out: CGFloat { outSpring.value }
+    /// 旁边的东西该让出多少。减弱动态效果时 `out` 一直是 1，没有消息就不用让；淡出的途中还让着，淡完才收回。
+    public var room: CGFloat { notice == nil ? 0 : max(0, out) }
     /// 0 连着，1 刚断，2 尖角收完。
     public var cut: CGFloat { cutSpring.value }
     /// 0 是圆，1 全拉开。
@@ -211,7 +213,7 @@ public struct NoticeMotion: Equatable, Sendable {
         }
         outSpring.pull(dt, to: outTo, response: (isComing ? 0.6 : 0.34) * haste, damping: isComing ? 0.86 : 1)
         cutSpring.pull(dt, to: cutTo, response: (isComing ? 0.52 : 0.22) * haste, damping: 1)
-        swellSpring.pull(dt, to: 0, response: 0.36, damping: 0.5)
+        swellSpring.pull(dt, to: 0, response: 0.36 * haste, damping: 0.5)
         lengthSpring.pull(dt, to: lastLength, response: 0.46, damping: 1)
         if !isComing, !isFocused, before > 0.14, out <= 0.14 { swellSpring.velocity = 0.6 }
     }
