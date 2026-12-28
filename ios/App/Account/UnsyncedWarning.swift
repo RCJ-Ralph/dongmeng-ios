@@ -90,6 +90,6 @@ struct UnsyncedWarning: View {
     private func close(leaving: Bool) {
         guard !closing else { return }
         closing = true
-        withAnimation(.easeOut(duration: 0.18)) { shown = false } completion: { onClose(leaving) }
+        withAnimation(LT.Motion.quick) { shown = false } completion: { onClose(leaving) }
     }
 }
