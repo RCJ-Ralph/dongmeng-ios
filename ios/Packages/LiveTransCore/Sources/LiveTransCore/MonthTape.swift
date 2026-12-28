@@ -65,9 +65,10 @@ public struct MonthTape: Sendable {
     }
 
     /// 要画出来的月份：眼前的、要去的，离得近时中间的也画，滚过去的路上不空。
-    public func shown(here: Int, going: Int) -> [Int] {
+    /// `reach`：旁边的月画几层。0 是只画眼前的（刚打开时），3 是全画。
+    public func shown(here: Int, going: Int, reach: Int = 3) -> [Int] {
         let last = first + count - 1
-        func around(_ from: Int, _ to: Int) -> [Int] { Array(max(first, min(from, last) - 2)...min(last, max(to, first) + 3)) }
+        func around(_ from: Int, _ to: Int) -> [Int] { Array(max(first, min(from, last) - min(reach, 2))...min(last, max(to, first) + min(reach, 3))) }
         if abs(here - going) <= 8 { return around(min(here, going), max(here, going)) }
         return Array(Set(around(here, here) + around(going, going))).sorted()
     }

@@ -40,6 +40,15 @@ final class MonthTapeTests: XCTestCase {
     }
 
     /// 近的一路都画，远的只画两头。
+    func testNeighboursComeInLayers() {
+        XCTAssertEqual(tape.shown(here: now, going: now, reach: 0), [now])
+        XCTAssertEqual(tape.shown(here: now, going: now, reach: 1), [now - 1, now, now + 1])
+        XCTAssertEqual(tape.shown(here: now, going: now, reach: 3), tape.shown(here: now, going: now))
+        // 刚打开就点去别的月：两头和中间都有，路上不空。
+        XCTAssertEqual(tape.shown(here: now, going: now + 2, reach: 0), [now, now + 1, now + 2])
+        XCTAssertEqual(tape.shown(here: now, going: now + 40, reach: 0), [now, now + 40])
+    }
+
     func testShownMonths() {
         XCTAssertEqual(tape.shown(here: now, going: now), Array((now - 2)...(now + 3)))
         XCTAssertEqual(tape.shown(here: now, going: now - 6), Array((now - 8)...(now + 3)))

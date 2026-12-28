@@ -33,6 +33,8 @@ struct ArchiveMonthView: View {
     /// 滚到了哪个月：只画它前后几个月。
     @State private var here: Int
     @State private var reel: Reel
+    /// 旁边的月画了几层。刚打开只画眼前这个月，进场走完再一层一层补，不让打开那一下卡住。
+    @State private var reach = 0
     @State private var swipe = SwipeGuard()
     @State private var recordSwipe = SwipeGuard()
     @Environment(\.archiveKeyCenter) private var keyCenter
@@ -120,7 +122,7 @@ struct ArchiveMonthView: View {
         return ScrollViewReader { scroll in
             ScrollView {
                 MonthColumn(height: tape.height(row: row, gap: gap)) {
-                    ForEach(tape.shown(here: here, going: current), id: \.self) { key in
+                    ForEach(tape.shown(here: here, going: current, reach: reach), id: \.self) { key in
                         page(key, isCurrent: key == current, selected: selected, entries: entries)
                             .layoutValue(key: MonthColumn.Top.self, value: tape.top(key, row: row, gap: gap))
                             // 别的月被裁掉了，旁白也不读；换月用标题上的操作。
@@ -140,6 +142,13 @@ struct ArchiveMonthView: View {
                 scroll.scrollTo(current, anchor: .top)
             }
             .onChange(of: shownMonth) { _, _ in follow(scroll) }
+            .task {
+                while reach < 3 {
+                    try? await Task.sleep(for: .milliseconds(reach == 0 ? 400 : 60))
+                    guard !Task.isCancelled else { return }
+                    if reach < 3 { reach += 1 }
+                }
+            }
         }
     }
 
@@ -175,6 +184,7 @@ struct ArchiveMonthView: View {
         guard reel.isPlaced else { return }
         if here != key {
             here = key
+            reach = 3
             PageSwipeTrace.note("month \(key / 12)-\(key % 12 + 1)")
         }
         if reel.at.arrive(key, at: Date()) { shownMonth = MonthKey.start(key) }

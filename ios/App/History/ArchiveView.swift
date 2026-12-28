@@ -595,10 +595,16 @@ struct MonthGrid: View, Equatable {
 
     private var calendar: Calendar { ArchiveData.calendar }
 
+    private func number(of day: Date) -> Int {
+        calendar.isDate(day, equalTo: month, toGranularity: .month) ? calendar.component(.day, from: day) : 0
+    }
+
     var body: some View {
         let days = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
         let leading = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
         let rows = (leading + days + 6) / 7
+        // 今天、选中的是这个月几号；不在这个月是 0。一个月算一次，不用每格都算。
+        let todayNumber = number(of: today), selectedNumber = selected.map(number(of:)) ?? 0
         VStack(spacing: 0) {
             if showsWeekdays { WeekdayRow() }
             ForEach(0..<rows, id: \.self) { row in
@@ -607,8 +613,8 @@ struct MonthGrid: View, Equatable {
                         let number = row * 7 + column - leading + 1
                         if number >= 1, number <= days,
                            let date = calendar.date(byAdding: .day, value: number - 1, to: month) {
-                            let isSelected = selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-                            DayCell(date: date, number: number, tag: tag, isToday: calendar.isDate(date, inSameDayAs: today),
+                            let isSelected = number == selectedNumber
+                            DayCell(date: date, number: number, tag: tag, isToday: number == todayNumber,
                                     isSelected: isSelected,
                                     colors: entries.on(date).map(\.color),
                                     action: { if isSelected { open(.day(date)) } else { pick(date) } })
