@@ -43,6 +43,9 @@ enum CapsuleFace {
 
     private static let font = UIFont(name: LTFont.HanWeight.medium.name, size: 14) ?? .systemFont(ofSize: 14, weight: .medium)
 
+    /// 字的顶从哪画起。这款字体上面留的空比下面多，按整行居中会偏低；汉字和大写字母的正中都在基线往上 0.376 个字高。
+    private static let textTop = height / 2 + 0.376 * font.pointSize - font.ascender
+
     private struct Key: Hashable {
         let capsule: CardCapsule
         let isOn: Bool
@@ -145,11 +148,11 @@ enum CapsuleFace {
             let (from, to) = names(capsule)
             var x = picture.maxX + gap
             let first = text(from, color), second = text(to, color)
-            first.draw(at: CGPoint(x: x, y: (height - first.size().height) / 2))
+            first.draw(at: CGPoint(x: x, y: textTop))
             x += ceil(first.size().width) + arrowGap
             drawArrows(at: CGRect(x: x, y: (height - arrow) / 2, width: arrow, height: arrow), color.withAlphaComponent(0.6), context.cgContext)
             x += arrow + arrowGap
-            second.draw(at: CGPoint(x: x, y: (height - second.size().height) / 2))
+            second.draw(at: CGPoint(x: x, y: textTop))
             if capsule.hasButton { drawButton(buttonFrame(width: size.width), isDone: capsule.style == .justSaved) }
         }
     }
