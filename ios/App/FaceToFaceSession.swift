@@ -205,6 +205,10 @@ final class FaceToFaceSession {
             guard let self, !stopped else { return }
             // 电话、闹钟占着麦克风：对话和录音都留着，等它结束再接着收。
             if microphone.isInterrupted {
+                // 挂断以后重新数次数。后台时间先不还：电话很短的话，挂断了还接得上。
+                reopening?.cancel()
+                reopening = nil
+                reopen = ReopenPlan()
                 reportTaken()
                 return
             }
@@ -225,7 +229,7 @@ final class FaceToFaceSession {
         let inBackground = UIApplication.shared.applicationState == .background
         switch reopen.next(isTaken: AudioSessionSetup.isTaken(error), inBackground: inBackground) {
         case .retry(let delay):
-            if inBackground, reopenHold == nil { reopenHold = BackgroundHold {} }
+            if inBackground, reopenHold == nil { reopenHold = BackgroundHold { [weak self] in self?.reopenHold = nil } }
             reopening?.cancel()
             reopening = Task { [weak self] in
                 guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self, !stopped else { return }
@@ -459,10 +463,29 @@ final class FaceToFaceSession {
                 // 已经取消的不算失败：不盖掉真正的原因，也不动后来的那次申请。
                 guard let self, !stopped, !Task.isCancelled else { return }
                 opening = nil
-                let pending = turns.values.filter { $0.authorization == nil }
-                for turn in pending { complete(turn.id) }
-                onError?(AppModel.describe(error))
+                // 服务正在重启：等着的句子声音都还在，隔几秒再申请，和连不上时一样最多等 20 秒。等够了的那句才提示。
+                var delay: TimeInterval?, hasLost = false
+                for turn in turns.values where turn.authorization == nil {
+                    if TurnRetry.isComingBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
+                        delay = min(next, delay ?? next)
+                    } else {
+                        complete(turn.id)
+                        hasLost = true
+                    }
+                }
+                if hasLost || delay == nil { onError?(AppModel.describe(error)) }
+                if let delay { requestAuthorization(after: delay) }
             }
+        }
+    }
+
+    private func requestAuthorization(after delay: TimeInterval) {
+        reportWaiting()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            // 这一会儿里可能已经申请到了，或者等着的句子都没了。
+            guard let self, !stopped, usableAuthorization == nil, turns.values.contains(where: { $0.authorization == nil }) else { return }
+            requestAuthorization()
         }
     }
 
@@ -508,8 +531,8 @@ final class FaceToFaceSession {
             // 不认这份授权：以后也不用它了。
             let isRefused = code == AgentProtocol.invalidAuthorization
             if isRefused, let used = turn.authorization, authorization === used { authorization = nil }
-            // 上游自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。用的人太多就隔几秒再试。
-            if isRefused || AgentProtocol.isBusy(code: code) || AgentProtocol.isUpstreamDrop(code: code, message: message) {
+            // 上游没连上、自己断开、服务重启、授权不认：声音都还在，自动再翻一次；还不行才提示。用的人太多就隔几秒再试。
+            if TurnRetry.cause(code: code, message: message) != nil {
                 turn.refusal = AgentProtocol.errorText(code: code, message: message)
                 if reconnect(turn, after: AgentProtocolError(code)) { return }
             }
@@ -644,8 +667,7 @@ final class FaceToFaceSession {
         guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
         let reason = (error as? AgentProtocolError)?.description
         let cause: TurnRetry.Cause
-        if let reason, AgentProtocol.isBusy(code: reason) { cause = .busy }
-        else if let reason, AgentProtocol.isStartingUp(code: reason) { cause = .startingUp }
+        if let reason { cause = TurnRetry.cause(code: reason) ?? .dropped }
         else if code == .badServerResponse || code == .cannotConnectToHost { cause = .unreachable }
         else { cause = .dropped }
         guard let delay = turn.retry.next(cause, at: Date()) else { return false }

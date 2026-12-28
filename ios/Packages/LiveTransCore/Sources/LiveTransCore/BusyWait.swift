@@ -34,6 +34,20 @@ public struct TurnRetry: Sendable {
 
     public init() {}
 
+    /// 服务端报了这个错，留着声音再试该算哪一种；nil 是再试也一样（没配好、被拒绝、参数不对），直接提示。
+    public static func cause(code: String, message: String = "") -> Cause? {
+        if AgentProtocol.isBusy(code: code) { return .busy }
+        if AgentProtocol.isStartingUp(code: code) { return .startingUp }
+        return code == AgentProtocol.invalidAuthorization || AgentProtocol.isUpstreamDrop(code: code, message: message) ? .dropped : nil
+    }
+
+    /// 申请会话没成，过几秒会不会好：正在重启、连不上门、线刚断。额度用完、要重新登录、没有网的不算，马上提示。
+    public static func isComingBack(_ error: Error) -> Bool {
+        if let error = error as? CloudAPIError { return (502...504).contains(error.statusCode) }
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.badServerResponse, .cannotConnectToHost, .networkConnectionLost].contains(code)
+    }
+
     /// 等人少、等服务起来合在一起最多 20 秒，不占用断线的那一次。
     public mutating func next(_ cause: Cause, at now: Date, delay: TimeInterval = .random(in: 3...5)) -> TimeInterval? {
         guard cause != .dropped else {

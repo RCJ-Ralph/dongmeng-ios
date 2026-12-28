@@ -24,9 +24,9 @@ defaults:
     shell: bash
 jobs:
   compile:
-    name: 用量和统计的加载
+    name: 加载、添加窗口、看旧句子
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +54,7 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 测试
-        run: scripts/ci-load.sh
+        run: scripts/ci-load2.sh
       - name: 加密截图和日志
         if: always()
         run: |

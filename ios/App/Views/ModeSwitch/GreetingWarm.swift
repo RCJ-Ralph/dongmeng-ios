@@ -22,13 +22,18 @@ import UIKit
             for (language, text) in words {
                 let greeting = language.greetingFont(GreetingLayout.size)
                 measure(text, greeting)
-                // 底下那行语言名是系统半粗体，中日韩、阿拉伯这些字要另找后备字体，也得先读。
-                let name = UIFont.systemFont(ofSize: 15, weight: .semibold)
-                measure(language.nativeName, name)
+                let name = readName(of: language)
                 _ = TypingRhythm(text)
                 await keep(greeting, name)
             }
         }
+    }
+
+    /// 底下那行语言名是系统半粗体，中日韩、阿拉伯这些字要另找后备字体，也得先读。
+    @discardableResult nonisolated static func readName(of language: DialLanguage) -> UIFont {
+        let name = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        measure(language.nativeName, name)
+        return name
     }
 
     /// 排一行、量一次笔画：字体和后备字体都会真的读进来。

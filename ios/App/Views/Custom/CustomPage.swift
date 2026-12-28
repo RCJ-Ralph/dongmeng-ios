@@ -194,7 +194,8 @@ struct CustomPage: View {
             wheels?.refresh(pairs)
         }
         let end: CGFloat = isOpen ? 1 : 0
-        let flung = Fling.initialVelocity(from: open, to: end, speed: speed)
+        // 快到头了还甩得很快，不封顶会冲过头再弹回来。
+        let flung = max(-15, min(15, Fling.initialVelocity(from: open, to: end, speed: speed)))
         withAnimation(reduceMotion || flung == 0 ? spring : .interpolatingSpring(stiffness: 230, damping: 27, initialVelocity: flung)) { open = end }
         withAnimation(trailing) { late = end }
     }

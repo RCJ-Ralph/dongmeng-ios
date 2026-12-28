@@ -19,7 +19,11 @@ import LiveTransCore
     private(set) var isMoving = false
     /// 状态胶囊该在面对面那一行了：旧的先淡完，新的才浮出来。
     private(set) var showsFaceCapsule: Bool
-    @ObservationIgnored private var texts: [ModeSwitch.Place: String] = [:]
+    /// 现在画着的那一句。换了语言，新的一句在后台排好才换上来，之前一直是旧的。
+    private(set) var shown: [ModeSwitch.Place: Phrase] = [:]
+    /// 最后要的那一句，可能还在排。
+    @ObservationIgnored private var asked: [ModeSwitch.Place: Phrase] = [:]
+    @ObservationIgnored private var waits: [ModeSwitch.Place: Task<Void, Never>] = [:]
     @ObservationIgnored private var layouts: [ModeSwitch.Place: (key: GreetingLayout.Key, layout: GreetingLayout)] = [:]
     @ObservationIgnored private var ticker: FrameTicker?
     /// 截图用：停在切换的第几帧。
@@ -51,13 +55,53 @@ import LiveTransCore
         run()
     }
 
+    /// 一句问候语，和它是哪种语言。
+    struct Phrase: Equatable, Sendable {
+        var text: String
+        var language: String
+    }
+
     /// 这一处的问候语。换了一句就从头打一遍；截图时、接着开场进来时，第一句直接是整句（`typesFirst`）。
-    func say(_ text: String, at place: ModeSwitch.Place, typesFirst: Bool = true) {
-        guard texts[place] != text else { return }
-        let types = texts[place] != nil || (typesFirst && LaunchScreen.name == nil)
-        texts[place] = text
-        change { $0.say(TypingRhythm(text), at: place, types: types) }
-        if stillFrames == nil { run() } else { freeze() }
+    /// 第一句马上要用，当场排；后面换的都在后台排：换一种文字，第一次要读字体文件和分词数据，当场读画面会停住。
+    func say(_ next: Phrase, at place: ModeSwitch.Place, typesFirst: Bool = true) {
+        guard asked[place] != next else { return }
+        let isFirst = asked[place] == nil, isSameText = asked[place]?.text == next.text
+        asked[place] = next
+        waits[place]?.cancel()
+        waits[place] = nil
+        // 换过去又换回来，新的还没上过屏，原来那句就不动。
+        if shown[place] == next { return }
+        if isSameText, shown[place]?.text == next.text {
+            // 字没变，只换了字体，不用重打。
+            shown[place] = next
+            return
+        }
+        guard !isFirst, stillFrames == nil else {
+            shown[place] = next
+            change { $0.say(TypingRhythm(next.text), at: place, types: !isFirst || (typesFirst && LaunchScreen.name == nil)) }
+            if stillFrames == nil { run() } else { freeze() }
+            return
+        }
+        var key = layouts[place]?.key
+        key?.text = next.text
+        key?.language = next.language
+        waits[place] = Task { @MainActor [weak self] in
+            let ready = await Self.prepare(next, key)
+            // 正在切换模式：旧的那句删到一半，等停稳了再换。
+            while self?.isTurning == true, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
+            guard let self, let ready, !Task.isCancelled, asked[place] == next else { return }
+            if let key, let layout = ready.layout { layouts[place] = (key, layout) }
+            shown[place] = next
+            change { $0.say(ready.rhythm, at: place, types: true) }
+            run()
+        }
+    }
+
+    /// 不在主线程上做。排到之前又换了别的，就不排了。
+    private nonisolated static func prepare(_ greeting: Phrase, _ key: GreetingLayout.Key?) async -> (rhythm: TypingRhythm, layout: GreetingLayout?)? {
+        guard !Task.isCancelled else { return nil }
+        if let language = DialLanguage.all.first(where: { $0.id == greeting.language }) { GreetingWarm.readName(of: language) }
+        return (TypingRhythm(greeting.text), key.map { GreetingLayout($0) })
     }
 
     func turn(toFace isFace: Bool) {
@@ -121,7 +165,7 @@ import LiveTransCore
 
     private func freeze() {
         var next = ModeSwitch(isFace: !turn.isFace)
-        for (place, text) in texts { next.say(TypingRhythm(text), at: place, types: false) }
+        for (place, greeting) in shown { next.say(TypingRhythm(greeting.text), at: place, types: false) }
         next.turn(toFace: turn.isFace, in: scene)
         for _ in 0..<(stillFrames ?? 0) { _ = next.step(1.0 / 60, in: scene) }
         apply(next)

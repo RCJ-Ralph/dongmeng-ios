@@ -50,6 +50,15 @@ final class BusyWaitTests: XCTestCase {
         }
     }
 
+    /// 申请会话时正赶上服务重启：接着等。额度用完、要重新登录、没有网：马上说。
+    func testOnlyARestartingServiceIsWorthWaitingFor() {
+        for status in [502, 503, 504] { XCTAssertTrue(TurnRetry.isComingBack(CloudAPIError(statusCode: status, code: "x"))) }
+        for status in [400, 401, 402, 403, 409, 429, 500] { XCTAssertFalse(TurnRetry.isComingBack(CloudAPIError(statusCode: status, code: "x"))) }
+        for code in [URLError.Code.badServerResponse, .cannotConnectToHost, .networkConnectionLost] { XCTAssertTrue(TurnRetry.isComingBack(URLError(code))) }
+        for code in [URLError.Code.notConnectedToInternet, .dataNotAllowed, .timedOut] { XCTAssertFalse(TurnRetry.isComingBack(URLError(code))) }
+        XCTAssertFalse(TurnRetry.isComingBack(AgentProtocolError("QWEN_CONNECT_FAILED")))
+    }
+
     func testDropRetriesOnlyOnce() {
         var retry = TurnRetry()
         XCTAssertNotNil(retry.next(.dropped, at: Date()))
