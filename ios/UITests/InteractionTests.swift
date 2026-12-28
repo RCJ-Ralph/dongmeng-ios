@@ -1059,7 +1059,8 @@ final class InteractionTests: XCTestCase {
     /// 录着音时从项目页「新建翻译」：项目页收起后要问一声；确认了才停录音、清屏。
     func testNewTranslationInProjectAsksWhileRecording() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split-live", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTKeyIdle", "60",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let record = app.buttons["f2f.record"]
         XCTAssertTrue(record.waitForExistence(timeout: 8))
@@ -1331,6 +1332,33 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("跟着停在句尾")
         save(app, "f2f-long-grown.png")
+    }
+
+    /// 手指停住再抬手，字幕就停在手放开的地方；边动边松手才有惯性（2026-12-28 查出：停住再抬手也会自己滑走）。
+    func testLongSentenceStaysWhereTheFingerStopped() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "f2f-lines-7-long", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let near = app.staticTexts["f2f.near.current"]
+        XCTAssertTrue(near.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1.5)
+        let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.56))
+        /// 拖 `dy`，停 `hold` 秒再抬手；返回这句字幕挪了多少。
+        func drag(_ dy: CGFloat, hold: TimeInterval) -> CGFloat {
+            let before = near.frame.minY
+            page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: dy)),
+                       withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: hold)
+            Thread.sleep(forTimeInterval: 1.5)
+            return near.frame.minY - before
+        }
+        // 刚开始拖的约 10 点系统不算，所以比手指少走一点。
+        let down = drag(60, hold: 0.5)
+        XCTAssertGreaterThan(down, 40, "往回翻，停在手放开的地方")
+        XCTAssertLessThan(down, 62, "停住再抬手，不该接着滑")
+        let up = drag(-40, hold: 0.5)
+        XCTAssertLessThan(up, -20, "往前翻，停在手放开的地方")
+        XCTAssertGreaterThan(up, -42, "停住再抬手，不该接着滑")
+        XCTAssertGreaterThan(drag(40, hold: 0), 62, "边动边松手，还有惯性")
     }
 
     /// 按住说话会多出一句：在看最新的那一半跟着走，往回看的那一半不动，只提示有新句子。
@@ -2121,6 +2149,152 @@ final class InteractionTests: XCTestCase {
         return app
     }
 
+    // MARK: - 用量和统计的加载（2026-12-28 Ralph：照画板做）
+
+    private func openUsage(_ screen: String, _ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+        app.launch()
+        return app
+    }
+
+    private func wait(_ element: XCUIElement, _ format: String, _ text: String, timeout: TimeInterval, _ message: String) {
+        let done = expectation(for: NSPredicate(format: format, text), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed, message)
+    }
+
+    /// 用量页：等的时候、到了、取不到，「查看详细统计」都在同一个位置。
+    func testUsageKeepsItsPlaceWhileLoading() {
+        var tops: [CGFloat] = []
+        for fails in [false, true] {
+            let app = openUsage("account-usage", ["-LTUsageWait", "20", "-LTWaitFails", fails ? "YES" : "NO"])
+            let details = app.descendants(matching: .any)["usage.details"].firstMatch
+            let summary = app.descendants(matching: .any)["account.usageSummary"].firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertTrue(summary.label.contains("正在加载"), summary.label)
+            tops.append(details.frame.minY)
+            if fails {
+                XCTAssertTrue(app.staticTexts["usage.failed"].waitForExistence(timeout: 45))
+                save(app, "usage-failed.png")
+            } else {
+                save(app, "usage-loading.png")
+                wait(summary, "label CONTAINS %@", "小时", timeout: 45, "数据到了要换成时长")
+                save(app, "usage-loaded.png")
+            }
+            tops.append(details.frame.minY)
+            app.terminate()
+        }
+        for top in tops { XCTAssertEqual(top, tops[0], accuracy: 0.5, "\(tops)") }
+    }
+
+    /// 统计页翻到没取过的一周：等的时候「常用语言」还在、点不动，到了换成新数字，位置不变。
+    func testStatsKeepOldWeekUntilTheNewOneArrives() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "25"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        let title = app.descendants(matching: .any)["stats.navTitle"].firstMatch
+        let languages = app.staticTexts["常用语言"].firstMatch
+        let row = app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let old = headline.label, top = languages.frame.minY, spot = row.frame
+        app.buttons["上一周"].tap()
+        XCTAssertEqual(title.label, "上周")
+        wait(headline, "label CONTAINS %@", "正在加载", timeout: 4, "旁白不读旧数字")
+        XCTAssertTrue(languages.exists)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-waiting.png")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).tap()
+        XCTAssertTrue(headline.label.contains("正在加载"), "要在数据到之前点")
+        XCTAssertFalse(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 1.5), "等的时候点不动")
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 45, "数据到了要换")
+        XCTAssertTrue(headline.label.contains("分钟"), headline.label)
+        XCTAssertNotEqual(headline.label, old)
+        XCTAssertEqual(languages.frame.minY, top, accuracy: 0.5)
+        save(app, "usage-stats-arrived.png")
+        row.tap()
+        XCTAssertTrue(app.navigationBars["中文 → 英语"].waitForExistence(timeout: 6))
+    }
+
+    /// 连着快翻两周：后翻的先到，先翻的那周晚到也不会盖上来。
+    func testStatsFlippingTwoWeeksDoesNotMix() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "20"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        let started = Date()
+        app.buttons["上一周"].tap()
+        app.buttons["上一周"].tap()
+        XCTAssertTrue(app.staticTexts["常用语言"].exists)
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 40, "再上一周要到")
+        let shown = headline.label
+        Thread.sleep(forTimeInterval: max(0, 24 - Date().timeIntervalSince(started)))
+        XCTAssertEqual(headline.label, shown, "晚到的上一周盖上来了")
+        app.buttons["下一周"].tap()
+        wait(headline, "NOT label CONTAINS %@", "正在加载", timeout: 4, "上一周已经取过，马上换")
+        XCTAssertNotEqual(headline.label, shown)
+    }
+
+    /// 取不到：旧数字不留。
+    func testStatsDropOldNumbersWhenTheWeekFails() {
+        let app = openUsage("usage-stats", ["-LTStatsWait", "6", "-LTWaitFails", "YES"])
+        let headline = app.descendants(matching: .any)["stats.headline"].firstMatch
+        XCTAssertTrue(app.descendants(matching: .any)["stats.lang.zh-en"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["上一周"].tap()
+        wait(headline, "label CONTAINS %@", "—", timeout: 20, "取不到就写「—」")
+        // 旧的内容用 0.2 秒淡出。
+        XCTAssertTrue(app.staticTexts["常用语言"].waitForNonExistence(timeout: 2))
+        save(app, "usage-stats-failed.png")
+    }
+
+    /// 示例数据：12 月 14 日的刻度是 20 分，13、12 日没有用量（10 分），11 日是 80 分。
+    private func openDay14(_ extra: [String]) -> (app: XCUIApplication, chart: XCUIElement, top: XCUIElement, back: XCUIElement) {
+        let app = openUsage("usage-stats", extra)
+        let chart = app.descendants(matching: .any)["stats.hourChart"].firstMatch, top = app.descendants(matching: .any)["stats.hourTop"].firstMatch
+        XCTAssertTrue(app.buttons["stats.mode.day"].waitForExistence(timeout: 8))
+        app.buttons["stats.mode.day"].tap()
+        let back = app.buttons["前一天"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        back.tap()
+        back.tap()
+        wait(top, "label == %@", "20分", timeout: 8, "14 日的刻度")
+        return (app, chart, top, back)
+    }
+
+    /// 换天（2026-12-28 Ralph 定）：没到之前刻度不动，到了才换；没有用量的那天回到 10 分。
+    func testStatsKeepOldHourScaleUntilTheNewDayArrives() {
+        let (app, chart, top, back) = openDay14(["-LTDayWait", "25"])
+        back.tap()
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "13 日还没到")
+        XCTAssertEqual(top.label, "20分", "没到之前留着旧刻度")
+        save(app, "usage-day-waiting.png")
+        XCTAssertEqual(chart.value as? String, "正在加载", "要在数据到之前看")
+        XCTAssertEqual(top.label, "20分")
+        wait(chart, "NOT value CONTAINS %@", "正在加载", timeout: 45, "13 日要到")
+        wait(top, "label == %@", "10分", timeout: 4, "没有用量，不留旧刻度")
+        save(app, "usage-day-arrived.png")
+    }
+
+    /// 快速连点三天：只认最后一天；中间那两天晚到也不盖上来。
+    func testStatsFlippingDaysOnlyCountsTheLast() {
+        let (_, chart, top, back) = openDay14(["-LTDayWait", "50"])
+        let started = Date()
+        for _ in 1...3 { back.tap() }
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "11 日还没到")
+        XCTAssertEqual(top.label, "20分")
+        wait(top, "label == %@", "80分", timeout: 60, "11 日到了")
+        Thread.sleep(forTimeInterval: max(0, 58 - Date().timeIntervalSince(started)))
+        XCTAssertEqual(top.label, "80分", "晚到的 13、12 日盖上来了")
+    }
+
+    /// 那天取不到：旧刻度不留，再往前翻也不会又冒出来。
+    func testStatsDropOldHourScaleWhenTheDayFails() {
+        let (_, chart, top, back) = openDay14(["-LTDayWait", "8", "-LTWaitFails", "YES"])
+        back.tap()
+        wait(top, "label == %@", "10分", timeout: 25, "取不到就不留旧刻度")
+        XCTAssertFalse((chart.value as? String)?.contains("正在加载") ?? true)
+        back.tap()
+        wait(chart, "value CONTAINS %@", "正在加载", timeout: 4, "12 日还没到")
+        XCTAssertEqual(top.label, "10分")
+    }
+
     // MARK: - 打开 App（2026-12-27 Ralph 定）
 
     /// 登录着打开：开场放完直接是主页，底部是一条，话筒点得到。
@@ -2214,6 +2388,13 @@ final class InteractionTests: XCTestCase {
 
     // MARK: - 单向翻译（2026-12-26 Ralph 定）
 
+    /// 看淡出用：查一次界面要占住 App 的主线程，边等边查，淡出就画不动，等的东西反而更晚走
+    /// （2026-12-28 实测：主线程没被占住时 0.8～1.4 秒走完，占住时 7～13 秒）。所以先不查，3 秒后只查一次。
+    private func isGoneInThreeSeconds(_ element: XCUIElement) -> Bool {
+        Thread.sleep(forTimeInterval: 3)
+        return !element.exists
+    }
+
     /// 麦克风点一下开始、再点一下结束；开着才能录音，关麦时录音一起停。听着、录着的时候不能换模式。
     func testSoloMicrophoneAndRecording() {
         let app = XCUIApplication()
@@ -2240,7 +2421,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(record.label, "停止录音")
         // 只停录音，接着翻。
         record.tap()
-        XCTAssertTrue(clock.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(isGoneInThreeSeconds(clock))
         XCTAssertEqual(mic.label, "停止翻译")
 
         // 关麦，录音一起停。
@@ -2248,7 +2429,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(clock.waitForExistence(timeout: 4))
         mic.tap()
         XCTAssertTrue(waitForLabel(mic, "开始翻译"))
-        XCTAssertTrue(clock.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(isGoneInThreeSeconds(clock))
         XCTAssertFalse(record.isEnabled)
         XCTAssertTrue(face.isEnabled)
         XCTAssertTrue(current.exists, "字幕还在")
@@ -2342,6 +2523,68 @@ final class InteractionTests: XCTestCase {
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.98)).tap()
         expectation(for: NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == true }, evaluatedWith: nil)
         waitForExpectations(timeout: 4)
+    }
+
+    /// 定位条上写着第几句、一共几句。
+    private func place(_ bar: XCUIElement) -> (index: Int, count: Int) {
+        let numbers = (bar.value as? String ?? "").split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return numbers.count < 2 ? (0, 0) : (numbers[0], numbers[1])
+    }
+
+    /// 开始说话，再拖定位条往回翻几句。顺序不能反：点话筒会先滑回最新一句。
+    private func speakThenLookBack(_ app: XCUIApplication, _ bar: XCUIElement) {
+        let mic = app.buttons["solo.mic"], pitch = app.frame.height / 852 * 11
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        mic.tap()
+        XCTAssertTrue(waitForLabel(mic, "停止翻译"))
+        waitFor("滑回最新一句") { self.place(bar).index == 1 }
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 6 * pitch)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertGreaterThan(place(bar).index, 3, "没翻回去")
+    }
+
+    /// 往回看时手指按在字幕上不放，来了几句新的，正在看的那句不动（2026-12-28）。
+    func testSoloNewSentenceUnderFinger() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        let current = app.descendants(matching: .any)["solo.current"].firstMatch
+        speakThenLookBack(app, bar)
+        let before = place(bar), label = current.label
+        let finger = current.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        finger.press(forDuration: 0.2, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 8)), withVelocity: .slow, thenHoldForDuration: 8)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "按着的时候没来新句子")
+        XCTAssertEqual(current.label, label, "手指按着时新句子不能把正在看的顶走")
+        XCTAssertEqual(after.index - before.index, after.count - before.count)
+        save(app, "solo-finger-new.png")
+    }
+
+    /// 慢慢拖定位条，途中来了新句子：手指走几格就是几句，不多不少，也不自己滑到最新（2026-12-28）。
+    func testSoloNewSentenceWhileScrubbing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "solo-lines-14", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
+        let pitch = app.frame.height / 852 * 11
+        speakThenLookBack(app, bar)
+        let before = place(bar)
+        let finger = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        finger.press(forDuration: 0.1, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: 5 * pitch)), withVelocity: XCUIGestureVelocity(8),
+                     thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = place(bar)
+        XCTAssertGreaterThan(after.count, before.count + 1, "拖着的时候没来新句子")
+        // 句子多到拖半页（260）翻不到最早一句时，手指走得更短就换一句（`PositionBar.step`）；24 句以内都是一格一句。
+        // 拖起来那一刻有几句，在拖之前和拖之后数到的中间。
+        func steps(_ count: Int) -> Int { Int((5 * max(1, Double(count - 1) * 11 / 260)).rounded()) }
+        let moved = after.index - before.index - (after.count - before.count)
+        XCTAssertGreaterThanOrEqual(moved, steps(before.count), "\(before) → \(after)")
+        XCTAssertLessThanOrEqual(moved, steps(after.count), "\(before) → \(after)")
+        save(app, "solo-scrub-new.png")
     }
 
     /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时间在底下，和它互不影响。
@@ -2891,6 +3134,35 @@ final class InteractionTests: XCTestCase {
         save(app, "cards-face.png")
     }
 
+    /// 快甩一下也算滑过线：最后一段和松手并成一次送来时，按松手的位置算（2026-12-28 录像里卡片停在半路）。
+    func testFastSwipeDeletesCard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "4", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        waitUntilTappable()
+        XCTAssertEqual(cards.count, 4)
+        let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        waitFor("甩过线就删掉", timeout: 20) { cards.count == 3 }
+    }
+
+    /// 甩得一样快，但没到删除线：不删，停在露出垃圾桶。
+    func testFastSwipeShortOfLineKeepsCard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "4", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        waitUntilTappable()
+        let card = cards.element(boundBy: 0), home = card.frame.minX
+        let at = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        waitFor("露出垃圾桶", timeout: 20) { abs(card.frame.minX - (home - 64)) < 1 }
+        XCTAssertEqual(cards.count, 4, "没过线不删")
+    }
+
     /// 设置里的「自定义」：换打开方式，点一张设为默认，左滑删除，添加一张；回到主页马上跟着变。
     func testCustomPage() {
         let app = openWithCards(3)
@@ -2965,6 +3237,28 @@ final class InteractionTests: XCTestCase {
     }
 
     /// 满 12 张：底下有小字，点加号也不出添加窗口（2026-12-27 Ralph 定）。
+    /// 添加窗口往下拉过一半再松手：自己收回小窗，不停在半路；还能再打开。
+    func testAddWindowClosesWhenPulledPastHalf() {
+        let app = openWithCards(3)
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        openCustomPage(app)
+        let small = app.buttons["custom.window"], save = app.descendants(matching: .any)["custom.save"].firstMatch
+        // 拉到剩三分之一。
+        let far = (small.frame.minY - 70) * 0.65
+        for speed in [XCUIGestureVelocity.slow, .fast] {
+            app.descendants(matching: .any)["custom.add"].firstMatch.tap()
+            XCTAssertTrue(save.waitForExistence(timeout: 4))
+            waitUntilTappable()
+            let top = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+            top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: far)), withVelocity: speed,
+                      thenHoldForDuration: speed == .slow ? 0.5 : 0)
+            XCTAssertTrue(small.waitForExistence(timeout: 4), "松手后收回小窗")
+            XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+            waitUntilTappable()
+            self.save(app, "custom-pulled.png")
+        }
+    }
+
     func testCustomPageStopsAtTwelve() {
         let app = openWithCards(12)
         XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))

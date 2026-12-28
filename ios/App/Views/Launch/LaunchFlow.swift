@@ -9,6 +9,8 @@ struct LaunchFlow: View {
     @State private var stage: LaunchStage?
     @State private var showEmail = false
 
+    private static let fade = Animation.spring(response: 0.45, dampingFraction: 0.9)
+
     init(isLoggedIn: Bool) {
         // 界面测试、截图直接进主屏时不放开场，要看开场就带 `-LTOpening`。
         let arguments = ProcessInfo.processInfo.arguments
@@ -31,7 +33,8 @@ struct LaunchFlow: View {
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
                     .accessibilityHidden(!isHere)
-                    .transition(stage == nil ? .opacity : .identity)
+                    // 退出登录、点「重新登录」都淡过去；用 Apple 登录时由开场那一层接上，不用自己淡。
+                    .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .opacity))
             }
             if showEmail, !app.isLoggedIn {
                 EmailLoginView(onBack: { showEmail = false })
@@ -43,12 +46,16 @@ struct LaunchFlow: View {
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
-        .animation(stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
+        // 减弱动态效果：登录成功没有落点的动画，淡过去。
+        .transaction(value: stage?.isOver == true) { transaction in
+            if let stage, stage.isCalm, stage.isOver { transaction.animation = .easeOut(duration: 0.2) }
+        }
+        .animation(app.isLoggedIn && stage?.isSigningIn == true ? nil : Self.fade, value: app.isLoggedIn)
         .onChange(of: app.isLoggedIn) { _, isLoggedIn in
             if !isLoggedIn {
-                // 退出登录：直接到登录页，不再放开场。
+                // 退出登录：直接到登录页，不再放开场。主页淡出的同时登录页淡入；这一步在上面那条动画之外，要自己带上。
                 showEmail = false
-                stage = LaunchStage(.page)
+                withAnimation(Self.fade) { stage = LaunchStage(.page) }
             } else if let stage, stage.isSigningIn {
                 stage.succeed()
             } else {

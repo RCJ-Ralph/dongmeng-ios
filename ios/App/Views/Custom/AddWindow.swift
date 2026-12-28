@@ -8,6 +8,8 @@ import LiveTransCore
     private(set) var theirs: Int
     /// 轮子画在哪（可以是小数、可以超出一圈）。
     var turn: [CGFloat]
+    /// 屏幕上这一刻转到哪。还在转的时候 `turn` 已经是终点，手按上来要从这里接着算。
+    @ObservationIgnored var drawn: [CGFloat]
     /// 常用的在前，和画板一样；没列到的排在后面。
     @ObservationIgnored let languages: [DialLanguage] = {
         let common = ["zh", "en", "hi", "es", "ar", "fr", "pt", "ru", "id", "de", "ja", "vi", "tr", "ko", "it", "th", "fil", "ms", "pl", "uk",
@@ -32,8 +34,10 @@ import LiveTransCore
         self.mine = mine
         theirs = mine
         turn = [CGFloat(mine), CGFloat(mine)]
+        drawn = [CGFloat(mine), CGFloat(mine)]
         theirs = unused(pairs) ?? (languages.firstIndex(of: .english) ?? 1)
         turn[1] = CGFloat(theirs)
+        drawn = turn
     }
 
     var pair: CardPair { CardPair(languages[mine], languages[theirs]) }
@@ -157,7 +161,8 @@ struct AddWindow: View {
                 }
                 .clipShape(shape)
             preview(inset: inset)
-            if open > 0.5 { handle }
+            // 一直留着：拉过一半就拿掉的话，收不到松手，窗口停在半路。
+            handle.allowsHitTesting(open > 0.5 || isPulling)
             if open < 0.3 {
                 Button(action: onOpen) { Color.clear.contentShape(shape) }
                     .buttonStyle(.plain)
@@ -283,6 +288,7 @@ private struct WheelView: View {
         let u = pose.unit
         Springing(value: wheels.turn[side]) { position in
             let first = Int(position.rounded())
+            let _ = (wheels.drawn[side] = position)
             ZStack(alignment: side == 0 ? .topTrailing : .topLeading) {
                 Color.clear
                 ForEach(first - 8 ... first + 8, id: \.self) { slot in label(slot, position) }
@@ -358,17 +364,19 @@ private struct WheelView: View {
         DragGesture(minimumDistance: 0)
             .updating($isTurning) { _, turning, _ in turning = true }
             .onChanged { value in
-                if start == nil { start = wheels.turn[side] }
-                wheels.turn[side] = (start ?? 0) - value.translation.height / pose.unit / gap
+                let from = start ?? wheels.drawn[side]
+                if start == nil { start = from }
+                wheels.turn[side] = from - value.translation.height / pose.unit / gap
             }
             .onEnded { value in
+                let from = start ?? wheels.turn[side]
                 start = nil
                 if abs(value.translation.height) < 5 {
-                    // 点哪个就转到哪个。
+                    // 点哪个就转到哪个，按手指落下时眼前的位置算。
                     let y = value.startLocation.y / pose.unit - pose.center
-                    let spots = (-8...8).map { CGFloat($0) }
-                    let hit = spots.min { abs(place($0) - y) < abs(place($1) - y) } ?? 0
-                    wheels.spin(side, to: wheels.turn[side].rounded() + hit, speed: 0)
+                    let spots = (-8...8).map { from.rounded() + CGFloat($0) }
+                    let hit = spots.min { abs(place($0 - from) - y) < abs(place($1 - from) - y) } ?? from
+                    wheels.spin(side, to: hit, speed: 0)
                 } else {
                     let speed = max(-14, min(14, -value.velocity.height / pose.unit / gap))
                     wheels.spin(side, to: wheels.turn[side] + speed * 0.24, speed: speed)

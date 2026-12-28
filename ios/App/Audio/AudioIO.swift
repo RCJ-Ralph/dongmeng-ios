@@ -117,6 +117,9 @@ final class ConversationMicrophone {
     private var interruption: NSObjectProtocol?
     private var restart: (() -> Void)?
     private var isStopped = false
+    /// 这一段对话里开成过：后来再开不成，多半是暂时的。
+    private(set) var hasOpened = false
+    var onOpen: (() -> Void)?
 
     init(recorder: AudioRecorder) {
         self.recorder = recorder
@@ -151,6 +154,11 @@ final class ConversationMicrophone {
             do {
                 try AudioSessionSetup.configure()
                 try capture.start(turns: turns, recorder: recorder, onAudio: receive)
+                DispatchQueue.main.async {
+                    guard let self, self.capture === capture else { return }
+                    self.hasOpened = true
+                    self.onOpen?()
+                }
             } catch {
                 capture.stop()
                 DispatchQueue.main.async {
@@ -184,6 +192,9 @@ final class ConversationMicrophone {
             }
         }
     }
+
+    /// 上次没开成，再开一次。已经关掉不用了就什么都不做。
+    func retry() { restart?() }
 
     func begin(_ id: UUID) { turns.begin(id, at: AudioCapture.now) }
     func end(_ id: UUID) { turns.end(id, at: AudioCapture.now) }

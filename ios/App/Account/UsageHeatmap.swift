@@ -8,7 +8,8 @@ import LiveTransCore
 struct UsageHeatmap: View {
     static let weeks = 22
 
-    var items: [AccountUsageItem]
+    /// nil 是还没取到：格子、月份、星期、今天那圈照画，时长写「—」。
+    var items: [AccountUsageItem]?
     var now: Date
     @Environment(\.settingsUnit) private var u
 
@@ -30,7 +31,7 @@ struct UsageHeatmap: View {
     /// 每天的秒数，键是本地零点。
     private var seconds: [Date: Int] {
         var result: [Date: Int] = [:]
-        for item in items where item.startedAt >= start {
+        for item in items ?? [] where item.startedAt >= start {
             result[calendar.startOfDay(for: item.startedAt), default: 0] += max(item.durationSeconds, 0)
         }
         return result
@@ -45,6 +46,7 @@ struct UsageHeatmap: View {
         let today = calendar.startOfDay(for: now)
         let total = perDay.values.reduce(0, +)
         let activeDays = perDay.values.filter { $0 > 0 }.count
+        let isLoaded = items != nil
 
         VStack(alignment: .leading, spacing: 0) {
             // 画布 C 版用量页：灰色小标题「近 22 周」在上，下面是和统计页一样的大号时长。
@@ -53,10 +55,20 @@ struct UsageHeatmap: View {
                     .font(LTFont.hanFixed(17 * u))
                     .foregroundStyle(LT.Color.secondary)
                     .frame(height: 22 * u)
-                totalText(total)
-                    .frame(height: 41 * u)
+                ZStack(alignment: .leading) {
+                    Text("—")
+                        .font(LTFont.soraFixed(34 * u, .semibold))
+                        .foregroundStyle(LT.Color.text)
+                        .opacity(isLoaded ? 0 : 1)
+                        .animation(.easeOut(duration: 0.1), value: isLoaded)
+                    totalText(total)
+                        .opacity(isLoaded ? 1 : 0)
+                        .animation(.easeOut(duration: 0.3).delay(0.08), value: isLoaded)
+                }
+                .frame(height: 41 * u)
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("近 \(Self.weeks) 周，" + (isLoaded ? AccountFormat.total(total) : "正在加载"))
             .accessibilityIdentifier("account.usageSummary")
 
             HStack(alignment: .top, spacing: 6 * u) {
@@ -64,12 +76,13 @@ struct UsageHeatmap: View {
                 VStack(alignment: .leading, spacing: 6 * u) {
                     monthLabels
                     grid(perDay: perDay, today: today)
+                        .animation(.easeOut(duration: 0.3), value: isLoaded)
                 }
             }
             .padding(.top, 14 * u)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("近 \(Self.weeks) 周用量")
-            .accessibilityValue("\(activeDays) 天有使用，共 \(AccountFormat.total(total))" + recentDays(perDay))
+            .accessibilityValue(isLoaded ? "\(activeDays) 天有使用，共 \(AccountFormat.total(total))" + recentDays(perDay) : "正在加载")
             .accessibilityIdentifier("account.heatmap")
 
             HStack(spacing: 3 * u) {

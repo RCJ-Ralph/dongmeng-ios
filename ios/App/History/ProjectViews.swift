@@ -473,13 +473,15 @@ struct ProjectPage: View {
     /// 从「重命名」进来的：直接光标落在名称上。
     @State private var renaming = false
     @State private var confirmDelete = false
+    /// 在这一页点了删除：退场的途中还画着它和它的记录，不闪出「已删除」。在别处删掉的不算。
+    @State private var leaving: (project: HistoryProject, records: [ArchiveEntry])?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.archiveUnit) private var u
 
     var body: some View {
         Group {
-            if let project = store.library.project(projectId) {
-                page(project)
+            if let (project, records) = found ?? leaving {
+                page(project, records)
             } else {
                 VStack(spacing: 0) {
                     ProjectTopBar {
@@ -499,12 +501,16 @@ struct ProjectPage: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    private var found: (project: HistoryProject, records: [ArchiveEntry])? {
+        guard let project = store.library.project(projectId) else { return nil }
+        return (project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
+    }
+
     private var backKey: some View {
         ArchiveCircleKey(label: "返回", id: "project.back", action: { dismiss() }) { FigmaIcon.chevronLeft() }
     }
 
-    private func page(_ project: HistoryProject) -> some View {
-        let records = store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) }
+    private func page(_ project: HistoryProject, _ records: [ArchiveEntry]) -> some View {
         let barBottom = projectBarBottom(u)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -565,6 +571,7 @@ struct ProjectPage: View {
                 moreMenu
                     .confirmationDialog("删除这个项目？", isPresented: $confirmDelete, titleVisibility: .visible) {
                         Button("删除项目", role: .destructive) {
+                            leaving = (project, records)
                             store.deleteProject(projectId)
                             Feel.deleted()
                             dismiss()

@@ -66,6 +66,12 @@ struct LanguageDial: View {
         GeometryReader { proxy in
             let layout = DialLayout(width: proxy.size.width, open: editing != nil)
             panelFace(layout)
+                .background {
+                    ZStack {
+                        Springing(value: displayIndex) { note($0, at: \.drawn) }
+                        Springing(value: letterDrag ?? DialLanguage.letterPosition(at: displayIndex)) { note($0, at: \.drawnLetter) }
+                    }
+                }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 .clipped()
                 // 只有弧形、没有语言环时，圆收到底的边上。
@@ -77,10 +83,9 @@ struct LanguageDial: View {
         .onChange(of: isDragging) { _, dragging in
             if !dragging { endRingDrag() }
         }
-        .onChange(of: anchoredIndex) { _, newIndex in
+        .onChange(of: anchoredIndex) { _, _ in
             // 点语言、松手时 `position` 已经在路上了；走到这里的是展开、收起、换一边。
-            guard drag == 0, abs(position - nearest(newIndex)) > 0.01 else { return }
-            withAnimation(LT.Motion.turn(reduceMotion)) { position = nearest(newIndex) }
+            rest()
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("语言转盘")
@@ -96,6 +101,18 @@ struct LanguageDial: View {
         if delta > count / 2 { delta -= count }
         if delta < -count / 2 { delta += count }
         return position + delta
+    }
+
+    /// 记下这一帧画到哪，不触发重画。
+    private func note(_ value: CGFloat, at place: ReferenceWritableKeyPath<DialSpin, CGFloat>) -> some View {
+        spin[keyPath: place] = value
+        return Color.clear.frame(width: 0, height: 0)
+    }
+
+    /// 拖动没算数时，转回正选着的那一种。
+    private func rest() {
+        guard drag == 0, abs(position - nearest(anchoredIndex)) > 0.01 else { return }
+        withAnimation(LT.Motion.turn(reduceMotion)) { position = nearest(anchoredIndex) }
     }
 
     // MARK: - 画面
@@ -216,6 +233,8 @@ struct LanguageDial: View {
         var startPosition: CGFloat
         var startIndex: Int
         var gear: LetterGear
+        /// 转到一半按上来的：外圈比字母对着的位置多走了多少，拖过一个字母就补平。
+        var lead: CGFloat
     }
 
     /// 手指在转盘上。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
@@ -261,18 +280,25 @@ struct LanguageDial: View {
         guard languagesEnabled, editing == state.side else {
             drag = 0
             letterDrag = nil
+            rest()
             return
         }
         let isTap = state.moved < Self.tapThreshold
         switch state.ring {
         case .language:
-            if isTap { drag = 0 } else { settleLanguageDrag() }
+            if isTap {
+                drag = 0
+                rest()
+            } else {
+                settleLanguageDrag()
+            }
         case .letter:
             if !isTap, let value = letterDrag {
                 settleLetterDrag(at: min(25, max(0, Int(value.rounded()))))
             } else {
                 letterDrag = nil
                 drag = 0
+                rest()
             }
         }
     }
@@ -293,20 +319,33 @@ struct LanguageDial: View {
 
     private func beginRingDrag(_ ring: Ring, at point: CGPoint, _ layout: DialLayout) {
         ringGeneration += 1
-        let start = CGFloat(activeLanguage.letterIndex)
-        let index = DialLanguage.index(of: activeLanguage)
         let order = DialLanguage.dialOrder
+        var start = CGFloat(activeLanguage.letterIndex)
+        var index = DialLanguage.index(of: activeLanguage)
+        // 还在转的时候按上来：停在眼前转到的地方，从那里接着拖。
+        let drawn = spin.drawn, isSpinning = abs(drawn - displayIndex) > 0.01 || letterDrag != nil
+        if isSpinning {
+            start = spin.drawnLetter
+            index = ((Int(drawn.rounded()) % order.count) + order.count) % order.count
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                position = drawn
+                drag = 0
+                letterDrag = ring == .letter ? start : nil
+            }
+        }
+        let gear = LetterGear(letters: order.map(\.letterIndex), enabled: order.map { $0.isEnabled(in: enabledLanguages) }, current: index)
         ringDrag = RingDrag(ring: ring, side: editing ?? .target,
                             last: dialPolar(point, layout).angle,
                             startRotation: nameRotation,
                             startLetter: start,
                             startPosition: nearest(index),
                             startIndex: index,
-                            gear: LetterGear(letters: order.map(\.letterIndex),
-                                             enabled: order.map { $0.isEnabled(in: enabledLanguages) },
-                                             current: index))
+                            gear: gear,
+                            lead: isSpinning ? drawn - nearest(index) - CGFloat(gear.index(at: Double(start))) + CGFloat(index) : 0)
         lastMarker = Int(displayIndex.rounded())
-        lastLetterMarker = activeLanguage.letterIndex
+        lastLetterMarker = Int(start.rounded())
         if ring == .letter, editing == nil {
             withAnimation(openMotion) { editing = .target }
         }
@@ -336,7 +375,8 @@ struct LanguageDial: View {
             w = whole + fraction * abs(fraction) * 2
             letterDrag = w
             // 外圈同时跟着转，松手前就看得到会落在哪种语言（2026-12-25 Ralph 定）。
-            drag = state.startPosition + CGFloat(state.gear.index(at: Double(w))) - CGFloat(state.startIndex) - position
+            let lead = state.lead * max(0, 1 - abs(state.acc) / DialLayout.letterStep)
+            drag = state.startPosition + CGFloat(state.gear.index(at: Double(w))) - CGFloat(state.startIndex) + lead - position
             let marker = min(25, max(0, Int(w.rounded())))
             if marker != lastLetterMarker {
                 lastLetterMarker = marker

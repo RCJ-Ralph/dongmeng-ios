@@ -174,6 +174,14 @@ struct NoticeFeed: ViewModifier {
     @State private var opened = Date()
     /// 刚按了用不了的话筒，那一下已经震过，胶囊接着冒出来时不再震。
     @State private var remindedAt = Date.distantPast
+    @State private var bell = NoticeBell()
+    @State private var bellTicks = 0
+
+    /// 换了一个、被盖住、露出来，都要重新看要不要震。
+    private struct Showing: Equatable {
+        let front: NoticeQueue.Front?
+        let isHidden: Bool
+    }
 
     func body(content: Content) -> some View {
         content
@@ -183,10 +191,12 @@ struct NoticeFeed: ViewModifier {
                 // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
                 DispatchQueue.main.async { queue.remindMicrophone() }
             }
-            .sensoryFeedback(trigger: queue.front) { previous, front in
-                front?.alerts(after: previous) == true && Date().timeIntervalSince(opened) > 1
-                    && Date().timeIntervalSince(remindedAt) > 0.5 ? .warning : nil
+            .onChange(of: Showing(front: queue.front, isHidden: isHeld), initial: true) { _, showing in
+                guard bell.rings(showing.front, isHidden: showing.isHidden), Date().timeIntervalSince(opened) > 1,
+                      Date().timeIntervalSince(remindedAt) > 0.5 else { return }
+                bellTicks += 1
             }
+            .sensoryFeedback(.warning, trigger: bellTicks)
             // 按了用不了的话筒，也震一下。
             .sensoryFeedback(.warning, trigger: reminder)
             .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder,

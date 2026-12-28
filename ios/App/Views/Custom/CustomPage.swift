@@ -18,6 +18,8 @@ struct CustomPage: View {
     /// 卡叠往下拖过了头，窗口让出来多少。
     @State private var push: CGFloat = 0
     @State private var pullStart: CGFloat?
+    /// 从收着到打开，窗口一共走多高。
+    @State private var pullHeight: CGFloat = 1
     @State private var isSaving = false
     @State private var isDragging = false
     @State private var saveTicks = 0
@@ -55,7 +57,12 @@ struct CustomPage: View {
                 .coordinateSpace(name: Self.space)
                 .scrollDisabled(isExpanded || isDragging)
                 .onChange(of: fullTicks) { _, _ in
-                    withAnimation(.easeOut(duration: 0.42)) { reader.scrollTo("custom.end", anchor: .bottom) }
+                    if reduceMotion {
+                        PageFade.cross()
+                        reader.scrollTo("custom.end", anchor: .bottom)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.42)) { reader.scrollTo("custom.end", anchor: .bottom) }
+                    }
                 }
             }
             .environment(\.settingsUnit, u)
@@ -83,6 +90,8 @@ struct CustomPage: View {
             guard fullTicks > 0 else { return }
             withAnimation(.easeOut(duration: 0.3)) { isFullLit = true }
             try? await Task.sleep(for: .seconds(1.1))
+            // 又点了一下 ＋：刚亮起来的那次自己会关。
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.5)) { isFullLit = false }
         }
     }
@@ -178,13 +187,17 @@ struct CustomPage: View {
         if isFull { fullTicks += 1 } else { show(true) }
     }
 
-    private func show(_ isOpen: Bool) {
+    /// `speed`：手指松开时窗口正以多快在打开，每秒走多少份。
+    private func show(_ isOpen: Bool, speed: CGFloat = 0) {
         if isOpen {
             isSaving = false
             wheels?.refresh(pairs)
         }
-        withAnimation(spring) { open = isOpen ? 1 : 0 }
-        withAnimation(trailing) { late = isOpen ? 1 : 0 }
+        let end: CGFloat = isOpen ? 1 : 0
+        // 快到头了还甩得很快，不封顶会冲过头再弹回来。
+        let flung = max(-15, min(15, Fling.initialVelocity(from: open, to: end, speed: speed)))
+        withAnimation(reduceMotion || flung == 0 ? spring : .interpolatingSpring(stiffness: 230, damping: 27, initialVelocity: flung)) { open = end }
+        withAnimation(trailing) { late = end }
     }
 
     private func save() {
@@ -203,15 +216,18 @@ struct CustomPage: View {
 
     private func pull(_ distance: CGFloat, over height: CGFloat) {
         if pullStart == nil { pullStart = open }
+        pullHeight = max(1, height)
         let next = (pullStart ?? 1) - distance / max(1, height)
         open = next > 1 ? 1 + (next - 1) * 0.12 : max(0, next)
-        withAnimation(.interpolatingSpring(stiffness: 150, damping: 19)) { late = open }
+        withAnimation(reduceMotion ? nil : .interpolatingSpring(stiffness: 150, damping: 19)) { late = open }
     }
 
     private func release(_ speed: CGFloat) {
         guard pullStart != nil else { return }
         pullStart = nil
-        show(!isFull && speed < 500 && (open > 0.6 || speed < -500))
+        // 拉过了头时窗口只跟十分之一，速度也一样。
+        let pace = -max(-3000, min(3000, speed)) / pullHeight * (open > 1 ? 0.12 : 1)
+        show(!isFull && speed < 500 && (open > 0.6 || speed < -500), speed: pace)
     }
 }
 

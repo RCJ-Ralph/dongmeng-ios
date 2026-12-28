@@ -90,6 +90,8 @@ struct MainView: View {
     @State private var recordTicks = 0
     /// 一句说完：松手，再点一下，或者锁住以后太久没人说话自动结束。
     @State private var releaseTicks = 0
+    /// 转盘开着时，点问候语里的语言名换到另一边。
+    @State private var sideTicks = 0
     /// 说话锁住的那一下：偏硬，和开口那一下分得开。
     @State private var lockTicks = 0
     /// 点提示胶囊的文字后，看原因和错误代码的弹窗。内容单独存一份，关闭动画期间标题不会变空。
@@ -190,7 +192,7 @@ struct MainView: View {
     }
 
     private var conversationInputVisible: Bool {
-        scenePhase == .active && !showArchive && !showProjects && accountCenter == nil
+        scenePhase == .active && !showArchive && !showProjects && accountCenter == nil && usageAccount == nil
     }
 
     /// 话筒用不了：变暗（面对面两只一起），提示胶囊一直在。
@@ -530,6 +532,7 @@ struct MainView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: recordTicks)
         .sensoryFeedback(.impact(weight: .light), trigger: releaseTicks)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: lockTicks)
+        .sensoryFeedback(.selection, trigger: sideTicks)
         .modifier(KeyFeel(keys: keys))
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
         // 小键展开和大转盘展开，同时只有一个。
@@ -728,10 +731,20 @@ struct MainView: View {
                     refreshGreeting()
                 }
             }
+            // 开场放完再读：手头这两种和翻译卡里的先读，打开转盘再读其余开通了的。
+            .task {
+                try? await Task.sleep(for: .seconds(1.5))
+                GreetingWarm.up([source, target] + app.preferences.current.languagePairs.compactMap(\.languages).flatMap { [$0.source, $0.target] })
+            }
+            .onChange(of: panelIsOpen) { _, isOpen in
+                if isOpen { GreetingWarm.up(DialLanguage.all.filter { $0.isEnabled(in: languages.enabledCodes) }) }
+            }
             .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene) }
-            .onChange(of: soloGreeting, initial: true) { _, text in modeStage.say(text, at: .solo, typesFirst: launch == nil) }
-            .onChange(of: greetingText(.near), initial: true) { _, text in modeStage.say(text, at: .near) }
-            .onChange(of: greetingText(.far), initial: true) { _, text in modeStage.say(text, at: .far) }
+            .onChange(of: phrase(soloGreeting, .near), initial: true) { _, next in
+                modeStage.say(next, at: .solo, typesFirst: launch == nil)
+            }
+            .onChange(of: phrase(greetingText(.near), .near), initial: true) { _, next in modeStage.say(next, at: .near) }
+            .onChange(of: phrase(greetingText(.far), .far), initial: true) { _, next in modeStage.say(next, at: .far) }
             .onChange(of: modeStage.isTurning) { _, isTurning in
                 if !isTurning { dropOldLines() }
             }
@@ -1091,6 +1104,8 @@ struct MainView: View {
             app.relogin()
         case .openArchive:
             app.history.dismissCloudFull()
+            // 从首页打开，不停在上次从菜单点开的那条记录。
+            archiveSession = nil
             showArchive = true
         case .showUsage:
             usageAccount = app.makeAccountCenter()
@@ -1122,6 +1137,11 @@ struct MainView: View {
             return GreetingLibrary.phrases(for: language.id, at: .morning).first ?? ""
         }
         return side == .near ? nearGreeting.text : farGreeting.text
+    }
+
+    /// 语言跟着那一句走，不跟着刚选的语言：选了新语言，问候语晚一拍才换。
+    private func phrase(_ text: String, _ side: TranslationController.Side) -> ModeStage.Phrase {
+        .init(text: text, language: side == .near ? nearGreeting.language : farGreeting.language)
     }
 
     private func languagesChanged() {
@@ -1223,8 +1243,8 @@ struct MainView: View {
         if editing == side {
             collapsePanel()
         } else {
-            // 和点底栏展开一样，轻轻一下。
-            releaseTicks += 1
+            // 没开着是展开，和点底栏展开一样轻轻一下；开着是换一边，和点转盘上的一样是刻度。
+            if editing == nil { releaseTicks += 1 } else { sideTicks += 1 }
             withAnimation(LT.Motion.panel(reduceMotion).delay(editing == nil ? capsules.headStart : 0)) { editing = side }
         }
     }
@@ -1436,14 +1456,14 @@ private struct SavedTimer: Equatable {
     let isShown: Bool
 }
 
-/// 按住商标键：小键长出来震一下，断开时再震一下（2026-12-27 做进 App，建议，待 Ralph 确认）。
+/// 按住商标键：长出缩放键、推到位各轻轻震一下，哪一下该震见 `PushFeel`。
 private struct KeyFeel: ViewModifier {
     let keys: KeyStage
 
     func body(content: Content) -> some View {
         content
             .sensoryFeedback(.impact(weight: .light), trigger: keys.growTicks)
-            .sensoryFeedback(.impact(weight: .light), trigger: keys.splitTicks)
+            .sensoryFeedback(.impact(weight: .light), trigger: keys.placeTicks)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: keys.focusTicks)
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import LiveTransCore
 
 /// 翻译卡叠：最上面那张是默认，完整露着；其余的插在下面，各露一条。
@@ -35,6 +36,8 @@ struct CardDeck: View {
     @State private var liftTicks = 0
     @State private var slotTicks = 0
     @State private var deleteTicks = 0
+    /// 左滑过了松手就删的那条线。
+    @State private var farTicks = 0
 
     private struct Lift: Equatable {
         let key: String
@@ -46,13 +49,32 @@ struct CardDeck: View {
         let key: String
         let start: CGFloat
         var x: CGFloat
-        var isFar: Bool { x < -190 }
+        var isFar: Bool { x < Self.far }
+        /// 已经震过了：要往回退 8 才算退出来，停在线上手抖不反复震。删不删只看 `isFar`。
+        var isPast = false
+
+        static let far: CGFloat = -190
+
+        /// 刚滑过线时返回 true。
+        mutating func pull(to x: CGFloat) -> Bool {
+            self.x = x
+            let was = isPast
+            isPast = x < Self.far + (was ? 8 : 0)
+            return isPast && !was
+        }
     }
+
+    /// 每张卡这一刻横着画到哪，不触发重画：还在弹的时候手按上来，从这里接着跟。
+    @State private var drawn = Drawn()
+
+    private final class Drawn { var x: [String: CGFloat] = [:] }
 
     private struct Gone: Equatable, Identifiable {
         let pair: CardPair
         let slot: Int
         var x: CGFloat
+        /// 减弱动态效果：不飞走，原地淡掉。
+        var isFaded = false
         var id: String { pair.key }
     }
 
@@ -71,6 +93,8 @@ struct CardDeck: View {
         ZStack(alignment: .topLeading) {
             ForEach(gone) { item in
                 card(item.pair, slot: item.slot, x: item.x).allowsHitTesting(false).accessibilityHidden(true)
+                    .opacity(item.isFaded ? 0 : 1)
+                    .animation(.easeOut(duration: 0.2), value: item.isFaded)
             }
             ForEach(Array(order.enumerated()), id: \.element.key) { slot, pair in
                 card(pair, slot: slot, x: offset(pair.key))
@@ -95,7 +119,7 @@ struct CardDeck: View {
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
         .sensoryFeedback(.impact(weight: .medium), trigger: liftTicks)
         .sensoryFeedback(.selection, trigger: slotTicks)
-        .sensoryFeedback(.impact(weight: .light), trigger: swipe?.isFar == true) { _, isFar in isFar }
+        .sensoryFeedback(.impact(weight: .light), trigger: farTicks)
         .sensoryFeedback(.impact(weight: .medium), trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
@@ -144,6 +168,7 @@ struct CardDeck: View {
         let y = hasRisen ? (isLifted ? pulled((lifted?.start ?? 0) + move.height) : rest) : height - 26 + CGFloat(slot) * 10
         let level = flying?.key == pair.key ? flying?.level ?? 0 : Double(slot * 10 + (isLifted ? 5 : 0))
         return Springing(value: x) { x in
+            let _ = (drawn.x[pair.key] = x)
             ZStack(alignment: .topLeading) {
                 if x < -0.5 {
                     DeleteBlob(pull: -x, center: slot > 0 ? 30 : 84, paper: Color(hex: CardArt.palette(CardArt.language(of: pair)).paper))
@@ -155,13 +180,14 @@ struct CardDeck: View {
             .clipShape(SwipeWindow(isCut: x < -0.5 && slot > 0 && !isLifted, unit: u))
             .edgeBlurred()
         }
-        .animation(.interpolatingSpring(stiffness: 320, damping: 32), value: x)
+        // 手指按着时就在手指底下，松手才弹。
+        .animation(swipe?.key == pair.key ? nil : reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 320, damping: 32), value: x)
         .scaleEffect(isUp ? 1.02 : isPressed ? 0.992 : hasRisen ? 1 : 0.965)
         .rotationEffect(.degrees(isLifted ? move.width * 0.22 * 0.028 : 0))
         .offset(x: move.width * 0.22 * u, y: y * u)
         .animation(isLifted ? .interactiveSpring(response: 0.12, dampingFraction: 0.9) : settle(slot, flies: flying?.key == pair.key), value: y)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
-        .animation(.interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isUp)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .interpolatingSpring(stiffness: 380, damping: 28), value: isPressed)
         .zIndex(level)
         .transition(.identity)
     }
@@ -269,13 +295,14 @@ struct CardDeck: View {
         guard let key = key(at: point) else { return }
         pressed = nil
         if open != key { open = nil }
-        swipe = Swipe(key: key, start: open == key ? -64 : 0, x: open == key ? -64 : 0)
+        let start = drawn.x[key] ?? (open == key ? -64 : 0)
+        swipe = Swipe(key: key, start: start, x: start)
     }
 
     private func swipeMoved(_ distance: CGFloat) {
         guard var next = swipe else { return }
         let x = next.start + distance / u
-        next.x = x > 0 ? x * 0.12 : x
+        if next.pull(to: x > 0 ? x * 0.12 : x) { farTicks += 1 }
         swipe = next
     }
 
@@ -283,25 +310,28 @@ struct CardDeck: View {
         guard let last = swipe else { return }
         swipe = nil
         if last.isFar {
-            remove(last.key, from: last.x)
+            // 滑过线那下已经震过了。
+            remove(last.key, from: last.x, isFelt: false)
         } else {
             open = last.x < -32 ? last.key : nil
         }
     }
 
-    private func remove(_ key: String, from x: CGFloat = -64) {
+    private func remove(_ key: String, from x: CGFloat = -64, isFelt: Bool = true) {
         guard order.count > 1, let slot = order.firstIndex(where: { $0.key == key }) else { return }
-        deleteTicks += 1
+        if isFelt { deleteTicks += 1 }
         open = nil
         let pair = order[slot]
         gone.append(Gone(pair: pair, slot: slot, x: x))
         onRemove(pair)
         DispatchQueue.main.async {
-            if let index = gone.firstIndex(where: { $0.id == key }) { gone[index].x = -430 }
+            guard let index = gone.firstIndex(where: { $0.id == key }) else { return }
+            if reduceMotion { gone[index].isFaded = true } else { gone[index].x = -430 }
         }
         Task {
             try? await Task.sleep(for: .seconds(0.45))
             gone.removeAll { $0.id == key }
+            drawn.x[key] = nil
         }
     }
 }
@@ -409,7 +439,7 @@ private struct DeckTouch: UIViewRepresentable {
         let press = UILongPressGestureRecognizer(target: hand, action: #selector(Coordinator.press))
         press.minimumPressDuration = 0.24
         press.allowableMovement = 8
-        let pan = UIPanGestureRecognizer(target: hand, action: #selector(Coordinator.pan))
+        let pan = CardSwipe(target: hand, action: #selector(Coordinator.pan))
         pan.maximumNumberOfTouches = 1
         pan.delegate = hand
         view.addGestureRecognizer(UITapGestureRecognizer(target: hand, action: #selector(Coordinator.tap)))
@@ -433,6 +463,7 @@ private struct DeckTouch: UIViewRepresentable {
         private var start = CGPoint.zero
         weak var down: UIGestureRecognizer?
         private var downAt = CGPoint.zero
+        private var isSwiping = false
 
         init(_ touch: DeckTouch) { self.touch = touch }
 
@@ -446,7 +477,10 @@ private struct DeckTouch: UIViewRepresentable {
                 start = point
                 touch.onLift(gesture.location(in: gesture.view))
             case .changed: touch.onMove(CGSize(width: point.x - start.x, height: point.y - start.y))
-            case .ended, .cancelled, .failed: touch.onDrop()
+            case .ended:
+                touch.onMove(CGSize(width: point.x - start.x, height: point.y - start.y))
+                touch.onDrop()
+            case .cancelled, .failed: touch.onDrop()
             default: break
             }
         }
@@ -466,22 +500,93 @@ private struct DeckTouch: UIViewRepresentable {
             gesture === down
         }
 
-        @objc func pan(_ gesture: UIPanGestureRecognizer) {
+        @objc func pan(_ gesture: CardSwipe) {
             switch gesture.state {
-            case .began:
-                let point = gesture.location(in: gesture.view), move = gesture.translation(in: gesture.view)
-                touch.onSwipe(CGPoint(x: point.x - move.x, y: point.y - move.y))
-                touch.onSwipeMove(move.x)
-            case .changed: touch.onSwipeMove(gesture.translation(in: gesture.view).x)
-            case .ended, .cancelled, .failed: touch.onSwipeEnd()
+            case .began: begin(gesture)
+            case .changed: touch.onSwipeMove(gesture.pull)
+            case .ended:
+                // 滑得快的时候，最后一段和松手会并成一次送来：不读这一下，滑过线了也不删。
+                // 整个滑动一次送来时，开始那一下可能没有单独来。
+                if !isSwiping { begin(gesture) }
+                touch.onSwipeMove(gesture.pull)
+                end()
+            case .cancelled, .failed: end()
             default: break
             }
         }
 
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
-            let speed = pan.velocity(in: pan.view)
-            return abs(speed.x) > abs(speed.y) && touch.canSwipe(pan.location(in: pan.view))
+        private func begin(_ gesture: CardSwipe) {
+            isSwiping = true
+            touch.onSwipe(gesture.start)
+            touch.onSwipeMove(gesture.pull)
         }
+
+        private func end() {
+            isSwiping = false
+            touch.onSwipeEnd()
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let swipe = gesture as? CardSwipe else { return true }
+            return swipe.isSideways && touch.canSwipe(swipe.start)
+        }
+    }
+}
+
+/// 左右滑卡片。系统的位移从「认出是滑动」那一点才开始数，滑得快或手机正忙时，前面那一大段就丢了：
+/// 手指明明滑过了删除线，松手卡片却弹回去。这里从手指按下的地方量。
+private final class CardSwipe: UIPanGestureRecognizer {
+    /// 按下的地方，按这叠卡片的坐标。
+    private(set) var start = CGPoint.zero
+    private var finger: UITouch?
+    /// 按下和现在，都按窗口的坐标。
+    private var down = CGPoint.zero
+    private var now = CGPoint.zero
+    /// 认出滑动之前允许的那一点挪动不算进去，慢慢滑时卡片不会跳一下。
+    private var slack: CGFloat?
+
+    private static let slop: CGFloat = 10
+
+    private var way: CGPoint { CGPoint(x: now.x - down.x, y: now.y - down.y) }
+
+    var isSideways: Bool { abs(way.x) > abs(way.y) }
+
+    /// 横着滑了多远。
+    var pull: CGFloat {
+        let slack = slack ?? max(-Self.slop, min(Self.slop, way.x))
+        self.slack = slack
+        return way.x - slack
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if finger == nil, let touch = touches.first {
+            finger = touch
+            start = touch.location(in: view)
+            down = touch.location(in: nil)
+            now = down
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        follow(touches)
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        follow(touches)
+        // 手机忙的时候整个滑动一次送到，到松手系统还没认出来：滑过的距离够了就照样算。
+        if state == .possible, let finger, touches.contains(finger), abs(way.x) > Self.slop, isSideways { state = .began }
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        finger = nil
+        slack = nil
+    }
+
+    private func follow(_ touches: Set<UITouch>) {
+        if let finger, touches.contains(finger) { now = finger.location(in: nil) }
     }
 }

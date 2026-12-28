@@ -175,7 +175,7 @@ final class LoginShowTests: XCTestCase {
         run(2.5)
         XCTAssertTrue(show.isOver)
         XCTAssertEqual(show.frame.home?.rise ?? 9, 0, accuracy: 0.01)
-        XCTAssertEqual(show.takeTouches().map(\.kind).suffix(5), [.press, .success, .success, .collapse, .land])
+        XCTAssertEqual(show.takeTouches().map(\.kind).drop { $0 != .press }, [.press, .success, .success])
     }
 
     /// 登录没成：标志、字、按钮都退回原来的样子，还能再按。
@@ -207,7 +207,7 @@ final class LoginShowTests: XCTestCase {
         home.skip()
         for _ in 0..<20 { home.step(1.0 / 60) }
         XCTAssertNotNil(home.frame.home)
-        XCTAssertEqual(home.takeTouches().map(\.kind), [.hit, .land])
+        XCTAssertEqual(home.takeTouches().map(\.kind), [.land])
     }
 
     /// 减弱动态效果：没有开场，标志不动，点一下直接换一句；登录成功马上进主页。

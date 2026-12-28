@@ -83,6 +83,8 @@ final class TranslationController: ObservableObject {
     private var isInterrupted = false
     /// 重新开收音没开成，等着再试。
     private var reopening: Task<Void, Never>?
+    /// 锁着屏、在别的 App 里时，也把这几次试完。
+    private var reopenHold: BackgroundHold?
     /// 还没结算完的会话。下一次开始前先等它们，退出登录时用旧令牌结掉。
     private var unsettled: [SessionSettlement] = []
     private let player = TTSPlayer()
@@ -107,8 +109,10 @@ final class TranslationController: ObservableObject {
     private var catchingUp: URLSessionWebSocketTask?
     /// 断掉的那次会话，还没结算。先结束它再申请新的，不然服务器会把同一账户的另一台设备挤下线。
     private var cutSession: (grant: TranslationSessionGrant, usage: Usage)?
-    /// 重连时服务器说人太多的那句话；一直没位置就照它提示。
+    /// 重连时服务器说人太多、或者没连上翻译引擎的那句话；一直没接上就照它提示。
     private var refusal: String?
+    /// 刚要开始就没连上翻译引擎：自己再试一次。
+    private var startRetry = TurnRetry()
     /// 盯着连接是不是还通，见 `watchLink()`。
     private var watching: Task<Void, Never>?
     private var lastSign = Date()
@@ -578,7 +582,7 @@ final class TranslationController: ObservableObject {
         side = .near
         transcript.beginSession()
         soloLanguages = (source, target)
-        linkedLanguages = soloLanguages
+        startRetry = TurnRetry()
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
@@ -588,8 +592,27 @@ final class TranslationController: ObservableObject {
         }
         guard attempt == self.attempt else { return }
         limitConnecting()
+        await openFirst(attempt)
+    }
+
+    /// 刚要开始就没连上：还没开始收音，换一次会话再试一次。
+    private func retryStart(after delay: TimeInterval) {
+        attempt += 1
+        let attempt = self.attempt
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        releaseSession()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, attempt == self.attempt else { return }
+            await openFirst(attempt)
+        }
+    }
+
+    private func openFirst(_ attempt: Int) async {
         await waitForSettlement()
-        guard attempt == self.attempt else { return }
+        guard attempt == self.attempt, let api, let (source, target) = soloLanguages else { return }
+        linkedLanguages = (source, target)
         markStage("prepare")
         do {
             // 语言只用来按语言统计用量。
@@ -691,8 +714,12 @@ final class TranslationController: ObservableObject {
         sendQueued()
     }
 
-    /// 继续：在同一个会话上重新开麦克风。没开成就隔 `delays` 这几段时间再试。
-    private func resume(retryAfter delays: [Double] = [0.5, 1, 2]) {
+    /// 继续：在同一个会话上重新开麦克风。没开成就照 `plan` 再试。
+    private func resume(_ plan: ReopenPlan = ReopenPlan()) {
+        // 试完这一次再放手。
+        let hold = reopenHold
+        reopenHold = nil
+        defer { hold?.release() }
         stopReopening()
         guard phase == .listening, status.isPaused else { return }
         do {
@@ -706,28 +733,34 @@ final class TranslationController: ObservableObject {
             if linkedAt == nil { relink() }
         } catch {
             capture.stop()
-            reopenLater(after: error, delays)
+            reopenLater(after: error, plan)
         }
     }
 
     /// 刚挂电话、刚插拔耳机时，话筒常常要过一会儿才开得了。
-    private func reopenLater(after error: Error, _ delays: [Double]) {
-        // 在后台开不了话筒：留在「已暂停」，回到主屏时再试。
-        guard UIApplication.shared.applicationState != .background else { return }
-        guard let delay = delays.first else {
-            // 电话还没挂断：留在「已暂停」，不结束这一段。
-            if !isInterrupted, !AudioSessionSetup.isTaken(error) { fail(error) }
-            return
-        }
-        reopening = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self else { return }
-            resume(retryAfter: Array(delays.dropFirst()))
+    private func reopenLater(after error: Error, _ plan: ReopenPlan = ReopenPlan()) {
+        var plan = plan
+        let inBackground = UIApplication.shared.applicationState == .background
+        switch plan.next(isTaken: isInterrupted || AudioSessionSetup.isTaken(error), inBackground: inBackground) {
+        case .retry(let delay):
+            if inBackground, reopenHold == nil { reopenHold = BackgroundHold { [weak self] in self?.reopenHold = nil } }
+            reopening = Task { [weak self, plan] in
+                guard (try? await Task.sleep(for: .seconds(delay))) != nil, !Task.isCancelled, let self else { return }
+                resume(plan)
+            }
+        case .wait:
+            // 电话还没挂断，或者还在后台：留在「已暂停」，不结束这一段，回到主屏时再试。
+            break
+        case .fail:
+            fail(error)
         }
     }
 
     private func stopReopening() {
         reopening?.cancel()
         reopening = nil
+        reopenHold?.release()
+        reopenHold = nil
     }
 
     /// 单向翻译时来电话、闹钟响：先暂停（不计用量），结束后自己接着收。插拔耳机会让收音引擎停下，换上新的输入格式重开。
@@ -778,7 +811,7 @@ final class TranslationController: ObservableObject {
         } catch {
             pause()
             pausedByInterruption = true
-            reopenLater(after: error, [0.5, 1, 2])
+            reopenLater(after: error)
         }
     }
 
@@ -964,7 +997,8 @@ final class TranslationController: ObservableObject {
                 if let error = error as? AgentProtocolError, AgentProtocol.isBusy(code: error.description) {
                     return tryLink(after: .random(in: 3...5))
                 }
-                refusal = nil
+                // 没连上翻译引擎：之前连得上，说明没配错，接着试；一直不行就照它的话提示。
+                if !AgentProtocol.isConnectFailure(code: (error as? AgentProtocolError)?.description ?? "") { refusal = nil }
                 tryLink(after: min(2, delay * 2))
             }
         }
@@ -1002,6 +1036,7 @@ final class TranslationController: ObservableObject {
             // 服务端明确拒绝：和平时一样提示，不再试。
             // 上游还没缓过来：和没接上一样再试，20 秒到了才算失败。
             case .error(let code, let message) where AgentProtocol.isUpstreamDrop(code: code, message: message):
+                if AgentProtocol.isConnectFailure(code: code) { refusal = AgentProtocol.errorText(code: code, message: message) }
                 throw AgentProtocolError(code)
             case .error(let code, let message) where AgentProtocol.isBusy(code: code):
                 refusal = AgentProtocol.errorText(code: code, message: message)
@@ -1087,6 +1122,9 @@ final class TranslationController: ObservableObject {
         case .error(let code, let message):
             // 上游自己断开了：和断线一样接回来，用户不用管。刚接上又断的照常提示。
             if AgentProtocol.isUpstreamDrop(code: code, message: message), reconnect() { return }
+            if phase == .connecting, AgentProtocol.isConnectFailure(code: code), let delay = startRetry.next(.dropped, at: Date()) {
+                return retryStart(after: delay)
+            }
             // 例如 INVALID_START：会话已在 Cloud 建好，也要 /end 释放名额。
             finish()
             phase = .failed(AgentProtocol.errorText(code: code, message: message))

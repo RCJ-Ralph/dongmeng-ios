@@ -13,9 +13,9 @@ struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
 
     /// 两样一起取：前一个慢或者断了，不耽误后一个。
-    private func load() async {
+    private func load(isRefresh: Bool = false) async {
         async let home: Void = model.refresh()
-        async let usage: Void = model.loadUsage()
+        async let usage: Void = model.loadUsage(isRefresh: isRefresh)
         _ = await (home, usage)
     }
 
@@ -24,16 +24,19 @@ struct AccountUsagePage: View {
             VStack(alignment: .leading, spacing: 0) {
                 StatsHeader(title: "使用时间", top: 20)
                 StatsCard {
-                    switch model.usage {
-                    case .loaded(let items):
-                        UsageHeatmap(items: items, now: model.today)
-                    case .failed(let message):
-                        Text(message)
-                            .font(LTFont.hanFixed(15))
-                            .foregroundStyle(LT.Color.secondary)
-                            .padding(.bottom, 15)
-                    case .idle, .loading:
-                        CardSpinner().padding(.bottom, 19)
+                    // 画布「用量页打开时不再往下跳」：没取到之前先画空的热力图，取不到也占同样高，「查看详细统计」不动。
+                    if case .failed(let message) = model.usage {
+                        UsageHeatmap(items: nil, now: model.today)
+                            .hidden()
+                            .accessibilityHidden(true)
+                            .overlay(alignment: .topLeading) {
+                                Text(message)
+                                    .font(LTFont.hanFixed(15))
+                                    .foregroundStyle(LT.Color.secondary)
+                                    .accessibilityIdentifier("usage.failed")
+                            }
+                    } else {
+                        UsageHeatmap(items: model.usage.value, now: model.today)
                     }
                     StatsGap(height: 14)
                     LT.Color.divider.frame(height: 0.5)
@@ -59,7 +62,7 @@ struct AccountUsagePage: View {
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable { await load(isRefresh: true) }
     }
 }
 
