@@ -22,24 +22,33 @@ struct LaunchFlow: View {
         ZStack {
             LT.Color.page.ignoresSafeArea()
             if app.isLoggedIn {
-                let isHere = stage == nil || stage?.home != nil
-                MainView(translator: app.translator)
+                let isHere = stage == nil || stage?.isHomeShown == true
+                // 打开时用「自定义」里选的方式和第一张翻译卡；开着的时候改了，下次打开再换。
+                let start = app.preferences.current, pair = start.languagePairs.lazy.compactMap(\.languages).first
+                MainView(translator: app.translator, faceToFace: start.startMode == .faceToFace,
+                         initialSource: pair?.source, initialTarget: pair?.target)
                     .environment(stage)
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
                     .accessibilityHidden(!isHere)
-                    .transition(stage == nil ? .opacity : .identity)
+                    // 退出登录、点「重新登录」都淡过去；用 Apple 登录时由开场那一层接上，不用自己淡。
+                    .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .opacity))
             }
             if showEmail, !app.isLoggedIn {
                 EmailLoginView(onBack: { showEmail = false })
                     .transition(.opacity)
             } else if let stage, !stage.isOver {
                 LaunchLayer(stage: stage, onEmail: { showEmail = true })
+                    .id(ObjectIdentifier(stage))
                     .transition(.opacity)
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
-        .animation(stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
+        // 减弱动态效果：登录成功没有落点的动画，淡过去。
+        .transaction(value: stage?.isOver == true) { transaction in
+            if let stage, stage.isCalm, stage.isOver { transaction.animation = .easeOut(duration: 0.2) }
+        }
+        .animation(app.isLoggedIn && stage?.isSigningIn == true ? nil : .spring(response: 0.45, dampingFraction: 0.9), value: app.isLoggedIn)
         .onChange(of: app.isLoggedIn) { _, isLoggedIn in
             if !isLoggedIn {
                 // 退出登录：直接到登录页，不再放开场。
@@ -65,12 +74,12 @@ struct LaunchLayer: View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 if stage.scene == .home {
-                    if stage.home == nil {
+                    if !stage.isHomeShown {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { stage.skip() }
                             .accessibilityHidden(true)
                     }
-                } else if stage.home == nil {
+                } else if !stage.isHomeShown {
                     WelcomeView(stage: stage, onEmail: onEmail)
                 }
                 LaunchArt(stage: stage)

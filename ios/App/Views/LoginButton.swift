@@ -57,10 +57,10 @@ struct LoginButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: Self.height)
-            .background(fill, in: Capsule())
+            .background(fill, in: Capsule(style: .circular))
             // Apple 标志素材自带白底，裁成胶囊形，避免盖住按钮左端圆角。
-            .clipShape(Capsule())
-            .contentShape(Capsule())
+            .clipShape(Capsule(style: .circular))
+            .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(LoginButtonStyle())
         .disabled(busy)
