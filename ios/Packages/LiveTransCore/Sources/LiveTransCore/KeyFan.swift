@@ -78,8 +78,6 @@ public struct KeyFan: Equatable, Sendable {
     public private(set) var isOut = false
     /// 减弱动态效果时淡入多少，平时一直是 1。
     public private(set) var fade: CGFloat = 1
-    /// 手指正拖着面板。
-    public private(set) var isDragging = false
 
     /// 这个小键出来多少，到位是 1，会冲过一点再回来。
     public func out(_ petal: Petal) -> CGFloat { outs[petal.rawValue].value }
@@ -112,25 +110,7 @@ public struct KeyFan: Equatable, Sendable {
 
     /// 界面停稳了、小键也收干净了，胶囊才能出来。
     public func isClear(for goal: Goal) -> Bool {
-        !isDragging && !isOut && !goal.isOpen && abs(focus - (goal.isFocused ? 1 : 0)) < 0.04
-    }
-
-    // MARK: - 手指拖着面板
-
-    /// 面板往下划了 `share`，0 是原位，1 是完全沉下去。两头都有一点拉不动的感觉。
-    public mutating func drag(to share: CGFloat) {
-        isDragging = true
-        let soft: CGFloat = 0.18
-        focusSpring.value = share < 0 ? share * soft : share > 1 ? 1 + (share - 1) * soft : share
-        focusSpring.velocity = 0
-    }
-
-    /// 松手。`velocity`：每秒走几个整程。返回该不该进专注。
-    public mutating func drop(velocity: CGFloat) -> Bool {
-        guard isDragging else { return focus > 0.5 }
-        isDragging = false
-        focusSpring.velocity = max(-6, min(6, velocity))
-        return focusSpring.value + focusSpring.velocity * 0.16 > 0.5
+        !isOut && !goal.isOpen && abs(focus - (goal.isFocused ? 1 : 0)) < 0.04
     }
 
     // MARK: - 一帧一帧走
@@ -159,7 +139,7 @@ public struct KeyFan: Equatable, Sendable {
         let focusTo: CGFloat = goal.isFocused ? 1 : 0
         let isLinked = goal.isOpen && goal.isHolding && !goal.isPushed
         let foldTo = goal.fold
-        if isCalm, !isDragging {
+        if isCalm {
             fade = max(0, min(1, (isFading ? fade : 0) + (goal.isOpen ? 1 : -1) * time / 0.18))
             isFading = true
             for i in 0..<3 { outs[i] = Spring(value: fade > 0 && i < count ? 1 : 0) }
@@ -219,7 +199,7 @@ public struct KeyFan: Equatable, Sendable {
             foldSpring.pull(to: foldTo, response: foldResponse, damping: foldDamping, h)
             linkSpring.pull(to: linkTo, response: linkResponse, damping: 1, h)
             swellSpring.pull(to: 0, response: 0.36, damping: 0.5, h)
-            if !isDragging { focusSpring.pull(to: focusTo, response: 0.56, damping: 1, h) }
+            focusSpring.pull(to: focusTo, response: 0.56, damping: 1, h)
             trailSpring.pull(to: focusSpring.value, response: 0.11, damping: 1, h)
             rest -= 0.004
         }
@@ -232,7 +212,7 @@ public struct KeyFan: Equatable, Sendable {
     }
 
     private func isAtRest(_ goal: Goal, isCalm: Bool, foldTo: CGFloat, focusTo: CGFloat) -> Bool {
-        guard !isDragging, !(goal.isOpen && goal.isHolding), linkSpring.value < 0.004 else { return false }
+        guard !(goal.isOpen && goal.isHolding), linkSpring.value < 0.004 else { return false }
         for i in 0..<3 where abs(presses[i].value - (goal.held?.rawValue == i ? 1 : 0)) >= 0.01 { return false }
         if isCalm { return fade == (goal.isOpen ? 1 : 0) }
         for i in 0..<3 where !outs[i].isStill(at: goal.isOpen && i < count ? 1 : 0) { return false }
