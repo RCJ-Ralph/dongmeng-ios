@@ -1,0 +1,17 @@
+# 图片、字体、声音：一个字节都不能动，不做换行转换，也不按文字比对。
+# 2026-12-29：两张卡背图被当成文字转换换行，少了一个字节就打不开。
+# 只列这些，别的文件的换行照旧。
+*.webp binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.heic binary
+*.pdf binary
+*.ttf binary
+*.otf binary
+*.mp3 binary
+*.m4a binary
+*.wav binary
+*.caf binary
+*.mp4 binary
