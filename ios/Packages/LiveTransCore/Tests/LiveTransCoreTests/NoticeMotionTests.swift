@@ -394,4 +394,34 @@ final class NoticeMotionTests: XCTestCase {
     leave 22|0.110 0.012 0.007 180.000 0.000 1.000|16.02 776.89 60.88 820.87 1556.40
     leave 40|0.002 0.000 0.000 180.000 0.000 1.000|16.02 776.90 59.99 820.86 1516.89
     """
+
+    /// 减弱动态效果时没有消息，翻译卡右边不让位；消息淡出的途中还让着，淡完才收回（2026-12-28）。
+    func testCalmGivesRoomOnlyWhileANoticeIsThere() {
+        let shown = Stage.come.goal
+        var motion = NoticeMotion(settled: .init(), style: .calm)
+        XCTAssertEqual(motion.out, 1)
+        XCTAssertEqual(motion.room, 0)
+        _ = motion.step(1.0 / 60, to: shown, style: .calm)
+        XCTAssertEqual(motion.room, 1)
+        for _ in 0..<60 { _ = motion.step(1.0 / 60, to: shown, style: .calm) }
+        var frames = 0
+        while motion.step(1.0 / 60, to: .init(), style: .calm), frames < 200 {
+            frames += 1
+            XCTAssertEqual(motion.room, 1, "第 \(frames) 帧，还有 \(motion.opacity)")
+        }
+        XCTAssertGreaterThan(frames, 5)
+        XCTAssertEqual(motion.opacity, 0)
+        XCTAssertEqual(motion.room, 0)
+    }
+
+    /// 平时和挤出来多少一样。
+    func testRoomFollowsTheCapsuleOtherwise() {
+        var motion = NoticeMotion()
+        for stage in [Stage.come, .leave] {
+            for _ in 0..<stage.frames {
+                _ = motion.step(1.0 / 60, to: stage.goal)
+                XCTAssertEqual(motion.room, max(0, motion.out))
+            }
+        }
+    }
 }

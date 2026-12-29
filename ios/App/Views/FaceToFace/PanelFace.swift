@@ -10,8 +10,10 @@ struct PanelFace: View, Animatable {
     var progress: CGFloat
     /// 停在哪种语言（小数下标）。
     var position: CGFloat
-    /// 字母条的位置（0 = A，25 = Z）。
+    /// 字母条走到哪（0 = A，25 = Z，26 = 下一排的 A），见 `LetterRows`。
     var letter: CGFloat
+    /// 手指拖着字母时定住的那一排；不拖时是 nil，走过一半自己换。
+    var letterRow: Int?
     /// 互换图标转过的角度。
     var iconAngle: Double
     /// 语言环（刻度、指针、语言名）长出来多少。刚打开、刚切过来时只有弧形底，是 0；点开后到 1。
@@ -34,6 +36,7 @@ struct PanelFace: View, Animatable {
     @Environment(\.modeKeysLock) private var modeKeysLock
     @Environment(\.modeStage) private var modeStage
     @Environment(\.keyStage) private var keyStage
+    @Environment(\.duoStage) private var duoStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
@@ -104,23 +107,33 @@ struct PanelFace: View, Animatable {
 
     private var chrome: some View {
         ZStack {
-            if let modeKeysLock {
-                LockMoving(lock: modeKeysLock, side: .near) { motion in
-                    chromeBoard(ModeMerge(out: motion.out, reduceMotion: reduceMotion))
-                }
+            if let duoStage {
+                DuoMoving(duo: duoStage) { motion in chromeLayers(DuoBarPose(motion, dial: progress)) }
             } else {
-                chromeBoard(ModeMerge(out: 0, reduceMotion: reduceMotion))
+                chromeLayers(DuoBarPose(DuoMotion(), dial: progress))
             }
         }
     }
 
-    private func chromeBoard(_ merge: ModeMerge) -> some View {
+    private func chromeLayers(_ duo: DuoBarPose) -> some View {
+        ZStack {
+            if let modeKeysLock {
+                LockMoving(lock: modeKeysLock, side: .near) { motion in
+                    chromeBoard(ModeMerge(out: motion.out, reduceMotion: reduceMotion), duo)
+                }
+            } else {
+                chromeBoard(ModeMerge(out: 0, reduceMotion: reduceMotion), duo)
+            }
+        }
+    }
+
+    private func chromeBoard(_ merge: ModeMerge, _ duo: DuoBarPose) -> some View {
         Canvas { context, _ in
             var board = context
             board.scaleBy(x: unit, y: unit)
             board.translateBy(x: 0, y: -Self.chromeTop)
-            paintSheet(board)
-            paintSlot(board, merge: merge)
+            paintSheet(board, duo)
+            paintSlot(board, merge: merge, shift: duo.slotOffset)
             if bend.progress > 0.02, ringShown > 0.005 {
                 paintTicks(board)
                 paintPointer(board)
@@ -149,7 +162,7 @@ struct PanelFace: View, Animatable {
     }
 
     /// 底栏上沿的两端几乎不动，中间鼓成圆盘；两边角上的深色圆从按键底下长出来。
-    private func paintSheet(_ context: GraphicsContext) {
+    private func paintSheet(_ context: GraphicsContext, _ duo: DuoBarPose) {
         var sheet = Path()
         Self.addArch(&sheet, centerX: D.pageWidth / 2, top: bend.top, half: D.pageWidth / 2, sag: bend.sag)
         sheet.addLine(to: CGPoint(x: D.pageWidth, y: D.pageHeight + 1))
@@ -158,23 +171,25 @@ struct PanelFace: View, Animatable {
         context.fill(sheet, with: .color(LT.Color.sheet))
 
         let radius = bend.mix(30, D.notchRadius)
-        for (key, notch) in [(F.record, D.leftNotch), (F.archive, D.rightNotch)] {
+        for (key, notch, opacity) in [(F.record, D.leftNotch, duo.leftNotch), (F.archive, D.rightNotch, duo.rightNotch)] where opacity > 0.003 {
             let x = bend.mix(key.x, notch.x)
             let y = bend.mix(key.y, notch.y)
             let circle = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: circle), with: .color(LT.Color.well))
+            var faded = context
+            faded.opacity = opacity
+            faded.fill(Path(ellipseIn: circle), with: .color(LT.Color.well))
         }
     }
 
     /// 按键槽：直的胶囊弯成圆头弧。两枚模式键合成一枚时，右边那头跟着「面对面」键收过来，只剩一格。
-    private func paintSlot(_ context: GraphicsContext, merge: ModeMerge) {
+    private func paintSlot(_ context: GraphicsContext, merge: ModeMerge, shift: CGFloat) {
         let left = 1.5 * merge.progress
         let right = 104.92 * merge.progress
         var faded = context
         faded.opacity = merge.opacity
         var slot = Path()
         Self.addArch(&slot,
-                     centerX: bend.mix(F.slot.x, D.slotCenter.x) - (left + right) / 2,
+                     centerX: bend.mix(F.slot.x, D.slotCenter.x) - (left + right) / 2 + shift,
                      top: bend.mix(F.slot.y, 690.9),
                      half: max(0.4, bend.mix((F.slotWidth - F.slotHeight) / 2, 84.41) + (left - right) / 2),
                      sag: 30.55 * bend.progress)
@@ -238,7 +253,8 @@ struct PanelFace: View, Animatable {
     // MARK: - 字母
 
     private var letters: some View {
-        LetterBelt(bend: bend, letter: letter, unit: unit, fontSize: F.letterSize * bend.mix(1, 0.94),
+        LetterBelt(bend: bend, letter: letter, row: letterRow ?? LetterRows.row(at: Double(letter)), isHeld: letterRow != nil,
+                   unit: unit, fontSize: F.letterSize * bend.mix(1, 0.94),
                    prefix: isRound ? "dial" : "f2f", onLetter: onLetter)
             .opacity(Double(bend.ramp(0.25, 0.85)))
             .accessibilityHidden(!isRound)
@@ -255,7 +271,7 @@ struct PanelFace: View, Animatable {
 
     private static let nameFont = UIFont(name: LTFont.HanWeight.medium.name, size: FaceToFaceLayout.nameSize)
 
-    private static func nameWidth(_ name: String) -> CGFloat {
+    static func nameWidth(_ name: String) -> CGFloat {
         guard let nameFont else { return FaceToFaceLayout.nameSize * CGFloat(name.count) }
         return (name as NSString).size(withAttributes: [.font: nameFont]).width
     }
@@ -285,6 +301,8 @@ struct PanelFace: View, Animatable {
                 .foregroundStyle(selected ? LT.Color.onLight : LT.Color.archiveSecondary)
                 .lineLimit(1)
                 .fixedSize()
+                .contentTransition(.opacity)
+                .animation(LT.Motion.quick, value: language.code)
                 // Sora 的行框中心比大写字母中心低，不补就偏上。
                 .offset(y: F.codeSize * F.codeDrop * unit)
                 .scaleEffect(scale)
@@ -298,14 +316,10 @@ struct PanelFace: View, Animatable {
                     .opacity(selected ? 1 : 0)
                 }
                 .overlay {
-                    Text(language.displayName)
-                        .font(LTFont.hanFixed(F.nameSize * unit, .medium))
-                        .foregroundStyle(LT.Color.icon)
-                        .lineLimit(1)
-                        .fixedSize()
+                    NameLabel(name: language.displayName, size: F.nameSize * unit)
                         .opacity(Double(1 - bend.ramp(0.02, 0.22)))
                 }
-                .animation(.easeOut(duration: 0.25), value: selected)
+                .animation(LT.Motion.appear, value: selected)
                 .contentShape(Capsule())
                 .onTapGesture { onSide(side) }
                 .rotationEffect(.degrees(Double(turn)))
