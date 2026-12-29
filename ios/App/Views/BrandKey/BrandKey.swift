@@ -3,7 +3,8 @@ import LiveTransCore
 
 /// 面对面的商标键，和它分裂出来的小键（画板「专注界面」，2026-12-27 做进 App）。
 ///
-/// 点一下全部展开：缩放键在正上方，菜单键在旁边，专注时再多一个录音键；按住只长出缩放键，往上推就进出专注。
+/// 点一下全部展开：缩放键在正上方，菜单键在旁边，再往左是换用法（讨论、短频快），专注时那里是录音键；按住只长出缩放键，往上推就进出专注。
+/// 短频快没有专注：正上方是录音键，按住也是全部展开（2026-12-29 Ralph 定）。
 /// 有事要说时胶囊从它左边分裂出来（`NoticeCapsule`），专注时它自己拉长变成胶囊。
 struct BrandKey: View {
     let keys: KeyStage
@@ -28,7 +29,7 @@ struct BrandKey: View {
     let menu: MenuStage
     /// 手指一碰到键：大转盘先收起来。
     let onDown: () -> Void
-    let onPetal: (KeyStage.Petal) -> Void
+    let onPetal: (KeyStage.Role) -> Void
     let onMenu: () -> Void
 
     var body: some View {
@@ -41,15 +42,19 @@ struct BrandKey: View {
 
     private func drawing(_ fan: KeyFan, _ clock: RecordClock) -> some View {
         let pill = clock.pill(focus: fan.focus)
-        let pose = KeyFanPose(fan, isOpen: keys.isOpen, pill: pill, time: clock.width * min(1, max(0, clock.shown)), row: row)
+        // 录音时间只装在专注的录音键里。
+        let isNear = fan.focus > 0.5
+        let pose = KeyFanPose(fan, isOpen: keys.isOpen, pill: pill, time: isNear ? clock.width * min(1, max(0, clock.shown)) : 0,
+                              isDuo: keys.isDuo && !isNear, row: row)
         return ZStack(alignment: .topLeading) {
             if pose.isDrawn { KeyFanArt(pose: pose, fan: fan, size: size) }
             BrandKeyFace(stage: stage, clocks: clocks, spin: spin, fan: fan, pose: pose, pill: pill, tilt: tilt(fan), hint: hint, bloom: bloom,
                          isLit: isRecording && !keys.isOpen && (menu.isAway ? !isTalking : hint == nil),
-                         menuRim: menu.isAway ? 0 : min(1, max(0, fan.fold)))
+                         menuRim: menu.isAway ? 0 : min(1, max(0, fan.fold)),
+                         isDuo: keys.isDuo, isDuoLit: keys.isDuo && isRecording && menu.isAway && hint == nil)
                 .modifier(BrandKeyTouch(keys: keys, clocks: clocks, menu: menu, center: pose.center, length: NoticeRow.height + pill, isActive: isActive,
                                         isCovered: stage.isCovering && menu.isAway, isRecording: isRecording, onDown: onDown,
-                                        onPetal: onPetal, onMenu: onMenu))
+                                        onPetal: { onPetal(keys.role($0)) }, onMenu: onMenu))
                 .position(x: pose.center.x + pill / 2, y: pose.center.y)
             if pose.isFanned {
                 ForEach(pose.keys, id: \.petal) { key in
@@ -72,15 +77,16 @@ struct BrandKey: View {
     // MARK: - 小键
 
     private func petal(_ key: KeyFanPose.Key) -> some View {
-        ZStack {
+        let role = keys.role(key.petal)
+        return ZStack {
             if key.tint > 0.003 { Capsule(style: .circular).fill(LT.Color.text.opacity(Double(key.tint))) }
-            PetalArt(petal: key.petal, isFocused: keys.isFocused, isDimmed: isMicOff && !isRecording)
+            PetalArt(role: role, isFocused: keys.isFocused, isDimmed: isMicOff && !isRecording)
                 .frame(width: NoticeRow.height, height: NoticeRow.height)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay {
-                    if key.petal == .record, clocks.isShown {
+                    if role == .record, clocks.isShown {
                         RecordRim().opacity(isRecording ? Double(key.ring) : 0)
-                        KeyTime(clocks: clocks, reveal: key.tail, leading: 38, opacity: key.time)
+                        if key.petal == .record { KeyTime(clocks: clocks, reveal: key.tail, leading: 38, opacity: key.time) }
                     }
                 }
                 .scaleEffect(key.scale)
@@ -88,30 +94,40 @@ struct BrandKey: View {
                 .opacity(Double(key.opacity))
             // 收回的途中只剩画面，旁白读不到、也点不到。
             if keys.isOpen, isActive {
-                Button { onPetal(key.petal) } label: { Color.clear.contentShape(Capsule(style: .circular)) }
-                    .buttonStyle(PressReport { keys.press($0 ? key.petal : nil) })
+                Button {
+                    // 录音键开始、停下各有自己的一下。
+                    if role != .record { Hand.press() }
+                    onPetal(role)
+                } label: { Color.clear.contentShape(Capsule(style: .circular)) }
+                    .buttonStyle(PressReport { isPressed in
+                        if isPressed, role != .record { Hand.press() }
+                        keys.press(isPressed ? key.petal : nil)
+                    })
                     .allowsHitTesting(key.isReady)
-                    .accessibilityLabel(label(key.petal))
-                    .modifier(ClockValue(clocks: clocks, isOn: isRecording && key.petal == .record))
-                    .accessibilityIdentifier("f2f.key.\(name(key.petal))")
+                    .accessibilityLabel(label(role))
+                    .modifier(ClockValue(clocks: clocks, isOn: isRecording && role == .record))
+                    .accessibilityIdentifier("f2f.key.\(name(role))")
                     .transition(.identity)
             }
         }
     }
 
-    private func label(_ petal: KeyStage.Petal) -> String {
-        switch petal {
+    private func label(_ role: KeyStage.Role) -> String {
+        switch role {
         case .zoom: keys.isFocused ? "退出专注" : "专注"
         case .menu: "菜单"
         case .record: isRecording ? "停止录音" : "开始录音"
+        case .toDuo: "换成短频快"
+        case .toTalk: "换成讨论"
         }
     }
 
-    private func name(_ petal: KeyStage.Petal) -> String {
-        switch petal {
+    private func name(_ role: KeyStage.Role) -> String {
+        switch role {
         case .zoom: "zoom"
         case .menu: "menu"
         case .record: "record"
+        case .toDuo, .toTalk: "switch"
         }
     }
 }
@@ -127,24 +143,29 @@ struct PressReport: ButtonStyle {
 
 /// 小键上的图标。
 private struct PetalArt: View {
-    let petal: KeyStage.Petal
+    let role: KeyStage.Role
     let isFocused: Bool
     let isDimmed: Bool
 
     var body: some View {
-        switch petal {
+        switch role {
         case .zoom:
             ZoomArt(isFocused: isFocused)
         case .menu:
-            FigmaIcon.menu()
+            FigmaIcon.Stroke(draws: ["M2.5 5H17.5", "M2.5 10H12.5", "M2.5 15H14.17"], viewBox: CGSize(width: 20, height: 20),
+                             stroke: 2, color: LT.Color.icon)
                 .frame(width: 20, height: 20)
-                .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
         case .record:
             Circle()
                 .strokeBorder(LT.Color.accent, lineWidth: 2)
                 .background(Circle().fill(LT.Color.accentLight))
                 .frame(width: 16, height: 16)
+                .compositingGroup()
                 .opacity(isDimmed ? 0.38 : 1)
+        case .toDuo:
+            DuoSwitchArt(toDuo: true)
+        case .toTalk:
+            DuoSwitchArt(toDuo: false)
         }
     }
 }
@@ -171,7 +192,10 @@ struct ZoomKey: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
+        Button {
+            Hand.press()
+            onTap()
+        } label: {
             ZStack {
                 MenuKeyFace(stage: stage)
                 NoticeMoving(stage: stage) { motion in
@@ -194,7 +218,7 @@ struct ZoomKey: View {
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
             .contentShape(Circle().inset(by: -8))
         }
-        .buttonStyle(PuffStyle())
+        .buttonStyle(FeltStyle(PuffStyle()))
         .accessibilityLabel(keys.isFocused ? "退出专注" : "专注")
         .accessibilityIdentifier("solo.zoom")
     }
@@ -240,6 +264,9 @@ private struct BrandKeyFace: View {
     let isLit: Bool
     /// 菜单开着、正录着音：「×」外面也留一圈。
     let menuRim: CGFloat
+    let isDuo: Bool
+    /// 短频快录着音：录音键收在里面，外面这圈橙色一直亮着。
+    let isDuoLit: Bool
 
     var body: some View {
         NoticeMoving(stage: stage) { motion in
@@ -265,7 +292,17 @@ private struct BrandKeyFace: View {
                     RecordRim()
                         .opacity(Double(max(clock.rim, menuRim)))
                         .opacity(isLit ? 1 : 0)
-                        .animation(.easeOut(duration: 0.3), value: isLit)
+                        .animation(LT.Motion.appear, value: isLit)
+                    if isDuo {
+                        // 小键出来、胶囊正从旁边分开时先让开，和专注时一样。
+                        let fanned = fan.out(.zoom), leaving = motion.merge * min(1, max(0, (motion.out - 0.06) / 0.5))
+                        let clear = min(1, max(0, 1 - 1.8 * max(0, fanned))), free = min(1, max(0, 1 - 3 * leaving))
+                        RecordRim()
+                            .opacity(Double(clear * free))
+                            .opacity(isDuoLit ? 1 : 0)
+                            .animation(LT.Motion.appear, value: isDuoLit)
+                            .transition(.opacity.animation(LT.Motion.appear))
+                    }
                     KeyTime(clocks: clocks, reveal: pill, leading: 40, opacity: clock.time)
                 }
             }
@@ -281,6 +318,8 @@ struct KeyHint: View {
 
     var body: some View {
         ZStack {
+            // 撑住大小：拿掉以后淡出的那圈还留在键上。
+            Color.clear
             if let color {
                 ZStack {
                     Capsule(style: .circular).strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)
@@ -289,7 +328,7 @@ struct KeyHint: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: color)
+        .animation(LT.Motion.quick, value: color)
         .allowsHitTesting(false)
     }
 }
@@ -327,42 +366,48 @@ private struct BrandKeyTouch: ViewModifier {
                     .onChanged { value in
                         if !hasBegun {
                             hasBegun = true
+                            // 「＋」「×」、菜单开着时的「×」都是：手指一碰到就震，一次按只这一下。
+                            Hand.press()
                             isForMenu = !menu.isAway
                             if !isForMenu {
                                 onDown()
-                                keys.keyDown()
+                                keys.keyDown(at: value.time)
                             }
                         }
                         guard !isForMenu else { return }
-                        keys.keyMoved(by: value.translation, to: value.location, center: center)
+                        keys.keyMoved(by: value.translation, to: value.location, center: center, at: value.time)
                     }
-                    .onEnded { _ in finish(isCancelled: false) })
+                    .onEnded { value in finish(at: value.time) })
                 .onChange(of: isDown) { _, down in
                     // 来电、切后台时没有 `onEnded`，靠这里收尾；正常松手时等它先走。
-                    if !down { DispatchQueue.main.async { finish(isCancelled: true) } }
+                    if !down { DispatchQueue.main.async { finish(at: nil) } }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(menu.isOpen ? "关闭菜单" : keys.isOpen ? "收起" : "更多")
                 .modifier(ClockValue(clocks: clocks, isOn: isRecording && keys.isFocused && !keys.isOpen))
-                .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
+                .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : keys.isDuo ? "录音、菜单、换成讨论" : "专注、菜单、换成短频快")
                 .accessibilityIdentifier("f2f.more")
-                .accessibilityAction { if menu.isOpen { onMenu() } else { keys.toggle() } }
+                .accessibilityAction {
+                    Hand.press()
+                    if menu.isOpen { onMenu() } else { keys.toggle() }
+                }
                 .allowsHitTesting(!isCovered)
         } else {
             content.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 
-    private func finish(isCancelled: Bool) {
+    /// `time`：手指离开的时刻，取消的是 nil。
+    private func finish(at time: Date?) {
         guard hasBegun else { return }
         hasBegun = false
         if isForMenu {
             isForMenu = false
-            if !isCancelled { onMenu() }
+            if time != nil { onMenu() }
             return
         }
-        if let petal = keys.keyUp(isCancelled: isCancelled) { onPetal(petal) }
+        if let petal = keys.keyUp(at: time) { onPetal(petal) }
     }
 }
 
@@ -417,8 +462,12 @@ private struct KeyFanArt: View {
             body.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
             body.fill(LT.Color.glassTint)
             if pose.white > 0, pose.drops.count > 1 { white(body, pose.drops[1]) }
-            if fan.link > 0.01 { halo(Self.path(field.outlines(inset: 1))) }
+            // 蓝边压在玻璃亮边上面，整圈是实色；光晕在最底下。
+            let line = fan.link > 0.01 ? Self.path(field.outlines(inset: 1)) : nil, link = Double(min(1, fan.link))
+            if let line { line.stroke(LT.Color.talk, lineWidth: 3).blur(radius: 3).opacity(0.6 * link) }
             GooRims(outlines: field.outlines(inset: 0.375), size: size)
+            // 按住时连着的那一团亮一圈蓝边，告诉人往哪推。
+            if let line { line.stroke(LT.Color.talk, lineWidth: 2).opacity(link) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .compositingGroup()
@@ -443,15 +492,6 @@ private struct KeyFanArt: View {
                                         center: UnitPoint(x: drop.center.x / size.width, y: drop.center.y / size.height),
                                         startRadius: 0, endRadius: drop.radius + 5))
             .opacity(Double(pose.white))
-    }
-
-    /// 按住时连着的那一团亮一圈蓝边，告诉人往哪推。
-    private func halo(_ line: Path) -> some View {
-        ZStack {
-            line.stroke(LT.Color.talk, lineWidth: 3).blur(radius: 3).opacity(0.6)
-            line.stroke(LT.Color.talk, lineWidth: 2)
-        }
-        .opacity(Double(min(1, fan.link)))
     }
 }
 
