@@ -163,42 +163,31 @@ extension View {
     }
 }
 
-// MARK: - 弹层外壳（侧边菜单「项目」）
+// MARK: - 外壳（侧边菜单「项目」）
 
 enum ProjectRoute: Hashable {
     case project(String)
     case record(String)
 }
 
-/// 侧边菜单「项目」或分组标题打开的弹层：自带导航栈，项目列表 → 项目页 → 记录详情。
+/// 侧边菜单「项目」或分组标题打开，全屏（2026-12-28 Ralph 定）：自带导航栈，项目列表 → 项目页 → 记录详情。
 struct ProjectsScreen: View {
     @ObservedObject var store: HistoryStore
     /// 正在翻译或录音：录音不能回放，会打断收音。
     var micBusy = false
-    /// 直接打开这个项目（侧边菜单的分组标题）。
+    /// 从侧边菜单直接点开的这个项目：它就是第一页，返回就回到菜单，不经过项目列表（2026-12-29 Ralph 提）。
     var initialProject: String? = nil
     /// 「在此项目新建翻译」。
     var onNewTranslation: (HistoryProject) -> Void
     var onClose: () -> Void
 
-    @State private var path: [ProjectRoute]
-
-    init(store: HistoryStore, micBusy: Bool = false, initialProject: String? = nil,
-         onNewTranslation: @escaping (HistoryProject) -> Void, onClose: @escaping () -> Void) {
-        self.store = store
-        self.micBusy = micBusy
-        self.initialProject = initialProject
-        self.onNewTranslation = onNewTranslation
-        self.onClose = onClose
-        let first = initialProject.flatMap { store.library.project($0) == nil ? nil : ProjectRoute.project($0) }
-        _path = State(initialValue: first.map { [$0] } ?? [])
-    }
+    @State private var path: [ProjectRoute] = []
 
     var body: some View {
         GeometryReader { geo in
             let u = max(geo.size.width, 320) / 532
             NavigationStack(path: $path) {
-                ProjectListPage(store: store, onClose: onClose) { show(.project($0)) }
+                firstPage
                     .navigationDestination(for: ProjectRoute.self) { route in
                         switch route {
                         case .project(let id):
@@ -206,19 +195,24 @@ struct ProjectsScreen: View {
                                 show(.record($0))
                             }
                         case .record(let id):
-                            ArchiveRecordView(store: store, sessionId: id) { if !path.isEmpty { path.removeLast() } }
+                            ArchiveRecordView(store: store, sessionId: id) { if path.last == route { path.removeLast() } }
                         }
                     }
             }
             .environment(\.archiveUnit, u)
             .environment(\.archiveMicBusy, micBusy)
-            // 弹层里没有状态栏：顶部键中心在面板顶下 51（原稿 25 + 52 / 2），记录详情也跟着放这里。
-            .environment(\.archiveKeyCenter, 51 * u)
         }
+        .modifier(EdgeBack(isOn: initialProject != nil, isFirst: { path.isEmpty }, onBack: onClose))
         .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
-        .presentationBackground(LT.Color.page)
         .task { await store.sync() }
+    }
+
+    @ViewBuilder private var firstPage: some View {
+        if let initialProject {
+            ProjectPage(store: store, projectId: initialProject, onBack: onClose, onNewTranslation: onNewTranslation) { show(.record($0)) }
+        } else {
+            ProjectListPage(store: store, onClose: onClose) { show(.project($0)) }
+        }
     }
 
     /// 连点两下只进一页。
@@ -227,7 +221,7 @@ struct ProjectsScreen: View {
     }
 }
 
-/// 项目弹层顶部栏（10:168）：左右各一个圆键，中间标题。键 44pt、边距 16pt，中心在面板顶下 51。
+/// 项目几页的顶部栏（10:168）：左右各一个圆键，中间标题。键 44pt、边距 16pt，中心和存档同一行。
 private struct ProjectTopBar<Leading: View, Title: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var title: Title
@@ -248,16 +242,16 @@ private struct ProjectTopBar<Leading: View, Title: View, Trailing: View>: View {
         }
         .frame(height: ArchiveTopBarMetrics.key)
         .padding(.horizontal, ArchiveTopBarMetrics.inset)
-        .padding(.top, 51 * u - ArchiveTopBarMetrics.key / 2)
+        .padding(.top, ArchiveTopBarMetrics.topPadding)
     }
 }
 
-/// 顶部栏底（键的下缘）离面板顶多远；下面内容按原稿坐标减去它。
+/// 原稿面板里键的下缘；下面内容按原稿坐标减去它，离键多远不变。
 private func projectBarBottom(_ u: CGFloat) -> CGFloat { 51 * u + ArchiveTopBarMetrics.key / 2 }
 
 private extension EdgeLine {
     /// 项目两页：键的下缘。这两页的 `u` 是屏宽 / 532。
-    static func projects(_ u: CGFloat) -> EdgeLine { EdgeLine(y: projectBarBottom(u), unit: u * 532 / 393) }
+    static func projects(_ u: CGFloat) -> EdgeLine { EdgeLine(y: ArchiveTopBarMetrics.topPadding + ArchiveTopBarMetrics.key, unit: u * 532 / 393) }
 }
 
 /// 列表行（3:50 / 21:11263）按下：不缩放，底色变 #2A2A29，0.15s。
@@ -265,7 +259,7 @@ private struct ProjectRowPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed ? LT.Color.pressed : Color.clear)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(LT.Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -416,7 +410,7 @@ struct ProjectListPage: View {
         .scrollIndicators(.hidden)
         .edgeHeader(.projects(u)) {
             ProjectTopBar {
-                // 21:14478 左上是圆形返回键（‹），点了关弹层。
+                // 21:14478 左上是圆形返回键（‹），点了回菜单。
                 ArchiveCircleKey(label: "关闭", id: "projects.close", action: onClose) { FigmaIcon.chevronLeft() }
             } title: {
                 Text("项目")
@@ -466,6 +460,8 @@ private struct ProjectListRow: View {
 struct ProjectPage: View {
     @ObservedObject var store: HistoryStore
     let projectId: String
+    /// 从菜单直接点开的，返回就关掉整页；不给就退一页。
+    var onBack: (() -> Void)?
     var onNewTranslation: (HistoryProject) -> Void
     var openRecord: (String) -> Void
 
@@ -506,8 +502,12 @@ struct ProjectPage: View {
         return (project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
     }
 
+    private func goBack() {
+        if let onBack { onBack() } else { dismiss() }
+    }
+
     private var backKey: some View {
-        ArchiveCircleKey(label: "返回", id: "project.back", action: { dismiss() }) { FigmaIcon.chevronLeft() }
+        ArchiveCircleKey(label: "返回", id: "project.back", action: goBack) { FigmaIcon.chevronLeft() }
     }
 
     private func page(_ project: HistoryProject, _ records: [ArchiveEntry]) -> some View {
@@ -574,7 +574,7 @@ struct ProjectPage: View {
                             leaving = (project, records)
                             store.deleteProject(projectId)
                             Feel.deleted()
-                            dismiss()
+                            goBack()
                         }
                         Button("取消", role: .cancel) {}
                     } message: {
@@ -858,7 +858,7 @@ struct ProjectEditorSheet: View {
                 }
             }
         }
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.25), value: color)
+        .animation(LT.Motion.shift, value: color)
     }
 
     /// 语言卡片（21:14628）：我说 / 对方说，点开选语言。

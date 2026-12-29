@@ -17,6 +17,7 @@ struct ArchiveYearView: View {
     @State private var shownYear: Int?
     @State private var turn = StatsPageTurn()
     @State private var dragOffset: CGFloat = 0
+    @State private var swipe = SwipeGuard()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
@@ -29,7 +30,7 @@ struct ArchiveYearView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header(year).edgeBlurred()
-                YearGrid(year: year, today: store.now, recordDays: recordDays, onPick: onPick)
+                YearGrid(year: year, today: store.now, recordDays: recordDays) { if swipe.allowsTap { onPick($0) } }
                     .equatable()
                     .id(year)
                     .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
@@ -37,7 +38,7 @@ struct ArchiveYearView: View {
                     .padding(.top, 29 * u)
                     .padding(.bottom, 120 * u)
             }
-            .pageSwipe(offset: $dragOffset) { step in go(to: year + step, from: year) }
+            .pageSwipe(offset: swipe.watching($dragOffset)) { step in go(to: year + step, from: year) }
         }
         .scrollIndicators(.hidden)
         .overlay(alignment: .bottom) { ArchiveBottomFade() }
@@ -59,7 +60,7 @@ struct ArchiveYearView: View {
                 .font(LTFont.soraFixed(48 * u, .semibold))
                 .foregroundStyle(LT.Color.accent)
                 .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(year)))
-                .animation(.easeOut(duration: 0.3), value: year)
+                .animation(LT.Motion.appear, value: year)
                 .frame(height: 55 * u, alignment: .leading)
                 .padding(.leading, 4 * u)
                 .accessibilityLabel(Text(verbatim: "\(year)年"))

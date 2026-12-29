@@ -158,6 +158,27 @@ final class TranslationController: ObservableObject {
         }
     }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试用：屏幕上留着几句翻好、没存的话（和主屏现在的模式可以不一样），再停在一种失败上。
+    func leaveForTest(solo: [(String, String)], face: [(String, String)], failure: String?) {
+        guard let api else { return }
+        let now = Date()
+        func made(_ texts: [(String, String)], from start: Int) -> [Line] {
+            texts.enumerated().map { Line(source: $1.0, translation: $1.1, completedAt: now.addingTimeInterval(Double(start + $0) - 60)) }
+        }
+        let soloLines = made(solo, from: 0), faceLines = made(face, from: solo.count)
+        for line in soloLines { soloTurns[line.id] = SoloTurn(source: "zh", target: "en") }
+        if !faceLines.isEmpty {
+            let session = FaceToFaceSession(api: api, installId: installId, history: history, player: player,
+                                            recorder: recorder) { [weak self] in self?.settle($0) }
+            session.leaveForTest(faceLines)
+            retire(session)
+        }
+        transcript = SubtitleTranscript(lines: soloLines + faceLines)
+        if let failure { phase = .failed(failure) }
+    }
+    #endif
+
     /// 截图和预览用的假数据。
     static func preview() -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
@@ -442,21 +463,16 @@ final class TranslationController: ObservableObject {
         recordingOutcome = result.isCut ? .cut : .saved
     }
 
-    /// 「结束并保存」：没跟着录音存的句子也写进存档。
-    func saveConversation() {
-        for session in ended { session.saveUnsaved() }
-        ended = []
-        conversation?.saveUnsaved()
-    }
-
     /// 面对面「结束并保存」：屏幕马上清空，正在翻的最后一句翻完再存。
     func closeConversation(keepsText: Bool = false) {
         stopRecording()
-        for session in ended { session.saveUnsaved() }
+        let hasLines = conversation != nil || hasUnsaved || !lastSentences.isEmpty
+        let project = hasLines ? history?.reservePendingProject() : nil
+        saveLeftovers(in: project)
         if let session = conversation {
             conversation = nil
             closing.append(session)
-            session.close(project: history?.reservePendingProject()) { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
+            session.close(project: project) { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
         }
         missedError = nil
         isWaitingForService = false
@@ -467,14 +483,21 @@ final class TranslationController: ObservableObject {
     /// 单向翻译「结束并保存」：没跟着录音存的句子存成一条，屏幕清空。
     func closeSolo(keepsText: Bool = false) {
         stopListening()
-        let project = history?.reservePendingProject()
+        saveLeftovers(in: history?.reservePendingProject())
+        clearLines(keepsText: keepsText)
+    }
+
+    /// 屏幕上还没存的都存下来，不管是哪种模式里说的：登录过期、重新登录以后主屏回到默认的模式，上面可能还是另一种模式的句子。
+    /// 面对面和单向各存一条，进同一个项目。
+    private func saveLeftovers(in project: HistoryStore.ReservedProject?) {
+        for session in ended { session.saveUnsaved(in: project) }
+        ended = []
         for line in lines {
             guard let turn = soloTurns[line.id], turn.isUnsaved(line) else { continue }
             turn.save(line, in: soloWhole, history: history, project: project)
         }
         // 刚开口、还没出字的也留着，等出了字再存。
         for last in lastSentences { last.keep(in: soloWhole, project: project) }
-        clearLines(keepsText: keepsText)
     }
 
     /// 换了账户：上一个人的句子不能留在屏幕上，也不能存进下一个人的存档。返回还没结算完的会话。
@@ -502,6 +525,10 @@ final class TranslationController: ObservableObject {
     /// 有翻好了、却没跟着录音存进存档的句子。
     var hasUnsaved: Bool {
         !ended.isEmpty || conversation?.hasUnsaved == true || lines.contains { soloTurns[$0.id]?.isUnsaved($0) == true }
+    }
+    /// 上面这些有几句，退出登录会一起丢掉。还没翻好的不算。
+    var unsavedCount: Int {
+        ended.reduce(conversation?.unsavedCount ?? 0) { $0 + $1.unsavedCount } + lines.filter { soloTurns[$0.id]?.isUnsaved($0) == true }.count
     }
     /// 面对面还有话没翻完。
     var isTranslating: Bool { conversation?.hasPending == true }

@@ -99,20 +99,31 @@ public struct AccountQuota: Decodable, Equatable, Sendable {
     public var plan: String?
     public var periodStart: Date?
     public var periodEnd: Date?
+    /// 本期一共、已经用了多少秒。
+    public var secondsTotal: Int?
+    public var secondsUsed: Int?
+    /// 旧字段。名字叫 credits，目前装的也是秒，不能直接显示。
     public var creditsTotal: Int?
     public var creditsUsed: Int?
     public var weeklySecondsTotal: Int?
     public var weeklySecondsUsed: Int?
 
-    public init(plan: String? = nil, periodStart: Date? = nil, periodEnd: Date? = nil, creditsTotal: Int? = nil,
-                creditsUsed: Int? = nil, weeklySecondsTotal: Int? = nil, weeklySecondsUsed: Int? = nil) {
+    public init(plan: String? = nil, periodStart: Date? = nil, periodEnd: Date? = nil, secondsTotal: Int? = nil,
+                secondsUsed: Int? = nil, creditsTotal: Int? = nil, creditsUsed: Int? = nil, weeklySecondsTotal: Int? = nil, weeklySecondsUsed: Int? = nil) {
         self.plan = plan
         self.periodStart = periodStart
         self.periodEnd = periodEnd
+        self.secondsTotal = secondsTotal
+        self.secondsUsed = secondsUsed
         self.creditsTotal = creditsTotal
         self.creditsUsed = creditsUsed
         self.weeklySecondsTotal = weeklySecondsTotal
         self.weeklySecondsUsed = weeklySecondsUsed
+    }
+
+    /// 本期的秒数：先看 seconds_*，服务器还没有这两个字段再看 credits_*。没有上限时服务器不给 total。
+    var period: (used: Int?, total: Int?) {
+        secondsUsed != nil || secondsTotal != nil ? (secondsUsed, secondsTotal) : (creditsUsed, creditsTotal)
     }
 
     /// 用了百分之多少：两项里先用完的那一项。往下取整，真的用完才是 100；都没有上限是 nil。
@@ -121,7 +132,7 @@ public struct AccountQuota: Decodable, Equatable, Sendable {
             guard let used, let total, total > 0 else { return nil }
             return used >= total ? 100 : Int(Double(max(used, 0)) / Double(total) * 100)
         }
-        return [percent(creditsUsed, creditsTotal), percent(weeklySecondsUsed, weeklySecondsTotal)].compactMap { $0 }.max()
+        return [percent(period.used, period.total), percent(weeklySecondsUsed, weeklySecondsTotal)].compactMap { $0 }.max()
     }
 }
 

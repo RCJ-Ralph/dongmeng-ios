@@ -11,6 +11,7 @@ struct LiveTransApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
+                .environment(\.planTable, app.planTable)
                 .preferredColorScheme(.dark)
         }
     }
@@ -103,6 +104,12 @@ struct RootView: View {
         }
     }
     private static let french = DialLanguage.all.first { $0.id == "fr" }
+    /// `-LTFailure <那句话>`：`main-failed` 停在哪种失败上。
+    private static var failure: String {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-LTFailure"), index + 1 < args.count else { return "" }
+        return args[index + 1]
+    }
 
     var body: some View {
         Group {
@@ -141,6 +148,9 @@ struct RootView: View {
             case "main-notice-connecting": NoticeScreenshot(phase: .connecting)
             case "main-notice-mic": NoticeScreenshot(phase: .failed(TranslationController.microphoneDenied))
             case "main-notice-error": NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"))
+            // 真的失败（`-LTFailure <那句话>`），不是摆出来的胶囊：点了按键会真的走下去。
+            case "main-failed", "main-f2f-failed":
+                NoticeScreenshot(phase: .failed(Self.failure), conversation: forcedScreen == "main-f2f-failed")
             case "main-notice-f2f":
                 NoticeScreenshot(phase: .failed("翻译服务启动失败\nQWEN_SESSION_REJECTED"), conversation: true)
             // 几种状态一起来：没翻成、录音没存全、记录没存上；后一个再加上没有麦克风权限。
@@ -208,6 +218,7 @@ struct RootView: View {
             LaunchScreen.markDrawn()
             LaunchScreen.scrollIfAsked()
         }
+        .task { await app.refreshPlanTable() }
         // 登录后取价格和当前订阅，并开始监听续订等外部交易。
         .task(id: app.isLoggedIn) {
             #if DEBUG || PREVIEW_BYPASS

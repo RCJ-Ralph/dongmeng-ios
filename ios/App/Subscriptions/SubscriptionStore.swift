@@ -36,6 +36,9 @@ final class SubscriptionStore: ObservableObject {
     @Published private(set) var busy = false
     @Published var message: String?
 
+    /// 买成、恢复、续订了：套餐到期时间和用量也要再问一次。
+    var onChange: (() -> Void)?
+
     private let api: CloudAPIClient?
     private var userID: UUID?
     private var updates: Task<Void, Never>?
@@ -90,6 +93,7 @@ final class SubscriptionStore: ObservableObject {
         statusTicket += 1
         shownTicket = statusTicket
         status = subscription
+        onChange?()
     }
 
     /// 付了钱但没报上去的，再报一次。系统只在打开 App 时重发，打开方案页时也补一次。
@@ -129,6 +133,10 @@ final class SubscriptionStore: ObservableObject {
     /// 点了还没有价格的方案：再取一次，还是没有就说明原因。
     func retryProduct(plan: CloudSubscription.Plan, period: Period) async {
         guard !busy else { return }
+        #if DEBUG || PREVIEW_BYPASS
+        // 模拟器里没有商品：界面测试点一下就当作付完款、后端认了。
+        if TestServer.isOn { return show(TestServer.shared.buy(plan)) }
+        #endif
         busy = true
         defer { busy = false }
         await loadProducts()

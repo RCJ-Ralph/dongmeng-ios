@@ -501,8 +501,6 @@ public struct CapsuleMerge: Equatable, Sendable {
 
     /// 停下来以后就是这一套。
     public var flow: CapsuleFlow { isFace ? face : solo }
-    /// 右边给商标键让开的那段渐隐有多深。
-    public var cover: CGFloat { Self.soft(share) }
     public var isDone: Bool { share == (isFace ? 1 : 0) }
 
     /// 半路又切回来。

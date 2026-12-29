@@ -211,11 +211,12 @@ extension View {
     func edgeBar(_ unit: CGFloat, isShaded: Bool = true) -> some View { modifier(EdgeBar(unit: unit, isShaded: isShaded)) }
 
     /// 自己画顶栏的页面：顶栏浮在上面，内容从它后面滑过去。`line`：键的下缘离顶栏顶多远。
-    func edgeHeader(_ line: EdgeLine, @ViewBuilder header: () -> some View) -> some View {
+    /// `shade`：那层暗多重，页面被弹窗盖住时给 0。
+    func edgeHeader(_ line: EdgeLine, shade: Double = 1, @ViewBuilder header: () -> some View) -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
             header()
                 .frame(maxWidth: .infinity)
-                .background(alignment: .top) { EdgeShade(line: line) }
+                .background(alignment: .top) { EdgeShade(line: line).opacity(shade).animation(LT.Motion.quick, value: shade) }
         }
         .environment(\.edgeLine, line)
         .coordinateSpace(.named(EdgeLine.space))
@@ -233,7 +234,7 @@ struct EdgeBar: ViewModifier {
         if isOn {
             content
                 .overlay(alignment: .top) {
-                    EdgeShade(line: .bar(unit)).opacity(isShaded ? 1 : 0).animation(.easeOut(duration: 0.2), value: isShaded)
+                    EdgeShade(line: .bar(unit)).opacity(isShaded ? 1 : 0).animation(LT.Motion.quick, value: isShaded)
                 }
                 .environment(\.edgeLine, .bar(unit))
                 .coordinateSpace(.named(EdgeLine.space))
@@ -246,7 +247,7 @@ struct EdgeBar: ViewModifier {
 }
 
 /// iOS 26 会自己在顶上加一层虚化，和画板的叠在一起就重了。
-private struct NoSystemEdge: ViewModifier {
+struct NoSystemEdge: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectHidden(true, for: .top)

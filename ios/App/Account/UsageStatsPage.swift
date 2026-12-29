@@ -2,7 +2,7 @@ import SwiftUI
 import LiveTransCore
 
 /// 用量统计（画布「C · 详细统计 · 周 / 日」，照屏幕使用时间）：顶部「周 | 日」，下面一行日期和左右箭头；
-/// 「翻译时长」卡片里是一周柱状图（按语言对分色），「日」里再加这一天 24 小时的时段图；下面是常用语言列表，点一行进语言对详情。
+/// 「翻译用量」卡片里是一周柱状图（按语言对分色），「日」里再加这一天 24 小时的时段图；下面是常用语言列表，点一行进语言对详情。
 struct UsageStatsPage: View {
     enum Mode: Hashable { case week, day }
 
@@ -19,6 +19,7 @@ struct UsageStatsPage: View {
     @State private var isFaint = false
     /// 24 小时图最后真正显示过的那一天。
     @State private var lastDay = LastShown<Date>()
+    @Environment(\.creditRate) private var rate
 
     enum DragTarget { case week, hour }
 
@@ -81,7 +82,7 @@ struct UsageStatsPage: View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 modePicker
                 Section {
-                    StatsHeader(title: "翻译时长", top: 20)
+                    StatsHeader(title: "翻译用量", top: 20)
                     durationCard(figures, isLoading: moment.state == .waiting)
                     languages(figures?.rows ?? [], isStale: isStale)
                 } header: {
@@ -90,7 +91,7 @@ struct UsageStatsPage: View {
             }
         }
         // 换周 / 换天 / 切周日时轻轻震一下（选择反馈）。
-        .sensoryFeedback(.selection, trigger: "\(mode)-\(selected.timeIntervalSince1970)-\(monday.timeIntervalSince1970)")
+        .sensoryFeedback(.ltTick, trigger: "\(mode)-\(selected.timeIntervalSince1970)-\(monday.timeIntervalSince1970)")
         .task(id: weekStart) { await store.loadWeek(weekStart) }
         .onChange(of: moment, initial: true) { last.see(moment.scope, moment.state) }
         .onChange(of: dayMoment, initial: true) { _, now in
@@ -100,9 +101,9 @@ struct UsageStatsPage: View {
         .task(id: isStale) {
             if isStale {
                 guard (try? await Task.sleep(for: .seconds(StatsMotion.faintAfter))) != nil, !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.25)) { isFaint = true }
+                withAnimation(LT.Motion.appear) { isFaint = true }
             } else if isFaint {
-                withAnimation(.easeOut(duration: 0.2)) { isFaint = false }
+                withAnimation(LT.Motion.quick) { isFaint = false }
             }
         }
         .task(id: isDay ? selected : nil) {
@@ -182,14 +183,14 @@ struct UsageStatsPage: View {
 
     private struct Ranked {
         var pair: LangPair?
-        var minutes: Int
+        var credits: Int
         var color: Color
     }
 
     /// 卡片和「常用语言」上的数字：取过的一周才有。
     private struct Figures {
-        /// 日均，或者选中那天的分钟数。
-        var minutes: Int
+        /// 日均，或者选中那天的用量。
+        var credits: Int
         var average: Int
         /// 柱状图顶端刻度。
         var top: Int
@@ -199,31 +200,31 @@ struct UsageStatsPage: View {
 
     private func figures(_ scope: Scope) -> Figures? {
         guard let week = store.weeks[scope.weekStart]?.value else { return nil }
-        let minutes = week.days.map(StatsFormat.minutes)
-        let total = minutes.reduce(0, +)
+        let credits = week.days.map(rate.rounded)
+        let total = credits.reduce(0, +)
         let elapsed = store.elapsed(scope.weekStart)
         let average = Int((Double(total) / Double(elapsed)).rounded())
         let index = store.weekday(scope.selected)
-        return Figures(minutes: scope.isDay ? (index < minutes.count ? minutes[index] : 0) : average, average: average,
-                       top: StatsFormat.weekTop(minutes.max() ?? 0),
+        return Figures(credits: scope.isDay ? (index < credits.count ? credits[index] : 0) : average, average: average,
+                       top: Credits.weekTop(credits.max() ?? 0),
                        change: compare(week, scope, weekTotal: total, elapsed: elapsed), rows: ranked(week, scope))
     }
 
-    /// 这个范围里的语言对（含「未记录」），按时长排；最多三个上色，连「未记录」超过 3 项时只给前两名上色。
+    /// 这个范围里的语言对（含「未记录」），按用量排；最多三个上色，连「未记录」超过 3 项时只给前两名上色。
     private func ranked(_ week: UsageSlice, _ scope: Scope) -> [Ranked] {
         // 周：这周已经过去的几天；日：选中的那天。下标对着 week.days。
         let index = store.weekday(scope.selected)
         let indices = scope.isDay ? (index < week.days.count ? [index] : []) : Array(week.days.indices)
         var rows = week.pairs.map { pair in
-            Ranked(pair: pair.pair, minutes: StatsFormat.minutes(indices.reduce(0) { $0 + pair.days[$1] }), color: StatsColor.other)
+            Ranked(pair: pair.pair, credits: rate.rounded(indices.reduce(0) { $0 + pair.days[$1] }), color: StatsColor.other)
         }
-        .filter { $0.minutes > 0 }
-        .sorted { $0.minutes > $1.minutes }
-        let unknown = StatsFormat.minutes(indices.reduce(0) { $0 + week.unknown(day: $1) })
+        .filter { $0.credits > 0 }
+        .sorted { $0.credits > $1.credits }
+        let unknown = rate.rounded(indices.reduce(0) { $0 + week.unknown(day: $1) })
         let groups = rows.count + (unknown > 0 ? 1 : 0)
         let colored = groups > 3 ? 2 : 3
         for index in rows.indices where index < colored { rows[index].color = StatsColor.rank[index] }
-        if unknown > 0 { rows.append(Ranked(pair: nil, minutes: unknown, color: StatsColor.other)) }
+        if unknown > 0 { rows.append(Ranked(pair: nil, credits: unknown, color: StatsColor.other)) }
         return rows
     }
 
@@ -239,22 +240,22 @@ struct UsageStatsPage: View {
         }
         var parts = order.compactMap { pair -> StatsSegment? in
             guard let entry = week.pairs.first(where: { $0.pair == pair }) else { return nil }
-            return StatsSegment(color: colorOf(pair, in: allRows), minutes: Double(entry.days[index]) / 60)
+            return StatsSegment(color: colorOf(pair, in: allRows), credits: rate.exact(entry.days[index]))
         }
-        parts.append(StatsSegment(color: StatsColor.other, minutes: Double(week.unknown(day: index)) / 60))
+        parts.append(StatsSegment(color: StatsColor.other, credits: rate.exact(week.unknown(day: index))))
         return parts
     }
 
-    // MARK: - 翻译时长
+    // MARK: - 翻译用量
 
     private func durationCard(_ figures: Figures?, isLoading: Bool) -> some View {
         let days = (0..<7).map { store.day(weekStart, $0) }
-        let minutes = days.indices.map { index -> Int in
+        let credits = days.indices.map { index -> Int in
             guard let week, index < week.days.count else { return 0 }
-            return StatsFormat.minutes(week.days[index])
+            return rate.rounded(week.days[index])
         }
         // 刻度先留旧的，柱子和平均线没取到就不画。
-        let top = figures?.top ?? StatsFormat.weekTop(0)
+        let top = figures?.top ?? Credits.weekTop(0)
         let average = week == nil ? 0 : figures?.average ?? 0
         // 等过才到的一周：柱子从底下长出来；已经取过的跟着整块滑进来。
         let isLate = last.waited?.weekStart == weekStart
@@ -262,21 +263,21 @@ struct UsageStatsPage: View {
         let rows = figures?.rows ?? []
         let selectedIndex = store.weekday(selected)
         let bars: [[StatsSegment]] = days.indices.map { index in
-            if days[index] > store.today || minutes[index] == 0 { return [] }
-            if isDay && index != selectedIndex { return [StatsSegment(color: StatsColor.gray, minutes: Double(minutes[index]))] }
+            if days[index] > store.today || credits[index] == 0 { return [] }
+            if isDay && index != selectedIndex { return [StatsSegment(color: StatsColor.gray, credits: Double(credits[index]))] }
             return segments(day: index, rows: rows)
         }
         let labels = days.indices.map { index -> String in
             let day = days[index]
             let text = StatsFormat.md(day, calendar) + " " + StatsFormat.weekdays[index]
             if day > store.today { return text }
-            return text + "，" + (isLoading ? "正在加载" : minutes[index] > 0 ? StatsFormat.short(minutes[index]) : "没有使用")
+            return text + "，" + (isLoading ? "正在加载" : credits[index] > 0 ? Credits.text(credits[index]) : "没有使用")
         }
         return StatsCard(bottom: 13) {
             if isDay {
-                StatsHeadline(label: navTitle, minutes: figures?.minutes, isLoading: isLoading, isFaint: isFaint)
+                StatsHeadline(label: navTitle, credits: figures?.credits, isLoading: isLoading, isFaint: isFaint)
             } else {
-                StatsHeadline(label: "日均", minutes: figures?.minutes, isLoading: isLoading, isFaint: isFaint) {
+                StatsHeadline(label: "日均", credits: figures?.credits, isLoading: isLoading, isFaint: isFaint) {
                     HStack(spacing: 0) {
                         if let change = figures?.change {
                             CompareBadge(text: change.text, up: change.up).transition(.opacity)
@@ -292,7 +293,7 @@ struct UsageStatsPage: View {
                            grow: weekTurn.dir == 0 || isLate) { index in
                 guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
                 // 柱子变灰 / 日期变白带 0.24 秒过渡（画布 transition 220–240ms）。
-                withAnimation(.easeOut(duration: 0.24)) {
+                withAnimation(LT.Motion.appear) {
                     if !isDay { mode = .day }
                     if selected != days[index] || hourTurn.n == 0 { hourTurn.bump(0) }
                     selected = days[index]
@@ -329,7 +330,7 @@ struct UsageStatsPage: View {
     private func compare(_ week: UsageSlice, _ scope: Scope, weekTotal: Int, elapsed: Int) -> (text: String, up: Bool)? {
         guard !scope.isDay, weekTotal > 0, let previous = week.previousSeconds,
               store.day(scope.weekStart, -7) >= store.oldest else { return nil }
-        let previousAverage = Double(StatsFormat.minutes(previous)) / 7
+        let previousAverage = Double(rate.rounded(previous)) / 7
         guard previousAverage > 0 else { return nil }
         let pct = Int(((Double(weekTotal) / Double(elapsed) - previousAverage) / previousAverage * 100).rounded())
         guard abs(pct) >= 1 else { return nil }
@@ -346,11 +347,11 @@ struct UsageStatsPage: View {
             let order = rows.compactMap(\.pair)
             var parts = order.compactMap { pair -> StatsSegment? in
                 guard let entry = slice.pairs.first(where: { $0.pair == pair }) else { return nil }
-                return StatsSegment(color: colorOf(pair, in: rows), minutes: Double(entry.hours[hour]) / 60)
+                return StatsSegment(color: colorOf(pair, in: rows), credits: rate.exact(entry.hours[hour]))
             }
             // 当天排名以外的语言对（理论上没有）和「未记录」都算灰色。
             let known = slice.pairs.filter { entry in order.contains(entry.pair) }.reduce(0) { $0 + $1.hours[hour] }
-            parts.append(StatsSegment(color: StatsColor.other, minutes: Double(max(0, slice.hours[hour] - known)) / 60))
+            parts.append(StatsSegment(color: StatsColor.other, credits: rate.exact(max(0, slice.hours[hour] - known))))
             return parts
         }
         // 换天（2026-12-28 Ralph 定）：和翻周一样，新的那天没到就留着旧刻度，取不到不留。
@@ -360,9 +361,9 @@ struct UsageStatsPage: View {
                               grow: hourTurn.dir == 0 || lastDay.waited == selected)
             .statsSlide(trigger: hourTurn.n, direction: hourTurn.dir, drag: drag?.target == .hour ? drag!.offset : 0)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("这一天各钟点的翻译时长")
+            .accessibilityLabel("这一天各钟点的翻译用量")
             .accessibilityValue(slice == nil && !hasFailed ? "正在加载"
-                                : StatsFormat.spokenHours(hours.map { Int($0.reduce(0) { $0 + $1.minutes }.rounded()) }))
+                                : StatsFormat.spokenHours(hours.map { Int($0.reduce(0) { $0 + $1.credits }.rounded()) }))
             .accessibilityIdentifier("stats.hourChart")
             #if DEBUG
             .overlay {
@@ -375,11 +376,11 @@ struct UsageStatsPage: View {
             #endif
     }
 
-    /// 24 小时图顶端刻度：按 10 分进，最少 10 分。
+    /// 24 小时图顶端刻度：按 10 进，最少 10。
     private func hourTop(_ day: Date?) -> Int {
         guard let day, let slice = store.dayHours[day]?.value else { return 10 }
         let peak = slice.hours.indices.map { hour in max(slice.hours[hour], slice.pairs.reduce(0) { $0 + $1.hours[hour] }) }.max() ?? 0
-        return max(10, Int((Double(peak) / 600).rounded(.up)) * 10)
+        return Credits.hourTop(rate.exact(peak))
     }
 
     /// 图例三列：超过 3 项时前两名 + 「其他」（其余合计，灰色，标 +N）。
@@ -387,11 +388,11 @@ struct UsageStatsPage: View {
         func item(_ row: Ranked) -> Legend.Item {
             let kind: Legend.Kind
             if let pair = row.pair { kind = .pair(pair) } else { kind = .unknown }
-            return Legend.Item(kind: kind, minutes: row.minutes, color: row.color)
+            return Legend.Item(kind: kind, credits: row.credits, color: row.color)
         }
         guard rows.count > 3 else { return rows.map(item) }
         let rest = rows.dropFirst(2)
-        let other = Legend.Item(kind: .other(rest.count), minutes: rest.reduce(0) { $0 + $1.minutes }, color: StatsColor.other)
+        let other = Legend.Item(kind: .other(rest.count), credits: rest.reduce(0) { $0 + $1.credits }, color: StatsColor.other)
         return rows.prefix(2).map(item) + [other]
     }
 
@@ -432,10 +433,10 @@ struct UsageStatsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             StatsHeader(title: "常用语言")
                 .accessibilityValue(isStale ? "正在加载" : "")
-            let top = max(1, rows.map(\.minutes).max() ?? 1)
+            let top = max(1, rows.map(\.credits).max() ?? 1)
             StatsCard(top: 4, horizontal: 0, bottom: 4) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    let line = LanguageRow(pair: row.pair, minutes: row.minutes, top: top, divider: index < rows.count - 1)
+                    let line = LanguageRow(pair: row.pair, credits: row.credits, top: top, divider: index < rows.count - 1)
                     if let pair = row.pair {
                         NavigationLink {
                             UsageLangDetailPage(store: store, pair: pair, mode: isDay ? .day : .week, monday: weekStart, day: selected)
@@ -462,7 +463,7 @@ private struct FadesWhenLate: ViewModifier {
     var isLate: Bool
 
     func body(content: Content) -> some View {
-        content.transaction(value: isShown) { if isLate { $0.animation = .easeOut(duration: 0.2) } }
+        content.transaction(value: isShown) { if isLate { $0.animation = LT.Motion.quick } }
     }
 }
 
@@ -488,7 +489,7 @@ private struct ModePicker: View {
 
     private func item(_ value: UsageStatsPage.Mode, _ label: String) -> some View {
         let on = mode == value
-        return Button { withAnimation(reduceMotion ? .easeOut(duration: 0.18) : StatsMotion.settle) { mode = value } } label: {
+        return Button { withAnimation(reduceMotion ? LT.Motion.quick : StatsMotion.settle) { mode = value } } label: {
             Text(label)
                 .font(LTFont.hanFixed(15 * u, on ? .bold : .regular))
                 .foregroundStyle(LT.Color.text)
@@ -566,7 +567,7 @@ private struct CompareBadge: View {
     }
 }
 
-/// 卡片底部的图例：三列都靠左，国旗 + 该颜色的时长。
+/// 卡片底部的图例：三列都靠左，国旗 + 该颜色的用量。
 private struct Legend: View {
     enum Kind {
         case pair(LangPair)
@@ -576,7 +577,7 @@ private struct Legend: View {
 
     struct Item {
         var kind: Kind
-        var minutes: Int
+        var credits: Int
         var color: Color
     }
 
@@ -588,7 +589,7 @@ private struct Legend: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
                 VStack(alignment: .leading, spacing: 4 * u) {
                     mark(item.kind)
-                    Text(StatsFormat.short(item.minutes))
+                    Text(Credits.text(item.credits))
                         .font(LTFont.hanFixed(17 * u))
                         .foregroundStyle(item.color)
                         .lineLimit(1)
@@ -597,7 +598,7 @@ private struct Legend: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(name(item.kind) + "，" + StatsFormat.short(item.minutes))
+                .accessibilityLabel(name(item.kind) + "，" + Credits.text(item.credits))
             }
             ForEach(rows.count..<3, id: \.self) { _ in
                 Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -630,10 +631,10 @@ private struct Legend: View {
     }
 }
 
-/// 常用语言的一行：两个叠着的国旗、名称、灰色细条 + 时长、箭头。
+/// 常用语言的一行：两个叠着的国旗、名称、灰色细条 + 用量、箭头。
 private struct LanguageRow: View {
     var pair: LangPair?
-    var minutes: Int
+    var credits: Int
     var top: Int
     var divider: Bool
     @Environment(\.settingsUnit) private var u
@@ -658,8 +659,8 @@ private struct LanguageRow: View {
                         .frame(height: 22 * u)
                     HStack(spacing: 8 * u) {
                         Capsule().fill(StatsColor.gray)
-                            .frame(width: max(5, (170 * CGFloat(minutes) / CGFloat(max(top, 1))).rounded()) * u, height: 5 * u)
-                        Text(StatsFormat.short(minutes))
+                            .frame(width: max(5, (150 * CGFloat(credits) / CGFloat(max(top, 1))).rounded()) * u, height: 5 * u)
+                        Text(Credits.text(credits))
                             .font(LTFont.hanFixed(15 * u))
                             .foregroundStyle(LT.Color.value)
                             .lineLimit(1)

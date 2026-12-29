@@ -11,6 +11,8 @@ final class AccountCenterModel: ObservableObject, Identifiable {
 
     @Published private(set) var user: Load<CloudUser> = .idle
     @Published private(set) var overview: Load<AccountOverview> = .idle
+    /// 本期用量。服务器还没有这个接口、没有套餐时是「取到了，没有」。
+    @Published private(set) var quota: Load<AccountQuota?> = .idle
     @Published private(set) var identity: Load<AccountIdentity> = .idle
     @Published private(set) var devices: Load<[CloudDevice]> = .idle
     /// 最近一次没拉到设备列表，页面上还是之前那份。
@@ -45,8 +47,19 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         if overview.value == nil { overview = .loading }
         let me = await Self.fetch { try await api.me() }
         user = Self.settle(user, me)
+        overviewAsked += 1
+        let ticket = overviewAsked
+        if quota.value == nil { quota = .loading }
+        async let quotaResult = Self.fetchQuota(api)
         let latest = await Self.fetch { try await api.accountOverview() }
+        // 买套餐之前问的，回来得比买完以后问的还晚：不要。
+        guard ticket > overviewShown else { return }
+        if case .success = latest { overviewShown = ticket }
         overview = Self.settle(overview, latest)
+        let quotaLatest = await quotaResult
+        guard ticket > quotaShown else { return }
+        if case .success = quotaLatest { quotaShown = ticket }
+        quota = Self.settle(quota, quotaLatest)
     }
 
     func loadIdentity() async {
@@ -71,6 +84,11 @@ final class AccountCenterModel: ObservableObject, Identifiable {
             if !Self.isCancelled(error), before == devicesFetched { devicesOutdated = true }
         }
     }
+
+    /// 问权益时取的号，和显示着的那次的号。
+    private var overviewAsked = 0
+    private var overviewShown = 0
+    private var quotaShown = 0
 
     /// 拉到过几次设备列表。
     private var devicesFetched = 0
@@ -178,6 +196,17 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         do { return .success(try await work()) } catch { return .failure(error) }
     }
 
+    private static func fetchQuota(_ api: CloudAPIClient) async -> Result<AccountQuota?, Error> {
+        await fetch {
+            do {
+                return try await api.accountQuota()
+            } catch let error as CloudAPIError where error.statusCode == 403 && error.code == "no_entitlement" {
+                // 套餐到期了，没有本期。
+                return nil
+            }
+        }
+    }
+
     /// `shown` 要用结果回来那一刻的：等的时候另一次可能已经拉到了，没拉到的不能盖掉它。
     private static func settle<Value: Equatable>(_ shown: Load<Value>, _ result: Result<Value, Error>) -> Load<Value> {
         switch result {
@@ -194,6 +223,25 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
+    #if DEBUG
+    /// `-LTQuota 42`：画板那几种样子。数字是百分比（Pro，300 Credits）；none 取不到，unlimited 没有上限，expired 过期了。
+    private func fillQuotaForTest(name: String) {
+        guard let kind = UserDefaults.standard.string(forKey: "LTQuota") else { return }
+        let ends = Calendar.heatmap.date(from: DateComponents(year: 2027, month: 1, day: 18, hour: 1)) ?? today
+        let isOver = kind == "expired"
+        overview = .loaded(AccountOverview(
+            username: name,
+            entitlement: .init(kind: "subscription", startsAt: today.addingTimeInterval(-86_400), expiresAt: isOver ? today.addingTimeInterval(-3_600) : ends,
+                               active: !isOver, remainingSeconds: isOver ? 0 : 33 * 86_400),
+            usage: .init(audioSeconds: 4_920, sessionCount: 6, lastUsedAt: nil)))
+        switch kind {
+        case "none", "expired": quota = .loaded(nil)
+        case "unlimited": quota = .loaded(AccountQuota(plan: "internal", secondsUsed: 24_759))
+        default: quota = .loaded(AccountQuota(plan: "pro", secondsTotal: 18_000, secondsUsed: 180 * (Int(kind) ?? 0)))
+        }
+    }
+    #endif
+
     private func fillPreview() {
         let now = Self.previewNow // 截图里日期固定
         let name = DemoLibrary.isOn ? "linxiaoyu" : "preview"
@@ -204,6 +252,10 @@ final class AccountCenterModel: ObservableObject, Identifiable {
             entitlement: .init(kind: "trial", startsAt: now.addingTimeInterval(-22 * 3_600), expiresAt: now.addingTimeInterval(50 * 3_600),
                                active: true, remainingSeconds: 50 * 3_600),
             usage: .init(audioSeconds: 4_920, sessionCount: 6, lastUsedAt: now.addingTimeInterval(-3_600))))
+        quota = .loaded(AccountQuota(plan: "trial", secondsTotal: 1_800, secondsUsed: 558))
+        #if DEBUG
+        fillQuotaForTest(name: name)
+        #endif
         identity = .loaded(AccountIdentity(username: name, email: "\(name)@example.com", maskedPhone: nil))
         // 和 Figma 登录设备 21:853 同一组设备（城市不显示，后端不按 IP 查位置）。
         devices = .loaded([
@@ -247,19 +299,6 @@ enum AccountFormat {
         if seconds <= 0, let expires = entitlement.expiresAt { seconds = Int(expires.timeIntervalSince(now)) }
         let days = seconds / 86_400
         return days < 1 ? "不足 1 天" : "\(days) 天剩余"
-    }
-
-    /// 「X 小时 Y 分」。
-    static func total(_ seconds: Int) -> String {
-        let minutes = max(seconds, 0) / 60
-        let hours = minutes / 60
-        return hours > 0 ? "\(hours) 小时 \(minutes % 60) 分" : "\(minutes) 分"
-    }
-
-    static func duration(_ seconds: Int) -> String {
-        let seconds = max(seconds, 0)
-        if seconds < 60 { return "\(seconds) 秒" }
-        return total(seconds)
     }
 
     /// 「yyyy-MM-dd HH:mm」。

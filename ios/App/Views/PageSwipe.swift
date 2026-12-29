@@ -62,6 +62,34 @@ enum PageSwipeTrace {
 }
 #endif
 
+/// 这次触摸已经认成左右滑：松手时手指底下的按钮也会收到一下点击，这时不算点（单日页同一个原因）。
+/// 不用 @State 的值：变了也不用重画整个月历。
+@MainActor
+final class SwipeGuard {
+    private var isMoving = false
+    private var endedAt = Date.distantPast
+
+    /// 跟手位移照旧交给外面，顺便记下在不在滑。
+    func watching(_ offset: Binding<CGFloat>) -> Binding<CGFloat> {
+        Binding(get: { offset.wrappedValue }, set: { value in
+            if value != 0 {
+                self.isMoving = true
+            } else if self.isMoving {
+                self.isMoving = false
+                self.endedAt = Date()
+            }
+            offset.wrappedValue = value
+        })
+    }
+
+    /// 真的是点了一下。
+    var allowsTap: Bool {
+        let allows = !isMoving && Date().timeIntervalSince(endedAt) > 0.35
+        PageSwipeTrace.note(allows ? "tap open" : "tap blocked")
+        return allows
+    }
+}
+
 /// 贴着屏幕左边起手的一条留给系统的「滑回上一页」，不翻页。
 enum PageSwipeEdge {
     static let width: CGFloat = 24
@@ -118,8 +146,9 @@ private struct PageSwipeProbe: UIViewRepresentable {
         weak var probe: UIView?
         /// 这块内容所在页面控制器的根视图；触摸到的视图要在它里面（盖在上面的弹层、别的页面不算）。
         private weak var scope: UIView?
-        private var pan: UIPanGestureRecognizer?
+        private var pan: CardSwipe?
         private var start = CGPoint.zero
+        private var isSwiping = false
 
         func trace(_ event: @autoclosure () -> String) {
             #if DEBUG || PREVIEW_BYPASS
@@ -132,7 +161,7 @@ private struct PageSwipeProbe: UIViewRepresentable {
             self.scope = scope
             guard pan?.view !== host else { return }
             detach()
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            let pan = CardSwipe(target: self, action: #selector(handle(_:)))
             pan.delegate = self
             // 认出是左右滑以后取消这次触摸：不然手指从日程块上滑过，松手时块上的按钮照样当成点了一下，
             // 直接打开那条记录（49768158618：滑完停在「供应商报价沟通」的记录详情）。
@@ -147,19 +176,31 @@ private struct PageSwipeProbe: UIViewRepresentable {
             pan = nil
         }
 
-        @objc private func handle(_ pan: UIPanGestureRecognizer) {
+        @objc private func handle(_ pan: CardSwipe) {
             // 按窗口算：内容跟着手指挪（statsSlide 的 offset），按内容自己的坐标会把位移算小。
-            let dx = pan.translation(in: nil).x
-            if pan.state != .changed { trace("state\(pan.state.rawValue) dx=\(Int(dx))") }
+            // 系统的位移从「认出是滑动」才开始数，滑得快时少算一段，滑够了也不翻；从手指按下的地方量。
+            let dx = pan.pull
+            if pan.state != .changed { trace("state\(pan.state.rawValue) dx=\(Int(dx)) sys=\(Int(pan.translation(in: nil).x))") }
             switch pan.state {
             case .began:
-                if let probe { start = pan.location(in: probe) }
-                onChanged(start, dx)
+                begin(pan, dx)
             case .changed: onChanged(start, dx)
-            case .ended: onEnded(dx)
-            case .cancelled, .failed: onEnded(0)
+            case .ended:
+                // 整个滑动一次送来时，开始那一下可能没有单独来。
+                if !isSwiping { begin(pan, dx) }
+                isSwiping = false
+                onEnded(dx)
+            case .cancelled, .failed:
+                isSwiping = false
+                onEnded(0)
             default: break
             }
+        }
+
+        private func begin(_ pan: CardSwipe, _ dx: CGFloat) {
+            isSwiping = true
+            if let probe { start = pan.location(in: probe) }
+            onChanged(start, dx)
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -182,10 +223,11 @@ private struct PageSwipeProbe: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            guard let pan = recognizer as? CardSwipe else { return false }
             let velocity = pan.velocity(in: nil)
             trace("begin? \(Int(velocity.x)),\(Int(velocity.y))")
-            return abs(velocity.x) > abs(velocity.y) * 1.2
+            // 一次送来的滑动没有速度可看，按走过的方向算。
+            return velocity == .zero ? pan.isSideways : abs(velocity.x) > abs(velocity.y) * 1.2
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer,

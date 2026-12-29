@@ -210,6 +210,41 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(stored?.preferences.languagePairs, [en, ja, ko])
     }
 
+    /// 登出再登录同一个账户，卡和打开方式都还在；中间换别人登录看不到（2026-12-28 Ralph 真机：每次重新登录卡全没了）。
+    func testCardsComeBackAfterSigningInAgain() async throws {
+        let shelf = try XCTUnwrap(UserDefaults(suiteName: "cards-\(UUID().uuidString)"))
+        // 线上服务器还没有存卡的接口。
+        let cloud = FakeCloud()
+        await cloud.become(old: true)
+        let one = store(cloud)
+        one.enter(owner: "ralph", shelf: shelf)
+        await one.sync()
+        one.edit { $0.add(ja); $0.add(ko); $0.startMode = .faceToFace }
+        let mine = one.current
+        one.leave(owner: "ralph", shelf: shelf)
+        XCTAssertEqual(one.current, .standard, "登出以后眼前是干净的")
+        XCTAssertNil(disk)
+        one.enter(owner: "someone", shelf: shelf)
+        XCTAssertEqual(one.current, .standard, "别人登录看不到")
+        one.leave(owner: "someone", shelf: shelf)
+        one.enter(owner: "ralph", shelf: shelf)
+        XCTAssertEqual(one.current, mine)
+        XCTAssertNotNil(disk, "关掉 App 再打开也在")
+    }
+
+    /// 收着的那份拿回来以后，照常和云端合并：别的手机删过的不会复活，这台没存上去的补上去。
+    func testCardsFromTheShelfStillMerge() async throws {
+        let shelf = try XCTUnwrap(UserDefaults(suiteName: "cards-\(UUID().uuidString)"))
+        let cloud = FakeCloud(), one = store(cloud)
+        one.edit { $0.add(ja) }
+        await one.sync()
+        one.leave(owner: "ralph", shelf: shelf)
+        await cloud.set(TranslationPreferences(languagePairs: [en, ko]))
+        one.enter(owner: "ralph", shelf: shelf)
+        await one.sync()
+        XCTAssertEqual(one.current.languagePairs, [en, ko])
+    }
+
     func testResetForgetsEverything() async {
         let cloud = FakeCloud(), one = store(cloud)
         one.edit { $0.add(ja) }

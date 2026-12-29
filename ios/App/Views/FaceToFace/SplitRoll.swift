@@ -303,10 +303,19 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         delegate = self
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { moved(touches) }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        RollTrace.shared.press(roll?.scrollView)
+        #endif
+        moved(touches)
+    }
+
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { moved(touches) }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        RollTrace.shared.lift(roll?.scrollView)
+        #endif
         if let time = touches.map(\.timestamp).max() { roll?.touch.lift(at: time) }
         finish(event)
     }
@@ -537,7 +546,7 @@ struct TickMark: View {
         ZStack {
             Capsule().fill(LT.Color.icon).opacity(opacity * (1 - weight))
             Capsule().fill(current).opacity(weight)
-                .animation(.easeOut(duration: 0.2), value: current)
+                .animation(LT.Motion.quick, value: current)
         }
         .frame(width: CGFloat(width) * sx, height: Self.height * sy)
     }
@@ -551,3 +560,33 @@ struct GrowAcross: ViewModifier {
         content.scaleEffect(x: scale, y: 1, anchor: .trailing)
     }
 }
+
+#if DEBUG
+/// 只给界面测试看：最近一次拖动，抬手那一刻手指和字幕各走了多少。
+/// 手指从系统认出拖动时算起：认出之前那一截（实测 10 到 21 点）系统不给，App 管不着。
+@MainActor @Observable
+final class RollTrace {
+    static let shared = RollTrace()
+    private(set) var text = ""
+    @ObservationIgnored private var start: CGFloat = 0
+
+    func press(_ view: UIScrollView?) { start = view?.contentOffset.y ?? 0 }
+
+    func lift(_ view: UIScrollView?) {
+        guard let view else { return }
+        let finger = view.panGestureRecognizer.translation(in: nil).y
+        text = String(format: "%.2f %.2f", finger, start - view.contentOffset.y)
+    }
+}
+
+/// 眼睛看不到的 1×1 元素 debug.roll，值是「手指 字幕」。
+struct RollTraceElement: View {
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel("拖动记录")
+            .accessibilityValue(RollTrace.shared.text)
+            .accessibilityIdentifier("debug.roll")
+    }
+}
+#endif
