@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import Observation
 import LiveTransCore
 
@@ -29,10 +30,14 @@ import LiveTransCore
     @ObservationIgnored private(set) var glide: Animation?
     @ObservationIgnored var rows: [SplitRowSpot] = []
     @ObservationIgnored weak var scrollView: UIScrollView?
+    /// 手指最后一次动和抬起的时间。
+    @ObservationIgnored var touch = TouchRest()
     @ObservationIgnored var proxy: ScrollViewProxy?
     /// 上次排版时的文字，见 `stamp`。变了就是前面插进了新句子，或者前面那句变长了。
     @ObservationIgnored private var seenStamp: Int?
     @ObservationIgnored private var holdUntil: ContinuousClock.Instant?
+    /// 文字变的那一刻正在看哪一句。
+    @ObservationIgnored private var pinned: UUID?
     @ObservationIgnored private var glideEnd: Task<Void, Never>?
     @ObservationIgnored private var rest: Task<Void, Never>?
 
@@ -71,10 +76,22 @@ import LiveTransCore
     /// 往回看时前面多出内容，要不要把正在看的按在原处。排版可能分几次到位，所以按住 0.3 秒。
     /// 只认文字变没变，不认它排的位置：没露出来的句子高度是系统估的，自己滚一下估的就会变，
     /// 按位置认会滚一下、变一点、再滚一下，停不下来（2026-12-27，单向松手后卡死）。
-    func holds(_ stamp: Int) -> Bool {
-        if let seenStamp, seenStamp != stamp { holdUntil = .now + .milliseconds(300) }
+    func holds(_ stamp: Int, reading id: UUID?) -> Bool {
+        if let seenStamp, seenStamp != stamp {
+            holdUntil = .now + .milliseconds(300)
+            pinned = id
+        }
         seenStamp = stamp
         return holdUntil.map { ContinuousClock.now < $0 } ?? false
+    }
+
+    /// 手指还在动、还在滑、还拖着定位条时，前面多出内容：正在看的那句挪了多少，眼前的位置就加多少，手和惯性接着走，不设回旧位置。
+    /// 中途换了一句就不补了：正在看的字大一号，换一句两句的高矮都变，再补会在两句之间来回跳。
+    func nudge(from before: [SplitRowSpot], reading id: UUID) -> Bool {
+        guard pinned == id, let scrollView, let old = before.first(where: { $0.id == id }),
+              let new = rows.first(where: { $0.id == id }), abs(new.y - old.y) > 0.3 else { return false }
+        scrollView.contentOffset.y += new.y - old.y
+        return true
     }
 
     /// 正在看第 `index` 句时，从最新往回要排多少句：后面至少还有三十句，一次加三十。
@@ -97,7 +114,7 @@ import LiveTransCore
         glideEnd?.cancel()
         glide = animation
         glideEnd = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil, !Task.isCancelled else { return }
             self?.glide = nil
             ended()
         }
@@ -114,7 +131,7 @@ import LiveTransCore
         rest?.cancel()
         rest = Task { @MainActor [weak self] in
             repeat {
-                guard (try? await Task.sleep(for: .milliseconds(110))) != nil else { return }
+                guard (try? await Task.sleep(for: .milliseconds(110))) != nil, !Task.isCancelled else { return }
             } while self?.isMoving == true
             rested()
         }
@@ -166,6 +183,22 @@ import LiveTransCore
     }
 }
 
+/// 定位条从哪开始拖的。记的是哪一句，不是第几句：拖着时前面插进新的，起点跟着往后挪，正在看的不跳。
+struct SplitScrub {
+    let id: UUID
+    let fraction: Double
+    /// 开始拖时正文多走的一段，见 `SplitRoll.lead`。
+    let lead: CGFloat
+    let bar: PositionBar
+
+    /// 起点现在是第几句，拖到了第几句；那一句已经不在了是 nil。
+    func position(draggedBy distance: Double, in ids: [UUID]) -> (start: Double, now: Double)? {
+        guard let index = ids.firstIndex(of: id) else { return nil }
+        let start = Double(index) + fraction
+        return (start, bar.growing(to: ids.count).position(from: start, draggedBy: distance))
+    }
+}
+
 /// 一句排在哪：`y` 从第一句顶上量，`top` 从中线量。
 struct SplitRowSpot: Equatable {
     let id: UUID
@@ -201,6 +234,13 @@ struct SplitSnap: ScrollTargetBehavior {
             }
         }
         let shift = roll.snapShift
+        // 停住再抬手，系统有时仍把停之前的速度交过来（2026-12-28 实测：停了 0.33 秒，速度还有 0.28），照它算会自己滑走。
+        // 手指已经不动了，就从现在的位置算停在哪。
+        if context.velocity.dy != 0, roll.touch.wasStill, let first = roll.rows.first {
+            target.rect.origin.y = first.y - first.top + inset - shift
+            aligned = target
+            ViewAlignedScrollTargetBehavior().updateTarget(&aligned, context: context)
+        }
         if let y = roll.settle(at: target.rect.minY + shift, inset: inset, large: large) {
             target.rect.origin.y = y - shift
         } else {
@@ -218,11 +258,16 @@ struct SplitRowSpots: PreferenceKey {
 
 /// 放在滚动内容里，找到外面的 `UIScrollView`。iOS 17 的 SwiftUI 没有「手指在不在」「真的停了没有」，也不能滚到两句中间。
 struct ScrollViewFinder: UIViewRepresentable {
-    let found: (UIScrollView) -> Void
+    let roll: SplitRoll
 
     func makeUIView(context: Context) -> FinderView {
         let view = FinderView()
-        view.found = found
+        view.found = { [roll] scrollView in
+            guard roll.scrollView !== scrollView else { return }
+            roll.scrollView = scrollView
+            scrollView.addGestureRecognizer(LiftWatcher(roll: roll))
+            DragTrace.shared.watch(scrollView)
+        }
         view.isUserInteractionEnabled = false
         return view
     }
@@ -244,6 +289,46 @@ struct ScrollViewFinder: UIViewRepresentable {
                 view = current.superview
             }
         }
+    }
+}
+
+/// 只看手指什么时候动、什么时候抬，不认任何手势，也不挡别的手势。
+final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private weak var roll: SplitRoll?
+
+    init(roll: SplitRoll) {
+        self.roll = roll
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { DragTrace.shared.touch("按下", touches, view); moved(touches) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { DragTrace.shared.touch("手指", touches, view); moved(touches) }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        DragTrace.shared.touch("抬手", touches, view)
+        if let time = touches.map(\.timestamp).max() { roll?.touch.lift(at: time) }
+        finish(event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+    private func moved(_ touches: Set<UITouch>) {
+        if let time = touches.map(\.timestamp).max() { roll?.touch.move(at: time) }
+    }
+
+    /// 手指全抬起了才收工，等下一次。
+    private func finish(_ event: UIEvent) {
+        let down = event.touches(for: self)?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        if !down { state = .failed }
     }
 }
 
@@ -365,8 +450,18 @@ struct SubtitleStyle: ViewModifier {
         self.lineHeight = lineHeight
         let isChinese = language == .chinese
         font = isChinese ? LTFont.hanFixed(size, han) : LTFont.soraFixed(size, sora)
-        let name = isChinese ? han.name : sora.name
-        natural = UIFont(name: name, size: size)?.lineHeight ?? lineHeight
+        natural = Self.natural(isChinese ? han.name : sora.name, size) ?? lineHeight
+    }
+
+    /// 字体自带的行高：一共就那么几种字号，滑动时每行每帧都要，记下来不重复造字体。
+    private static let naturals = NSCache<NSString, NSNumber>()
+
+    private static func natural(_ name: String, _ size: CGFloat) -> CGFloat? {
+        let key = "\(name) \(size)" as NSString
+        if let known = naturals.object(forKey: key) { return CGFloat(known.doubleValue) }
+        guard let height = UIFont(name: name, size: size)?.lineHeight else { return nil }
+        naturals.setObject(NSNumber(value: Double(height)), forKey: key)
+        return height
     }
 
     static func lineHeight(text: String, isLarge: Bool) -> CGFloat {
@@ -444,7 +539,7 @@ struct TickMark: View {
         ZStack {
             Capsule().fill(LT.Color.icon).opacity(opacity * (1 - weight))
             Capsule().fill(current).opacity(weight)
-                .animation(.easeOut(duration: 0.2), value: current)
+                .animation(LT.Motion.quick, value: current)
         }
         .frame(width: CGFloat(width) * sx, height: Self.height * sy)
     }
@@ -456,5 +551,35 @@ struct GrowAcross: ViewModifier {
 
     func body(content: Content) -> some View {
         content.scaleEffect(x: scale, y: 1, anchor: .trailing)
+    }
+}
+
+/// 只在取证的副本里：记下系统什么时候认出拖动、手指走了多少、字幕走了多少，松手后还动没动。
+@MainActor final class DragTrace: NSObject {
+    static let shared = DragTrace()
+    private var start: CGFloat = 0
+
+    func watch(_ view: UIScrollView) { view.panGestureRecognizer.addTarget(self, action: #selector(pan)) }
+
+    private func say(_ name: String, _ y: CGFloat, _ time: TimeInterval, _ view: UIScrollView) {
+        let speed = view.panGestureRecognizer.velocity(in: nil).y
+        let line = "DRAGLOG \(name) t=\(String(format: "%.3f", time)) 手指 \(y - start) 字幕 \(view.contentOffset.y) 速度 \(Int(speed))"
+        NSLog("%@", line as NSString)
+    }
+
+    func touch(_ name: String, _ touches: Set<UITouch>, _ view: UIView?) {
+        guard let touch = touches.first, let view = view as? UIScrollView else { return }
+        let y = touch.location(in: nil).y
+        if name == "按下" { start = y }
+        say(name, y, touch.timestamp, view)
+        guard name == "抬手" else { return }
+        for wait in [0.05, 0.3, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { self.say("抬手后 \(wait) 秒", y, touch.timestamp + wait, view) } }
+        }
+    }
+
+    @objc private func pan(_ pan: UIPanGestureRecognizer) {
+        guard let view = pan.view as? UIScrollView, pan.state != .changed else { return }
+        say("系统认出 \(pan.state.rawValue) 位移 \(pan.translation(in: nil).y)", pan.location(in: nil).y, ProcessInfo.processInfo.systemUptime, view)
     }
 }
