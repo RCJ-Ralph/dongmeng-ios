@@ -36,14 +36,17 @@ public struct NoticeRow: Equatable, Sendable {
     /// `focus`：进专注界面走到哪了。
     public init(bend: PanelBend, ring: CGFloat, size: CGSize, unit: CGFloat, inset: CGFloat, focus: CGFloat = 0) {
         let shown = min(1, max(0, ring)) * bend.progress
-        let lift = Self.clearance + Self.height / 2 + Self.ringHeight * shown * unit
+        let panel = size.height - (Self.pageHeight - bend.top) * unit
+        // 矮屏（iPhone SE）上转盘展开时离中线很近：贴着语言名近一点，不伸到对方那一半去。
+        let lift = min(Self.clearance + Self.height / 2 + Self.ringHeight * shown * unit,
+                       max(Self.height / 2 + 2 + Self.ringHeight * shown * unit, panel - size.height / 2 - Self.height / 2))
         let edge = bend.curvature / unit
         let curvature = edge / (1 + lift * edge)
         let half = size.width / 2 - inset - Self.height / 2
         self.curvature = curvature
         // 先往旁边走，再往下落。
         let fall = (Self.focusY - PanelBend.flatTop) * unit + Self.clearance + Self.height / 2
-        let top = size.height - (Self.pageHeight - bend.top) * unit - lift
+        let top = panel - lift
         apex = CGPoint(x: size.width / 2, y: top + fall * pow(max(0, focus), 1.3))
         key = (curvature > 1e-7 ? asin(min(1, half * curvature)) / curvature : half) - 2 * half * focus
         end = key - Self.height / 2 - Self.gap
