@@ -17,6 +17,15 @@ public struct PositionBar: Equatable, Sendable {
         step = min(pitch, travel / Double(max(1, count - 1)))
     }
 
+    private init(count: Int, pitch: Double, step: Double) {
+        self.count = count
+        self.pitch = pitch
+        self.step = step
+    }
+
+    /// 拖着的时候多了几句：手指走多远换一句照旧，不然已经拖出去的那段会跟着变。
+    public func growing(to count: Int) -> PositionBar { PositionBar(count: max(0, count), pitch: pitch, step: step) }
+
     public func clamp(_ index: Int) -> Int {
         min(max(0, index), max(0, count - 1))
     }

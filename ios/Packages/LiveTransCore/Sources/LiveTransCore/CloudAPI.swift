@@ -83,6 +83,19 @@ extension TranslationSessionGrant {
     }
 }
 
+/// 结束一次翻译会话要报的：没翻译过就没有用量。
+public struct SessionSettlement: Equatable, Sendable {
+    public var sessionId: String
+    public var audioSeconds: Int?
+    public var characters: Int
+
+    public init(sessionId: String, audioSeconds: Int? = nil, characters: Int = 0) {
+        self.sessionId = sessionId
+        self.audioSeconds = audioSeconds
+        self.characters = characters
+    }
+}
+
 /// 当前订阅（后端 GET /subscriptions/current、POST /purchases/apple 返回）。
 public struct CloudSubscription: Codable, Equatable, Sendable {
     public enum Plan: String, Codable, Sendable { case free, pro, max }
@@ -249,22 +262,42 @@ public actor CloudAPIClient {
     // 账户
 
     public func login(identifier: String, password: String) async throws {
+        keep(try await freshTokens(identifier: identifier, password: password))
+    }
+
+    /// 登录，但先不算数：令牌只交给调用的人，本机存着的不动。确认了再 `keep`，不要了就 `revoke`。
+    public func freshTokens(identifier: String, password: String) async throws -> AuthTokens {
         struct Body: Encodable { let identifier: String; let password: String }
-        let result: AuthTokens = try await send("auth/login", method: "POST", body: Body(identifier: identifier, password: password), authorized: false,
-                                               headers: device?.headers ?? [:])
-        tokens.write(result)
+        return try await send("auth/login", method: "POST", body: Body(identifier: identifier, password: password), authorized: false,
+                              headers: device?.headers ?? [:], timeout: Self.signInTimeout)
+    }
+
+    /// 从这里起，这台手机才算登录着。
+    public func keep(_ fresh: AuthTokens) { tokens.write(fresh) }
+
+    /// 这组还没存的令牌是谁的。
+    public func me(as fresh: AuthTokens) async throws -> CloudUser {
+        let data = try await raw("users/me", method: "GET", body: Optional<String>.none, token: fresh.accessToken,
+                                 authorized: true, timeout: Self.signInTimeout)
+        return try decoder.decode(CloudUser.self, from: data)
     }
 
     /// 通过 Apple 登录：把系统给的身份令牌和原始 nonce 交给后端换我们自己的令牌。
     /// 返回 true 表示这次是新建账户（带 3 天试用）。
     @discardableResult
     public func signInWithApple(identityToken: String, rawNonce: String) async throws -> Bool {
+        let result = try await freshAppleTokens(identityToken: identityToken, rawNonce: rawNonce)
+        keep(result.tokens)
+        return result.created
+    }
+
+    /// 同 `freshTokens(identifier:password:)`：先不算数。
+    public func freshAppleTokens(identityToken: String, rawNonce: String) async throws -> (tokens: AuthTokens, created: Bool) {
         struct Body: Encodable { let identityToken: String; let nonce: String }
         struct Result: Decodable { let accessToken: String; let refreshToken: String; let created: Bool? }
         let result: Result = try await send("auth/apple", method: "POST", body: Body(identityToken: identityToken, nonce: rawNonce), authorized: false,
-                                            headers: device?.headers ?? [:])
-        tokens.write(AuthTokens(accessToken: result.accessToken, refreshToken: result.refreshToken))
-        return result.created ?? false
+                                            headers: device?.headers ?? [:], timeout: Self.signInTimeout)
+        return (AuthTokens(accessToken: result.accessToken, refreshToken: result.refreshToken), result.created ?? false)
     }
 
     public func logout() async {
@@ -278,18 +311,34 @@ public actor CloudAPIClient {
     }
 
     /// 告诉服务器这组令牌作废。只用传进来的这一组，这时可能已经有新的人登录了，不碰本机存着的。
-    public func revoke(_ old: AuthTokens) async {
-        struct Body: Encodable { let refreshToken: String }
-        do {
-            _ = try await raw("auth/logout", method: "POST", body: Body(refreshToken: old.refreshToken), token: old.accessToken, authorized: true)
-        } catch let error as CloudAPIError where error.statusCode == 401 {
-            // 访问令牌过期了：换一次再退，不然服务器那边还留着这次登录。
-            guard let data = try? await raw("auth/refresh", method: "POST", body: Body(refreshToken: old.refreshToken), token: nil,
-                                            authorized: false, headers: device?.headers ?? [:]),
-                  let fresh = try? decoder.decode(AuthTokens.self, from: data) else { return }
-            _ = try? await raw("auth/logout", method: "POST", body: Body(refreshToken: fresh.refreshToken), token: fresh.accessToken, authorized: true)
-        } catch {}
+    /// `sessions`：退出时还没结算完的翻译，趁令牌还有效先结掉，不漏算用量、不占着名额。已经结过的服务器会拒绝，不会多算。
+    public func revoke(_ old: AuthTokens, settling sessions: [SessionSettlement] = []) async {
+        var current = old
+        for session in sessions {
+            if let seconds = session.audioSeconds {
+                try? await post("usage-records", as: &current) { _ in
+                    UsageBody(sessionId: session.sessionId, audioSeconds: seconds, characters: session.characters)
+                }
+            }
+            try? await post("translation-sessions/\(session.sessionId)/end", as: &current) { _ in Optional<String>.none }
+        }
+        try? await post("auth/logout", as: &current) { RefreshBody(refreshToken: $0.refreshToken) }
     }
+
+    /// 用退出前留下的令牌发一次。访问令牌过期了就换一次再发，换来的只用在这里，不写回本机。
+    private func post<Body: Encodable>(_ path: String, as tokens: inout AuthTokens, body: (AuthTokens) -> Body?) async throws {
+        do {
+            _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
+        } catch let error as CloudAPIError where error.statusCode == 401 {
+            let data = try await raw("auth/refresh", method: "POST", body: RefreshBody(refreshToken: tokens.refreshToken), token: nil,
+                                     authorized: false, headers: device?.headers ?? [:])
+            tokens = try decoder.decode(AuthTokens.self, from: data)
+            _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
+        }
+    }
+
+    private struct RefreshBody: Encodable { let refreshToken: String }
+    private struct UsageBody: Encodable { let sessionId: String; let audioSeconds: Int; let characters: Int }
 
     public func me() async throws -> CloudUser {
         try await send("users/me", method: "GET", body: Optional<String>.none)
@@ -342,8 +391,8 @@ public actor CloudAPIClient {
     }
 
     public func recordUsage(sessionId: String, audioSeconds: Int, characters: Int) async throws {
-        struct Body: Encodable { let sessionId: String; let audioSeconds: Int; let characters: Int }
-        try await sendNoContent("usage-records", method: "POST", body: Body(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters))
+        try await sendNoContent("usage-records", method: "POST",
+                                body: UsageBody(sessionId: sessionId, audioSeconds: audioSeconds, characters: characters))
     }
 
     /// 报用量（给了的话），再结束会话，释放名额。断网、超时、服务器出错时抛错，可以整个再来一次：
@@ -377,8 +426,9 @@ public actor CloudAPIClient {
 
     /// 同一模块里的分文件扩展（账户、历史）也走这里，所以不是 private。
     func send<Body: Encodable, Result: Decodable>(_ path: String, method: String, body: Body?, authorized: Bool = true,
-                                                  query: [URLQueryItem] = [], headers: [String: String] = [:]) async throws -> Result {
-        let data = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers)
+                                                  query: [URLQueryItem] = [], headers: [String: String] = [:],
+                                                  timeout: TimeInterval? = nil) async throws -> Result {
+        let data = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers, timeout: timeout)
         return try decoder.decode(Result.self, from: data)
     }
 
@@ -393,17 +443,20 @@ public actor CloudAPIClient {
     func currentRefreshToken() -> String? { tokens.read()?.refreshToken }
 
     private func perform<Body: Encodable>(_ path: String, method: String, body: Body?, authorized: Bool,
-                                          query: [URLQueryItem], headers: [String: String]) async throws -> Data {
+                                          query: [URLQueryItem], headers: [String: String], timeout: TimeInterval? = nil) async throws -> Data {
         let token = authorized ? tokens.read()?.accessToken : nil
         do {
             return try await raw(path, method: method, body: body, token: token,
-                                 authorized: authorized, query: query, headers: headers)
+                                 authorized: authorized, query: query, headers: headers, timeout: timeout)
         } catch let error as CloudAPIError where authorized && error.statusCode == 401 {
             try await refreshTokens(replacing: token)
             return try await raw(path, method: method, body: body, token: tokens.read()?.accessToken,
-                                 authorized: true, query: query, headers: headers)
+                                 authorized: true, query: query, headers: headers, timeout: timeout)
         }
     }
+
+    /// 人在登录页上等着：没有这一条要等系统默认的一分钟。
+    private static let signInTimeout: TimeInterval = 20
 
     /// 几个请求同时发现令牌过期时只换一次：同一个 refresh token 用两次，服务器会当成被盗，整组作废。
     /// 换令牌放在独立的任务里，发起它的请求被取消也会换完，不然新令牌就丢了。
@@ -444,7 +497,8 @@ public actor CloudAPIClient {
     }
 
     private func raw<Body: Encodable>(_ path: String, method: String, body: Body?, token: String?, authorized: Bool,
-                                      query: [URLQueryItem] = [], headers: [String: String] = [:]) async throws -> Data {
+                                      query: [URLQueryItem] = [], headers: [String: String] = [:],
+                                      timeout: TimeInterval? = nil) async throws -> Data {
         if authorized && token == nil { throw CloudAPIError(statusCode: 401, code: "not_logged_in") }
         var url = baseURL.appendingPathComponent("api/v1/" + path)
         if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -453,6 +507,7 @@ public actor CloudAPIClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
