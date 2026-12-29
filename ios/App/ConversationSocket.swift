@@ -77,7 +77,10 @@ final class ConversationSocket {
             timeout?.cancel()
             ready = true
             sendPending()
-        case .finished, .error, .sessionTerminated:
+        case .error:
+            // 录下的声音先留着：上游自己断开的，要拿它重连再翻一次。
+            close()
+        case .finished, .sessionTerminated:
             cancel()
         default:
             break

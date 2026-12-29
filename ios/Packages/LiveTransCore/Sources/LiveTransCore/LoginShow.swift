@@ -120,9 +120,9 @@ public struct LoginShow: Sendable {
     /// 手机震一下。
     public struct Touch: Equatable, Sendable {
         public enum Kind: String, Sendable {
-            case gather = "一圈圈收进来", hit = "撞成一点", letter = "打字", typed = "打完"
+            case hit = "撞成一点", letter = "打字", typed = "打完"
             case dot = "摸到一个孔", mark = "点标志", phrase = "换语言"
-            case press = "按下登录", success = "登录成功", collapse = "收成一点", land = "落到话筒"
+            case press = "按下登录", success = "登录成功", land = "落到话筒"
         }
         public let kind: Kind
         /// 0 到 1，越大越重。
@@ -138,8 +138,6 @@ public struct LoginShow: Sendable {
         var done: Double?
         var hasSucceeded = false
         var collapse: Double?
-        var hasCollapsed = false
-        var hasLanded = false
         var failed: Double?
     }
 
@@ -181,7 +179,7 @@ public struct LoginShow: Sendable {
 
     /// 一直往前走的钟；`time` 是演到哪，登录、摸着标志时停下。
     private(set) var clock = 0.0
-    private(set) var time: Double
+    public private(set) var time: Double
     private var fastUntil = 0.0
     /// 橙点什么时候留在正中，不跟着字标上去。
     private var parting = 1.2
@@ -189,7 +187,6 @@ public struct LoginShow: Sendable {
     private var nextOffset: (beat: Int, offset: Int)?
     private(set) var push = 0.0
     private(set) var level = 0.0
-    private var beat = 0
     private var wasOrange = false
     private var lastDot = -1.0
     private var finger = (isOn: false, x: 0.0, y: 0.0, strength: 0.0)
@@ -223,6 +220,10 @@ public struct LoginShow: Sendable {
 
     /// 开场放完了，页面上的东西可以点了。
     public var isOpen: Bool { scene != .home && time >= 1.9 }
+    /// 登录页自己慢慢动着，没人碰、也没在登录。
+    public var isResting: Bool {
+        scene != .home && time >= 2.6 && signIn == nil && !finger.isOn && finger.strength < 0.01 && pulled == nil && abs(pull) < 0.1
+    }
     public var isSigningIn: Bool { signIn != nil && signIn?.failed == nil }
     /// 主页已经完全接上，这一层可以拿掉。
     public var isOver: Bool {
@@ -328,7 +329,6 @@ public struct LoginShow: Sendable {
         }
         clock += dt
         let q = max(0, time - Self.start), z = q.truncatingRemainder(dividingBy: Self.period)
-        beat = Int(q / Self.period)
         stepSignIn()
         let isHeld = signIn != nil || (finger.isOn && z > 1.2 && z < Self.period - 0.6)
         var ahead = dt
@@ -380,26 +380,16 @@ public struct LoginShow: Sendable {
         if now.collapse == nil, u - Self.celebrate > done { signIn?.collapse = clock }
         let g = sinceCollapse
         presence = g < 0 ? 1 : 1 - MarkShapes.unit(g / 0.22)
-        if !now.hasCollapsed, g > 0.4 {
-            signIn?.hasCollapsed = true
-            touch(.collapse, 0.5)
-        }
-        if !now.hasLanded, g > Self.landing {
-            signIn?.hasLanded = true
-            touch(.land, 0.55)
-        }
     }
 
-    /// 开场的震动。没登录时三圈点依次收进来，越来越重；登录着的只在撞上、落下各一下。
+    /// 开场的震动只有一下：没登录是撞成一点，登录着是落到话筒（2026-12-28 Ralph 定）。
     private mutating func openingTouches(from: Double, to: Double) {
         func crosses(_ moment: Double) -> Bool { from < moment && to >= moment }
-        if scene == .welcome {
-            if crosses(0.2) { touch(.gather, 0.12) }
-            if crosses(0.29) { touch(.gather, 0.24) }
-            if crosses(0.35) { touch(.gather, 0.38) }
+        if scene == .home {
+            if crosses(2) { touch(.land, 0.55) }
+        } else if crosses(0.4) {
+            touch(.hit, 0.8)
         }
-        if crosses(0.4) { touch(.hit, scene == .home ? 0.5 : 0.8) }
-        if scene == .home, crosses(2) { touch(.land, 0.55) }
     }
 
     private mutating func touch(_ kind: Touch.Kind, _ strength: Double) {
@@ -557,7 +547,8 @@ public struct LoginShow: Sendable {
 
         // 句子打完、踩在拍子上变橙。
         let orangeAt = ((isFirst ? rhythm.duration : Self.typeDelay + rhythm.duration) / Self.beatLength).rounded(.up) * Self.beatLength
-        if isFirst, !isCalm, z > orangeAt, !wasOrange { touch(.typed, 0.6) }
+        // 每句打完都震一下（2026-12-29 Ralph：「每句都震」）；换句时快进带过去的不算。
+        if !isCalm, z > orangeAt, !wasOrange, isFirst || time >= fastUntil { touch(.typed, 0.6) }
         wasOrange = z > orangeAt
 
         var pieces: [MarkPiece] = []
@@ -719,8 +710,9 @@ public struct LoginShow: Sendable {
             caret = 1
         }
         let characters = Array(phrase.text)
+        // 每一句都一样：冒出一个字轻震一下，空格和最后一个字不震（最后一下留给「打完」）。
         if index != frame.line.phrase || letters != frame.line.letters, z < 5, z > 0, letters > 0, letters < n, !isErasing,
-           time >= fastUntil, beat == 0, letters <= characters.count, characters[letters - 1] != " " {
+           time >= fastUntil, letters <= characters.count, characters[letters - 1] != " " {
             touch(.letter, 0.3)
         }
         line.phrase = index
