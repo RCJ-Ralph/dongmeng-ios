@@ -73,7 +73,7 @@ private struct EdgeBackHook: UIViewRepresentable {
             page = found
             // 底下的菜单还画着，旁白只读这一页。
             found.view.superview?.accessibilityViewIsModal = true
-            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(move))
+            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(slide(_:)))
             pan.edges = .left
             pan.delegate = self
             found.view.addGestureRecognizer(pan)
@@ -99,7 +99,7 @@ private struct EdgeBackHook: UIViewRepresentable {
             other is UIPanGestureRecognizer
         }
 
-        @objc private func move(_ pan: UIScreenEdgePanGestureRecognizer) {
+        @objc private func slide(_ pan: UIScreenEdgePanGestureRecognizer) {
             guard let view = page?.view, let room = view.superview else { return }
             let width = max(room.bounds.width, 1), x = max(0, pan.translation(in: room).x), speed = pan.velocity(in: room).x
             switch pan.state {
