@@ -41,6 +41,18 @@ public struct FailureNotice: Equatable, Sendable {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
+    /// 买了套餐就能好的失败。
+    public enum PlanProblem: Equatable, Sendable { case expired, usedUp }
+
+    /// 别的失败是 nil：买了套餐也不能跟着收掉。
+    public var planProblem: PlanProblem? {
+        switch title {
+        case "套餐已到期": return .expired
+        case "当前账户没有可用时长": return .usedUp
+        default: return nil
+        }
+    }
+
     private static func isCode(_ text: String) -> Bool {
         (1...64).contains(text.utf8.count)
             && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
