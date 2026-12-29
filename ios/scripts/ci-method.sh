@@ -10,6 +10,7 @@ xcrun simctl privacy "$U" grant microphone com.livetrans.ios || true
 O=(); only() { O+=("-only-testing:LiveTransUITests/InteractionTests/test$1"); }
 case "$PART" in
   lock) N=8; only FaceToFaceLockTalk ;;
+  dial) N=2; O+=("-only-testing:LiveTransUITests/KeyTapUITests/testHoldingFromTheDialPicksNothing") ;;
   method) N=4; only BrandKeyFansOut; only FaceToFaceMicrophonesAreAlwaysThere; only RecordingTimeMovesIntoKeys ;;
 esac
 ( while [ ! -f results/stop ]; do for q in screenshots/.requests-0/*.req; do [ -e "$q" ] || continue; n=$(basename "$q" .req); a=$SECONDS

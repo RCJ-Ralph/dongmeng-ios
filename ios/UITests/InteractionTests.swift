@@ -262,17 +262,17 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(greeting.label, Self.morning)
         app.buttons["菜单"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
-        // 每条记录：没起名的写语言，右边是时间；旁白先读模式。
+        // 每条记录：没起名的写语言，右边是时间；旁白读第一句话、模式、时间。
         let recents = app.buttons.matching(identifier: "menu.recent")
         let french = recents.matching(NSPredicate(format: "label == '法语'")).firstMatch
         XCTAssertTrue(french.exists)
-        XCTAssertEqual(french.value as? String, "面对面，21:49")
+        XCTAssertEqual(french.value as? String, "请问洗手间在哪里？，面对面，21:49")
         // 最近用过的项目展开着，别的折着；点右边的小箭头展开。
         XCTAssertTrue(app.buttons["收起样品与质检"].exists)
         XCTAssertFalse(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.exists)
         app.buttons["展开海防港 · 进口"].tap()
         XCTAssertTrue(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.waitForExistence(timeout: 4))
-        XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "单向播报，08:00")
+        XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "您好，请问这批货什么时候到港？，单向播报，08:00")
         save(app, "side-menu.png")
         app.descendants(matching: .any)["menu.close"].tap()
         let closed = NSPredicate { _, _ in !app.descendants(matching: .any)["menu.panel"].exists }
