@@ -1,0 +1,943 @@
+name: LiveTrans diag
+on:
+  push:
+    branches: ['claude/ios-diag-*']
+permissions:
+  contents: read
+env:
+  # 截图用这把公钥加密后再上传，私钥不在仓库里。
+  SHOTS_PUBLIC_KEY: |
+    -----BEGIN PUBLIC KEY-----
+    MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApbhIAw4/BC7jS1QVirGe
+    ciRle9AY8ESkDauoO30IRuCHGMVobRD33sy20pWtKMCvU1HNU421tCm/GFpxhpaq
+    vPipcP8B4md5ghQU+tG/n5kB/DfO03TPEVWyyyj1n1Fwu2Ver9oASdHSmKsJ86yr
+    zZ3cQUOb2O5PmWpNZqOzV/UuxOmvqRvdL4KQNfnr6xK4xk3L1bjwlsfvgwyq686P
+    /N5ET6KLC+7R5a3ag2mQWGv8X3Va0seL4z8tvRSTijjwHKXUN4BFsd3Fu9iGDyA+
+    u50I1Y/34FbpxehBptkInrI1Jniq0rQbp+nJdiZHpoN5RrcZTtSKYze18ob6HTza
+    wazTyZGB3a+xof77I7gO6gM6LpJSEoYET4jNKsdf7zejA87QRaa9nRFFrGfONfd+
+    eekUgax0PHCgAgabHE/A+NkIiGHaAS/zklYLhxnx2aheTtHcXcNwgtL6Q4QtBuJY
+    AxLxWpslG5UPBluqal/S0S4ae4u6GrVmptLoAZYcUwJLAgMBAAE=
+    -----END PUBLIC KEY-----
+defaults:
+  run:
+    working-directory: ios
+    shell: bash
+jobs:
+  core:
+    name: 核心包单元测试
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: 单元测试
+        run: swift test --package-path Packages/LiveTransCore
+
+  added_edge:
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [edge]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  shots_1:
+    needs: added_edge
+    if: ${{ !cancelled() }}
+    name: 界面测试 ${{ matrix.part }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 界面测试
+        env:
+          LT_UITEST_PART: ${{ matrix.part }}/4
+          LT_UITEST_SHARDS: 1
+        run: |
+          xcrun simctl boot $(cat .sim-udid) || true
+          xcrun simctl bootstatus $(cat .sim-udid) -b > /dev/null
+          xcrun simctl launch $(cat .sim-udid) com.apple.Preferences || true
+          sleep 60
+          # 每条只跑一次，不重试。只有测试程序根本没启动（一条都没开始）才再来一次。
+          st=0; scripts/ci-uitest.sh || { ! grep -q 'Test Case' results/*.log && scripts/ci-uitest.sh; } || st=1
+          grep -hE "Test Case.*(passed|failed)|Executed" results/*.log || true
+          exit $st
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  sizes_se:
+    needs: shots_1
+    if: ${{ !cancelled() }}
+    name: 中线大小屏 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [se]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-split.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  added_mid:
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mid]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  shots_2:
+    needs: added_mid
+    if: ${{ !cancelled() }}
+    name: 界面测试 ${{ matrix.part }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [2]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 界面测试
+        env:
+          LT_UITEST_PART: ${{ matrix.part }}/4
+          LT_UITEST_SHARDS: 1
+        run: |
+          xcrun simctl boot $(cat .sim-udid) || true
+          xcrun simctl bootstatus $(cat .sim-udid) -b > /dev/null
+          xcrun simctl launch $(cat .sim-udid) com.apple.Preferences || true
+          sleep 60
+          # 每条只跑一次，不重试。只有测试程序根本没启动（一条都没开始）才再来一次。
+          st=0; scripts/ci-uitest.sh || { ! grep -q 'Test Case' results/*.log && scripts/ci-uitest.sh; } || st=1
+          grep -hE "Test Case.*(passed|failed)|Executed" results/*.log || true
+          exit $st
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  sizes_max:
+    needs: shots_2
+    if: ${{ !cancelled() }}
+    name: 中线大小屏 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [max]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-split.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  added_voice:
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [voice]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  added_more:
+    needs: added_voice
+    if: ${{ !cancelled() }}
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [more]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  shots_4:
+    needs: added_more
+    if: ${{ !cancelled() }}
+    name: 界面测试 ${{ matrix.part }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [4]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 界面测试
+        env:
+          LT_UITEST_PART: ${{ matrix.part }}/4
+          LT_UITEST_SHARDS: 1
+        run: |
+          xcrun simctl boot $(cat .sim-udid) || true
+          xcrun simctl bootstatus $(cat .sim-udid) -b > /dev/null
+          xcrun simctl launch $(cat .sim-udid) com.apple.Preferences || true
+          sleep 60
+          # 每条只跑一次，不重试。只有测试程序根本没启动（一条都没开始）才再来一次。
+          st=0; scripts/ci-uitest.sh || { ! grep -q 'Test Case' results/*.log && scripts/ci-uitest.sh; } || st=1
+          grep -hE "Test Case.*(passed|failed)|Executed" results/*.log || true
+          exit $st
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  shots_3:
+    needs: core
+    if: ${{ !cancelled() }}
+    name: 界面测试 ${{ matrix.part }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [3]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 界面测试
+        env:
+          LT_UITEST_PART: ${{ matrix.part }}/4
+          LT_UITEST_SHARDS: 1
+        run: |
+          xcrun simctl boot $(cat .sim-udid) || true
+          xcrun simctl bootstatus $(cat .sim-udid) -b > /dev/null
+          xcrun simctl launch $(cat .sim-udid) com.apple.Preferences || true
+          sleep 60
+          # 每条只跑一次，不重试。只有测试程序根本没启动（一条都没开始）才再来一次。
+          st=0; scripts/ci-uitest.sh || { ! grep -q 'Test Case' results/*.log && scripts/ci-uitest.sh; } || st=1
+          grep -hE "Test Case.*(passed|failed)|Executed" results/*.log || true
+          exit $st
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  added_touch:
+    needs: shots_3
+    if: ${{ !cancelled() }}
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [touch]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  pictures_screens:
+    name: 逐屏截图和对照设计稿 ${{ matrix.part }}
+    strategy:
+      matrix:
+        part: [screens]
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 模拟器截图
+        run: |
+          sed -i '' -e 's/sleep 4$/sleep 6/' -e 's/^set -euo pipefail$/set -euo pipefail; . scripts\/ci-shot.sh/' scripts/ci-screenshots.sh
+          scripts/ci-screenshots.sh
+      - name: 对照 Figma 画板
+        if: always()
+        run: |
+          python3 scripts/ci-diff-screenshots.py "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci-measure-elements.py screenshots/main.png DesignRefs/466-31136@3x.png
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  added_new:
+    needs: pictures_screens
+    if: ${{ !cancelled() }}
+    name: 新加的测试 ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [new]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+            --location --retry 3 --output "$zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' \
+            "$zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: 编译 App（模拟器）
+        run: scripts/ci-build.sh
+
+      - name: 测试
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci-whole.sh
+      - name: 加密截图和日志
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots results "$RUNNER_TEMP/out"
+          for r in results/*.xcresult; do
+            [ -d "$r" ] || continue
+            xcrun xcresulttool export attachments --path "$r" \
+              --output-path "results/attachments-$(basename "$r" .xcresult)" >/dev/null 2>&1 || true
+          done
+          tar --exclude='*.xcresult' -czf "$RUNNER_TEMP/shots.tgz" screenshots results
+          (umask 077; openssl rand -hex 32 > "$RUNNER_TEMP/pass")
+          printf '%s\n' "$SHOTS_PUBLIC_KEY" > "$RUNNER_TEMP/pub.pem"
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -salt -pass "file:$RUNNER_TEMP/pass" \
+            -in "$RUNNER_TEMP/shots.tgz" -out "$RUNNER_TEMP/out/shots.enc"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/pub.pem" \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/out/pass.enc"
+
+      - name: 上传加密后的包
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-encrypted-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
