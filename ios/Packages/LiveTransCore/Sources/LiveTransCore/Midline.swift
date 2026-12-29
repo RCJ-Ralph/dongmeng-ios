@@ -145,10 +145,11 @@ public struct MidlineMotion: Equatable, Sendable {
             center = finger
             pin = 1
         }
-        hold = Hold(shift: x - finger, from: offset, gap: min(Self.grab, max(-Self.grab, gap)), side: Self.sign(offset))
+        var now = Hold(shift: x - finger, from: offset, gap: min(Self.grab, max(-Self.grab, gap)), side: Self.sign(offset))
+        if isCalm { now.lead = now.gap }
+        hold = now
         var beats = [Beat]()
         if isCalm {
-            hold?.lead = hold?.gap ?? 0
             place(&beats)
             still()
         } else {
@@ -160,10 +161,11 @@ public struct MidlineMotion: Equatable, Sendable {
 
     /// `x` 同上；`moved`：从按下的地方上下走了多少。
     public mutating func drag(x: Double, moved: Double, isCalm: Bool = false) -> [Beat] {
-        guard let shift = hold?.shift else { return [] }
-        finger = min(318, max(10, x - shift))
-        hold?.moved = moved
-        hold?.far = max(hold?.far ?? 0, abs(moved))
+        guard var now = hold else { return [] }
+        finger = min(318, max(10, x - now.shift))
+        now.moved = moved
+        now.far = max(now.far, abs(moved))
+        hold = now
         var beats = [Beat]()
         place(&beats)
         if isCalm { still() }
