@@ -84,6 +84,14 @@ for screen in f2f-lines-0-rec f2f-lines-7; do
   echo "截图：$screen-ar"
 done
 
+# 自定义页和主页的翻译卡胶囊，几张卡用 -LTCards 给；custom-swipe-N 是第二张左滑到 N 停住。
+for entry in "custom 1" "custom 3" "custom 8" "custom 12" "custom-add 3" "custom-swipe-28 3" "custom-swipe-64 3" "main-cards 2" "main-cards 4" "main-cards 8" "main-cards 12" "main-f2f-cards 8"; do
+  set -- $entry
+  open_app "$UDID" -LTScreen "$1" -LTCards "$2" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
+  xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/$1-$2.png"
+  echo "截图：$1-$2"
+done
+
 # 不带 -LTScreen，只靠 -skipLogin 进主屏，确认预览访客这条路是通的。
 open_app "$UDID" -skipLogin -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
 xcrun simctl io "$UDID" screenshot --type=png --mask=ignored "screenshots/preview-skip.png"
