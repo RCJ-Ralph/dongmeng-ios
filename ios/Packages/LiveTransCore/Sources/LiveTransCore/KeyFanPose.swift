@@ -44,7 +44,8 @@ public struct KeyFanPose: Equatable, Sendable {
     public static let shadeRadius: CGFloat = 172
 
     /// `row`：专注走到哪时，商标键在哪一行。`pill`：商标键装着录音时间、拉长了多少；`time`：时间占多宽。
-    public init(_ fan: KeyFan, isOpen: Bool, pill: CGFloat = 0, time: CGFloat = 0, row: (CGFloat) -> NoticeRow) {
+    /// `isDuo`：短频快，正上方那一枚是录音键，不是白的缩放键。
+    public init(_ fan: KeyFan, isOpen: Bool, pill: CGFloat = 0, time: CGFloat = 0, isDuo: Bool = false, row: (CGFloat) -> NoticeRow) {
         let line = row(fan.focus), half = line.reach
         let at = line.spot(line.key).point
         center = at
@@ -84,10 +85,10 @@ public struct KeyFanPose: Equatable, Sendable {
             let shown = ramp(out, 0.4, 0.92)
             // 和菜单小键分开了，橙边才合成完整的一圈。
             let isRecord = petal == .record
-            let ring = isRecord ? ramp(Self.pitch * (2 * out - fan.out(.menu)), 45, 55) : 0
+            let ring = isRecord ? ramp(Self.pitch * (2 * out - fan.out(.menu)), 45, 55) : isDuo && petal == .zoom ? ramp(Self.pitch * out, 45, 55) : 0
             keys.append(Key(petal: petal, center: place, tail: tail, out: out, opacity: shown * fan.fade,
                             scale: (0.55 + 0.45 * shown) * swell, blur: shown < 0.98 ? 3 * (1 - shown) : 0,
-                            tint: petal == .zoom ? 0 : 0.34 * clamp(press),
+                            tint: petal == .zoom && !isDuo ? 0 : 0.34 * clamp(press),
                             ring: ring, time: isRecord && time > 0 ? ramp(tail / time, 0.3, 0.95) : 0, isReady: isOpen && out > 0.6))
         }
         if abs(lag) > 1.5 {
@@ -99,7 +100,7 @@ public struct KeyFanPose: Equatable, Sendable {
         self.drops = GooField.trimmed(drops)
 
         let zoomed = fan.out(.zoom)
-        white = isFanned ? ramp(zoomed, 0.16, 0.62) : 0
+        white = isFanned && !isDuo ? ramp(zoomed, 0.16, 0.62) : 0
         whiteStop = 0.5 + 0.42 * ramp(zoomed, 0.5, 1)
         shadeCenter = CGPoint(x: at.x - 30 * side, y: at.y - 14)
         shade = fan.shade
