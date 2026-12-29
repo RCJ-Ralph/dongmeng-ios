@@ -1,0 +1,106 @@
+import XCTest
+
+/// 语言卡、状态胶囊的点按（2026-12-29）。
+final class CardTapUITests: XCTestCase {
+    private func open(_ extra: [String]) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-skipLogin", "-LTCards", "5", "-LTStartMode", "face_to_face", "-LTPanelIdle", "120", "-LTKeyIdle", "60", "-LTCapsuleRest", "600",
+                               "-LTSpeechLanguages", "all", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+        app.launch()
+        return app
+    }
+
+    private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    private func waitFor(_ message: String, timeout: TimeInterval = 20, _ isTrue: @escaping () -> Bool) {
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isTrue() }, object: nil)
+        // 到点再看最后一眼：读到一半的那次会作废。
+        XCTAssertTrue(XCTWaiter().wait(for: [expected], timeout: timeout) == .completed || isTrue(), message)
+    }
+
+    /// 第二张露出来的那一截。读屏给它的框是占位的，从第一张的右边量。
+    private func second(_ app: XCUIApplication, _ first: CGRect, _ dx: CGFloat = 34) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.maxX + dx, dy: first.midY))
+    }
+
+    /// 小键开着时卡是淡的，主角是小键：第一下只收小键，卡亮回来以后再点才换。
+    func testKeysCloseFirst() {
+        let app = open([])
+        let first = any(app, "capsule.zh-en"), target = any(app, "f2f.targetCode"), menu = app.buttons["f2f.key.menu"]
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        waitFor("卡停稳") { first.isHittable }
+        let card = second(app, first.frame), before = target.label
+        app.buttons["f2f.more"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        card.tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5), "先收小键")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(target.label, before)
+        card.tap()
+        waitFor("再点才换") { target.label != before }
+    }
+
+    /// 卡往回飞，停在离原位还差 5% 的地方：点得到。还差一半：点不到。
+    func testCardsCanBeTappedJustBeforeTheyLand() {
+        var app = open([])
+        XCTAssertTrue(any(app, "capsule.zh-en").waitForExistence(timeout: 30))
+        waitFor("卡停稳") { self.any(app, "capsule.zh-en").isHittable }
+        let frame = any(app, "capsule.zh-en").frame
+        app.terminate()
+        for (halt, counts) in [("0.05", true), ("0.5", false)] {
+            app = open(["-LTCardHalt", halt])
+            let target = any(app, "f2f.targetCode")
+            XCTAssertTrue(target.waitForExistence(timeout: 30))
+            Thread.sleep(forTimeInterval: 6)
+            let before = target.label
+            XCTAssertFalse(any(app, "capsule.zh-en").exists, "还没停稳，读不到")
+            let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            picture.name = "card-halt-\(halt)"
+            picture.lifetime = .keepAlways
+            add(picture)
+            second(app, frame, 20).tap()
+            if counts {
+                waitFor("快到位了就点得到") { target.label != before }
+            } else {
+                Thread.sleep(forTimeInterval: 2)
+                XCTAssertEqual(target.label, before, "还远着，点不到")
+            }
+            app.terminate()
+        }
+    }
+
+    /// 收起转盘马上点卡，连着几次：最后换成了点的那张，卡都在原位，没有两张一起亮。
+    func testTappingRightAfterTheDialCloses() {
+        let app = open([])
+        let first = any(app, "capsule.zh-en"), target = any(app, "f2f.targetCode"), dial = any(app, "dial.selectedLanguage")
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        waitFor("卡停稳") { first.isHittable }
+        let frame = first.frame, away = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)), card = second(app, frame)
+        for _ in 0..<3 {
+            target.tap()
+            XCTAssertTrue(dial.waitForExistence(timeout: 6))
+            Thread.sleep(forTimeInterval: 1)
+            away.tap()
+            card.tap()
+            waitFor("卡都回来了") { !dial.exists && first.exists }
+            Thread.sleep(forTimeInterval: 1.5)
+            let lit = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'capsule.zh-'")).allElementsBoundByIndex.filter(\.isSelected)
+            XCTAssertEqual(lit.count, 1, "只有一张亮着")
+        }
+    }
+
+    /// 胶囊收成圆，按下后 App 卡 0.6 秒才处理到松手：点一下照样展开。
+    func testNoticeCircleOpensWhenThePhoneIsBusy() {
+        let app = open(["-LTUsagePercent", "85", "-LTNoticeIdle", "4", "-LTNoticeStall", "0.6"])
+        let text = any(app, "capsule.notice.text"), circle = any(app, "capsule.notice.circle")
+        XCTAssertTrue(text.waitForExistence(timeout: 30))
+        for turn in 1...3 {
+            XCTAssertTrue(circle.waitForExistence(timeout: 20), "第 \(turn) 次收成圆")
+            Thread.sleep(forTimeInterval: 1.5)
+            circle.tap()
+            XCTAssertTrue(text.waitForExistence(timeout: 3.5), "第 \(turn) 次点开")
+        }
+    }
+}

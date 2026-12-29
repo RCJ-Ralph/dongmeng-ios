@@ -19,16 +19,24 @@ struct GreetingScene: View {
     /// 底栏鼓成转盘多少、语言环长出来多少：正中那句始终在剩下的地方居中。
     let progress: CGFloat
     let ring: CGFloat
+    /// 翻译卡胶囊连同底下的空一共占多高，几行就多高；没有是 0。单位是点。
+    let capsules: CGFloat
     /// 进了专注，中线和我方那半边一起往下。
     let keys: KeyStage
+    /// 中线拉到哪了。
+    let pull: MidlineStage
+    /// 短频快里对方那半可以翻过来朝我。
+    let duo: DuoStage
     let sx: CGFloat
     let sy: CGFloat
+    /// 现在能换语言。
+    let canEdit: Bool
     let onSide: (DialSide) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum L {
-        static let dividerY: CGFloat = 386
+        static let dividerY = FaceToFaceSplitView.dividerY
         static let dividerHeight: CGFloat = 1
         static let leading: CGFloat = 32.5
         static let width: CGFloat = 328
@@ -36,34 +44,51 @@ struct GreetingScene: View {
         static let lineHeight: CGFloat = 42
         static let nameHeight: CGFloat = 44
         static let nameSize: CGFloat = 15
-        static let soloY: CGFloat = 426
+        /// 单向那句上面从状态栏底下算起；进了专注，下面到那两枚键的顶上。
+        static let soloTop: CGFloat = 59
+        static let focusBottom: CGFloat = 777
     }
 
-    private func key(_ text: String, _ language: DialLanguage) -> GreetingLayout.Key {
-        .init(text: text, language: language.id, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
+    /// 这一处画着的那一句。换了语言，新的在后台排好才换过来；旁白读的一直是新的。
+    private func drawn(_ place: ModeSwitch.Place) -> ModeStage.Phrase {
+        if let shown = stage.shown[place] { return shown }
+        return switch place {
+        case .solo: .init(text: soloText, language: near.id)
+        case .near: .init(text: nearText, language: near.id)
+        case .far: .init(text: farText, language: far.id)
+        }
     }
 
-    /// 正中那句的中心：底栏收着时在整屏正中；弧形、转盘鼓起来，就在上面剩下的地方正中；进了专注往下 38。
+    private func key(_ greeting: ModeStage.Phrase) -> GreetingLayout.Key {
+        .init(text: greeting.text, language: greeting.language, width: L.width * sx, unit: sx, lineHeight: L.lineHeight * sy)
+    }
+
+    /// 单向那句的中心：始终在空白的正中（2026-12-28 Ralph 定）。上面从状态栏算起，下面到胶囊、面板、专注时那两枚键，
+    /// 谁在上面算谁：胶囊多一行、转盘鼓起来，它就让上去。字的中心比行框的中心低 1.5，扣掉。
     private var soloY: CGFloat {
-        let open = max(0, progress) * min(1, ring)
-        return L.soloY - 1.5 + (593 / 2 - L.soloY) * progress - 41 / 2 * open + 38 * keys.focus
+        let up = max(0, progress)
+        let resting = FaceToFaceLayout.barTop - capsules / sy
+        let dial = 593 - 41 * min(1, ring)
+        let bottom = resting + (dial - resting) * up
+        return (L.soloTop + bottom + (L.focusBottom - bottom) * keys.focus) / 2 - 1.5
     }
 
     var body: some View {
-        let solo = stage.layout(key(soloText, near), at: .solo)
-        let near = stage.layout(key(nearText, self.near), at: .near)
-        let far = stage.layout(key(farText, self.far), at: .far)
+        let solo = stage.layout(key(drawn(.solo)), at: .solo)
+        let near = stage.layout(key(drawn(.near)), at: .near)
+        let far = stage.layout(key(drawn(.far)), at: .far)
+        let isTurned = duo.isTurned
         ModeMoving(stage: stage) { turn, scene in
-            let dividerY = L.dividerY + FaceToFaceSplitView.dividerFall * keys.focus
+            let dividerY = pull.middle(keys.focus)
             ZStack(alignment: .topLeading) {
-                LT.Color.hairline
-                    .frame(width: L.width * sx, height: L.dividerHeight * sy)
+                MidlineLine(pull: pull, sx: sx, sy: sy)
                     .offset(x: L.leading * sx, y: dividerY * sy)
                     .opacity(turn.divider(in: scene))
                     .allowsHitTesting(false)
                 half(.far, layout: far, turn: turn, scene: scene)
+                    .padding(.top, isTurned ? DuoTurn.top * sy : 0)
                     .frame(width: FaceToFaceLayout.pageWidth * sx, height: dividerY * sy, alignment: .topLeading)
-                    .rotationEffect(.degrees(180))
+                    .modifier(DuoTurn(duo: duo))
                 half(.near, layout: near, turn: turn, scene: scene)
                     .offset(y: (dividerY + L.dividerHeight) * sy)
                 center(solo, turn: turn, scene: scene)
@@ -73,15 +98,25 @@ struct GreetingScene: View {
             }
             .frame(width: FaceToFaceLayout.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
         }
+        .preference(key: GreetingRoom.self, value: MidlinePage.Greeting(near: Double(near.height / sy), far: Double(far.height / sy)))
     }
+
+    /// 换了语言：旧的一句淡掉，新的接着从头打。
+    private static let leaves = AnyTransition.asymmetric(insertion: .identity,
+                                                         removal: .opacity.animation(.easeOut(duration: ModeSwitch.changeTime)))
 
     // MARK: - 正中那句
 
     private func center(_ layout: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> some View {
         let isShown = scene.greetsSolo
-        return GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), caret: turn.caret(.solo, in: scene), isCentered: true)
+        return ZStack(alignment: .topLeading) {
+            GreetingLines(layout: layout, letters: turn.letters(.solo, in: scene), isTyping: turn.caret(.solo, in: scene) > 0,
+                          stage: stage, place: .solo)
+                .id(drawn(.solo).text)
+                .transition(Self.leaves)
+        }
             .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
-            .modifier(Spoken(text: soloText, id: "greeting", isOn: !isFace && isShown))
+            .modifier(Spoken(text: soloText, language: near.id, id: "greeting", isOn: !isFace && isShown))
             .scaleEffect(isShown || reduceMotion ? 1 : 0.9)
             .offset(y: isShown || reduceMotion ? 0 : -8 * sy)
             .animation(LT.Motion.settle(reduceMotion, 0.46), value: isShown)
@@ -89,6 +124,8 @@ struct GreetingScene: View {
             .animation(.easeOut(duration: 0.28), value: isShown)
             .opacity(scene.isCalm ? turn.soloOpacity : 1)
             .offset(x: L.leading * sx, y: soloY * sy - layout.height / 2)
+            // 加了卡、删了卡，胶囊多一行少一行：慢慢挪过去。
+            .animation(LT.Motion.settle(reduceMotion, 0.46), value: capsules)
             .allowsHitTesting(false)
     }
 
@@ -100,10 +137,15 @@ struct GreetingScene: View {
         let name = side == .near ? "near" : "far"
         let isShown = scene.greetsFace
         return VStack(alignment: .leading, spacing: 0) {
-            GreetingLines(layout: layout, letters: turn.letters(place, in: scene), caret: turn.caret(place, in: scene), isCentered: false)
+            ZStack(alignment: .topLeading) {
+                GreetingLines(layout: layout, letters: turn.letters(place, in: scene), isTyping: turn.caret(place, in: scene) > 0,
+                              stage: stage, place: place)
+                    .id(drawn(place).text)
+                    .transition(Self.leaves)
+            }
                 .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
                 .allowsHitTesting(false)
-                .modifier(Spoken(text: side == .near ? nearText : farText, id: "f2f.\(name).greeting", isOn: isFace && isShown))
+                .modifier(Spoken(text: side == .near ? nearText : farText, language: language.id, id: "f2f.\(name).greeting", isOn: isFace && isShown))
             languageName(side, language, isOn: isFace && isShown)
                 .opacity(scene.isCalm ? 1 : turn.names(in: scene))
         }
@@ -122,13 +164,18 @@ struct GreetingScene: View {
     private func languageName(_ side: SubtitleTranscript.Side, _ language: DialLanguage, isOn: Bool) -> some View {
         let dial: DialSide = side == .near ? .source : .target
         let isEditing = editing == dial
+        // 画出来的名字和问候语一起换：这种文字的字体读好了才画。
+        let drawn = DialLanguage.all.first { $0.id == self.drawn(side == .near ? .near : .far).language } ?? language
         let label = HStack(spacing: 6 * sx) {
-            Text(language.nativeName)
-                .font(language.nativeNameFont(L.nameSize * sx))
+            Text(drawn.nativeName)
+                .font(drawn.nativeNameFont(L.nameSize * sx))
                 .lineLimit(1)
                 .fixedSize()
+                .id(drawn.id)
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)),
+                                        removal: .opacity.animation(.easeOut(duration: 0.15))))
                 // 思源黑体的字在自己的行框里偏下，提一点，和箭头、画板上下对齐。
-                .offset(y: language.id == "zh" ? -0.085 * L.nameSize * sx : 0)
+                .offset(y: drawn.id == "zh" ? -0.085 * L.nameSize * sx : 0)
             Chevron()
                 .stroke(style: StrokeStyle(lineWidth: 1.6 * sx, lineCap: .round, lineJoin: .round))
                 .frame(width: 10 * sx, height: 6 * sx)
@@ -137,13 +184,17 @@ struct GreetingScene: View {
         }
         .foregroundStyle(isEditing ? LT.Color.text : LT.Color.secondary)
         .animation(.easeOut(duration: 0.25), value: isEditing)
+        // 名字长短不一样，箭头挪过去。
+        .animation(LT.Motion.settle(reduceMotion, 0.3), value: drawn.id)
         .padding(.horizontal, 10 * sx)
         .frame(height: L.nameHeight * sy)
-        .contentShape(Rectangle())
+        // 屏幕矮的手机上这一行跟着变矮，点按区照样够 44。
+        .contentShape(Rectangle().inset(by: min(0, (L.nameHeight * sy - 44) / 2)))
         return ZStack {
             if isOn {
                 Button { onSide(dial) } label: { label }
-                    .buttonStyle(LTPressStyle())
+                    // 转盘开着时是换一边，点成了才震，见 `editLanguage`。
+                    .buttonStyle(FeltStyle(LTPressStyle(), isOn: editing == nil && canEdit && !keys.isFocused))
                     .accessibilityLabel((side == .near ? "我方语言，" : "对方语言，") + language.displayName)
                     .accessibilityHint("更换语言")
                     .accessibilityIdentifier(side == .near ? "f2f.near.language" : "f2f.far.language")
@@ -171,19 +222,20 @@ struct GreetingScene: View {
 
     /// 三处光标换成屏幕上的位置，线从一处接到另一处，严丝合缝。
     private func line(solo: GreetingLayout, near: GreetingLayout, far: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> SwitchLine {
-        let left = L.leading * sx
+        let left = L.leading * sx, dividerY = pull.middle(0)
         func moved(_ caret: SwitchLine.Caret, _ x: CGFloat, _ y: CGFloat) -> SwitchLine.Caret {
             .init(center: CGPoint(x: x + caret.center.x, y: y + caret.center.y), height: caret.height)
         }
         let center = moved(solo.caret(letters: turn.letters(.solo, in: scene), isCentered: true), left, soloY * sy - solo.height / 2)
         let below = moved(near.caret(letters: turn.letters(.near, in: scene), isCentered: false), left,
-                          (L.dividerY + L.dividerHeight + L.top) * sy)
+                          (dividerY + L.dividerHeight + L.top) * sy)
         var above = moved(far.caret(letters: turn.letters(.far, in: scene), isCentered: false), left, L.top * sy)
         // 上半整个转了 180°。
-        above.center = CGPoint(x: FaceToFaceLayout.pageWidth * sx - above.center.x, y: L.dividerY * sy - above.center.y)
+        above.center = duo.isTurned ? CGPoint(x: above.center.x, y: above.center.y + DuoTurn.top * sy)
+            : CGPoint(x: FaceToFaceLayout.pageWidth * sx - above.center.x, y: dividerY * sy - above.center.y)
         return SwitchLine(progress: turn.line, solo: center, greetsSolo: scene.greetsSolo,
                           near: scene.greetsFace ? below : nil, far: scene.greetsFace ? above : nil,
-                          track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (L.dividerY + 0.5) * sy),
+                          track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (dividerY + 0.5) * sy),
                                        reach: L.width / 2 * sx))
     }
 }
@@ -191,6 +243,7 @@ struct GreetingScene: View {
 /// 画的字拆成了一行一行、还会删删打打，旁白只读整句；`isOn` 为假时整个不在，旁白读不到。
 private struct Spoken: ViewModifier {
     let text: String
+    let language: String
     let id: String
     let isOn: Bool
 
@@ -201,7 +254,7 @@ private struct Spoken: ViewModifier {
                 if isOn {
                     Color.clear
                         .accessibilityElement()
-                        .accessibilityLabel(text)
+                        .spoken(text, in: GreetingLibrary.language(for: language))
                         .accessibilityAddTraits(.isStaticText)
                         .accessibilityIdentifier(id)
                         .allowsHitTesting(false)
@@ -215,8 +268,11 @@ private struct Spoken: ViewModifier {
 private struct GreetingLines: View {
     let layout: GreetingLayout
     let letters: Int
-    let caret: Double
-    let isCentered: Bool
+    /// 光标跟着字走；打完以后闪多亮由 `GreetingCaret` 自己看。
+    let isTyping: Bool
+    let stage: ModeStage
+    let place: ModeSwitch.Place
+    private var isCentered: Bool { place == .solo }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -230,14 +286,7 @@ private struct GreetingLines: View {
                         .offset(x: layout.leading(index, letters: letters, isCentered: isCentered), y: CGFloat(index) * layout.lineHeight)
                 }
             }
-            if caret > 0 {
-                let mark = layout.caret(letters: letters, isCentered: isCentered)
-                RoundedRectangle(cornerRadius: SwitchLine.width / 2)
-                    .fill(LT.Color.text)
-                    .frame(width: SwitchLine.width, height: mark.height)
-                    .offset(x: mark.center.x - SwitchLine.width / 2, y: mark.center.y - mark.height / 2)
-                    .opacity(caret)
-            }
+            GreetingCaret(mark: layout.caret(letters: letters, isCentered: isCentered), isTyping: isTyping, stage: stage, place: place)
         }
         // 每一帧露出几个字、排在哪都已经算好，不再叠别处的动画。
         .transaction { $0.animation = nil }
@@ -248,6 +297,25 @@ private struct GreetingLines: View {
         guard shown < row.count else { return head.font(Font(row.font)) }
         let tail = Text(verbatim: String(row.text.dropFirst(shown))).foregroundColor(.clear)
         return (head + tail).font(Font(row.font))
+    }
+}
+
+/// 问候语后面的光标。打完以后要闪 1.5 秒，每帧重画的只有这一小块。
+private struct GreetingCaret: View {
+    let mark: SwitchLine.Caret
+    let isTyping: Bool
+    let stage: ModeStage
+    let place: ModeSwitch.Place
+
+    var body: some View {
+        let light = isTyping ? 1 : stage.blinks[place.rawValue]
+        if light > 0 {
+            RoundedRectangle(cornerRadius: SwitchLine.width / 2)
+                .fill(LT.Color.text)
+                .frame(width: SwitchLine.width, height: mark.height)
+                .offset(x: mark.center.x - SwitchLine.width / 2, y: mark.center.y - mark.height / 2)
+                .opacity(light)
+        }
     }
 }
 
@@ -297,4 +365,10 @@ private struct SwitchLineArt: View {
         .init(color: Color(.sRGB, red: stop.gray / 255, green: stop.gray / 255, blue: stop.blue / 255, opacity: isGlow ? stop.glow : 1),
               location: stop.location)
     }
+}
+
+/// 两句问候语各多高（画布上的），中线能拉到哪要看它。
+struct GreetingRoom: PreferenceKey {
+    static let defaultValue: MidlinePage.Greeting? = nil
+    static func reduce(value: inout MidlinePage.Greeting?, nextValue: () -> MidlinePage.Greeting?) { value = nextValue() ?? value }
 }

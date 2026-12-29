@@ -2,7 +2,7 @@ import Foundation
 
 /// 项目（Figma「项目」21:14478 等）：把翻译记录分组，带颜色和默认语言。
 ///
-/// 云端（迁移 000020）只存加密后的整段 JSON（`document()`），不看里面的字段。
+/// 云端（迁移 000021）只存加密后的整段 JSON（`document()`），不看里面的字段。
 /// 颜色存 "#RRGGBB"，可选的见 `ProjectColor`；默认语言是 `DialLanguage.id`（zh、en …）。
 public struct HistoryProject: Codable, Equatable, Identifiable, Sendable {
     public var id: String
