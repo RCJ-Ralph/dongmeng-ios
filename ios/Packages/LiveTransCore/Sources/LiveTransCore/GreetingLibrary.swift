@@ -79,6 +79,9 @@ public enum GreetingLibrary {
         return timed + entry.anytime.filter { !timed.contains($0) }
     }
 
+    /// 这种语言的问候语写的是哪种语言：还没有的先用英文。
+    public static func language(for language: String) -> String { entries[language] == nil ? "en" : language }
+
     /// 随机挑一句。三次里大约两次是应时的；和上一次不同，除非只有一句可说。
     public static func pick(for language: String, at time: GreetingTime, avoiding last: String? = nil,
                             using generator: inout some RandomNumberGenerator) -> String {
