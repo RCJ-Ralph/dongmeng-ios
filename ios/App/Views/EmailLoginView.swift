@@ -16,7 +16,9 @@ struct EmailLoginView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassCircleButton(systemImage: "chevron.left", action: onBack)
+            GlassCircleButton(action: onBack) { FigmaIcon.chevronLeft() }
+                // 正在登录时先不能退：请求取消不干净，人退出去了还会登录进来。
+                .disabled(busy)
                 .accessibilityLabel("返回")
                 .padding(.top, 8)
             Text("用邮箱登录")
