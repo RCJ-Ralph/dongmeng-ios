@@ -4,6 +4,15 @@ import Testing
 
 /// 侧边菜单的动作。对照的数是用画板自己的代码一帧一帧（1/60 秒）算出来的。
 @Suite struct MenuFlowTests {
+    /// 认得及时不跳；认得晚，多走的那段补上，方向跟着手指。
+    @Test func lateRecognitionCatchesUp() {
+        #expect(MenuFlow.caughtUp(14, slop: 14) == 0)
+        #expect(MenuFlow.caughtUp(26, slop: 14) == 0)
+        #expect(MenuFlow.caughtUp(208, slop: 14) == 182)
+        #expect(MenuFlow.caughtUp(-9, slop: 8) == 0)
+        #expect(MenuFlow.caughtUp(-120, slop: 8) == -100)
+    }
+
     private func run(_ flow: inout MenuFlow, _ frames: Int, to goal: MenuFlow.Goal, isCalm: Bool = false) {
         for _ in 0..<frames { _ = flow.step(1.0 / 60, to: goal, isCalm: isCalm) }
     }

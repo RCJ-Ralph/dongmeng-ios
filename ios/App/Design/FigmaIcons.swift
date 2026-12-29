@@ -66,13 +66,13 @@ enum FigmaIcon {
     }
 
     /// 532 组件导出的尺寸已经是 393 上的 pt，调用方乘屏幕宽 / 393。
-    static func swap() -> some View {
+    static func swap(color: Color = LT.Color.icon, stroke: CGFloat = 1.47744) -> some View {
         Stroke(draws: [
             "M5.90977 2.21617L2.95489 5.17105L5.90977 8.12594",
             "M2.95489 5.17105H14.7744",
             "M11.8195 15.5132L14.7744 12.5583L11.8195 9.60338",
             "M14.7744 12.5583H2.95489",
-        ], viewBox: CGSize(width: 17.7293, height: 17.7293), stroke: 1.47744)
+        ], viewBox: CGSize(width: 17.7293, height: 17.7293), stroke: stroke, color: color)
     }
 
     static func folder() -> some View {
@@ -89,6 +89,16 @@ enum FigmaIcon {
             "M19 10V12C19 15.866 15.866 19 12 19C8.13401 19 5 15.866 5 12V10",
             "M12 19V22",
         ], viewBox: CGSize(width: 24, height: 24), stroke: 1.846, color: color)
+    }
+
+    /// 设置里的左手开关（Lucide Hand，弧线换成三次贝塞尔）。24 画板，线宽 2。
+    static func hand(color: Color = LT.Color.icon) -> some View {
+        Stroke(draws: [
+            "M18 11V6C18 4.9 17.1 4 16 4C14.9 4 14 4.9 14 6",
+            "M14 10V4C14 2.9 13.1 2 12 2C10.9 2 10 2.9 10 4V6",
+            "M10 10.5V6C10 4.9 9.1 4 8 4C6.9 4 6 4.9 6 6V14",
+            "M18 8C18 6.9 18.9 6 20 6C21.1 6 22 6.9 22 8V14C22 18.42 18.42 22 14 22H12C9.2 22 7.5 21.14 6.01 19.66L2.41 16.06C1.69 15.27 1.72 14.06 2.47 13.3C3.23 12.53 4.45 12.49 5.24 13.24L7 15",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
     }
 
     /// 提示胶囊「麦克风权限已关闭」（Figma `20:5921`，Lucide MicOff）。24 画板，线宽 2。
