@@ -14,6 +14,7 @@ struct WelcomeView: View {
     @State private var isAsking = false
     /// 手指从哪开始的。
     @State private var touch: Touch?
+    @GestureState private var isTouching = false
 
     private enum Touch { case mark, line, none }
 
@@ -35,7 +36,7 @@ struct WelcomeView: View {
                 .modifier(Rising(stage: stage, row: 0))
                 .padding(.horizontal, L.margin * u)
                 .offset(y: size.height - L.apple * u)
-            LoginButton(title: "通过邮箱继续", logo: nil, fill: LT.Color.pressed, action: onEmail)
+            LoginButton(title: "通过邮箱继续", logo: nil, fill: LT.Color.pressed) { if !isAsking { onEmail() } }
                 .modifier(Rising(stage: stage, row: 1))
                 .padding(.horizontal, L.margin * u)
                 .offset(y: size.height - L.email * u)
@@ -78,10 +79,12 @@ struct WelcomeView: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isTouching) { _, touching, _ in touching = true }
                     .onChanged { value in
                         let distance = hypot(value.translation.width, value.translation.height)
                         if touch == nil {
-                            guard stage.isOpen else {
+                            // 登录成功以后点哪都快进到主页，用 Apple、用邮箱一样。
+                            guard stage.isOpen, !stage.isLeaving else {
                                 stage.skip()
                                 touch = Touch.none
                                 return
@@ -102,6 +105,17 @@ struct WelcomeView: View {
                         touch = nil
                     }
             )
+            .onChange(of: isTouching) { _, isTouching in
+                guard !isTouching else { return }
+                Task {
+                    // 来电、系统手势打断了，没有「松手」：晚一点补上，画面不停在按着的样子。
+                    try? await Task.sleep(for: .seconds(0.08))
+                    guard !self.isTouching, let left = touch else { return }
+                    if left == .mark { stage.lift() }
+                    if left == .line { stage.swipe(0) }
+                    touch = nil
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -123,6 +137,8 @@ struct WelcomeView: View {
             }
             // 标志转起来，等服务器；成功以后由 `LaunchFlow` 接着走。
             stage.beginSignIn()
+            // 转圈看得见、读不到，旁白说一声。
+            AccessibilityNotification.Announcement("正在登录").post()
             do {
                 try await app.signInWithApple(identityToken: token, nonce: nonce)
             } catch {
