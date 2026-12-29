@@ -51,6 +51,11 @@ struct RecordingFiles: Sendable {
         }
     }
 
+    /// 这一段换到另一条记录名下。
+    func rename(_ name: RecordingName, to other: RecordingName) {
+        try? FileManager.default.moveItem(at: raw(name), to: raw(other))
+    }
+
     /// 只丢掉这一段没压的声音，已经存好的不动。
     func discard(_ name: RecordingName) { try? FileManager.default.removeItem(at: raw(name)) }
 
