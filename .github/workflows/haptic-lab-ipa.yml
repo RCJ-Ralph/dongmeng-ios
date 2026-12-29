@@ -11,7 +11,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # arm64 机器常排不到，Intel 上有同一版 Xcode，两边一起排队，用先打好的那份。
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -53,7 +58,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: haptic-lab-unsigned-ipa
+          name: haptic-lab-unsigned-ipa-${{ matrix.runner }}
           path: ${{ runner.temp }}/HapticLab-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
@@ -78,5 +83,5 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: haptic-lab-screenshot
+          name: haptic-lab-screenshot-${{ matrix.runner }}
           path: ${{ runner.temp }}/shots
