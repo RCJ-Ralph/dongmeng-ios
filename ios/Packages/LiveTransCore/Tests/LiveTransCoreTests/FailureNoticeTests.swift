@@ -30,4 +30,13 @@ final class FailureNoticeTests: XCTestCase {
             XCTAssertNil(notice.explanation)
         }
     }
+
+    /// 服务器原话直接拿来比，改了文案这里会先红。
+    func testOnlyPlanFailuresGoAwayAfterBuying() {
+        XCTAssertEqual(FailureNotice(message: "套餐已到期，续订后可以继续翻译").planProblem, .expired)
+        XCTAssertEqual(FailureNotice(message: "当前账户没有可用时长").planProblem, .usedUp)
+        for other in ["网络不可用", "已在另一台设备开始翻译", "翻译已结束", "登录已过期，请重新登录", "这个账户已停用", "麦克风权限已关闭", "出错了，请重试"] {
+            XCTAssertNil(FailureNotice(message: other).planProblem, other)
+        }
+    }
 }
