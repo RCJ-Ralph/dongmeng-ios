@@ -55,5 +55,10 @@ final class CapsuleNoticeTests: XCTestCase {
         XCTAssertEqual(CapsuleNotice.usage(percent: 130)?.icon, .usage(100))
         XCTAssertEqual(CapsuleNotice.usage(percent: 100)?.collapses, false)
         XCTAssertEqual(CapsuleNotice.failure("当前账户没有可用时长").text, "用量已用完")
+        // 查到用量来的和翻译失败来的，说明是同一句；没用完的照旧没有。
+        XCTAssertEqual(CapsuleNotice.usage(percent: 100)?.explanation, "当前账户没有可用时长")
+        XCTAssertEqual(CapsuleNotice.usage(percent: 100)?.explanation, CapsuleNotice.failure("当前账户没有可用时长").explanation)
+        XCTAssertNil(CapsuleNotice.usage(percent: 80)?.explanation)
+        XCTAssertNil(CapsuleNotice.usage(percent: 90)?.explanation)
     }
 }
