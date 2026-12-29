@@ -17,9 +17,11 @@ public struct LongSentence: Equatable, Sendable {
     public var clear: Double { page - fade }
 
     /// 停在句尾时，开头要滑出去多少；放得下是 0。凑成整行，停下时最上面不会露半行。
+    /// 半页再矮也留着最后一行。
     public func overflow(_ height: Double, line: Double) -> Double {
         guard line > 0, height > page - fade / 2 else { return 0 }
-        return ((height - clear) / line - 0.05).rounded(.up) * line
+        let rows = ((height - clear) / line - 0.05).rounded(.up), last = (height / line).rounded() - 1
+        return max(0, min(rows, last)) * line
     }
 
     /// 一句排在哪：`end` 是停在句尾时的位置，放得下的句子和 `top` 一样。
