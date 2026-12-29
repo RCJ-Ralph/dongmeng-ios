@@ -88,8 +88,15 @@ struct BrandKey: View {
                 .opacity(Double(key.opacity))
             // 收回的途中只剩画面，旁白读不到、也点不到。
             if keys.isOpen, isActive {
-                Button { onPetal(key.petal) } label: { Color.clear.contentShape(Capsule(style: .circular)) }
-                    .buttonStyle(PressReport { keys.press($0 ? key.petal : nil) })
+                Button {
+                    // 录音键开始、停下各有自己的一下。
+                    if key.petal != .record { Hand.press() }
+                    onPetal(key.petal)
+                } label: { Color.clear.contentShape(Capsule(style: .circular)) }
+                    .buttonStyle(PressReport { isPressed in
+                        if isPressed, key.petal != .record { Hand.press() }
+                        keys.press(isPressed ? key.petal : nil)
+                    })
                     .allowsHitTesting(key.isReady)
                     .accessibilityLabel(label(key.petal))
                     .modifier(ClockValue(clocks: clocks, isOn: isRecording && key.petal == .record))
@@ -136,14 +143,15 @@ private struct PetalArt: View {
         case .zoom:
             ZoomArt(isFocused: isFocused)
         case .menu:
-            FigmaIcon.menu()
+            FigmaIcon.Stroke(draws: ["M2.5 5H17.5", "M2.5 10H12.5", "M2.5 15H14.17"], viewBox: CGSize(width: 20, height: 20),
+                             stroke: 2, color: LT.Color.icon)
                 .frame(width: 20, height: 20)
-                .scaleEffect(x: 21.33 / 22.0, y: 1, anchor: .center)
         case .record:
             Circle()
                 .strokeBorder(LT.Color.accent, lineWidth: 2)
                 .background(Circle().fill(LT.Color.accentLight))
                 .frame(width: 16, height: 16)
+                .compositingGroup()
                 .opacity(isDimmed ? 0.38 : 1)
         }
     }
@@ -171,7 +179,10 @@ struct ZoomKey: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
+        Button {
+            Hand.press()
+            onTap()
+        } label: {
             ZStack {
                 MenuKeyFace(stage: stage)
                 NoticeMoving(stage: stage) { motion in
@@ -194,7 +205,7 @@ struct ZoomKey: View {
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
             .contentShape(Circle().inset(by: -8))
         }
-        .buttonStyle(PuffStyle())
+        .buttonStyle(FeltStyle(PuffStyle()))
         .accessibilityLabel(keys.isFocused ? "退出专注" : "专注")
         .accessibilityIdentifier("solo.zoom")
     }
@@ -265,7 +276,7 @@ private struct BrandKeyFace: View {
                     RecordRim()
                         .opacity(Double(max(clock.rim, menuRim)))
                         .opacity(isLit ? 1 : 0)
-                        .animation(.easeOut(duration: 0.3), value: isLit)
+                        .animation(LT.Motion.appear, value: isLit)
                     KeyTime(clocks: clocks, reveal: pill, leading: 40, opacity: clock.time)
                 }
             }
@@ -281,6 +292,8 @@ struct KeyHint: View {
 
     var body: some View {
         ZStack {
+            // 撑住大小：拿掉以后淡出的那圈还留在键上。
+            Color.clear
             if let color {
                 ZStack {
                     Capsule(style: .circular).strokeBorder(color, lineWidth: 2).blur(radius: 3).opacity(0.7)
@@ -289,7 +302,7 @@ struct KeyHint: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: color)
+        .animation(LT.Motion.quick, value: color)
         .allowsHitTesting(false)
     }
 }
@@ -327,14 +340,16 @@ private struct BrandKeyTouch: ViewModifier {
                     .onChanged { value in
                         if !hasBegun {
                             hasBegun = true
+                            // 「＋」「×」、菜单开着时的「×」都是：手指一碰到就震，一次按只这一下。
+                            Hand.press()
                             isForMenu = !menu.isAway
                             if !isForMenu {
                                 onDown()
-                                keys.keyDown()
+                                keys.keyDown(at: value.time)
                             }
                         }
                         guard !isForMenu else { return }
-                        keys.keyMoved(by: value.translation, to: value.location, center: center)
+                        keys.keyMoved(by: value.translation, to: value.location, center: center, at: value.time)
                     }
                     .onEnded { _ in finish(isCancelled: false) })
                 .onChange(of: isDown) { _, down in
@@ -347,7 +362,10 @@ private struct BrandKeyTouch: ViewModifier {
                 .modifier(ClockValue(clocks: clocks, isOn: isRecording && keys.isFocused && !keys.isOpen))
                 .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : "专注、菜单")
                 .accessibilityIdentifier("f2f.more")
-                .accessibilityAction { if menu.isOpen { onMenu() } else { keys.toggle() } }
+                .accessibilityAction {
+                    Hand.press()
+                    if menu.isOpen { onMenu() } else { keys.toggle() }
+                }
                 .allowsHitTesting(!isCovered)
         } else {
             content.allowsHitTesting(false).accessibilityHidden(true)
@@ -417,8 +435,12 @@ private struct KeyFanArt: View {
             body.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
             body.fill(LT.Color.glassTint)
             if pose.white > 0, pose.drops.count > 1 { white(body, pose.drops[1]) }
-            if fan.link > 0.01 { halo(Self.path(field.outlines(inset: 1))) }
+            // 蓝边压在玻璃亮边上面，整圈是实色；光晕在最底下。
+            let line = fan.link > 0.01 ? Self.path(field.outlines(inset: 1)) : nil, link = Double(min(1, fan.link))
+            if let line { line.stroke(LT.Color.talk, lineWidth: 3).blur(radius: 3).opacity(0.6 * link) }
             GooRims(outlines: field.outlines(inset: 0.375), size: size)
+            // 按住时连着的那一团亮一圈蓝边，告诉人往哪推。
+            if let line { line.stroke(LT.Color.talk, lineWidth: 2).opacity(link) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .compositingGroup()
@@ -443,15 +465,6 @@ private struct KeyFanArt: View {
                                         center: UnitPoint(x: drop.center.x / size.width, y: drop.center.y / size.height),
                                         startRadius: 0, endRadius: drop.radius + 5))
             .opacity(Double(pose.white))
-    }
-
-    /// 按住时连着的那一团亮一圈蓝边，告诉人往哪推。
-    private func halo(_ line: Path) -> some View {
-        ZStack {
-            line.stroke(LT.Color.talk, lineWidth: 3).blur(radius: 3).opacity(0.6)
-            line.stroke(LT.Color.talk, lineWidth: 2)
-        }
-        .opacity(Double(min(1, fan.link)))
     }
 }
 
