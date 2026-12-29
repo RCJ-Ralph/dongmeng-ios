@@ -15,15 +15,26 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
     public var sourceText: String
     public var translatedText: String
     public var completedAt: Date
+    /// 什么时候开口说的。以前存的、单向翻译的、安卓端的没有。
+    public var spokenAt: Date?
 
     public init(id: String = UUID().uuidString.lowercased(), sourceLanguage: String, targetLanguage: String,
-                sourceText: String, translatedText: String, completedAt: Date) {
+                sourceText: String, translatedText: String, completedAt: Date, spokenAt: Date? = nil) {
         self.id = id
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
         self.sourceText = sourceText
         self.translatedText = translatedText
         self.completedAt = completedAt
+        self.spokenAt = spokenAt
+    }
+
+    /// 排先后用的时刻：先开口的在前面，不看译文谁先完成（2026-12-29 Ralph 要的）。
+    var order: Date { spokenAt ?? completedAt }
+
+    /// 放到该在的位置；同一刻开口的，照出来的先后。
+    func place(in turns: inout [HistoryTurnRecord]) {
+        turns.insert(self, at: (turns.lastIndex { $0.order <= order }).map { $0 + 1 } ?? 0)
     }
 
     /// 上传的 payload：和安卓端同一格式的 JSON（snake_case，时间是毫秒）。
@@ -39,6 +50,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         var completedAtMillis: Int64
         var sessionKind: String?
         var sessionStartedAtMillis: Int64?
+        /// 也是 iOS 加的，可选。
+        var spokenAtMillis: Int64?
     }
 
     /// 会话信息：从别的设备拉下来的一轮里带的会话类型和开始时间（老版本、安卓端上传的没有）。
@@ -53,7 +66,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let body = Payload(sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, sourceText: sourceText,
                            translatedText: translatedText, completedAtMillis: Self.millis(completedAt),
-                           sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis))
+                           sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis),
+                           spokenAtMillis: spokenAt.map(Self.millis))
         return (try? encoder.encode(body)) ?? Data()
     }
 
@@ -75,7 +89,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         guard let body = try? decoder.decode(Payload.self, from: payload) else { return nil }
         self.init(id: id, sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage,
                   sourceText: body.sourceText, translatedText: body.translatedText,
-                  completedAt: Date(timeIntervalSince1970: TimeInterval(body.completedAtMillis) / 1000))
+                  completedAt: Date(timeIntervalSince1970: TimeInterval(body.completedAtMillis) / 1000),
+                  spokenAt: body.spokenAtMillis.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) })
     }
 }
 
@@ -164,7 +179,7 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
 /// 搜索结果里带出来的那一句，拆成搜的词和它前后的字。只有一行：搜的词前面太长就从中间截起，保证看得到搜的词。
 public struct HistorySearchHit: Equatable, Sendable {
     public var before: String
-    /// 句子里原来的写法（大小写可能和搜的不一样）。
+    /// 句子里原来的写法（大小写、重音、全角半角可能和搜的不一样）。
     public var match: String
     public var after: String
 
@@ -172,7 +187,7 @@ public struct HistorySearchHit: Equatable, Sendable {
 
     init?(_ text: String, matching needle: String) {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        guard let range = line.range(of: needle, options: .caseInsensitive, locale: .current) else { return nil }
+        guard let range = SearchText.range(of: needle, in: line) else { return nil }
         before = Self.shortened(String(line[..<range.lowerBound]))
         match = String(line[range])
         after = String(line[range.upperBound...])
@@ -276,7 +291,8 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
             if let existing = sessions[index].turns.firstIndex(where: { $0.id == turn.id }) {
                 sessions[index].turns[existing] = turn
             } else {
-                sessions[index].turns.append(turn)
+                // 没有开口时刻的照旧接在后面。
+                if turn.spokenAt == nil { sessions[index].turns.append(turn) } else { turn.place(in: &sessions[index].turns) }
             }
         } else {
             createdInProject = projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil }
@@ -326,8 +342,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         settleFull()
     }
 
-    public mutating func deleteAll() {
-        for session in sessions { delete(session.id) }
+    /// `kept`：正在录音的那一条留着。
+    public mutating func deleteAll(except kept: String? = nil) {
+        for session in sessions where session.id != kept { delete(session.id) }
     }
 
     /// 推送成功后，把推上去的这几条从队列里拿掉。
@@ -450,8 +467,9 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         if includesProjects, !outbox.contains(where: { $0.kind == .sessionProject && $0.sessionId == sessionId }) {
             sessions[index].projectId = remote.projectId.flatMap { projectTombstones.contains($0) ? nil : $0 }
         }
+        // 标题也一样。不比两边的时间：手机的钟快几分钟，别处刚改的就一直不显示。
         if let title = remote.title, let updated = remote.titleUpdatedAt,
-           sessions[index].titleUpdatedAt.map({ updated > $0 }) ?? true {
+           !outbox.contains(where: { $0.kind == .titlePatch && $0.sessionId == sessionId }) {
             sessions[index].title = title
             sessions[index].titleUpdatedAt = updated
         }
@@ -464,7 +482,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                 sessions[index].turns[existing] = record
             } else {
                 sessions[index].turns.append(record)
-                sessions[index].turns.sort { $0.completedAt < $1.completedAt }
+                sessions[index].turns.sort { $0.order < $1.order }
             }
             if sessions[index].kind == .synced {
                 restoreSessionContext(at: index, from: HistoryTurnRecord.sessionContext(payload: plaintext), turn: record)
@@ -574,18 +592,15 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         sessions.insert(session, at: index)
     }
 
-    /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，忽略大小写）。
+    /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，规则见 `SearchText`）。
     public func visibleSessions(matching query: String = "") -> [HistorySessionRecord] {
         let withContent = sessions.filter(\.hasContent)
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return withContent }
         return withContent.filter { session in
-            if session.displayTitle.localizedCaseInsensitiveContains(needle) { return true }
+            if SearchText.contains(session.displayTitle, needle) { return true }
             return session.turns.contains { turn in
-                turn.sourceText.localizedCaseInsensitiveContains(needle)
-                    || turn.translatedText.localizedCaseInsensitiveContains(needle)
-                    || turn.sourceLanguage.localizedCaseInsensitiveContains(needle)
-                    || turn.targetLanguage.localizedCaseInsensitiveContains(needle)
+                [turn.sourceText, turn.translatedText, turn.sourceLanguage, turn.targetLanguage].contains { SearchText.contains($0, needle) }
             }
         }
     }

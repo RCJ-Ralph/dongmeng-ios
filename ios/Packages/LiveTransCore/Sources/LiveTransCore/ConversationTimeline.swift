@@ -2,7 +2,8 @@ import Foundation
 
 /// Each turn owns its socket's segment numbers. Display and playback follow press order.
 public struct ConversationTimeline: Sendable {
-    public typealias Playback = (side: SubtitleTranscript.Side, data: Data)
+    /// `line`：念的是哪一句。
+    public typealias Playback = (side: SubtitleTranscript.Side, data: Data, line: UUID)
 
     private struct Turn: Sendable {
         let id: UUID
@@ -26,6 +27,9 @@ public struct ConversationTimeline: Sendable {
         var lines: [SubtitleTranscript.Line] {
             transcript.lines.filter { !$0.source.isEmpty || !$0.translation.isEmpty }
         }
+
+        /// 译音不带句号，念的就算这一轮最新的那句。
+        var voiced: UUID { lines.last?.id ?? id }
     }
 
     private var history: [SubtitleTranscript.Line] = []
@@ -81,7 +85,7 @@ public struct ConversationTimeline: Sendable {
         if turns[index].silenced { return [] }
         if index == 0 {
             turns[index].spoken = true
-            return [(turns[index].side, data)]
+            return [(turns[index].side, data, turns[index].voiced)]
         }
         turns[index].audio.append(data)
         return []
@@ -95,7 +99,7 @@ public struct ConversationTimeline: Sendable {
         while turns.first?.finished == true {
             history.append(contentsOf: turns.removeFirst().lines)
             guard let next = turns.first else { break }
-            ready.append(contentsOf: next.audio.map { (next.side, $0) })
+            ready.append(contentsOf: next.audio.map { (next.side, $0, next.voiced) })
             if !next.audio.isEmpty { turns[0].spoken = true }
             turns[0].audio.removeAll()
         }
