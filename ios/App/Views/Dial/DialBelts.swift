@@ -30,12 +30,14 @@ struct NameBelt: View {
     private typealias D = DialLayout
     private typealias Track = LanguageDial.NameTrack
 
-    private static let pillHeight: CGFloat = 22.97
-    private static let pillPadding: CGFloat = 8.19
+    static let pillHeight: CGFloat = 22.97
+    static let pillPadding: CGFloat = 8.19
+    /// 圆牌中心多高。
+    static func pillY(_ bend: PanelBend) -> CGFloat { bend.top - bend.mix(13, 29.7) + 0.13 }
 
     private var board: CGSize { CGSize(width: D.pageWidth * unit, height: D.pageHeight * unit) }
     private var apex: CGPoint { CGPoint(x: D.nameCenter.x, y: bend.top - bend.mix(13, 29.7)) }
-    private var pillCenter: CGPoint { CGPoint(x: D.namePill.x, y: apex.y + 0.13) }
+    private var pillCenter: CGPoint { CGPoint(x: D.namePill.x, y: Self.pillY(bend)) }
 
     private struct Placed {
         let point: CGPoint
@@ -146,6 +148,7 @@ struct NameBelt: View {
             .clipShape(Capsule())
             .contentShape(Capsule())
             .scaleEffect(bend.mix(0.8, 1))
+            .modifier(PillGivesWay())
             .onTapGesture { onPill?() }
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("dial.selectedLanguage")
@@ -163,10 +166,15 @@ struct NameBelt: View {
 }
 
 /// 字母条：间距一直是一个字母，只是从直的弯成弧。不绕回：Y 旁边是 Z，Z 后面没有 A。
+/// 外圈越过接缝时，旧的一排淡出，新的一排淡入（2026-12-29 Ralph）。
 struct LetterBelt: View {
     let bend: PanelBend
-    /// 字母条的位置（0 = A，25 = Z，拖过头时略超出）。
+    /// 字母条走到哪（0 = A，25 = Z，26 = 下一排的 A，拖过头时略超出），见 `LetterRows`。
     let letter: CGFloat
+    /// 露着的是哪一排。
+    let row: Int
+    /// 手指正拖着字母，定在这一排。
+    let isHeld: Bool
     let unit: CGFloat
     /// 393 画板上的字号。
     let fontSize: CGFloat
@@ -185,13 +193,34 @@ struct LetterBelt: View {
         CGPoint(x: bend.mix(F.chip.x, D.letterChip.x), y: bend.mix(F.chip.y, D.letterChip.y))
     }
 
+    /// 换排时的淡出淡入。只管透明度，位置照样一帧一帧跟着走。
+    private static let fade = Animation.easeInOut(duration: 0.2)
+
+    private var rows: [Int] { LetterRows.pair(at: Double(letter), row: row) }
+    private func place(in row: Int) -> CGFloat { CGFloat(LetterRows.place(of: Double(letter), in: row)) }
+
     private func spot(_ delta: CGFloat) -> PanelBend.Spot {
         PanelBend.spot(apex: apex, curvature: bend.progress / D.letterRadius,
                        arc: delta * bend.mix(F.letterPitch, D.letterRadius * D.letterStep * .pi / 180))
     }
 
     var body: some View {
-        let box = F.letterHit * unit
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: board.width, height: board.height)
+                .allowsHitTesting(false)
+            ForEach(rows, id: \.self) { each in
+                letters(in: each)
+                    .animation(Self.fade) { $0.opacity(each == row ? 1 : 0) }
+            }
+            chip
+        }
+        .frame(width: board.width, height: board.height, alignment: .topLeading)
+    }
+
+    /// 一排字母。露着的那排能点；正在淡掉的、还没淡进来的只有样子，不接手指，旁白也不读。
+    private func letters(in each: Int) -> some View {
+        let box = F.letterHit * unit, letter = place(in: each)
         return ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: board.width, height: board.height)
@@ -204,27 +233,38 @@ struct LetterBelt: View {
                     let glyph = Self.glyph(index)
                     // 有一半已经滑进圆片的字母不接点按。
                     let isAside = abs(delta) > 0.45
-                    Button { onLetter(index) } label: {
-                        Text(glyph)
-                            .font(LTFont.soraFixed(fontSize * unit, .bold))
-                            .foregroundStyle(LT.Color.placeholder)
-                            .opacity(opacity)
-                            .frame(width: box, height: box)
-                            .contentShape(Rectangle())
+                    let face = Text(glyph)
+                        .font(LTFont.soraFixed(fontSize * unit, .bold))
+                        .foregroundStyle(LT.Color.placeholder)
+                        .opacity(opacity)
+                        .frame(width: box, height: box)
+                        .contentShape(Rectangle())
+                    Group {
+                        if each == row {
+                            Button { onLetter(index) } label: { face }
+                                .buttonStyle(.plain)
+                                .allowsHitTesting(isAside)
+                                .accessibilityHidden(!isAside)
+                                .accessibilityIdentifier("\(prefix).letter.\(glyph)")
+                                .accessibilityLabel(glyph)
+                                .transition(.identity)
+                        } else {
+                            face
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                                .transition(.identity)
+                        }
                     }
-                    .buttonStyle(.plain)
                     .rotationEffect(.degrees(Double(spot.degrees)))
                     .offset(x: spot.point.x * unit - box / 2, y: spot.point.y * unit - box / 2)
-                    .allowsHitTesting(isAside)
-                    .accessibilityHidden(!isAside)
-                    .accessibilityIdentifier("\(prefix).letter.\(glyph)")
-                    .accessibilityLabel(glyph)
                 }
             }
-            chip
         }
-        .frame(width: board.width, height: board.height, alignment: .topLeading)
     }
+
+    /// 圆片里的字母照平常那样滑过去，接缝上 Z 滑出、A 滑进；跟着整排淡的话，圆片会空一下。
+    /// 手指拖着时只有这一排，拖过头也不露出下一排。
+    private func shows(_ index: Int) -> Bool { !isHeld || (0..<26).contains(index - 26 * row) }
 
     private var chip: some View {
         let size = D.letterChipSize * unit
@@ -232,15 +272,15 @@ struct LetterBelt: View {
         let base = Int(floor(letter))
         // 收起时字比圆片低 0.28，展开后两个中心重合。
         let nudge = (F.letterY - F.chip.y) * (1 - min(1, bend.progress))
-        let selected = Self.glyph(Int(letter.rounded()))
+        let selected = Self.glyph(Int(place(in: row).rounded()))
         return ZStack {
             Circle().fill(LT.Color.icon)
             ForEach([base, base + 1], id: \.self) { index in
                 let delta = CGFloat(index) - letter
-                if (0..<26).contains(index), abs(delta) < 0.999 {
+                if shows(index), abs(delta) < 0.999 {
                     let spot = self.spot(delta)
                     let flatness = DialLens.flatness(delta)
-                    Text(Self.glyph(index))
+                    Text(Self.glyph(index - 26 * Int((Double(index) / 26).rounded(.down))))
                         .font(LTFont.soraFixed(fontSize * unit, .bold))
                         .foregroundStyle(LT.Color.onLight)
                         .fixedSize()

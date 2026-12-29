@@ -42,6 +42,16 @@ xcodebuild build-for-testing \
   -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO | tail -3
 
+# 刚开机的模拟器第一次弹键盘，键盘进程要现起，忙的时候它和 App 的连接会断，系统就把输入框的焦点收走
+# （2026-12-28 查「项目重命名」时录到）。真机上键盘一直在。所以测试前先弹一次，等键盘进程起来。
+for udid in "${UDIDS[@]}"; do
+  xcrun simctl install "$udid" build/Build/Products/Debug-iphonesimulator/LiveTrans.app
+  xcrun simctl launch "$udid" com.livetrans.ios -LTScreen project-new >/dev/null || true
+  for ((i = 0; i < 60; i++)); do pgrep -x kbd >/dev/null && break; sleep 2; done
+  sleep 20
+  xcrun simctl terminate "$udid" com.livetrans.ios 2>/dev/null || true
+done
+
 # 不用 mapfile：macOS 自带 bash 3.2 没有。测试名里没有空格，直接按词拆。
 TESTS=($(grep -oE 'func test[A-Za-z0-9_]+\(' "$TESTS_FILE" | sed -E 's/^func //; s/\($//'))
 echo "共 ${#TESTS[@]} 个界面测试，分 $SHARDS 组"
