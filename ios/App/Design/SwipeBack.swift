@@ -1,18 +1,349 @@
+import SwiftUI
 import UIKit
 
-/// iOS 26 以前，页面隐藏了系统返回键（换成我们自己画的圆钮，见 SettingsBackButton）后，
+/// 页面隐藏了系统返回键（换成我们自己画的圆钮，见 SettingsBackButton 和「自定义」页）后，
 /// 系统的左滑返回也跟着失效。这里让导航控制器自己当左滑手势的代理，栈里多于一页时照样能左滑返回。
-/// iOS 26 的系统返回键就是圆钮，不隐藏，也不动这个手势。
+/// iOS 26 上别的设置页还是系统的返回键，从页面中间左滑也照样能返回；「自定义」只能从屏幕左边划，中间留给左滑删卡。
+///
+/// 「自定义」里添加窗口占满的时候，左上角是 ✕：`isPaused` 让左滑不会连整页一起退掉。
+@MainActor enum SwipeBack {
+    static var isPaused = false
+}
+
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     override open func viewDidLoad() {
         super.viewDidLoad()
-        if #unavailable(iOS 26.0) {
-            interactivePopGestureRecognizer?.delegate = self
-        }
+        interactivePopGestureRecognizer?.delegate = self
     }
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === interactivePopGestureRecognizer else { return true }
+        if SwipeBack.isPaused { return false }
         return viewControllers.count > 1 && transitionCoordinator == nil
     }
 }
+
+/// 从菜单直接点开的一条记录、一个项目：它是全屏页的第一页，导航栈的左滑返回管不到它。
+/// 从右边进来，往右边退出去（2026-12-29 Ralph：「改成往右」），底下一直是打开的菜单。
+/// 点「‹」、从屏幕左边往右划、删掉这一条，都从同一扇门出去，见 `EdgeDoor`。
+struct EdgeBack: ViewModifier {
+    let isOn: Bool
+    let door: EdgeDoor
+    /// 里面又推进了一页时，左滑归导航栈。
+    let isFirst: () -> Bool
+    let onBack: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isOn {
+            content
+                .background(EdgeBackHook(door: door, isFirst: isFirst, onBack: onBack).accessibilityHidden(true))
+                // 透明的底，系统才把下面的菜单一直画着；页面自己有底，不划开看不到。
+                .presentationBackground(.clear)
+        } else {
+            content
+        }
+    }
+}
+
+/// 整页进出的门。页面自己画进出，所以盖上来、收走都不要系统那一下从下往上的动画：用 `still`。
+@MainActor
+final class EdgeDoor {
+    fileprivate weak var hook: EdgeBackHook.Hook?
+
+    /// 往右退出去，走完再做 `action`。连点两下只退一次。不是从菜单点开的，直接做。
+    func leave(_ action: @escaping () -> Void) {
+        if let hook { hook.leave(action) } else { action() }
+    }
+
+    static func still(_ change: () -> Void) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still, change)
+    }
+}
+
+private struct EdgeBackHook: UIViewRepresentable {
+    let door: EdgeDoor
+    let isFirst: () -> Bool
+    let onBack: () -> Void
+
+    func makeUIView(context: Context) -> Hook { Hook() }
+
+    func updateUIView(_ hook: Hook, context: Context) {
+        door.hook = hook
+        hook.isFirst = isFirst
+        hook.onBack = onBack
+    }
+
+    final class Hook: UIView, UIGestureRecognizerDelegate {
+        var isFirst: () -> Bool = { false }
+        var onBack: () -> Void = {}
+        private weak var page: UIViewController?
+        private var isLeaving = false
+        /// 手指按住时画面已经离左边多远：弹回去的途中又划，从那里接着走。
+        private var grabbed: CGFloat = 0
+        /// 进来之前先等页面排好，见 `enter`。
+        private var starter: CADisplayLink?
+        private var firstTick = 0.0
+        private var lastTick = 0.0
+        private var width: CGFloat = 0
+        private weak var shield: EdgeShield?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, page == nil, let found = presented else { return }
+            page = found
+            // 底下的菜单还画着，旁白只读这一页。
+            found.view.superview?.accessibilityViewIsModal = true
+            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(slide(_:)))
+            pan.edges = .left
+            pan.delegate = self
+            found.view.addGestureRecognizer(pan)
+            enter(found.view, from: window.bounds.width)
+        }
+
+        /// 盖上来的那一整页。
+        private var presented: UIViewController? {
+            var next: UIResponder? = self
+            while let current = next {
+                if let page = current as? UIViewController, page.parent == nil, page.presentingViewController != nil { return page }
+                next = current.next
+            }
+            return nil
+        }
+
+        /// 只叠一段位移，页面本身已经在原位：系统摆它的时候不会打架，进来的途中点「‹」、右滑也接得上。
+        ///
+        /// 页面头一次排版要占住主线程一阵。动画要是这时就开始，等画面出来已经走了大半，看着像直接蹦出来。
+        /// 所以先停在右边外面，排好了再走；手机上只差一两帧。
+        private func enter(_ view: UIView, from width: CGFloat) {
+            self.width = width
+            let wait = CABasicAnimation(keyPath: EdgeMotion.isStill ? "opacity" : "position.x")
+            wait.fromValue = EdgeMotion.isStill ? 0 : width
+            wait.toValue = wait.fromValue
+            wait.isAdditive = !EdgeMotion.isStill
+            wait.duration = 60
+            wait.fillMode = .both
+            wait.isRemovedOnCompletion = false
+            view.layer.add(wait, forKey: "edge.enter")
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            starter = link
+            DispatchQueue.main.async { [weak self, weak view] in
+                if let view { self?.cover(view) }
+            }
+        }
+
+        /// 连着两帧都按时到，就是主线程空出来了；一直忙也最多等半秒。
+        @objc private func tick() {
+            let now = CACurrentMediaTime(), gap = now - lastTick
+            lastTick = now
+            if firstTick == 0 { firstTick = now; return }
+            guard gap < 0.1 || now - firstTick > 0.5 else { return }
+            starter?.invalidate()
+            starter = nil
+            if let view = page?.view, !isLeaving { slideIn(view) }
+        }
+
+        private func slideIn(_ view: UIView) {
+            let time = EdgeMotion.time(EdgeMotion.isStill ? EdgeMotion.fade : EdgeMotion.slide)
+            let motion: CABasicAnimation
+            if EdgeMotion.isStill {
+                motion = CABasicAnimation(keyPath: "opacity")
+                motion.fromValue = 0
+                motion.toValue = 1
+                motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            } else {
+                // 和退出去同一条曲线：不回弹，到点正好停稳（剩千分之一）。
+                let spring = CASpringAnimation(keyPath: "position.x"), pace = 9.23 / time
+                spring.mass = 1
+                spring.stiffness = pace * pace
+                spring.damping = 2 * pace
+                spring.fromValue = width
+                spring.toValue = 0
+                spring.isAdditive = true
+                motion = spring
+            }
+            motion.duration = time
+            EdgeTrace.watch(view, "进", for: time)
+            view.layer.add(motion, forKey: "edge.enter")
+            shield?.isWaiting = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak shield] in shield?.removeFromSuperview() }
+        }
+
+        /// 画面还在往里走，点按却已经照停稳以后的位置算，点到的不是眼前看见的：走完之前先挡住。
+        private func cover(_ view: UIView) {
+            guard !isLeaving, starter != nil, let room = view.superview else { return }
+            let shield = EdgeShield(frame: room.bounds)
+            shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            room.addSubview(shield)
+            self.shield = shield
+        }
+
+        /// 往右退出去，走完再收。
+        func leave(speed: CGFloat = 0, _ action: @escaping () -> Void) {
+            guard !isLeaving else { return }
+            guard let view = page?.view, let room = view.superview, window != nil else { return action() }
+            isLeaving = true
+            starter?.invalidate()
+            starter = nil
+            view.isUserInteractionEnabled = false
+            let width = max(room.bounds.width, 1), x = view.transform.tx
+            // 手指已经划开了的，接着往右走完；没划就按「减弱动态效果」淡掉。
+            if EdgeMotion.isStill, x == 0 {
+                let time = EdgeMotion.time(EdgeMotion.fade)
+                EdgeTrace.watch(view, "出", for: time)
+                // 还在淡进来：从现在的深浅接着淡出去，不先跳成全亮。
+                if view.layer.animation(forKey: "edge.enter") != nil {
+                    let shown = CGFloat(view.layer.presentation()?.opacity ?? 1)
+                    view.layer.removeAnimation(forKey: "edge.enter")
+                    view.alpha = shown
+                }
+                UIView.animate(withDuration: time, delay: 0, options: .curveEaseOut) { view.alpha = 0 } completion: { _ in action() }
+                return
+            }
+            let time = EdgeMotion.time(EdgeMotion.slide)
+            EdgeTrace.watch(view, "出", for: time)
+            UIView.animate(withDuration: time, delay: 0, usingSpringWithDamping: 1,
+                           initialSpringVelocity: max(speed, 0) / max(width - x, 1)) {
+                view.transform = CGAffineTransform(translationX: width, y: 0)
+            } completion: { _ in action() }
+        }
+
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let page, !isLeaving, !page.isBeingPresented, !page.isBeingDismissed, page.presentedViewController == nil else { return false }
+            return isFirst()
+        }
+
+        /// 从边上往右划的，先归它；不是从边上开始的，它立刻让开。
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer
+        }
+
+        @objc private func slide(_ pan: UIScreenEdgePanGestureRecognizer) {
+            // 已经在往外走了，手指剩下的动作不算。
+            guard !isLeaving, let view = page?.view, let room = view.superview else { return }
+            if pan.state == .began {
+                grabbed = max(0, view.layer.presentation()?.affineTransform().tx ?? 0)
+                view.layer.removeAnimation(forKey: "transform")
+            }
+            let width = max(room.bounds.width, 1), x = max(0, grabbed + pan.translation(in: room).x), speed = pan.velocity(in: room).x
+            switch pan.state {
+            case .began, .changed:
+                view.transform = CGAffineTransform(translationX: x, y: 0)
+            case .ended where x + speed * 0.15 > width / 2:
+                // 已经划出去了，不再往下收一遍。
+                leave(speed: speed) { [onBack] in EdgeDoor.still(onBack) }
+            default:
+                let time = EdgeMotion.time(0.3)
+                EdgeTrace.watch(view, "回", for: time)
+                // 弹回去的途中也接得住手指。
+                UIView.animate(withDuration: time, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                               options: .allowUserInteraction) {
+                    view.transform = .identity
+                }
+            }
+        }
+    }
+}
+
+/// 挡住点按，只放过左上角的「‹」和最左边那一条（右滑从那里开始）。
+private final class EdgeShield: UIView {
+    /// 页面还停在右边外面，看见的是菜单：哪儿都先不收。
+    var isWaiting = true
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let back = CGRect(x: 0, y: 0, width: 96, height: safeAreaInsets.top + 72)
+        return super.point(inside: point, with: event) && (isWaiting || point.x > 20 && !back.contains(point))
+    }
+}
+
+/// 进出用的时间。
+@MainActor
+private enum EdgeMotion {
+    static let slide = 0.36
+    /// 「减弱动态效果」开着时不滑，淡进淡出，和别处的 `LT.Motion.quick` 一样长。
+    static let fade = 0.2
+
+    static var isStill: Bool {
+        #if DEBUG || PREVIEW_BYPASS
+        if UserDefaults.standard.bool(forKey: "LTEdgeStill") { return true }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
+
+    /// 界面测试用 `-LTEdgeSlow 8` 放慢，好在进来的途中点「‹」。
+    static func time(_ seconds: Double) -> Double {
+        #if DEBUG || PREVIEW_BYPASS
+        let slow = UserDefaults.standard.double(forKey: "LTEdgeSlow")
+        if slow > 1 { return seconds * slow }
+        #endif
+        return seconds
+    }
+}
+
+#if DEBUG || PREVIEW_BYPASS
+/// 只给界面测试看：整页进出时，屏幕上每一帧画在哪儿。读屏元素 debug.edge，值像「进 393,0,100 … 0,0,100 | 出 …」，
+/// 三个数是离左边多远、离顶上多远、不透明度（百分比）。
+@MainActor
+final class EdgeTrace: NSObject, ObservableObject {
+    static let shared = EdgeTrace()
+    @Published private(set) var text = ""
+    private weak var view: UIView?
+    private var link: CADisplayLink?
+    private var frames: [String] = []
+    private var ends = 0.0
+
+    static func watch(_ view: UIView, _ name: String, for seconds: Double) { shared.watch(view, name, for: seconds) }
+
+    private func watch(_ view: UIView, _ name: String, for seconds: Double) {
+        close()
+        self.view = view
+        frames = [name]
+        ends = CACurrentMediaTime() + seconds + 0.1
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        // 开始之前停在哪儿也记上。
+        step()
+    }
+
+    @objc private func step() {
+        if let view, view.window != nil, let shown = view.layer.presentation() {
+            frames.append("\(Int(shown.frame.minX.rounded())),\(Int(shown.frame.minY.rounded())),\(Int((shown.opacity * 100).rounded()))")
+        }
+        if view?.window == nil || CACurrentMediaTime() > ends { close() }
+    }
+
+    private func close() {
+        link?.invalidate()
+        link = nil
+        guard !frames.isEmpty else { return }
+        text = String((text + " | " + frames.joined(separator: " ")).suffix(20_000))
+        frames = []
+    }
+}
+
+struct EdgeTraceElement: View {
+    @ObservedObject private var trace = EdgeTrace.shared
+
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel("整页进出记录")
+            .accessibilityValue(trace.text)
+            .accessibilityIdentifier("debug.edge")
+    }
+}
+#else
+private enum EdgeTrace {
+    static func watch(_ view: UIView, _ name: String, for seconds: Double) {}
+}
+#endif

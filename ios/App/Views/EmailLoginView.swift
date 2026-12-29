@@ -16,7 +16,9 @@ struct EmailLoginView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassCircleButton(systemImage: "chevron.left", action: onBack)
+            GlassCircleButton(action: onBack) { FigmaIcon.chevronLeft() }
+                // 正在登录时先不能退：请求取消不干净，人退出去了还会登录进来。
+                .disabled(busy)
                 .accessibilityLabel("返回")
                 .padding(.top, 8)
             Text("用邮箱登录")
@@ -62,6 +64,9 @@ struct EmailLoginView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSubmit)
+            // 转圈时字没了，旁白照样知道这是哪枚键、在做什么。
+            .accessibilityLabel("登录")
+            .accessibilityValue(busy ? "正在登录" : "")
             .padding(.bottom, 12)
         }
         .padding(.horizontal, LT.margin)
@@ -99,9 +104,17 @@ struct EmailLoginView: View {
         busy = true
         error = nil
         Task {
-            defer { busy = false }
-            do { try await app.login(identifier: identifier, password: password) }
-            catch { self.error = app.message(for: error) }
+            do {
+                try await app.login(identifier: identifier, password: password)
+                // 成功了：键盘收起，这一页让开（见 `LaunchFlow`）；按钮一直转到看不见，不跳回「登录」。
+                focused = nil
+            } catch {
+                busy = false
+                let reason = app.message(for: error)
+                self.error = reason
+                // 红字在输入框下面，旁白的焦点不在那儿，说一声。
+                AccessibilityNotification.Announcement(reason).post()
+            }
         }
     }
 }
