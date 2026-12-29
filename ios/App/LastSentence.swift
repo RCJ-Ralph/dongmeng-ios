@@ -37,6 +37,27 @@ struct SoloTurn {
     }
 }
 
+/// 切到后台也把手头的事做完再停。系统给的时间到了先收尾，一定会放手。
+@MainActor
+final class BackgroundHold {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(onExpire: @escaping @MainActor () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask {
+            MainActor.assumeIsolated {
+                onExpire()
+                self.release()
+            }
+        }
+    }
+
+    func release() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// 单向翻译关掉麦克风：收音和播报马上停，正在翻的最后一句最多再等 5 秒，翻完再断开。
 /// 接手原来那条连接和那次会话，主屏可以照常做别的。
 @MainActor
@@ -53,6 +74,8 @@ final class LastSentence {
     private weak var history: HistoryStore?
     private var characters = 0
     private var isOver = false
+    /// 关麦时听到有人在说、字还没出来；出了新的一句就不算了。
+    private var isWaiting: Bool
     /// 关完麦克风就锁屏，也要把这几秒走完。
     private var background = UIBackgroundTaskIdentifier.invalid
     /// 又翻出来一些，屏幕上还留着这几句的话跟着更新。
@@ -61,8 +84,9 @@ final class LastSentence {
     var onEnd: ((Int) -> Void)?
 
     init(socket: URLSessionWebSocketTask, source: String, target: String, transcript: SubtitleTranscript, turns: [UUID: SoloTurn],
-         archive: FaceToFaceSession.Archive?, history: HistoryStore?) {
+         isWaiting: Bool, archive: FaceToFaceSession.Archive?, history: HistoryStore?) {
         self.socket = socket
+        self.isWaiting = isWaiting
         self.source = source
         self.target = target
         self.transcript = transcript
@@ -83,12 +107,14 @@ final class LastSentence {
 
     /// 最后一句还没翻完，也没有地方会存它。
     var isUnsaved: Bool {
-        guard !isOver, archive == nil, rest == nil, let last = transcript.lines.last else { return false }
-        return last.completedAt == nil
+        guard !isOver, archive == nil, rest == nil else { return false }
+        return isWaiting || transcript.lines.last.map { $0.completedAt == nil } == true
     }
 
-    /// 「结束并保存」：晚到的这一句也存进去。
-    func keep(in archive: FaceToFaceSession.Archive, project: HistoryStore.ReservedProject?) { rest = (archive, project) }
+    /// 「结束并保存」：晚到的这一句也存进去，现在一个字都没有也算。
+    func keep(in archive: FaceToFaceSession.Archive, project: HistoryStore.ReservedProject?) {
+        if rest == nil { rest = (archive, project) }
+    }
 
     /// 原来那次收消息的回调也交到这里，不然等的第一条会漏掉。
     func take(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
@@ -136,6 +162,7 @@ final class LastSentence {
             guard let update = transcript.apply(kind: kind, text: text, segmentId: segmentId, side: .near) else { return }
             characters += update.characterDelta
             let line = update.line
+            if turns[line.id] == nil { isWaiting = false }
             var turn = turns[line.id] ?? SoloTurn(source: source, target: target)
             turn.follow(line, recording: archive)
             turns[line.id] = turn
