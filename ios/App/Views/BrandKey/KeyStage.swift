@@ -25,11 +25,6 @@ import LiveTransCore
     private(set) var isSunk: Bool
     /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
     private(set) var isRoomy: Bool
-    /// 手指正把面板往下划，和松手以后还没停稳：单向的胶囊只在这时候等着，点缩放键不用等。
-    private(set) var isSinking = false
-    /// 小键长出来、断开，各轻轻震一下。
-    private(set) var growTicks = 0
-    private(set) var splitTicks = 0
     /// 展开的时候胶囊正开着：那一条已经看到过，键不为它亮边。
     private(set) var seen: String?
 
@@ -59,13 +54,13 @@ import LiveTransCore
         var isPushed = false
     }
 
-    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil, menuFold: CGFloat = 0) {
+    init(notices: NoticeStage, lock: TalkLock, clocks: ClockStage, still: Still? = nil, menuFold: CGFloat = 0, motion: MotionStill? = nil) {
         self.notices = notices
         self.lock = lock
         self.clocks = clocks
         self.menuFold = menuFold
-        isStill = still?.isOpen == true
-        let start = still ?? Still()
+        isStill = still?.isOpen == true || motion != nil
+        let start = motion.map { Still(isFocused: $0.isFocused) } ?? still ?? Still()
         isFocused = start.isFocused
         isOpen = start.isOpen
         isHolding = start.isHolding
@@ -78,11 +73,12 @@ import LiveTransCore
             fan = KeyFan(settled: .init(isFocused: start.isFocused))
             for _ in 0..<72 { _ = fan.step(1.0 / 60, to: goal) }
         }
+        if let motion { fan = motion.fan }
         self.fan = fan
         focus = fan.focus
-        isClear = !start.isOpen
-        isSunk = start.isFocused
-        isRoomy = start.isFocused
+        isClear = !start.isOpen && motion == nil
+        isSunk = fan.focus > 0.995
+        isRoomy = start.isFocused || fan.focus > 0.001
         if lock.focus != fan.focus { lock.focus = fan.focus }
     }
 
@@ -112,10 +108,11 @@ import LiveTransCore
     }
 
     /// 按住：先只长出缩放键，还连着。
-    private func hold() {
+    /// `isQuick`：一下推上去的，手里没有阻力，过线也不震。
+    private func hold(isQuick: Bool = false) {
         guard !isOpen else { return }
         begin(holding: true)
-        growTicks += 1
+        feel.grow(isQuick: isQuick)
     }
 
     private func begin(holding: Bool) {
@@ -130,6 +127,7 @@ import LiveTransCore
     func close() {
         idle?.cancel()
         held = nil
+        Hand.release(.push)
         // 截图停着的那一种不收，不然录音时间以为小键已经收起。
         guard isOpen, !isStill else { return }
         isHolding = false
@@ -143,7 +141,7 @@ import LiveTransCore
         idle?.cancel()
         guard isOpen, !isHolding, !isStill, !UIAccessibility.isVoiceOverRunning else { return }
         idle = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.idleSeconds))) != nil, !Task.isCancelled else { return }
             self?.close()
         }
     }
@@ -174,10 +172,12 @@ import LiveTransCore
 
     /// 点了缩放键：小键先动，紧接着进出专注。
     func zoom() {
-        close()
         swap?.cancel()
+        // 没有小键要收（单向的缩放键），马上进出。
+        guard isOpen else { return setFocus(!isFocused) }
+        close()
         swap = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil, !Task.isCancelled, let self else { return }
             setFocus(!isFocused)
         }
     }
@@ -186,7 +186,11 @@ import LiveTransCore
 
     @ObservationIgnored private var pressedAt = Date.distantPast
     @ObservationIgnored private var hasSlid = false
+    @ObservationIgnored private var feel = PushFeel()
     @ObservationIgnored private var aimed: Petal?
+    /// 这一下是什么时候按下的、手指走到现在过了多久，都按触摸自己的时刻算：主线程忙一下也不会把快推认成慢推。
+    @ObservationIgnored private var began = Date()
+    @ObservationIgnored private var moment = 0.0
     @ObservationIgnored private var holding: Task<Void, Never>?
 
     /// 按住四分之一秒左右就长出缩放键。
@@ -194,43 +198,68 @@ import LiveTransCore
     /// 按超过这么久再松手，不算点。
     static let tapLimit = 0.45
 
-    func keyDown() {
+    func keyDown(at time: Date) {
         pressedAt = Date()
+        began = time
+        moment = 0
+        feel = PushFeel()
         hasSlid = false
         aimed = nil
         holding?.cancel()
         guard !isOpen else { return }
         holding = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, let self else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.holdDelay))) != nil, !Task.isCancelled, let self else { return }
             hasSlid = true
             hold()
         }
+        #if DEBUG
+        // 测试用：按下以后 App 卡这么久。
+        let stall = UserDefaults.standard.double(forKey: "LTKeyStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
     }
 
     /// `moved`：从按下的地方走了多远；`point`、`center`：手指和商标键的圆心在屏幕上哪里。
-    func keyMoved(by moved: CGSize, to point: CGPoint, center: CGPoint) {
+    func keyMoved(by moved: CGSize, to point: CGPoint, center: CGPoint, at time: Date) {
+        moment = time.timeIntervalSince(began)
         if !hasSlid {
             guard hypot(moved.width, moved.height) >= 12 else { return }
             holding?.cancel()
             hasSlid = true
             // 直接往上一推就是进出专注，不用等它长出来；往别处滑就全部展开。
-            if !isOpen, moved.height < 0, -moved.height > abs(moved.width) { hold() } else { open() }
+            if !isOpen, moved.height < 0, -moved.height > abs(moved.width) { hold(isQuick: true) } else { open() }
         }
         idle?.cancel()
         let dx = (point.x - center.x) * (isFocused ? 1 : -1), dy = point.y - center.y
         if isHolding, dx > 30, dy > -30 {
             isHolding = false
             isPushed = false
+            Hand.release(.push)
             run()
         }
-        let target = KeyFanPose.target(dx: dx, dy: dy, count: isFocused ? 3 : 2, isHolding: isHolding,
+        var target = KeyFanPose.target(dx: dx, dy: dy, count: isFocused ? 3 : 2, isHolding: isHolding,
                                        time: clocks.clock.width * clocks.clock.shown)
+        // 推过去以后要多退 4 才算退回来，停在界线上手抖不来回跳。
+        if isHolding, isPushed, target == nil, abs(dx) < 38, dy < -22 { target = .zoom }
         aimed = target
         if isHolding {
             push(target == .zoom)
+            tug(moved: -moved.height, need: point.y - moved.height - (center.y - Self.line))
         } else if held != target {
             held = target
             run()
+        }
+    }
+
+    /// 手指过了圆心上面这么远，就是推到缩放键上了（`KeyFanPose.target`）。
+    private static let line: CGFloat = 26
+
+    /// 还没推到位的时候，手里有一点阻力，越靠近那条线越紧。
+    private func tug(moved: CGFloat, need: CGFloat) {
+        if !isPushed, let share = feel.pull(moved: Double(moved), need: Double(need), after: moment) {
+            Hand.pull(.push, to: share)
+        } else {
+            Hand.release(.push)
         }
     }
 
@@ -238,13 +267,17 @@ import LiveTransCore
         guard isPushed != pushed else { return }
         isPushed = pushed
         held = pushed ? .zoom : nil
-        if pushed { splitTicks += 1 }
+        if feel.push(pushed, after: moment) {
+            Hand.release(.push)
+            Hand.play(.push)
+        }
         run()
     }
 
     /// 松手。选中了哪个小键就返回哪个。
     func keyUp(isCancelled: Bool) -> Petal? {
         holding?.cancel()
+        Hand.release(.push)
         let target = aimed
         aimed = nil
         guard hasSlid else {
@@ -253,6 +286,7 @@ import LiveTransCore
         }
         hasSlid = false
         if let target, !isCancelled { return target }
+        feel = PushFeel()
         if isHolding {
             close()
         } else {
@@ -261,47 +295,6 @@ import LiveTransCore
             run()
         }
         return nil
-    }
-
-    // MARK: - 面板往下划
-
-    @ObservationIgnored private var sinkFrom: CGFloat = 0
-    @ObservationIgnored private var sinkSpeed: CGFloat = 0
-    @ObservationIgnored private var sinkLast: (y: CGFloat, at: CFTimeInterval) = (0, 0)
-    /// 手指走这么远（393 画板），界面走完一整程。
-    private static let sinkTravel: CGFloat = 151
-
-    /// `distance`：手指往下走了多远，393 画板坐标。
-    func sink(by distance: CGFloat) {
-        let now = CACurrentMediaTime()
-        if !fan.isDragging {
-            guard !isFocused, !isStill else { return }
-            close()
-            isSinking = true
-            sinkFrom = fan.focus
-            sinkSpeed = 0
-            sinkLast = (distance, now)
-        }
-        if now - sinkLast.at > 0.004 {
-            sinkSpeed = sinkSpeed * 0.4 + 0.6 * (distance - sinkLast.y) / CGFloat(now - sinkLast.at)
-            sinkLast = (distance, now)
-        }
-        var next = fan
-        next.drag(to: sinkFrom + distance / Self.sinkTravel)
-        apply(next)
-        run()
-    }
-
-    func endSink(isCancelled: Bool) {
-        guard fan.isDragging else { return }
-        let rests = CACurrentMediaTime() - sinkLast.at > 0.09
-        var next = fan
-        let goes = next.drop(velocity: rests ? 0 : sinkSpeed / Self.sinkTravel)
-        apply(next)
-        isFocused = goes && !isCancelled
-        run()
-        // 松手时就停在位上的，没有动画要等。
-        if ticker == nil { isSinking = false }
     }
 
     // MARK: - 一帧一帧走
@@ -339,12 +332,13 @@ import LiveTransCore
             guard let self else { return false }
             var next = fan
             let moves = next.step(dt, to: goal, isCalm: isCalm)
+            // 减弱动态效果时进出专注一步到位，淡过去。
+            if isCalm, abs(next.focus - fan.focus) > 0.5 { MainActor.assumeIsolated { PageFade.cross() } }
             apply(next)
             // 说完以后还要等锁收回去。
             let waits = isLockOut && !yields
             let clear = fan.isClear(for: goal) && !yields && !isLockOut
             if isClear != clear { isClear = clear }
-            if isSinking, !fan.isDragging, abs(fan.focus - (isFocused ? 1 : 0)) < 0.04 { isSinking = false }
             if !moves, !waits { ticker = nil }
             return moves || waits
         }
