@@ -15,7 +15,7 @@ struct FaceToFaceBar: View {
     @Binding var editing: DialSide?
     /// 语言转盘停在哪，商标键跟着它转。
     let spin: DialSpin
-    /// 进专注时面板往下沉，话筒变成长条留下来；往下划收成一条的面板也能进（2026-12-27 做进 App）。
+    /// 进专注时面板往下沉，话筒变成长条留下来（2026-12-27 做进 App）。
     let keys: KeyStage
     /// 单向专注时录音键拉长，里面装着录音时间。
     let clocks: ClockStage
@@ -52,13 +52,15 @@ struct FaceToFaceBar: View {
     var onTalk: (MicTouch) -> Void
     /// 单向翻译的麦克风：点一下开始，再点一下结束，不用按住，也没有锁（2026-12-26 Ralph 定）。
     var onMic: () -> Void
+    /// 面对面的两种用法：讨论，或者短频快（右边换成两枚话筒，录音键收进标志键）。
+    let duo: DuoStage
+    var onDuo: (DuoTouch) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 手指正按在展开的转盘上，这时不计时。
     @GestureState private var isTouchingDial = false
-    /// 手指正把面板往下划。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
-    @GestureState private var isSinking = false
-    @State private var modeTicks = 0
+    @GestureState private var isPeeking = false
+    @Environment(\.capsuleStage) private var capsules
     /// 从弧形开始的这一次：语言环先藏着，点开才长出来，压回一条以后复位。
     @State private var hidesRing: Bool
 
@@ -90,7 +92,9 @@ struct FaceToFaceBar: View {
          isEnding: Bool = false,
          lock: TalkLock,
          onTalk: @escaping (MicTouch) -> Void = { _ in },
-         onMic: @escaping () -> Void = {}) {
+         onMic: @escaping () -> Void = {},
+         duo: DuoStage,
+         onDuo: @escaping (DuoTouch) -> Void = { _ in }) {
         self.mode = mode
         self.stage = stage
         _source = source
@@ -119,6 +123,8 @@ struct FaceToFaceBar: View {
         self.lock = lock
         self.onTalk = onTalk
         self.onMic = onMic
+        self.duo = duo
+        self.onDuo = onDuo
     }
 
     private var isFace: Bool { mode == .faceToFace }
@@ -128,7 +134,7 @@ struct FaceToFaceBar: View {
     private var panelProgress: CGFloat {
         #if DEBUG || PREVIEW_BYPASS
         // 截图用：`-LTPanelProgress 0.4` 停在变形的半路。
-        if let still = Self.stillProgress { return still }
+        if let still = Self.stillProgress ?? MotionStill.current?.bend { return still }
         #endif
         return isRound ? 1 : 0
     }
@@ -180,8 +186,9 @@ struct FaceToFaceBar: View {
                 .accessibilityLabel(isFace ? "面对面" : "单向翻译")
                 .accessibilityValue("\(source.displayName) 和 \(target.displayName)")
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                // 见 `PanelBending`：过渡绑在「面板开没开」上。
+                .animation(LT.Motion.panel(reduceMotion).delay(isRound && !reduceMotion ? capsules?.headStart ?? 0 : 0), value: isRound)
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: modeTicks)
         .task(id: idleKey) {
             // 用旁白时不自动缩回，免得正在听的控件消失。
             guard isRound, !isTouchingDial, !UIAccessibility.isVoiceOverRunning else { return }
@@ -194,14 +201,14 @@ struct FaceToFaceBar: View {
         }
         .onChange(of: isExpanded) { _, expanded in
             guard expanded, hidesRing || arc else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+            withAnimation(reduceMotion ? nil : LT.Motion.appear) {
                 hidesRing = false
                 arc = false
             }
         }
         .task(id: isRound) {
             // 压平的途中语言环一直藏着，压完再复位，下次点开直接带着语言环展开。
-            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil else { return }
+            guard !isRound, hidesRing, (try? await Task.sleep(for: .seconds(0.8))) != nil, !Task.isCancelled else { return }
             hidesRing = false
         }
     }
@@ -214,22 +221,28 @@ struct FaceToFaceBar: View {
                 .environment(\.modeKeysLock, lock)
                 .environment(\.modeStage, stage)
                 .environment(\.keyStage, keys)
+                .environment(\.duoStage, duo)
                 .allowsHitTesting(isRound)
                 .modifier(FocusSink(keys: keys, unit: u))
             if !isRound, !keys.isFocused {
                 expandArea(u, board: board)
             }
             modeKeys(u, board: board)
+                .modifier(DuoShift(duo: duo, part: .modes, dial: panelProgress, unit: u))
                 .modifier(FocusSink(keys: keys, unit: u))
             // 单向的录音键专注时留在左下角，面对面的收进商标键里。
             if isFace {
-                recordKey(u, board: board)
-                    .offset(slide(from: L.record, to: DialLayout.record, u))
-                    .modifier(FocusSink(keys: keys, unit: u))
-                    .transition(.identity)
+                if !duo.hidesRecord {
+                    recordKey(u, board: board)
+                        .offset(slide(from: L.record, to: DialLayout.record, u))
+                        .modifier(DuoShift(duo: duo, part: .record, dial: panelProgress, unit: u))
+                        .modifier(FocusSink(keys: keys, unit: u))
+                        .transition(.identity)
+                }
             } else {
                 recordKey(u, board: board)
                     .offset(slide(from: L.record, to: DialLayout.record, u))
+                    .modifier(DuoShift(duo: duo, part: .record, dial: panelProgress, unit: u))
                     .modifier(FocusShift(keys: keys, shift: Self.recordShift(u)))
                     .transition(.identity)
             }
@@ -241,15 +254,15 @@ struct FaceToFaceBar: View {
             }
             .offset(slide(from: L.archive, to: DialLayout.archive, u))
             .modifier(MicShift(lock: lock, unit: u))
+            if duo.showsMics {
+                DuoMicsArt(duo: duo, dial: panelProgress, unit: u, isOff: isMicOff).transition(.identity)
+            }
+            if isFace, duo.isDuo, duo.showsMics, !isRound { farPeek(u, board: board) }
             nearMic(u, board: board)
-                .offset(slide(from: L.archive, to: DialLayout.archive, u))
+                .offset(nearSlide(u))
                 .modifier(MicShift(lock: lock, unit: u))
         }
         .frame(width: board.width, height: board.height, alignment: .topLeading)
-        .onChange(of: isSinking) { _, sinking in
-            // 正常松手时等 `onEnded` 先走。
-            if !sinking { DispatchQueue.main.async { keys.endSink(isCancelled: true) } }
-        }
     }
 
     /// 单向进专注时，录音键的中心挪到左边距 16、和话筒同一行。
@@ -261,39 +274,67 @@ struct FaceToFaceBar: View {
         CGSize(width: (to.x - from.x) * u * panelProgress, height: (to.y - from.y) * u * panelProgress)
     }
 
+    /// 我的话筒点得到的地方：短频快左手时在左边。
+    private var isLeft: Bool { isFace && duo.isDuo && duo.isLeft && duo.showsMics }
+
+    private func nearSlide(_ u: CGFloat) -> CGSize {
+        let slide = self.slide(from: L.archive, to: DialLayout.archive, u)
+        guard isLeft else { return slide }
+        return CGSize(width: (restingPose.near - L.archive.x) * u - slide.width, height: slide.height)
+    }
+
+    /// 短频快停稳时两枚话筒、模式键在哪。
+    private var restingPose: DuoBarPose { DuoBarPose(DuoMotion(settled: .init(isSpread: true, isLeft: duo.isLeft))) }
+
+    /// 对方那枚话筒要从我这枚滑过去；直接按它，圈往那边探一下。
+    private func farPeek(_ u: CGFloat, board: CGSize) -> some View {
+        DialSpot(center: CGPoint(x: restingPose.far * u, y: L.archive.y * u), board: board) {
+            Color.clear
+                .frame(width: 66 * u, height: 66 * u)
+                .contentShape(Circle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($isPeeking) { _, peeking, _ in peeking = true })
+                .onChange(of: isPeeking) { _, peeking in if peeking { onDuo(.peek) } }
+                .modifier(DuoTalkKey(side: .far, isTalking: duo.isFarTalking, isOff: isMicOff, isLeft: duo.isLeft, touch: onDuo))
+        }
+    }
+
     // MARK: - 面板
 
     /// 收成一条时，点任何地方（录音键、话筒、模式键在它上面，不算）都展开转盘。
     private func expandArea(_ u: CGFloat, board: CGSize) -> some View {
         Color.clear
             .frame(width: board.width, height: L.barHeight * u)
-            .contentShape(PanelTapShape(unit: u, isFace: isFace, hasLock: lock.near.isOut), eoFill: true)
+            .contentShape(PanelTapShape(unit: u, isFace: isFace, hasLock: lock.near.isOut,
+                                        duo: isFace && duo.isDuo && duo.showsMics ? restingPose : nil), eoFill: true)
             .gesture(press(u))
             .offset(y: L.barTop * u)
             // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
             .accessibilityHidden(true)
     }
 
-    /// 点一下展开转盘。往下划：面板跟着手指走，划过一半松手就进专注，没划够弹回；快甩一下也算。
-    /// 点和划由同一个手势认：系统的「点」容许手指挪 45 左右，分开写时慢慢划一小段会被当成点，面板也不跟手。
+    /// 只有点一下：展开转盘。往哪边划都不做事（2026-12-27 Ralph 把往下划进专注、左右划换卡都去掉了）。
+    /// 不用系统的「点」：它容许手指挪 45 左右，慢慢划一小段会被当成点。
     private func press(_ u: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($isSinking) { _, sinking, _ in sinking = true }
+        DragGesture(minimumDistance: 0)
             .onChanged { value in
-                let move = value.translation
-                guard keys.fan.isDragging || (move.height > Self.sinkSlop && move.height > abs(move.width)) else { return }
-                keys.sink(by: (move.height - Self.sinkSlop) / u)
+                // 按在语言名上和按键一样，碰到就震；别处要点成了才震，见 `expand`。
+                let start = CGPoint(x: value.startLocation.x / u, y: value.startLocation.y / u + L.barTop)
+                if languagesEnabled, side(at: start) != .neither { Hand.press() }
             }
             .onEnded { value in
-                if keys.fan.isDragging {
-                    keys.endSink(isCancelled: false)
-                } else if hypot(value.translation.width, value.translation.height) < Self.sinkSlop {
-                    expand(value.startLocation.x < L.panelSourceWidth * u ? .source : .target)
-                }
+                guard hypot(value.translation.width, value.translation.height) < 8 else { return }
+                expand(side(at: CGPoint(x: value.startLocation.x / u, y: value.startLocation.y / u + L.barTop)))
             }
     }
 
-    private static let sinkSlop: CGFloat = 8
+    /// 底栏上点在哪种语言的名字上，就是改那一边；点别处只是展开，两边都不亮。
+    private func side(at point: CGPoint) -> DialSide {
+        guard abs(point.y - L.codeCenterY) < 22 else { return .neither }
+        if point.x < L.codeLeading + 2 * L.codePadding + PanelFace.nameWidth(source.displayName) + 8 { return .source }
+        if point.x > L.codeTrailing - 2 * L.codePadding - PanelFace.nameWidth(target.displayName) - 8 { return .target }
+        return .neither
+    }
 
     /// 一条和完整转盘是同一个画面，按 `panelProgress` 连续变形。
     private func dial(board: CGSize) -> some View {
@@ -310,9 +351,7 @@ struct FaceToFaceBar: View {
             .simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($isTouchingDial) { _, touching, _ in touching = true })
             // 弧形上字母、代码以外的地方也能点开；它们自己的点按优先。
-            .gesture(SpatialTapGesture().onEnded { tap in
-                expand(tap.location.x < L.panelSourceWidth * board.width / L.pageWidth ? .source : .target)
-            }, including: isExpanded ? .subviews : .all)
+            .gesture(TapGesture().onEnded { expand(.neither) }, including: isExpanded ? .subviews : .all)
     }
 
     // MARK: - 按键
@@ -376,16 +415,16 @@ struct FaceToFaceBar: View {
         let art = art()
         return Button {
             guard !isCurrent else { return }
-            modeTicks += 1
+            Hand.press()
             onMode(key)
         } label: {
             art.contentShape(Circle())
         }
-        .buttonStyle(LTPressStyle())
+        .buttonStyle(FeltStyle(LTPressStyle()))
         .disabled(modeLocked && !isCurrent)
         .allowsHitTesting(!isCurrent)
         .opacity(dimsOtherMode && !isCurrent ? 0.38 : 1)
-        .animation(.easeOut(duration: 0.2), value: dimsOtherMode)
+        .animation(LT.Motion.quick, value: dimsOtherMode)
         .accessibilityAddTraits(isCurrent ? AccessibilityTraits.isSelected : AccessibilityTraits())
     }
 
@@ -411,8 +450,10 @@ struct FaceToFaceBar: View {
             }
             .buttonStyle(LTPressStyle())
             .disabled(!canRecord)
+            // 整枚一起变淡；几层各自变淡叠起来，圈会比圆心亮。
+            .compositingGroup()
             .opacity(canRecord ? 1 : 0.38)
-            .animation(.easeOut(duration: 0.3), value: canRecord)
+            .animation(LT.Motion.appear, value: canRecord)
             .accessibilityIdentifier(isFace ? "f2f.record" : "dial.record")
             .accessibilityLabel(isRecording ? "停止录音" : "开始录音")
             .modifier(ClockValue(clocks: clocks, isOn: isRecording && !isFace && keys.isFocused))
@@ -426,12 +467,19 @@ struct FaceToFaceBar: View {
         DialSpot(center: CGPoint(x: L.archive.x * u, y: L.archive.y * u), board: board) {
             ZStack {
                 if isFace {
-                    micFace(u)
-                        .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
-                                          isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
-                        .transition(.identity)
+                    if duo.isDuo {
+                        nearFace(u)
+                            .modifier(DuoPress(isLeft: duo.isLeft, unit: u, touch: onDuo))
+                            .modifier(DuoTalkKey(side: .near, isTalking: isTalking, isOff: isMicOff, isLeft: duo.isLeft, touch: onDuo))
+                            .transition(.identity)
+                    } else {
+                        nearFace(u)
+                            .modifier(TalkKey(side: .near, isTalking: isTalking, isHeld: isHeld, isLocked: lock.isLocked(.near),
+                                              isBlocked: isBlocked, isOff: isMicOff, touch: onTalk))
+                            .transition(.identity)
+                    }
                 } else {
-                    Button(action: onMic) { micFace(u) }
+                    Button(action: onMic) { nearFace(u) }
                         .buttonStyle(LTPressStyle())
                         .accessibilityIdentifier("solo.mic")
                         .accessibilityLabel(isTalking ? "停止翻译" : "开始翻译")
@@ -443,7 +491,20 @@ struct FaceToFaceBar: View {
             }
             .modifier(DimmedMic(isActive: isBlocked || isMicOff))
             .modifier(LockSwell(lock: lock, side: .near))
-            .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut))
+            .modifier(HeldScale(isHeld: isHeld && !lock.near.isOut && !duo.showsMics))
+        }
+    }
+
+    /// 两枚话筒由 `DuoMicsArt` 画着的时候，这里只留点按的地方。
+    private func nearFace(_ u: CGFloat) -> some View {
+        ZStack {
+            if duo.showsMics {
+                Color.clear
+                    .frame(width: L.keyDiameter * u, height: L.keyDiameter * u)
+                    .contentShape(Circle())
+                    .transition(.identity)
+            }
+            micFace(u).opacity(duo.showsMics ? 0 : 1)
         }
     }
 
@@ -475,10 +536,11 @@ struct FaceToFaceBar: View {
         }
     }
 
+    /// 上面有胶囊时等它们先让开 0.15 秒。
     private func expand(_ side: DialSide) {
         guard languagesEnabled else { return }
-        modeTicks += 1
-        withAnimation(LT.Motion.panel(reduceMotion)) { editing = side }
+        Hand.press()
+        withAnimation(LT.Motion.panel(reduceMotion).delay(!reduceMotion ? capsules?.headStart ?? 0 : 0)) { editing = side }
     }
 }
 
@@ -488,12 +550,18 @@ private struct PanelTapShape: Shape {
     let unit: CGFloat
     let isFace: Bool
     var hasLock = false
+    /// 短频快：左边两枚模式键让开了，右边是两枚话筒，录音键收走了。
+    var duo: DuoBarPose?
 
     func path(in rect: CGRect) -> Path {
         typealias L = FaceToFaceLayout
         var path = Path(rect)
         var holes = [(L.record, L.keyDiameter), (isFace ? L.broadcast : L.faceToFace, L.broadcastArt), (L.archive, L.keyDiameter)]
         if hasLock { holes.append((L.faceToFace, L.keyDiameter)) }
+        if let duo {
+            holes = [(CGPoint(x: L.broadcast.x + duo.slotOffset, y: L.broadcast.y), L.broadcastArt),
+                     (CGPoint(x: duo.near, y: L.archive.y), L.keyDiameter), (CGPoint(x: duo.far, y: L.archive.y), L.keyDiameter)]
+        }
         for (center, size) in holes {
             path.addEllipse(in: CGRect(x: (center.x - size / 2) * unit, y: (center.y - L.barTop - size / 2) * unit,
                                        width: size * unit, height: size * unit))
@@ -591,8 +659,19 @@ struct DimmedMic: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .compositingGroup()
             .opacity(isActive ? 0.38 : 1)
-            .animation(.easeOut(duration: 0.2), value: isActive)
+            .animation(LT.Motion.quick, value: isActive)
+    }
+}
+
+/// 测试用：`-LTMicStall 2`，按下话筒以后 App 卡这么久。正式包里什么都不做。
+enum MicStall {
+    static func wait() {
+        #if DEBUG
+        let stall = UserDefaults.standard.double(forKey: "LTMicStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
     }
 }
 
@@ -613,12 +692,18 @@ struct MicPress: ViewModifier {
                     if !sentDown {
                         sentDown = true
                         touch(.down)
+                        MicStall.wait()
                     }
                     touch(.move(value.translation.width * inward))
                 }
-                .onEnded { _ in release() })
+                .onEnded { value in
+                    // 手机忙的时候，最后一段滑动只在松手里才有：先走到那儿，该锁的锁上，再松开。
+                    if sentDown { touch(.move(value.translation.width * inward)) }
+                    release()
+                })
             .onChange(of: pressed) { _, down in
-                if !down { release() }
+                // 正常松手时等 `onEnded` 先走，只有取消才轮到这里。
+                if !down { DispatchQueue.main.async { release() } }
             }
     }
 
