@@ -16,6 +16,8 @@ enum SideMenuLayout {
 
     static let left: CGFloat = 25.86
     static let right: CGFloat = 16
+    /// 每一行的字、时间、圆点离侧栏右边多远，和左边一样：亮起来的底左右都离边 14（2026-12-28 Ralph：「左右两侧的边距感觉有些不和谐」，原来右边只有 4）。
+    static let rowRight: CGFloat = left
     /// 行：高 48，图标 20，离字 14.7；项目里的几条高 44，字缩进到 60.57。
     static let row: CGFloat = 48
     static let icon: CGFloat = 20
@@ -28,6 +30,11 @@ enum SideMenuLayout {
     static let foldRight: CGFloat = 60
     /// 按下去的底：左右比字多出 11.86，上下各收 2。
     static let glowOut: CGFloat = 11.86
+    /// 长按浮起来的那一条：伸出侧栏多少，里面左右各留多少，放大多少（照 ChatGPT 量的）。
+    static let liftOut: CGFloat = 22
+    static let liftLead: CGFloat = 24
+    static let liftTail: CGFloat = 18
+    static let liftScale: CGFloat = 1.06
     static let glowRadius: CGFloat = 14
     static let nameFade: CGFloat = 22
 
@@ -46,6 +53,8 @@ struct MenuOngoing: Equatable {
     let isFaceToFace: Bool
     let language: String
     let sentence: String
+    /// 正在录音。橙色只留给录音和商标：只是还没结束，是不呼吸的蓝点（2026-12-28 Ralph 定）。
+    let isRecording: Bool
     /// 正录着的那一条已经在存档里了，别列两遍。
     let recordIDs: Set<String>
 }
@@ -65,7 +74,11 @@ struct SideMenuPanel: View {
     var onProjects: () -> Void
     var onOpenProject: (String) -> Void
     var onOpenSession: (String) -> Void
+    /// 长按项目，选「在此项目新建翻译」。
+    var onNewInProject: (HistoryProject) -> Void
     var onAccount: () -> Void
+
+    @State private var errand = MenuErrand()
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -78,6 +91,8 @@ struct SideMenuPanel: View {
         var recents: [HistorySessionRecord] = []
         /// 最近用过的项目，默认展开。
         var latest: String?
+        /// 列表里有哪些、排成什么样。删掉、移走、同步来一条时，靠它让下面的行平滑补上来。
+        var order: [String] { projects.flatMap { [$0.project.id] + $0.sessions.map(\.id) } + recents.map(\.id) }
     }
 
     private var listing: Listing {
@@ -115,13 +130,16 @@ struct SideMenuPanel: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let u = unit, h = proxy.size.height
+            let u = unit, h = proxy.size.height, edge = EdgeLine(y: titleY + L.key / 2 * u, unit: u)
             ZStack(alignment: .topLeading) {
                 LT.Color.page
+                // 列表一直到屏幕顶：滑到字标和搜索键后面越来越虚、越来越暗（画板的那层玻璃）。
                 list
-                    .frame(width: L.panelWidth * u, height: h - L.listTop * u)
+                    .frame(width: L.panelWidth * u, height: h)
                     .mask { ListFade(unit: u) }
-                    .offset(y: L.listTop * u)
+                    .environment(\.edgeLine, edge)
+                EdgeShade(line: edge)
+                    .frame(width: L.panelWidth * u)
                 MenuTitle(menu: menu, y: titleY, unit: u)
                     .position(x: (L.left + 90) * u, y: titleY)
                 MenuSearch(menu: menu, unit: u)
@@ -146,6 +164,7 @@ struct SideMenuPanel: View {
                 }
             }
             .frame(width: L.panelWidth * u, height: h, alignment: .topLeading)
+            .coordinateSpace(.named(EdgeLine.space))
         }
         // 先声明成容器，不然 menu.panel 会盖掉滚动区外子元素自己的标识（menu.account 曾因此找不到）。
         .accessibilityElement(children: .contain)
@@ -153,6 +172,7 @@ struct SideMenuPanel: View {
         .accessibilityAddTraits(isVoiceOverOn ? .isModal : [])
         .accessibilityAction(.escape) { menu.close() }
         .accessibilityIdentifier("menu.panel")
+        .modifier(MenuErrandCovers(errand: errand, history: history))
     }
 
     /// 系统打开「减弱动态效果」时，展开收起、筛选都直接换，只留淡入淡出。
@@ -170,7 +190,7 @@ struct SideMenuPanel: View {
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 4 * unit).id("top")
+                    Color.clear.frame(height: (L.listTop + 4) * unit).id("top")
                     if sifted.isAll {
                         fixedRows.transition(.opacity)
                     }
@@ -181,6 +201,17 @@ struct SideMenuPanel: View {
                         }
                     }
                     recents(listing, sifted)
+                    if sifted.isAll, ongoing == nil, let note = history.cloudNote {
+                        Text(note)
+                            .font(LTFont.hanFixed(14.5 * unit))
+                            .foregroundStyle(LT.Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, L.left * unit)
+                            .padding(.vertical, 12 * unit)
+                            .edgeBlurred()
+                            .transition(.opacity)
+                            .accessibilityIdentifier("menu.cloudNote")
+                    }
                     if sifted.isEmpty {
                         Text("没有找到「\(menu.query.trimmingCharacters(in: .whitespacesAndNewlines))」")
                             .font(LTFont.hanFixed(15 * unit, .medium))
@@ -195,7 +226,8 @@ struct SideMenuPanel: View {
                 }
                 .frame(width: L.panelWidth * unit, alignment: .leading)
                 .padding(.bottom, (L.listBottom + (menu.isSearching ? 250 : 0)) * unit)
-                .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: sifted)
+                .animation(moving(LT.Motion.shift), value: sifted)
+                .animation(moving(LT.Motion.shift), value: listing.order)
                 .background { ScrollSense(menu: menu, unit: unit) }
             }
             .coordinateSpace(.named(ScrollSense.space))
@@ -230,7 +262,10 @@ struct SideMenuPanel: View {
         let kids = isOpen ? sessions.filter { sifted.has(record: $0.id) } : []
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                MenuRow(menu: menu, id: project.id, unit: unit, right: L.foldRight, action: { act { onOpenProject(project.id) } }) {
+                MenuRow(menu: menu, id: project.id, unit: unit, right: L.foldRight,
+                        held: { AnyView(MenuProjectItems(project: project, errand: errand) { onNewInProject(project) }) },
+                        asks: errand.asks(project, in: history),
+                        action: { act { onOpenProject(project.id) } }) {
                     MenuFolderIcon(isOpen: !kids.isEmpty, color: project.tint)
                 } name: {
                     text(project.name)
@@ -243,29 +278,32 @@ struct SideMenuPanel: View {
                         FigmaIcon.chevronRight(color: LT.Color.chevron)
                             .frame(width: 18 * unit, height: 18 * unit)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)), value: isOpen)
+                            .animation(moving(LT.Motion.shift), value: isOpen)
                             .frame(width: 44 * unit, height: L.row * unit)
                     }
                     .buttonStyle(FoldPress(unit: unit))
                     .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
-                    .padding(.trailing, 5 * unit)
+                    .edgeBlurred()
+                    .padding(.trailing, 7 * unit)
                     .accessibilityLabel((isOpen ? "收起" : "展开") + project.name)
                     .accessibilityIdentifier("menu.fold")
                 }
             }
             ForEach(Array(kids.enumerated()), id: \.element.id) { index, session in
                 kid(session)
-                    .transition(reduceMotion ? AnyTransition.opacity.animation(.easeOut(duration: 0.2))
+                    .transition(reduceMotion ? AnyTransition.opacity.animation(LT.Motion.quick)
                         : AnyTransition.modifier(active: KidDrop(share: 0, unit: unit), identity: KidDrop(share: 1, unit: unit))
-                        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38).delay(sifted.isAll ? 0.035 * Double(index) : 0)))
+                        .animation(LT.Motion.shift.delay(sifted.isAll ? 0.035 * Double(index) : 0)))
             }
         }
-        .animation(moving(.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)), value: isOpen)
+        .animation(moving(LT.Motion.shift), value: isOpen)
     }
 
     private func kid(_ session: HistorySessionRecord) -> some View {
         let title = HistoryFormat.listTitle(session)
         return MenuRow(menu: menu, id: session.id, unit: unit, left: L.kidLeft, height: L.kidRow, iconSize: L.modeIcon, gap: L.kidGap,
+                       held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
+                       asks: errand.asks(session, in: history),
                        action: { act { onOpenSession(session.id) } }) {
             modeIcon(session.kind)
         } name: {
@@ -283,6 +321,7 @@ struct SideMenuPanel: View {
                 .foregroundStyle(LT.Color.chevron)
                 .frame(height: 18 * unit)
                 .modifier(MenuRise(menu: menu, part: .row, unit: unit))
+                .edgeBlurred()
                 .padding(.leading, L.left * unit)
                 .padding(.top, 22 * unit)
                 .padding(.bottom, 6 * unit)
@@ -295,17 +334,29 @@ struct SideMenuPanel: View {
             } name: {
                 line(ongoing.language, ongoing.sentence)
             } trailing: {
-                OngoingDot(unit: unit)
+                Color.clear.frame(width: 8 * unit, height: 8 * unit)
+            }
+            // 会呼吸的点是系统画的，着色器画不出来：单独放在外面，自己虚。
+            .overlay(alignment: .trailing) {
+                OngoingDot(isRecording: ongoing.isRecording, unit: unit)
+                    .modifier(MenuRise(menu: menu, part: .trailing, unit: unit))
+                    .modifier(MenuRise(menu: menu, part: .row, id: Self.ongoingID, unit: unit))
+                    .edgeBlurredWhole()
+                    .padding(.trailing, L.rowRight * unit)
+                    .allowsHitTesting(false)
             }
             .transition(.opacity)
             .accessibilityLabel(ongoing.language)
-            .accessibilityValue("正在进行")
+            .accessibilityValue(ongoing.isRecording ? "正在录音" : "还没结束")
             .accessibilityIdentifier("menu.ongoing")
         }
         ForEach(listing.recents) { session in
             if sifted.has(record: session.id) {
                 let title = HistoryFormat.listTitle(session)
-                MenuRow(menu: menu, id: session.id, unit: unit, action: { act { onOpenSession(session.id) } }) {
+                MenuRow(menu: menu, id: session.id, unit: unit,
+                        held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
+                        asks: errand.asks(session, in: history),
+                        action: { act { onOpenSession(session.id) } }) {
                     modeIcon(session.kind).frame(width: L.modeIcon * unit, height: L.modeIcon * unit)
                 } name: {
                     line(title, session.turns.first?.sourceText ?? "")
@@ -324,7 +375,7 @@ struct SideMenuPanel: View {
         Text(string)
             .font(LTFont.hanFixed(size * unit, .medium))
             .foregroundStyle(LT.Color.text)
-            .fixedSize()
+            .modifier(MenuLine(isRightToLeft: string.startsRightToLeft, unit: unit))
     }
 
     /// 语言（或者起过的名字）和第一句话。
@@ -334,8 +385,7 @@ struct SideMenuPanel: View {
             Text(sentence.prefix(60))
                 .font(LTFont.hanFixed(14.5 * unit))
                 .foregroundStyle(LT.Color.secondary)
-                .lineLimit(1)
-                .fixedSize()
+                .modifier(MenuLine(isRightToLeft: sentence.startsRightToLeft, unit: unit))
         }
     }
 
@@ -420,12 +470,16 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
     let id: String
     let unit: CGFloat
     var left: CGFloat = SideMenuLayout.left
-    var right: CGFloat = SideMenuLayout.right
+    var right: CGFloat = SideMenuLayout.rowRight
     var height: CGFloat = SideMenuLayout.row
     var iconSize: CGFloat = SideMenuLayout.icon
     var gap: CGFloat = SideMenuLayout.iconGap
     /// 正在进行的这一段，底一直亮着。
     var isLit = false
+    /// 长按弹出来的几件事；没有就不能长按。
+    var held: (() -> AnyView)?
+    /// 选了删除以后，指着这一行再问一次。
+    var asks: MenuAsk?
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
     @ViewBuilder let name: () -> Name
@@ -455,12 +509,65 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
                     .padding(.leading, 8 * unit)
             }
             .modifier(MenuRise(menu: menu, part: .row, id: id, unit: unit))
-            .padding(.horizontal, L.glowOut * unit)
-            .frame(width: (L.panelWidth - left - right + L.glowOut * 2) * unit, height: height * unit)
+            .padding(.leading, L.glowOut * unit)
+            // 右边有箭头的行，字让开箭头，底还是和别的行一样长（2026-12-28 Ralph：「是不是也是要整个突出」）。
+            .padding(.trailing, (L.glowOut + right - L.rowRight) * unit)
+            .frame(width: (L.panelWidth - left - L.rowRight + L.glowOut * 2) * unit, height: height * unit)
         }
         .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
+        .edgeBlurred()
+        .modifier(MenuHold(items: held, asks: asks, unit: unit) { lifted })
         .padding(.leading, (left - L.glowOut) * unit)
-        .padding(.trailing, max(0, right - L.glowOut) * unit)
+        .padding(.trailing, (L.rowRight - L.glowOut) * unit)
+    }
+
+    /// 长按浮起来的那一条：比原来那一行靠右 2，右边伸出侧栏 22，图标和字往右让 12、放大一点，字和菜单里的字对齐。
+    private var lifted: some View {
+        let width = L.panelWidth + L.liftOut - (left - L.glowOut + 2)
+        return HStack(spacing: 0) {
+            icon()
+                .frame(width: iconSize * unit, height: iconSize * unit)
+                .padding(.trailing, gap * unit)
+            name()
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .mask {
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: L.nameFade * unit)
+                    }
+                }
+            trailing()
+                .padding(.leading, 8 * unit)
+        }
+        .frame(width: (width - L.liftLead - L.liftTail) / L.liftScale * unit)
+        .scaleEffect(L.liftScale, anchor: .leading)
+        .frame(width: (width - L.liftLead - L.liftTail) * unit, alignment: .leading)
+        .padding(.leading, L.liftLead * unit)
+        .padding(.trailing, L.liftTail * unit)
+        .frame(height: (height + 2) * unit)
+    }
+}
+
+/// 一行放不下时往右化开。阿拉伯语的开头在右边，化开会把开头化掉：改成在末尾省略，右边让出化开的那一截。
+private struct MenuLine: ViewModifier {
+    let isRightToLeft: Bool
+    let unit: CGFloat
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isRightToLeft {
+            content.lineLimit(1).truncationMode(.tail).padding(.trailing, SideMenuLayout.nameFade * unit)
+        } else {
+            content.lineLimit(1).fixedSize()
+        }
+    }
+}
+
+private extension String {
+    /// 第一个字母是不是从右往左写的文字（阿拉伯、希伯来）。
+    var startsRightToLeft: Bool {
+        guard let first = unicodeScalars.first(where: \.properties.isAlphabetic)?.value else { return false }
+        return (0x0590...0x08FF).contains(first) || (0xFB1D...0xFDFF).contains(first) || (0xFE70...0xFEFF).contains(first)
     }
 }
 
@@ -499,7 +606,7 @@ private struct PressGlow: View {
                     withAnimation(.easeOut(duration: 0.05)) { isOn = true }
                 } else if isOn {
                     try? await Task.sleep(for: .milliseconds(80))
-                    withAnimation(.easeOut(duration: 0.28)) { isOn = false }
+                    withAnimation(LT.Motion.appear) { isOn = false }
                 }
             }
     }
@@ -558,7 +665,7 @@ private struct KidDrop: ViewModifier, Animatable {
     }
 }
 
-/// 一条记录怎么读出来：名字，然后是模式和时间。
+/// 一条记录怎么读出来：名字，然后是第一句话、模式和时间。
 private struct RecordVoice: ViewModifier {
     let session: HistorySessionRecord
     let title: String
@@ -567,7 +674,7 @@ private struct RecordVoice: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(title)
-            .accessibilityValue([HistoryFormat.mode(session.kind), when].compactMap { $0 }.joined(separator: "，"))
+            .accessibilityValue([session.turns.first?.sourceText, HistoryFormat.mode(session.kind), when].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"))
             .accessibilityIdentifier("menu.recent")
     }
 }
@@ -592,48 +699,50 @@ private struct MenuFolderIcon: View {
                     .opacity(isOpen ? 1 : 0)
             }
         }
-        .animation(.easeOut(duration: 0.24), value: isOpen)
+        .animation(LT.Motion.appear, value: isOpen)
         .accessibilityHidden(true)
     }
 }
 
-/// 正在进行：橙点轻轻呼吸。
+/// 正在录音：橙点轻轻呼吸。只是还没结束：一枚不动的蓝点（2026-12-28 Ralph 定）。
 private struct OngoingDot: View {
+    let isRecording: Bool
     let unit: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 2.4 秒一轮，`value` 收到的是这一刻张开多少：0…1…0。
+    private static func loop(_ path: Loop.Path, _ value: (Double) -> Double) -> Loop {
+        Loop(path: path, values: Loop.samples(40) { value((1 - cos(2 * Double.pi * $0)) / 2) }, period: 2.4)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            let beat = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let swing = reduceMotion ? 0 : (1 - cos(2 * Double.pi * beat)) / 2
-            ZStack {
-                Circle().fill(LT.Color.accent.opacity(0.25 * (1 - swing)))
-                    .frame(width: (8 + 10 * swing) * unit, height: (8 + 10 * swing) * unit)
-                Circle().fill(LT.Color.accent)
-                    .opacity(1 - 0.55 * swing)
-                    .frame(width: 8 * unit, height: 8 * unit)
+        ZStack {
+            if isRecording {
+                LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 0.25 * (1 - $0) }, Self.loop(.scale) { 1 + 1.25 * $0 }])
+                    .opacity(reduceMotion ? 0.25 : 1)
+                LoopDot(color: LT.Color.accent, loops: reduceMotion ? [] : [Self.loop(.opacity) { 1 - 0.55 * $0 }])
+            } else {
+                Circle().fill(LT.Color.talk)
             }
         }
         .frame(width: 8 * unit, height: 8 * unit)
-        .padding(.trailing, 4 * unit)
         .accessibilityHidden(true)
     }
 }
 
 // MARK: - 滑动
 
-/// 列表上下两头渐隐。
+/// 列表底下渐隐。
 private struct ListFade: View {
     let unit: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14 * unit)
             Color.black
-            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.3), location: 0.5),
-                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 124 * unit)
-            Color.clear.frame(height: 10 * unit)
+            // 离底下那排键 24 才开始淡，和字幕同一条。
+            LinearGradient(stops: EdgeFade.stops(from: 0, to: 1), startPoint: .top, endPoint: .bottom)
+                .frame(height: EdgeFade.height * unit)
+            Color.clear.frame(height: 15 * unit)
         }
     }
 }
@@ -671,8 +780,8 @@ private struct MenuTitle: View {
     let y: CGFloat
     let unit: CGFloat
 
-    /// 画板「标志放在哪」量的宽。
-    private static let width: CGFloat = 99.05
+    /// 画板量的是 99.05；2026-12-28 Ralph：「再大一点点」「再大一点」。左边线和竖直中心不变。
+    private static let width: CGFloat = 124
 
     var body: some View {
         MenuMoving(menu: menu) { flow in
@@ -765,7 +874,7 @@ private struct MenuSearch: View {
                 .accessibilityIdentifier("menu.search.field")
                 .padding(.leading, 42 * unit)
             Button { menu.search(false) } label: {
-                FigmaIcon.Stroke(draws: ["M6 6L18 18", "M18 6L6 18"], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: LT.Color.icon)
+                FigmaIcon.Stroke(draws: ["M4.8 4.8L15.2 15.2", "M4.8 15.2L15.2 4.8"], viewBox: CGSize(width: 20, height: 20), stroke: 2.2, color: LT.Color.icon)
                     .frame(width: 16 * unit, height: 16 * unit)
                     .frame(width: L.key * unit, height: L.key * unit)
                     .contentShape(Rectangle())
