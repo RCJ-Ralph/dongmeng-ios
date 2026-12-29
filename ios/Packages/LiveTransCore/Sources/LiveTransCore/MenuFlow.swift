@@ -83,6 +83,13 @@ public struct MenuFlow: Equatable, Sendable {
 
     // MARK: - 手指拖着
 
+    /// 认出是横着划的那一刻，手指走了 `moved`，页面该已经走了多少。平时认得及时，从 0 开始，起步不跳；
+    /// 手机卡一下、认得晚了，多走的那段补上，不然手指划完了菜单也开不了。`slop`：走这么远才认。
+    public static func caughtUp(_ moved: CGFloat, slop: CGFloat) -> CGFloat {
+        let late = max(0, abs(moved) - slop - 12)
+        return moved < 0 ? -late : late
+    }
+
     /// 手指抓住页面。
     public mutating func grab() {
         isDragging = true

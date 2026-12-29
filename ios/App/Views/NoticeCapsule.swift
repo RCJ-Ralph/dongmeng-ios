@@ -39,6 +39,22 @@ struct Bending<Content: View>: View, Animatable {
     var body: some View { content(progress, ring) }
 }
 
+/// 跟着底部面板一起弯的东西。过渡直接绑在「面板开没开」上，不靠外面的 `withAnimation` 一层层传下来：
+/// 主屏同一刻还有别的状态在变，传到这里时动画已经丢了，面板会一下跳到位（2026-12-28 Ralph 真机发现）。
+struct PanelBending<Content: View>: View {
+    var isOpen: Bool
+    var ring: CGFloat
+    /// 上面有胶囊时，等它们先让开这么久。
+    var headStart: Double = 0
+    @ViewBuilder let content: (CGFloat, CGFloat) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Bending(progress: MotionStill.bend(isOpen), ring: ring, content: content)
+            .animation(LT.Motion.panel(reduceMotion).delay(isOpen && !reduceMotion ? headStart : 0), value: isOpen)
+    }
+}
+
 /// 胶囊这一刻画成什么样，动作由 `NoticeMotion` 一帧一帧走过去。
 /// 菜单键和胶囊共用一份：连着的时候是同一团，菜单键的底也由这一团来画。
 @Observable final class NoticeStage {
@@ -57,12 +73,20 @@ struct Bending<Content: View>: View, Animatable {
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var firstShown: CFTimeInterval?
 
-    /// 截图用：停在分裂的第几帧（`main-notice-split-16`），或者收回的第几帧（`main-notice-melt-16`）。
-    @ObservationIgnored private let still: (isBack: Bool, frames: Int)? = {
+    private enum Moment: String, CaseIterable { case split, melt, fold }
+
+    /// 截图用：停在分裂的第几帧（`main-notice-split-16`），或者收回的第几帧（`main-notice-melt-16`）；
+    /// 接在对照画板的那几屏后面写成 `f2f-lines-7-timeout-split16`，`fold` 是收成圆。
+    @ObservationIgnored private let still: (moment: Moment, frames: Int)? = {
         #if DEBUG || PREVIEW_BYPASS
-        for (prefix, isBack) in [("main-notice-split-", false), ("main-notice-melt-", true)] {
+        for (prefix, moment) in [("main-notice-split-", Moment.split), ("main-notice-melt-", .melt)] {
             if let name = LaunchScreen.name, name.hasPrefix(prefix), let frames = Int(name.dropFirst(prefix.count)) {
-                return (isBack, frames)
+                return (moment, frames)
+            }
+        }
+        if let part = LaunchScreen.name?.split(separator: "-").last, LaunchScreen.name?.contains("-lines-") == true {
+            for moment in Moment.allCases where part.hasPrefix(moment.rawValue) {
+                if let frames = Int(part.dropFirst(moment.rawValue.count)) { return (moment, frames) }
             }
         }
         #endif
@@ -79,8 +103,17 @@ struct Bending<Content: View>: View, Animatable {
         self.style = style
         if let still {
             guard goal.notice != nil else { return }
-            var motion = still.isBack ? NoticeMotion(settled: goal, style: style) : NoticeMotion()
-            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: still.isBack ? .init() : goal, style: style) }
+            var motion = NoticeMotion(), next = goal
+            switch still.moment {
+            case .split: motion = NoticeMotion(settled: .init(isFocused: goal.isFocused), style: style)
+            case .melt:
+                motion = NoticeMotion(settled: goal, style: style)
+                next = .init(isFocused: goal.isFocused)
+            case .fold:
+                motion = NoticeMotion(settled: goal, style: style)
+                next.isOpen = false
+            }
+            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: next, style: style) }
             apply(motion)
             return
         }
@@ -125,9 +158,10 @@ struct NoticeMoving<Content: View>: View {
     var body: some View { content(stage.motion) }
 }
 
-/// 菜单键的玻璃底：和胶囊连着的时候由那一团来画，它自己先收起来。
+/// 菜单键、商标键的玻璃底。给了 `stage` 的（面对面的商标键）和胶囊连着的时候由那一团来画，它自己先收起来；
+/// 单向的菜单键不给：那边胶囊是从右上角缩放键里出来的，和它不相干。
 struct MenuKeyFace: View {
-    let stage: NoticeStage
+    var stage: NoticeStage?
 
     var body: some View {
         ZStack {
@@ -138,17 +172,8 @@ struct MenuKeyFace: View {
             // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
             Capsule(style: .circular).strokeBorder(LT.glassEdge, lineWidth: 0.75)
         }
-        .opacity(stage.isJoined ? 0 : 1)
+        .opacity(stage?.isJoined == true ? 0 : 1)
         .transaction { $0.animation = nil }
-    }
-}
-
-/// 胶囊断开、融回去的那一下，菜单键跟着轻轻鼓一下。
-struct MenuKeySwell: ViewModifier {
-    let stage: NoticeStage
-
-    func body(content: Content) -> some View {
-        content.scaleEffect(1 + max(-0.02, stage.motion.swell))
     }
 }
 
@@ -161,21 +186,35 @@ struct NoticeFeed: ViewModifier {
     /// 胶囊正等着（小键开着、正在进出专注），和小键是不是开着。
     let isHeld: Bool
     let isOpen: Bool
+    /// 正在收音：手机不自己震。
+    let isListening: Bool
     /// 一打开 App 就有的不震。
     @State private var opened = Date()
+    /// 刚按了用不了的话筒，那一下已经震过，胶囊接着冒出来时不再震。
+    @State private var remindedAt = Date.distantPast
+    @State private var bell = NoticeBell()
+
+    /// 换了一个、被盖住、露出来，都要重新看要不要震。
+    private struct Showing: Equatable {
+        let front: NoticeQueue.Front?
+        let isHidden: Bool
+    }
 
     func body(content: Content) -> some View {
         content
             .onChange(of: active, initial: true) { _, active in queue.update(active) }
             .onChange(of: reminder) { _, _ in
+                remindedAt = Date()
                 // 同一下触摸也算「点了别处」，等它处理完再展开，不然刚展开又被收回去。
                 DispatchQueue.main.async { queue.remindMicrophone() }
             }
-            .sensoryFeedback(trigger: queue.front) { previous, front in
-                front?.alerts(after: previous) == true && Date().timeIntervalSince(opened) > 1 ? .warning : nil
+            .onChange(of: Showing(front: queue.front, isHidden: isHeld), initial: true) { _, showing in
+                guard bell.rings(showing.front, isHidden: showing.isHidden, isListening: isListening), Date().timeIntervalSince(opened) > 1,
+                      Date().timeIntervalSince(remindedAt) > 0.5 else { return }
+                Hand.play(.no)
             }
             // 按了用不了的话筒，也震一下。
-            .sensoryFeedback(.warning, trigger: reminder)
+            .feel(.no, trigger: reminder)
             .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder,
                                     isHeld: isHeld, isOpen: isOpen))
     }
@@ -211,9 +250,8 @@ struct NoticeCapsule: View {
     var onDetails: (CapsuleNotice) -> Void
 
     @State private var isPressed = false
-    @State private var openTicks = 0
     /// 上一次手指什么时候按下、抬起，这一种什么时候冒出来的：防误触用。
-    @State private var touch = NoticeTouch()
+    @State private var touch = NoticeTouchBox()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
 
@@ -251,9 +289,8 @@ struct NoticeCapsule: View {
                 controls(face)
                     .allowsHitTesting(front != nil)
             }
-            TouchWatch(onDown: touchDown, onMove: touchMoved, onUp: {
-                touch.up = Date()
-                isPressed = false
+            TouchWatch(onDown: touchDown, onMove: touchMoved, onUp: { isPressed = false }, onTime: { time, isDown in
+                if isDown { touch.state.press(at: time) } else { touch.state.release(at: time, seen: ProcessInfo.processInfo.systemUptime) }
             })
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -264,10 +301,9 @@ struct NoticeCapsule: View {
         }
         .onChange(of: front?.turn) { _, turn in
             // 自己冒出来的才算；点圆展开的，接着就能按。
-            if turn != nil, !touch.opens { touch.born = Date() }
+            if turn != nil, !touch.opens { touch.state.appear(at: ProcessInfo.processInfo.systemUptime) }
             touch.opens = false
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
         .task(id: IdleKey(turn: front?.turn, isCircle: front?.isCircle, isPressed: isPressed, isExplaining: isExplaining)) {
             guard let front, let idle = NoticeTiming.idle(front.notice, isFocused: row.isFocused), !front.isCircle, !isPressed,
                   !isExplaining, !UIAccessibility.isVoiceOverRunning else { return }
@@ -289,10 +325,12 @@ struct NoticeCapsule: View {
             if stage.isCircle {
                 area(whole, in: box) { shape in
                     Button {
-                        guard front?.notice.text == notice.text, touch.isTap else { return }
-                        openTicks += 1
-                        touch.opens = true
-                        onOpen()
+                        touch.tap {
+                            guard front?.notice.text == notice.text, front?.isCircle == true else { return }
+                            Hand.press()
+                            touch.opens = true
+                            onOpen()
+                        }
                     } label: { Color.clear.contentShape(shape) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(notice.text)
@@ -303,7 +341,7 @@ struct NoticeCapsule: View {
                 let textEnd = face.keyLength > 0 ? end - NoticeFace.keyInset - face.keyLength : end
                 area(row.band(from: start, to: textEnd, thickness: NoticeRow.height), in: box) { shape in
                     if notice.explanation != nil {
-                        Button { if touch.isTap { onDetails(notice) } } label: { Color.clear.contentShape(shape) }
+                        Button { touch.tap { onDetails(notice) } } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(notice.text)
                             .accessibilityHint("查看详情")
@@ -320,7 +358,7 @@ struct NoticeCapsule: View {
                 if let title = notice.actionTitle {
                     // 白键四周 4 的边也算按键。
                     area(row.band(from: textEnd, to: end, thickness: NoticeRow.height), in: box) { shape in
-                        Button { if touch.isTap { onAction(notice) } } label: { Color.clear.contentShape(shape) }
+                        Button { touch.tap { onAction(notice) } } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(title)
                             .accessibilityIdentifier("capsule.notice.action")
@@ -343,11 +381,16 @@ struct NoticeCapsule: View {
 
     /// 手指落在屏幕上任何地方都会来一下；不影响别的按键和滚动。
     private func touchDown(_ point: CGPoint) {
-        touch.down = Date()
+        #if DEBUG
+        // 测试用：按下以后 App 卡这么久。
+        let stall = UserDefaults.standard.double(forKey: "LTNoticeStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
         guard let front, let shown = stage.notice, !isExplaining else { return }
         let range = range(shown)
         if row.band(from: range.lowerBound, to: range.upperBound, thickness: NoticeRow.height).contains(point) {
             isPressed = true
+            if front.isCircle { Hand.press() }
         } else if front.notice.collapses || row.isFocused, front.notice.tone != .success, !front.isCircle, !UIAccessibility.isVoiceOverRunning {
             onFold()
         }
@@ -363,22 +406,22 @@ struct NoticeCapsule: View {
     }
 }
 
-/// 胶囊刚冒出来的第 1 秒点不动，按超过约半秒再松手也不算：免得正要点别的，它忽然出来被点到（2026-12-27 做进 App）。
-/// 只给动作用，不影响画面，所以不用观察。
-private final class NoticeTouch {
-    var down = Date.distantPast
-    var up = Date.distantPast
-    var born = Date.distantPast
+/// 这一下算不算点见核心包的 `NoticeTouch`。只给动作用，不影响画面，所以不用观察。
+@MainActor private final class NoticeTouchBox {
+    var state = NoticeTouch()
     /// 刚点了圆，接下来那次展开是自己要的。
     var opens = false
 
-    var isTap: Bool {
-        guard !UIAccessibility.isVoiceOverRunning else { return true }
-        let now = Date()
-        guard now.timeIntervalSince(born) >= 1 else { return false }
-        // 键盘、开关控制这些没有手指，不看按了多久。
-        let isFinger = down > up || now.timeIntervalSince(up) < 0.1
-        return !isFinger || now.timeIntervalSince(down) <= KeyStage.tapLimit
+    /// 算点才做。系统先叫到按键、松手的时刻还没记下时，等这一轮触摸都处理完再看。
+    func tap(_ action: @escaping @MainActor () -> Void) {
+        guard !UIAccessibility.isVoiceOverRunning else { return action() }
+        guard state.isDown else {
+            if state.isTap(now: ProcessInfo.processInfo.systemUptime) { action() }
+            return
+        }
+        DispatchQueue.main.async { [self] in
+            if state.isTap(now: ProcessInfo.processInfo.systemUptime) { action() }
+        }
     }
 }
 
@@ -684,6 +727,8 @@ struct TouchWatch: UIViewRepresentable {
     var onDown: (CGPoint) -> Void
     var onMove: (CGPoint) -> Void
     var onUp: () -> Void
+    /// 手指自己的时刻，不是处理到它的时刻：什么时候按下（true）、全离开（false）。在另外几个前面叫。
+    var onTime: (TimeInterval, Bool) -> Void = { _, _ in }
 
     func makeUIView(context: Context) -> WatchView { WatchView() }
 
@@ -691,6 +736,7 @@ struct TouchWatch: UIViewRepresentable {
         view.watcher.onDown = onDown
         view.watcher.onMove = onMove
         view.watcher.onUp = onUp
+        view.watcher.onTime = onTime
     }
 
     final class WatchView: UIView, UIGestureRecognizerDelegate {
@@ -725,8 +771,11 @@ final class TouchWatcher: UIGestureRecognizer {
     var onDown: ((CGPoint) -> Void)?
     var onMove: ((CGPoint) -> Void)?
     var onUp: (() -> Void)?
+    var onTime: ((TimeInterval, Bool) -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        Hand.touched(at: event.timestamp)
+        onTime?(event.timestamp, true)
         for touch in touches { onDown?(touch.location(in: host)) }
     }
 
@@ -741,6 +790,7 @@ final class TouchWatcher: UIGestureRecognizer {
     private func finish(_ event: UIEvent) {
         let isDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
         guard !isDown else { return }
+        onTime?(event.timestamp, false)
         onUp?()
         state = .failed
     }
