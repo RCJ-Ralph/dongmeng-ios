@@ -33,8 +33,13 @@ final class EdgeDoorUITests: XCTestCase {
         }
     }
 
+    /// 正在半路上的那几帧：离开起点、还没到终点。直接蹦过去的一帧也没有。
+    private func between(_ shots: [Shot], width: Int) -> Int { shots.filter { $0.x > 0 && $0.x < width }.count }
+    private func fading(_ shots: [Shot]) -> Int { shots.filter { $0.ink > 0 && $0.ink < 100 }.count }
+
     private func checkIn(_ shots: [Shot], width: Int, _ name: String) {
         XCTAssertGreaterThan(shots.count, 2, "\(name)：看得到进来的过程")
+        XCTAssertGreaterThanOrEqual(between(shots, width: width), 2, "\(name)：进来的半路上看得到")
         XCTAssertGreaterThan(shots.first?.x ?? 0, width / 4, "\(name)：从右边进来")
         XCTAssertEqual(shots.last?.x ?? -1, 0, accuracy: 1, "\(name)：停在原位")
         for (a, b) in zip(shots, shots.dropFirst()) { XCTAssertLessThanOrEqual(b.x, a.x + 1, "\(name)：一直往左走，不回弹") }
@@ -43,6 +48,7 @@ final class EdgeDoorUITests: XCTestCase {
 
     private func checkOut(_ shots: [Shot], width: Int, _ name: String) {
         XCTAssertGreaterThan(shots.count, 2, "\(name)：看得到退出去的过程")
+        XCTAssertGreaterThanOrEqual(between(shots, width: width), 2, "\(name)：退出去的半路上看得到")
         XCTAssertGreaterThan(shots.last?.x ?? 0, width * 9 / 10, "\(name)：退到右边外面")
         for (a, b) in zip(shots, shots.dropFirst()) { XCTAssertGreaterThanOrEqual(b.x, a.x - 1, "\(name)：一直往右走，不回弹") }
         XCTAssertTrue(shots.allSatisfy { $0.y == 0 }, "\(name)：不上下动")
@@ -112,6 +118,7 @@ final class EdgeDoorUITests: XCTestCase {
         let all = moves(app)
         XCTAssertEqual(all.map(\.name), ["进", "出"])
         XCTAssertGreaterThan(all[0].shots.last?.x ?? 0, 0, "点的时候还没进完")
+        XCTAssertGreaterThanOrEqual(between(all[0].shots, width: Int(app.frame.width)), 2, "已经在往里走")
         XCTAssertGreaterThan(all[1].shots.last?.x ?? 0, Int(app.frame.width) * 9 / 10)
         XCTAssertTrue(part(app, "menu.close").isHittable)
         XCTAssertTrue(row.isHittable, "菜单还能点")
@@ -145,6 +152,8 @@ final class EdgeDoorUITests: XCTestCase {
         XCTAssertEqual(all.map(\.name), ["进", "出"])
         XCTAssertTrue(all.flatMap(\.shots).allSatisfy { $0.x == 0 && $0.y == 0 }, "位置不动")
         XCTAssertLessThan(all[0].shots.first?.ink ?? 100, 90, "淡进来")
+        XCTAssertGreaterThanOrEqual(fading(all[0].shots), 1, "淡进来的半路上看得到")
+        XCTAssertGreaterThanOrEqual(fading(all[1].shots), 1, "淡出去的半路上看得到")
         XCTAssertLessThan(all[1].shots.last?.ink ?? 100, 20, "淡出去")
         XCTAssertTrue(part(app, "menu.close").isHittable)
     }
@@ -177,6 +186,7 @@ final class EdgeDoorUITests: XCTestCase {
         XCTAssertEqual(all.map(\.name), ["进", "出"])
         let first = all[0].shots.last?.ink ?? 0, out = all[1].shots
         XCTAssertLessThan(first, 100, "点的时候还没淡完")
+        XCTAssertGreaterThan(first, 0, "已经在淡进来")
         XCTAssertGreaterThan(out.count, 2)
         XCTAssertLessThanOrEqual(out.map(\.ink).max() ?? 100, first + 8, "没有先跳成全亮")
         XCTAssertLessThan(out.last?.ink ?? 100, 20, "淡出去")
