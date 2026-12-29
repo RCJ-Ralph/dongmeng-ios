@@ -24,6 +24,13 @@ struct DialLanguage: Identifiable, Hashable {
     /// 外圈和胶囊上的名字：中文、英文用设计稿定的叫法，其他界面语言用系统的语言名。
     var displayName: String { Self.displayNames[id] ?? name }
 
+    /// 搜语言时认哪些叫法：中文名、界面上的叫法、英文名、代号（FRA）和语言代码（fr）。
+    func matches(_ needle: String) -> Bool {
+        if SearchText.contains(name, needle) { return true }
+        // 外文叫法只从头对：搜 in 不该把所有印地语、印尼语的记录都带出来。
+        return [displayName, Self.englishNames[id] ?? "", code, id].contains { SearchText.range(of: needle, in: $0)?.lowerBound == $0.startIndex }
+    }
+
     /// App 支持的界面语言（和 project.yml 的 `CFBundleLocalizations` 一致）。第一个是缺省。
     static let supportedUILanguages = ["zh-Hans", "en"]
 
@@ -166,29 +173,18 @@ struct DialLanguage: Identifiable, Hashable {
         } ?? target
     }
 
-    /// 语言下标（可以是小数）对应的字母环位置，0 是 A，26 绕回 A。
-    /// 同一字母的几种语言之间字母不动；跨字母时顺着拨盘方向走，不抄近路倒转。
+    /// 每种语言的字母，按转盘顺序。
+    private static let ringLetterIndexes = dialOrder.map(\.letterIndex)
+
+    /// 语言下标（可以是小数、可以超出一圈）走到哪个字母：0 是 A，26 是下一排的 A，见 `LetterRows`。
     static func letterPosition(at languageIndex: CGFloat) -> CGFloat {
-        let order = dialOrder
-        let count = CGFloat(order.count)
-        var index = languageIndex.truncatingRemainder(dividingBy: count)
-        if index < 0 { index += count }
-        let base = Int(floor(index)) % order.count
-        let next = (base + 1) % order.count
-        let fraction = index - floor(index)
-        let start = CGFloat(order[base].letterIndex)
-        let end = CGFloat(order[next].letterIndex)
-        var delta = end - start
-        if delta < -13 { delta += 26 }
-        if delta > 13 { delta -= 26 }
-        var position = start + fraction * delta
-        position = position.truncatingRemainder(dividingBy: 26)
-        if position < 0 { position += 26 }
-        return position
+        CGFloat(LetterRows.letter(at: Double(languageIndex), letters: ringLetterIndexes))
     }
 }
 
 /// 正在改源语言还是目标语言。转盘收起时为 nil。
 enum DialSide: Hashable {
     case source, target
+    /// 转盘开着，还没说改哪一边：两边都不亮。指针停在右边那种上，一转、一选就算改右边。
+    case neither
 }
