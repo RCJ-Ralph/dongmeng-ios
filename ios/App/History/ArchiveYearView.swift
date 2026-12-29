@@ -17,31 +17,36 @@ struct ArchiveYearView: View {
     @State private var shownYear: Int?
     @State private var turn = StatsPageTurn()
     @State private var dragOffset: CGFloat = 0
+    @State private var swipe = SwipeGuard()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
 
     private var calendar: Calendar { ArchiveData.calendar }
 
     var body: some View {
         let year = shownYear ?? initialYear
-        let recordDays = Set(ArchiveData.entries(store.library).map { calendar.startOfDay(for: $0.start) })
-        VStack(spacing: 0) {
+        let recordDays = store.archive.days
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header(year).edgeBlurred()
+                YearGrid(year: year, today: store.now, recordDays: recordDays) { if swipe.allowsTap { onPick($0) } }
+                    .equatable()
+                    .id(year)
+                    .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
+                    .edgeBlurred()
+                    .padding(.top, 29 * u)
+                    .padding(.bottom, 120 * u)
+            }
+            .pageSwipe(offset: swipe.watching($dragOffset)) { step in go(to: year + step, from: year) }
+        }
+        .scrollIndicators(.hidden)
+        .overlay(alignment: .bottom) { ArchiveBottomFade() }
+        .overlay(alignment: .bottomLeading) { todayButton(year) }
+        .edgeHeader(.archive(u, keyCenter)) {
             ArchiveTopBar(backAccessibility: "返回月历", backId: "archive.year.back", onBack: onBack) {
                 ArchiveListKeys(open: open)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(year)
-                    YearGrid(year: year, today: store.now, recordDays: recordDays, onPick: onPick)
-                        .id(year)
-                        .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
-                        .padding(.top, 29 * u)
-                        .padding(.bottom, 120 * u)
-                }
-                .pageSwipe(offset: $dragOffset) { step in go(to: year + step, from: year) }
-            }
-            .scrollIndicators(.hidden)
-            .overlay(alignment: .bottom) { ArchiveBottomFade() }
-            .overlay(alignment: .bottomLeading) { todayButton(year) }
         }
         .background(LT.Color.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -54,6 +59,8 @@ struct ArchiveYearView: View {
             Text(verbatim: "\(year)")
                 .font(LTFont.soraFixed(48 * u, .semibold))
                 .foregroundStyle(LT.Color.accent)
+                .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(year)))
+                .animation(LT.Motion.appear, value: year)
                 .frame(height: 55 * u, alignment: .leading)
                 .padding(.leading, 4 * u)
                 .accessibilityLabel(Text(verbatim: "\(year)年"))
@@ -88,12 +95,17 @@ struct ArchiveYearView: View {
 }
 
 /// 12 个月：三列（147 宽，间隔 20），每季度一行（行距 198）。
-private struct YearGrid: View {
+private struct YearGrid: View, Equatable {
     let year: Int
     let today: Date
     let recordDays: Set<Date>
     var onPick: (Date) -> Void
     @Environment(\.archiveUnit) private var u
+
+    /// 左右滑时整块只是挪位置，三百多个日期不用重画。
+    nonisolated static func == (a: YearGrid, b: YearGrid) -> Bool {
+        a.year == b.year && ArchiveData.calendar.isDate(a.today, inSameDayAs: b.today) && a.recordDays == b.recordDays
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,7 +148,7 @@ private struct MiniMonth: View {
 
         Button { onPick(start) } label: {
             VStack(alignment: .leading, spacing: 7 * u) {
-                HStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(verbatim: "\(month)").font(LTFont.soraFixed(22 * u, .semibold))
                     Text("月").font(LTFont.hanFixed(22 * u, .bold))
                 }
