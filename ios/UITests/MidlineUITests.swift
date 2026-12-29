@@ -210,6 +210,24 @@ final class MidlineUITests: XCTestCase {
         print("MIDLINE 一共走了 \(after) 帧")
     }
 
+    /// 各种停法拍一张：等界面真的出来、停稳了再拍，不按固定秒数。
+    func testPictures() {
+        let three = "f2f-lines-7-three", all: [(String, String, String)] = [
+            ("top", three, "-400"), ("low", three, "400"), ("focus-top", three + "-focus", "-400"), ("focus-low", three + "-focus", "400"),
+            ("low-dial", three + "-dial", "400"), ("low-dial-150", three + "-dial", "100"), ("long-low", "f2f-lines-7-long", "400"),
+            ("long-top", "f2f-lines-7-long", "-400"), ("idle-low", "main-f2f", "400"), ("idle-top", "main-f2f", "-400"),
+        ]
+        for (name, screen, place) in all {
+            app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-LTMidline", place, "-LTKeyIdle", "60", "-LTPanelIdle", "600",
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            XCTAssertTrue(app.buttons["f2f.more"].waitForExistence(timeout: 60), name)
+            Thread.sleep(forTimeInterval: 3)
+            keep(name)
+        }
+    }
+
     /// 旁白一格 20，读得出两半多大。
     func testVoiceOverAdjusts() {
         open()

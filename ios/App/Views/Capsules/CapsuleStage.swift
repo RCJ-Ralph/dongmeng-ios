@@ -513,7 +513,7 @@ import LiveTransCore
         last = (point.x, time)
         speed = 0
         isHeld = true
-        feel.prepare()
+        Hand.ready()
         if counts, let spot, capsules[spot.card].isUsable { band?.press(spot) }
     }
 
