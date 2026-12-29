@@ -28,6 +28,17 @@ final class PositionBarTests: XCTestCase {
         XCTAssertEqual(bar.position(from: 2, draggedBy: -9_999), 11)
     }
 
+    /// 拖着的时候来了新句子：起点往后挪一句，正在看的不变；手指走多远换一句也不变。
+    func testNewSentencesDoNotMoveTheOneBeingDragged() {
+        for count in [12, 40] {
+            let before = bar(count), after = before.growing(to: count + 2)
+            XCTAssertEqual(after.count, count + 2)
+            XCTAssertEqual(after.step, before.step)
+            XCTAssertEqual(after.position(from: 5.5, draggedBy: -30), before.position(from: 3.5, draggedBy: -30) + 2, accuracy: 0.001)
+        }
+        XCTAssertEqual(bar(12).growing(to: 14).position(from: 5, draggedBy: -9_999), 13)
+    }
+
     func testDragContinuesFromBetweenSentences() {
         XCTAssertEqual(bar(12).position(from: 2.5, draggedBy: -11), 3.5, accuracy: 0.001)
     }

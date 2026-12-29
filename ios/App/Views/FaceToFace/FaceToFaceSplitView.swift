@@ -14,12 +14,16 @@ struct FaceToFaceSplitView: View {
     let near: DialLanguage
     let far: DialLanguage
     let keys: KeyStage
+    /// 中线拉到哪了。
+    let pull: MidlineStage
+    /// 短频快里对方那半可以翻过来朝我（「翻正」）。
+    let duo: DuoStage
     let sx: CGFloat
     let sy: CGFloat
 
-    static let dividerY: CGFloat = 386
+    static let dividerY = CGFloat(MidlinePage.rest)
     /// 进了专注，中线往下多少：底部面板沉下去，两半都变高（2026-12-27 做进 App）。
-    static let dividerFall: CGFloat = 40
+    static let dividerFall = CGFloat(MidlinePage.fall)
 
     /// 半页里的一句。`isMine` 是看这半页的人自己说的。
     struct Sentence: Identifiable {
@@ -43,8 +47,10 @@ struct FaceToFaceSplitView: View {
     var body: some View {
         VStack(spacing: 0) {
             half(.far, language: far)
-                .rotationEffect(.degrees(180))
-                .modifier(FocusHeight(keys: keys, base: Self.dividerY * sy, grow: Self.dividerFall * sy, alignment: .bottom))
+                // 翻正以后从顶上那排键下面排起，底边离中线 18。
+                .padding(.bottom, duo.isTurned ? DuoTurn.foot * sy : 0)
+                .modifier(DuoTurn(duo: duo))
+                .modifier(SplitHeight(keys: keys, pull: pull, base: Self.dividerY * sy, grow: Self.dividerFall * sy, sign: 1, sy: sy, alignment: .bottom))
             // 中间那条线由 `GreetingScene` 画：切换时它是跑出来的。
             Color.clear
                 .frame(width: 328 * sx, height: 1 * sy)
@@ -56,7 +62,8 @@ struct FaceToFaceSplitView: View {
     private func half(_ side: Side, language: DialLanguage) -> some View {
         SplitHalf(side: side, texts: Self.texts(lines, for: side), language: language,
                   isTalking: talking == side, someoneTalks: talking != nil, inConversation: inConversation,
-                  keys: keys, sx: sx, sy: sy)
+                  keys: keys, pull: pull, isTurned: side == .far && duo.isTurned,
+                  hintText: duo.isDuo ? language.duoHint(isMine: side == .near, isLeft: duo.isLeft) : language.talkHint, sx: sx, sy: sy)
     }
 }
 
@@ -69,10 +76,16 @@ private struct SplitHalf: View {
     let someoneTalks: Bool
     let inConversation: Bool
     let keys: KeyStage
+    let pull: MidlineStage
+    /// 对方那半翻过来朝我了：上面要让开顶上那排键，矮一截。
+    let isTurned: Bool
+    /// 还没有句子时提示怎么开口。
+    let hintText: String
     let sx: CGFloat
     let sy: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.voicedLine) private var voicedLine
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
     /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
@@ -81,10 +94,8 @@ private struct SplitHalf: View {
     @State private var topID: UUID?
     /// 用大字的那一句。滚动停下后才换成最前面那句，滚动途中不重排；nil 时是最新一句。
     @State private var largeID: UUID?
-    /// 拖定位条时从第几句（带小数）开始拖；没在拖是 nil。
-    @State private var scrubStart: Double?
-    /// 开始拖时，正文比按比例算的位置多走了多少；见 `SplitRoll.scrub`。
-    @State private var scrubLead: CGFloat = 0
+    /// 拖定位条时从哪开始拖；没在拖是 nil。
+    @State private var scrubStart: SplitScrub?
     /// 手指在定位条上。来电、切后台会取消手势，那时没有 `onEnded`，靠它复位来收尾。
     @GestureState private var isScrubbing = false
     /// 滑到位了、停下了，各记一次。
@@ -98,6 +109,10 @@ private struct SplitHalf: View {
     /// 看过的最新一句。往回看时又来了新的，定位条顶端亮一个小点。
     @State private var seenID: UUID?
     @State private var talkTicks = 0
+    /// 只有一句、这一半又放不下它：底下多留一截，才滚得到句尾。
+    @State private var isTall = false
+    /// 中线换了地方，长的一句重新停到句尾或者开头，记一次。
+    @State private var fitTicks = 0
 
     private enum L {
         static let pageWidth: CGFloat = 393
@@ -115,15 +130,31 @@ private struct SplitHalf: View {
         static let unseenTap: CGFloat = 20
 
         static let barWidth: CGFloat = 44
+        static let barLeast: CGFloat = 110
     }
 
-    /// 上半一直排到顶栏后面，越远越淡、越模糊；下半到菜单键和状态胶囊那一行上方为止。
-    private var height: CGFloat { side == .far ? 300 : 236 }
-    private var fade: CGFloat { side == .far ? 104 : 52 }
-    /// 进了专注多高出多少、渐隐多出多少：上半不再伸到顶栏后面，下半一直到话筒上方。
-    private var heightGrow: CGFloat { side == .far ? FaceToFaceSplitView.dividerFall : 100 }
-    private var fadeGrow: CGFloat { side == .far ? -14 : 48 }
-    private var barHeight: CGFloat { side == .far ? 262 : 256 }
+    /// 两半的外边都离键 24 才开始淡，淡得一样长（2026-12-27 Ralph 照 Claude App 定）：上半淡到状态栏底下，还轻轻虚一点；
+    /// 下半只淡不虚，平时淡到底部面板后面，专注时淡到屏幕底部横条上方。
+    private var height: CGFloat { side == .far ? 320 - (isTurned ? DuoTurn.less : 0) : 312 }
+    private var fade: CGFloat { EdgeFade.height }
+    /// 进了专注多高出多少。
+    private var heightGrow: CGFloat { side == .far ? FaceToFaceSplitView.dividerFall : 76 }
+    private var barHeight: CGFloat { side == .far ? 262 - (isTurned ? DuoTurn.less : 0) : 256 }
+    /// 中线往下，上半变高、下半变矮。
+    private var sign: CGFloat { side == .far ? 1 : -1 }
+
+    /// 停稳时正文区有多高，画布上的。`share`：1 是专注，0 是平时。
+    private func rested(_ share: CGFloat) -> CGFloat { height + heightGrow * share + sign * pull.rested(share) }
+
+    /// 底下的留白按这么高算。进出专注、拉中线的途中一直按最高的那个留，停的位置不会被挤掉。
+    private var room: CGFloat {
+        let share: CGFloat = keys.isFocused ? 1 : 0
+        if pull.isPlaced {
+            let limits = pull.page.limits(Double(share))
+            return height + heightGrow * share + CGFloat(side == .far ? limits.high : -limits.low) + 34
+        }
+        return keys.isRoomy ? max(rested(0), rested(1)) : rested(0)
+    }
     private var name: String { side == .near ? "near" : "far" }
 
     private var bar: PositionBar {
@@ -133,7 +164,7 @@ private struct SplitHalf: View {
     private var long: LongSentence {
         // 一开始进、一开始退就按到位以后的大小算，长的一句跟着界面一起挪过去。
         let share: CGFloat = keys.isFocused ? 1 : 0
-        return LongSentence(page: (height + heightGrow * share) * sy, fade: (fade + fadeGrow * share) * sy)
+        return LongSentence(page: rested(share) * sy, fade: fade * sy)
     }
 
     private var topIndex: Int {
@@ -159,7 +190,7 @@ private struct SplitHalf: View {
                 .onAppear { roll.proxy = proxy }
         }
         .modifier(FanDim(keys: keys, isOn: side == .near, isLight: someoneTalks))
-        .modifier(FocusHeight(keys: keys, width: L.pageWidth * sx, base: (L.textTop + height) * sy, grow: heightGrow * sy))
+        .modifier(SplitHeight(keys: keys, pull: pull, width: L.pageWidth * sx, base: (L.textTop + height) * sy, grow: heightGrow * sy, sign: sign, sy: sy))
         .overlay(alignment: .topTrailing) {
             if texts.count > 1 {
                 positionBar
@@ -171,8 +202,11 @@ private struct SplitHalf: View {
                 hint.transition(.opacity)
             }
         }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { if side == .near { RollTraceElement() } }
+        #endif
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
-        .sensoryFeedback(.selection, trigger: scrubTicks)
+        .feel(.dial, trigger: scrubTicks)
         .onAppear { seenID = texts.first?.id }
         #if DEBUG || PREVIEW_BYPASS
         .task {
@@ -186,7 +220,13 @@ private struct SplitHalf: View {
         .onChange(of: texts.first?.id) { _, latest in
             // 正在看最新一句就跟着走；往回看的这一半不动。
             // 自己开口多出来的一句也跟着走，不亮小点。
-            guard followsLatest || isTalking || !texts.contains(where: { $0.id == topID }) else { return }
+            let isReading = texts.contains { $0.id == topID }
+            guard followsLatest || isTalking || !isReading else { return }
+            // 手指正拖着定位条：位置由手定，新的一句先记成没看过。
+            if scrubStart != nil, isReading {
+                followsLatest = false
+                return
+            }
             followsLatest = true
             seenID = latest
             glide(to: 0, duration: 0.46)
@@ -197,26 +237,26 @@ private struct SplitHalf: View {
         }
         .task(id: isTalking) {
             // 和出现占位句同一个时间，误碰不会把人拉回来。
-            guard isTalking, (try? await Task.sleep(for: .seconds(TalkTurn.minimum))) != nil else { return }
+            guard isTalking, (try? await Task.sleep(for: .seconds(TalkTurn.minimum))) != nil, !Task.isCancelled else { return }
             talkTicks += 1
         }
         .onChange(of: talkTicks) { _, _ in
             // 自己开口说话就回到最新一句；另一半不受影响。
-            if topIndex > 0 { glide(to: 0, duration: 0.46) }
+            if scrubStart == nil, topIndex > 0 { glide(to: 0, duration: 0.46) }
         }
         .onChange(of: glideTicks) { _, _ in
             // 滑完再对准一次，差的那点小数去掉。
             guard scrubStart == nil, !roll.isTouched, let topID else { return }
             let overflow = roll.overflow(of: topID)
             // 滑的途中句子又长了一行，接着滑到新的句尾。
-            if roll.atTail, overflow > roll.aimed + 1 { return glide(to: topIndex, duration: 0.26, tail: true) }
+            if roll.atTail, overflow > roll.aimed + 1 { return glide(to: topIndex, duration: 0.34, tail: true) }
             roll.aimed = overflow
             roll.slid = roll.atTail ? overflow : 0
             roll.scroll(to: topID, slid: roll.slid, animated: overflow > 0 && !reduceMotion)
             if topIndex == 0 { reach = 0 }
         }
         .onChange(of: tailTicks) { _, _ in
-            if topIndex == 0 { glide(to: 0, duration: 0.26) }
+            if topIndex == 0 { glide(to: 0, duration: 0.34) }
         }
         .onChange(of: restTicks) { _, _ in
             // 真的停下、手也抬起来了，才放大。
@@ -240,18 +280,41 @@ private struct SplitHalf: View {
             roll.long = long
             if roll.overflow(of: topID) != before { glide(to: topIndex, duration: 0.46, tail: roll.atTail) }
         }
+        .onChange(of: pull.want) { _, _ in resized() }
+        .onChange(of: isTurned) { _, _ in resized() }
+        .onChange(of: fitTicks) { _, _ in
+            guard scrubStart == nil, !roll.isTouched, topID != nil else { return }
+            glide(to: topIndex, duration: 0.34, tail: roll.atTail)
+        }
         .onChange(of: isScrubbing) { _, scrubbing in
             if !scrubbing { endScrub() }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(side == .near ? "我方看的一半" : "对方看的一半（倒置）")
+        .accessibilityLabel(side == .near ? "我方看的一半" : isTurned ? "对方看的一半" : "对方看的一半（倒置）")
+    }
+
+    /// 中线换了地方。原来就放不下的一句，重新停到句尾或者开头；原来放得下的留在原处，上下滚能看全。
+    private func resized() {
+        guard roll.long != long else { return }
+        let id = topID ?? texts.first?.id
+        let before = id.map { roll.overflow(of: $0) } ?? 0
+        roll.long = long
+        guard let id else { return }
+        let after = roll.overflow(of: id)
+        if before > 0, after != before { fitTicks += 1 } else { roll.aimed = after }
+        measure()
+    }
+
+    private func measure() {
+        let tall = roll.rows.count == 1 && roll.rows.first.map { roll.overflow(of: $0.id) > 0 } == true
+        if isTall != tall { isTall = tall }
     }
 
     // MARK: - 文字
 
     /// 还没有句子时，用这一方的语言提示怎么开口。
     private var hint: some View {
-        Text(language.talkHint)
+        Text(hintText)
             .modifier(SubtitleStyle(text: "", isLarge: true, language: language))
             .multilineTextAlignment(language.isRightToLeft ? .trailing : .leading)
             .foregroundStyle(LT.Color.archiveSecondary)
@@ -265,24 +328,25 @@ private struct SplitHalf: View {
     private var lines: some View {
         let height = self.height * sy
         let fade = self.fade * sy
-        // 底下留白在进出的途中一直按高的那个留，停的位置不会被挤掉。
-        let room = keys.isRoomy ? height + heightGrow * sy : height
+        let room = self.room * sy
         let inset = L.textTop * sy
         let sy = self.sy
         let large = currentID
         let top = topIndex
         let base = self.base
         let long = self.long
-        let stamp = SplitRoll.stamp(texts.lazy.map { ($0.id, $0.text.count) })
+        let stamp = SplitRoll.stamp(texts.lazy.map { ($0.id, $0.text.utf8.count) })
         return ScrollView {
             VStack(alignment: .leading, spacing: L.lineGap * sy) {
                 ForEach(Array(texts.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     SplitRow(line: line, index: index, base: base, roll: roll, isLarge: line.id == large,
-                             isCurrent: index == top, language: language, name: name, long: long, inset: inset, sx: sx, sy: sy)
+                             isCurrent: index == top, language: language, name: name, long: long, inset: inset,
+                             isVoiced: !line.isMine && line.id == voicedLine, sx: sx, sy: sy)
                         // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .transition(.opacity)
-                        .modifier(SplitRowFade(keys: side == .far ? keys : nil, long: long,
+                        // 往回看着的时候清空，也是淡出去，不是一下没了。
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.42))))
+                        .modifier(SplitRowFade(hasGlass: side == .far && !isTurned, long: long,
                                                lineHeight: SubtitleStyle.lineHeight(text: line.text, isLarge: line.id == large),
                                                gap: line.id == large ? SplitRow.currentGap * sy : 0, inset: inset, sy: sy))
                 }
@@ -291,13 +355,13 @@ private struct SplitHalf: View {
             .coordinateSpace(.named("lines"))
             // 新的一句进来，其余往外让；正在说的一句折成两行时，下面的滑下去。往回看时不动。
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.46) : nil, value: texts.first?.id)
-            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.26) : nil, value: texts.first?.text)
+            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.34) : nil, value: texts.first?.text)
             // 左边的空白留在滚动区里，圆圈画在那儿才不会被裁掉。
             .padding(.leading, L.textLeading * sx)
             // 只有一句、又很长时，也要能停在句尾。句尾凑成整行，最多比渐隐再多滑一行。
             .padding(.bottom, texts.count > 1 ? room - L.lastLine
-                     : (texts.first.map { SubtitleSize.isLong($0.text) } == true ? fade + max(0, fadeGrow) * sy + L.longLine : 0))
-            .background { ScrollViewFinder { roll.scrollView = $0 } }
+                     : (isTall || texts.first.map { SubtitleSize.isLong($0.text) } == true ? fade + L.longLine : 0))
+            .background { ScrollViewFinder(roll: roll) }
         }
         // 滚动区一直到中线，正文仍从离中线 22 的地方排起，中间这段用来渐隐。
         .contentMargins(.top, inset, for: .scrollContent)
@@ -305,27 +369,31 @@ private struct SplitHalf: View {
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
-        .modifier(FocusHeight(keys: keys, width: (L.textLeading + L.textWidth) * sx, base: inset + height, grow: heightGrow * sy))
+        .modifier(SplitHeight(keys: keys, pull: pull, width: (L.textLeading + L.textWidth) * sx, base: inset + height, grow: heightGrow * sy, sign: sign, sy: sy))
         .coordinateSpace(.named("roll"))
         .mask {
-            FocusMoving(keys: keys) { focus in
-                let whole = inset + height + heightGrow * sy * focus, end = fade + fadeGrow * sy * focus
-                LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black.opacity(0.4), location: inset / 2 / whole),
-                                       .init(color: .black, location: inset / whole),
-                                       .init(color: .black, location: 1 - end / whole),
-                                       .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            SplitMoving(keys: keys, pull: pull) { focus, offset in
+                let whole = max(1, inset + height + heightGrow * sy * focus + sign * offset * sy), end = fade
+                // 靠中线这头 22 高，另一头和全 App 同一条渐隐。
+                let inner: [Gradient.Stop] = [.init(color: .clear, location: 0), .init(color: .black.opacity(0.4), location: inset / 2 / whole),
+                                              .init(color: .black, location: inset / whole)]
+                LinearGradient(stops: inner + EdgeFade.stops(from: 1 - end / whole, to: 1), startPoint: .top, endPoint: .bottom)
             }
         }
     }
 
     /// 每排一次版、每滚一帧都会来。
     private func rolled(_ rows: [SplitRowSpot], _ stamp: Int) {
-        roll.long = long
+        resized()
+        let before = roll.rows
         roll.rows = rows.sorted { $0.y < $1.y }
+        measure()
         if roll.isTouched { roll.cancelGlide() }
-        if let topID, roll.holds(stamp), !followsLatest, roll.glide == nil, scrubStart == nil, !roll.isMoving,
-           roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        if roll.holds(stamp, reading: topID), let topID, scrubStart != nil || !followsLatest, roll.glide == nil {
+            if scrubStart != nil || roll.isMoving {
+                if roll.nudge(from: before, reading: topID) { return }
+            } else if roll.scroll(to: topID, fraction: roll.fraction, slid: roll.slid) { return }
+        }
         guard let place = roll.place(inset: L.textTop * sy) else { return }
         if roll.lineHeight != place.lineHeight { roll.lineHeight = place.lineHeight }
         // 自己滑到位的途中、拖定位条的途中，位置由那边定。
@@ -355,16 +423,21 @@ private struct SplitHalf: View {
     /// 没有单独的「回到最新」键，把刻度拖回头就回去（2026-12-25 Ralph 定）。
     private var positionBar: some View {
         let bar = self.bar
-        return SplitTicks(ids: texts.map(\.id), base: base, roll: roll, bar: bar, isTalking: isTalking,
-                          height: barHeight * sy, textTop: L.textTop * sy, sx: sx, sy: sy)
-        .frame(width: L.barWidth * sx, height: barHeight * sy)
-        .mask {
-            // 顶端有小点时，刻度让出位置。
-            let cut: CGFloat = hasUnseen ? 14 : 3
-            LinearGradient(stops: [.init(color: .clear, location: cut / barHeight),
-                                   .init(color: .black, location: (cut + 13) / barHeight),
-                                   .init(color: .black, location: 1 - 70 / barHeight),
-                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+        let ids = texts.map(\.id), base = self.base, hasUnseen = self.hasUnseen
+        return SplitMoving(keys: keys, pull: pull) { _, offset in
+            // 中线拉过来，条跟着变短，最短 110。
+            let barHeight = max(L.barLeast, self.barHeight + sign * offset)
+            SplitTicks(ids: ids, base: base, roll: roll, bar: bar, isTalking: isTalking,
+                       height: barHeight * sy, textTop: L.textTop * sy, sx: sx, sy: sy)
+            .frame(width: L.barWidth * sx, height: barHeight * sy)
+            .mask {
+                // 顶端有小点时，刻度让出位置。
+                let cut: CGFloat = hasUnseen ? 14 : 3
+                LinearGradient(stops: [.init(color: .clear, location: cut / barHeight),
+                                       .init(color: .black, location: (cut + 13) / barHeight),
+                                       .init(color: .black, location: 1 - 70 / barHeight),
+                                       .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            }
         }
         .overlay(alignment: .topTrailing) {
             if hasUnseen {
@@ -389,11 +462,8 @@ private struct SplitHalf: View {
 
     /// 往回看时又来了新句子。点它回到最新。
     private var unseenDot: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
-            Circle().fill(LT.Color.title)
-                .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
-                .opacity(reduceMotion ? 1 : Breathing.opacity(at: context.date.timeIntervalSinceReferenceDate))
-        }
+        LoopDot(color: LT.Color.title, loops: reduceMotion ? [] : [.breathing()])
+            .frame(width: L.unseenSize * sx, height: L.unseenSize * sx)
         .padding(.top, 5 * sy)
         .padding(.trailing, 9.4 * sx)
         .accessibilityHidden(true)
@@ -409,15 +479,14 @@ private struct SplitHalf: View {
                     guard abs(move.height) > 4, abs(move.height) > abs(move.width) else { return }
                     beginScrub()
                 }
-                guard let start = scrubStart else { return }
-                let position = bar.position(from: start, draggedBy: move.height)
+                guard let scrub = scrubStart, let (start, position) = scrub.position(draggedBy: move.height, in: texts.map(\.id)) else { return }
                 let index = Int(position)
                 guard texts.indices.contains(index) else { return }
                 let before = topID
                 show(texts[index].id, position - Double(index))
                 if topID != before { scrubTicks += 1 }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
-                let lead = scrubLead * max(0, 1 - abs(position - start))
+                let lead = scrub.lead * max(0, 1 - abs(position - start))
                 if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) {
                     roll.proxy?.scrollTo(texts[index].id, anchor: .top)
                 }
@@ -442,8 +511,9 @@ private struct SplitHalf: View {
                 show(place.id, place.fraction)
             }
         }
-        scrubStart = Double(base) + roll.fraction
-        scrubLead = texts.indices.contains(base) ? roll.lead(id: texts[base].id, fraction: roll.fraction, inset: L.textTop * sy) : 0
+        guard texts.indices.contains(base) else { return }
+        let id = texts[base].id
+        scrubStart = SplitScrub(id: id, fraction: roll.fraction, lead: roll.lead(id: id, fraction: roll.fraction, inset: L.textTop * sy), bar: bar)
     }
 
     private func endScrub() {
@@ -480,8 +550,8 @@ private struct SplitHalf: View {
 
 /// 一句滑到边上时怎么淡掉。
 private struct SplitRowFade: ViewModifier {
-    /// 上半（给对方看的）才有：排到顶栏后面的几句变虚，进了专注就都清楚。
-    let keys: KeyStage?
+    /// 上半：越靠屏幕顶越虚。
+    let hasGlass: Bool
     let long: LongSentence
     let lineHeight: CGFloat
     let gap: CGFloat
@@ -489,21 +559,25 @@ private struct SplitRowFade: ViewModifier {
     let sy: CGFloat
 
     func body(content: Content) -> some View {
-        let veil: CGFloat = keys.map { min(1, max(0, 1 - $0.focus)) } ?? 0
-        content.visualEffect { [long, lineHeight, gap, inset, sy] content, proxy in
-            let frame = proxy.frame(in: .named("roll"))
-            // 离中线 250 以内完全清楚。高过半页的一句只看露出来的部分。
-            let middle = frame.minY + min(frame.height, CGFloat(long.clear)) / 2
-            // 早就滑出屏幕的不用虚。
-            let depth = middle > 560 * sy ? 0 : min(max(0, (middle / sy - 250) / 58), 1) * veil
+        content.padding(EdgeRoom.out).visualEffect { [hasGlass, sy] content, proxy in
+            // 上半整个倒着放：这一块的头在屏幕上是底边。早就滑出屏幕的不用虚。
+            let glass = proxy.frame(in: .global)
+            let isOn = hasGlass && glass.minY + EdgeRoom.height < EdgeVeil.subtitles.end * sy && glass.maxY > 0
+            return content.edgeBlur(.subtitles, start: glass.maxY, isFlipped: true, unit: sy, isOn: isOn)
+        }
+        // 还没有字时的三个点。
+        .systemSpots()
+        .visualEffect { [long, lineHeight, gap, inset] content, proxy in
+            let frame = proxy.frame(in: .named("roll")).insetBy(dx: EdgeRoom.side, dy: EdgeRoom.height)
             // 往中线滑出去的一句：滑走多少就淡掉、虚掉多少，不在边上一刀切断。
             // 高过半页的一句，滑过句尾才开始淡。
             let overflow = CGFloat(long.overflow(frame.height - gap, line: lineHeight))
             let gone = min(max(0, (inset - frame.minY - overflow) / max(frame.height - overflow, 1)), 1)
             return content
-                .blur(radius: max(3.5 * depth, gone > 0.03 ? 3 * gone : 0))
+                .blur(radius: gone > 0.03 ? 3 * gone : 0)
                 .opacity(gone > 0.03 ? 1 - gone : 1)
         }
+        .padding(EdgeRoom.back)
     }
 }
 
