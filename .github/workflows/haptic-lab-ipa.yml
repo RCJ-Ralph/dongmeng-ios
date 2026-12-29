@@ -1,0 +1,82 @@
+# 「试震」小 App：编译、模拟器截一张图、打未签名安装包。工程放在仓库的 HapticLab/ 下。
+name: Haptic lab IPA
+
+on:
+  push:
+    branches: [claude/haptic-lab]
+    paths: ['HapticLab/**', '.github/workflows/haptic-lab-ipa.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate the Xcode project
+        working-directory: HapticLab
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 3 \
+            --output "$archive" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          printf '%s  %s\n' '0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878' "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" "$RUNNER_TEMP/xcodegen-tool"
+          "$RUNNER_TEMP/xcodegen-tool/xcodegen/bin/xcodegen" generate
+
+      - name: Archive for iPhone and package
+        working-directory: HapticLab
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project HapticLab.xcodeproj -scheme HapticLab -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/lab.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          mkdir -p "$RUNNER_TEMP/lab/Payload"
+          app="$RUNNER_TEMP/lab/Payload/HapticLab.app"
+          ditto --norsrc --noextattr "$RUNNER_TEMP/lab.xcarchive/Products/Applications/HapticLab.app" "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.livetrans.hapticlab
+          test "$(xcrun lipo -archs "$app/HapticLab")" = arm64
+          if codesign --display "$app/HapticLab" >/dev/null 2>&1; then codesign --remove-signature "$app/HapticLab"; fi
+          test -z "$(find "$app" \( -name embedded.mobileprovision -o -name _CodeSignature \) -print -quit)"
+          (cd "$RUNNER_TEMP/lab" && zip -qry "$RUNNER_TEMP/HapticLab-unsigned.ipa" Payload)
+          unzip -tq "$RUNNER_TEMP/HapticLab-unsigned.ipa"
+          shasum -a 256 "$RUNNER_TEMP/HapticLab-unsigned.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: haptic-lab-unsigned-ipa
+          path: ${{ runner.temp }}/HapticLab-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+
+      # 模拟器震不了，只看版面。
+      - name: Simulator screenshot
+        working-directory: HapticLab
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project HapticLab.xcodeproj -scheme HapticLab -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" build
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')))")
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HapticLab.app"
+          mkdir -p "$RUNNER_TEMP/shots"
+          for at in key lock dial push heart; do
+            xcrun simctl launch --terminate-running-process "$id" com.livetrans.hapticlab -show "$at"
+            sleep 8
+            xcrun simctl io "$id" screenshot "$RUNNER_TEMP/shots/$at.png"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: haptic-lab-screenshot
+          path: ${{ runner.temp }}/shots
