@@ -350,6 +350,8 @@ private struct BrandKeyTouch: ViewModifier {
     let onMenu: () -> Void
     @GestureState private var isDown = false
     @State private var hasBegun = false
+    /// 按下那一刻键的圆心。转盘开着时一按它就收，键跟着往下走一百来点；照走掉以后的位置比，手指没动也成了「推上去」。
+    @State private var pressed = CGPoint.zero
     /// 这一下按在「×」上：只管菜单，不展开小键。
     @State private var isForMenu = false
 
@@ -366,6 +368,7 @@ private struct BrandKeyTouch: ViewModifier {
                     .onChanged { value in
                         if !hasBegun {
                             hasBegun = true
+                            pressed = center
                             // 「＋」「×」、菜单开着时的「×」都是：手指一碰到就震，一次按只这一下。
                             Hand.press()
                             isForMenu = !menu.isAway
@@ -375,7 +378,7 @@ private struct BrandKeyTouch: ViewModifier {
                             }
                         }
                         guard !isForMenu else { return }
-                        keys.keyMoved(by: value.translation, to: value.location, center: center, at: value.time)
+                        keys.keyMoved(by: value.translation, to: value.location, center: pressed, at: value.time)
                     }
                     .onEnded { value in finish(at: value.time) })
                 .onChange(of: isDown) { _, down in
