@@ -24,6 +24,19 @@ final class LongSentenceTests: XCTestCase {
         }
     }
 
+    /// 半页矮到只剩渐隐：最后一行留着，不整句滑出去。
+    func testTheLastLineStaysOnATinyPage() {
+        for page in stride(from: 0.0, through: 80, by: 4) {
+            let tiny = LongSentence(page: page, fade: 52)
+            XCTAssertEqual(tiny.overflow(29, line: 29), 0, "只有一行就不动")
+            for lines in 2...9 {
+                let height = Double(lines) * 29, overflow = tiny.overflow(height, line: 29)
+                XCTAssertLessThanOrEqual(overflow, height - 29 + 0.001)
+                XCTAssertGreaterThanOrEqual(overflow, 0)
+            }
+        }
+    }
+
     private let rows = [LongSentence.Row(top: 0, end: 0), .init(top: 41, end: 191), .init(top: 403, end: 403), .init(top: 436, end: 436)]
 
     func testReadingALongSentenceStopsAnywhere() {

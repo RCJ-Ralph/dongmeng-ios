@@ -46,6 +46,9 @@ public struct TalkPace: Sendable {
     /// 蓝边正在收短。
     public var isEnding: Bool { isLocked && quiet >= TalkTurn.quiet }
 
+    /// 已经安静了多久。
+    public var quietFor: TimeInterval { quiet }
+
     /// `timeLeft`：这一段用的授权还剩几秒；还没拿到授权时是 nil。
     public mutating func feed(_ samples: [Int16], timeLeft: TimeInterval?) -> Next {
         guard !samples.isEmpty else { return .keep }
