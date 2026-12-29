@@ -1,0 +1,103 @@
+#if DEBUG || PREVIEW_BYPASS
+import SwiftUI
+import AVFoundation
+import LiveTransCore
+
+/// 测试用（`-LTEchoCheck YES`，正式包里没有）：真的开话筒、真的放一段声音，走面对面那条路，不连服务器。
+/// 看的是接线：接到话筒那个引擎上能放完、中途关掉话筒接着放、按话筒停播时话筒不断。
+/// 消得干不干净只能在真手机上听。
+@MainActor @Observable
+final class EchoCheck {
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "LTEchoCheck") }
+
+    private(set) var report = "正在查"
+    @ObservationIgnored private let player = TTSPlayer()
+    @ObservationIgnored private var microphone: ConversationMicrophone?
+    @ObservationIgnored private var opened = 0
+    @ObservationIgnored private var heard = 0
+    @ObservationIgnored private var rests = 0
+    @ObservationIgnored private var failure: String?
+
+    func run() async {
+        guard await AudioSessionSetup.requestMicrophone() else { report = "没查成：没有话筒权限"; return }
+        let microphone = ConversationMicrophone(recorder: AudioRecorder(), player: player)
+        self.microphone = microphone
+        microphone.onOpen = { [weak self] in self?.opened += 1 }
+        player.onRest = { [weak self] in self?.rests += 1 }
+        var lines: [String] = []
+
+        open()
+        guard await wait(until: { self.opened == 1 }) else {
+            report = "没查成：话筒打不开 \(failure ?? "没有回答")"
+            return
+        }
+        lines.append(player.isOnMicrophone ? "消回声：开" : "消回声：没开")
+        let id = UUID()
+        microphone.begin(id)
+        lines.append(await wait(until: { self.heard > 0 }) ? "收到声音：是" : "收到声音：否")
+
+        // 一、话筒开着，放完一段。
+        speak(seconds: 1)
+        lines.append(await wait(until: { self.rests == 1 }) ? "放完：是" : "放完：否")
+        // 二、放到一半按话筒停播：马上停，话筒还在收。
+        speak(seconds: 3)
+        await pause(0.5)
+        player.stop()
+        let before = heard
+        let isQuiet = !player.isPlaying
+        let stillHears = await wait(until: { self.heard > before })
+        lines.append(isQuiet && stillHears ? "停播后还在收：是" : "停播后还在收：否")
+        // 三、放到一半关掉话筒：换到自己的引擎，接着放完。
+        speak(seconds: 2)
+        await pause(0.5)
+        microphone.end(id)
+        microphone.suspend()
+        let keeps = player.isPlaying && !player.isOnMicrophone
+        let endsAlone = await wait(until: { self.rests == 2 })
+        lines.append(keeps && endsAlone ? "关话筒接着放：是" : "关话筒接着放：否")
+        // 四、放到一半打开话筒：换过去，接着放完。
+        speak(seconds: 4)
+        await pause(0.3)
+        open()
+        let isOpen = await wait(until: { self.opened == 2 })
+        let isMoved = player.isOnMicrophone && player.isPlaying
+        let endsTogether = await wait(until: { self.rests == 3 })
+        lines.append(isOpen && isMoved && endsTogether ? "开话筒接着放：是" : "开话筒接着放：否")
+        microphone.stop()
+        report = "查完了，" + lines.joined(separator: "，")
+    }
+
+    private func open() {
+        microphone?.start(onAudio: { [weak self] _, samples, _ in self?.heard += samples.count },
+                          onFailure: { [weak self] error in self?.failure = "\(error)" })
+    }
+
+    private func speak(seconds: Double) {
+        let tone = RecordingFiles.sampleTone(seconds: seconds)
+        for start in stride(from: 0, to: tone.count, by: 3_200) {
+            player.enqueue(PCMPacketizer.encode(Array(tone[start..<min(start + 3_200, tone.count)])), speaker: .near)
+        }
+    }
+
+    private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    private func wait(until done: () -> Bool) async -> Bool {
+        for _ in 0..<150 {
+            if done() { return true }
+            await pause(0.1)
+        }
+        return done()
+    }
+}
+
+struct EchoCheckView: View {
+    @State private var check = EchoCheck()
+
+    var body: some View {
+        Text(check.report)
+            .padding()
+            .accessibilityIdentifier("debug.echo")
+            .task { await check.run() }
+    }
+}
+#endif
