@@ -84,7 +84,8 @@ struct CapsuleIcon: View {
         ]
         case .planEnding: Self.calendar + ["M12 13.2L12 15.6", "M12 18.4L12.01 18.4"]
         case .planEnded: Self.calendar + ["M14 14L10 18", "M10 14L14 18"]
-        case .micOff, .wifiOff, .alert, .spinner, .usage: []
+        case .volumeLow: ["M11 5L6 9L2 9L2 15L6 15L11 19Z", "M15.54 8.46C17.49 10.41 17.49 13.59 15.54 15.54"]
+        case .micOff, .wifiOff, .alert, .spinner, .usage, .headphones: []
         }
     }
 
@@ -106,14 +107,11 @@ struct CapsuleSpinner: View {
     var body: some View {
         let width = size * 2.6 / 36
         let inset = size * 4 / 36
-        TimelineView(.animation) { context in
-            let turn = reduceMotion ? 4.0 : 1.1
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: turn) / turn
-            ZStack {
-                Circle().inset(by: inset).stroke(LT.Color.text.opacity(0.16), lineWidth: width)
+        ZStack {
+            Circle().inset(by: inset).stroke(LT.Color.text.opacity(0.16), lineWidth: width)
+            SystemLoop(loops: [Loop(path: .turn, values: [0, 2 * .pi], period: reduceMotion ? 4 : 1.1, rate: 60)]) {
                 Circle().inset(by: inset).trim(from: 0, to: 0.295)
                     .stroke(LT.Color.icon, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                    .rotationEffect(.degrees(phase * 360))
             }
         }
         .frame(width: size, height: size)

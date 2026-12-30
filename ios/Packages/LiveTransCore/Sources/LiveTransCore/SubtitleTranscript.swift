@@ -66,9 +66,35 @@ public struct SubtitleTranscript: Sendable {
     }
 
     /// 断线后换了一条新连接，没译完的句子会重新来一遍：先撤掉这次会话里还没定稿的。
-    public mutating func restartSession() {
+    /// `keepsText`：断得太久，那句的声音已经不在了，不会再来：有字的留着，当作说完，交回去存。
+    @discardableResult
+    public mutating func restartSession(keepsText: Bool = false) -> [Line] {
+        var kept: [Line] = []
+        if keepsText {
+            for index in lines.indices.dropFirst(sessionStart)
+            where lines[index].completedAt == nil && !(lines[index].source + lines[index].translation).isEmpty {
+                lines[index].isSourceFinal = true
+                lines[index].completedAt = Date()
+                kept.append(lines[index])
+            }
+        }
         lines = lines.enumerated().filter { $0.offset < sessionStart || $0.element.completedAt != nil }.map(\.element)
         beginSession()
+        return kept
+    }
+
+    /// 上一段的最后一句晚到了，屏幕上可能已经是新的一段：有它就补完，没有就插在它前面那句（`previous`）后头，不动新说的。
+    public mutating func settle(_ line: Line, after previous: UUID?) {
+        if let index = lines.firstIndex(where: { $0.id == line.id }) {
+            lines[index] = line
+            return
+        }
+        let index = previous.flatMap { id in lines.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        lines.insert(line, at: index)
+        numberedLines = numberedLines.mapValues { $0 >= index ? $0 + 1 : $0 }
+        if sourceIndex >= index { sourceIndex += 1 }
+        if translationIndex >= index { translationIndex += 1 }
+        if sessionStart >= index { sessionStart += 1 }
     }
 
     @discardableResult

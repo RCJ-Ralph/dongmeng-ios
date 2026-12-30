@@ -26,6 +26,10 @@ public struct LiveAudioBuffer: Sendable {
     private var firstSent = 0
     private var cuts: [Cut] = []
     private var finished: Set<UUID> = []
+    /// 排着的里面，最前面有几包已经算进断掉的那次会话的用量了。
+    private var billed = 0
+    /// 断线以后丢掉过声音，接上时断在半路的那句补不全。
+    public private(set) var hasGap = false
 
     public init() {}
 
@@ -36,6 +40,19 @@ public struct LiveAudioBuffer: Sendable {
         queued.append(contentsOf: packetizer.append(samples))
     }
 
+    /// 录音时断网很久：满了就丢最早的，留最近 90 秒，多的只在录音里（2026-12-30 Ralph 定）。
+    /// 返回丢掉的里有几包还没算进用量：它们不会再翻了。
+    public mutating func appendLatest(_ samples: [Int16]) -> Int {
+        queued.append(contentsOf: packetizer.append(samples))
+        let extra = queued.count - Self.queuedPackets
+        guard extra > 0 else { return 0 }
+        queued.removeFirst(extra)
+        hasGap = true
+        let old = min(extra, billed)
+        billed -= old
+        return extra - old
+    }
+
     /// 停麦克风时把不满一包的尾巴也排进去。
     public mutating func flush() {
         if let tail = packetizer.flush() { queued.append(tail) }
@@ -44,6 +61,7 @@ public struct LiveAudioBuffer: Sendable {
     public mutating func nextPacket() -> Data? {
         guard !queued.isEmpty else { return nil }
         let packet = queued.removeFirst()
+        billed = max(0, billed - 1)
         sent.append(packet)
         if sent.count > Self.keptPackets { drop(through: firstSent + sent.count - Self.keptPackets) }
         return packet
@@ -68,10 +86,13 @@ public struct LiveAudioBuffer: Sendable {
     }
 
     /// 换一条新连接：留着的排回最前面重发。旧连接上没译完的句子作废，会重新来一遍。
+    /// 到这一刻为止收的，用量都已经算在断掉的那次会话上。
     public mutating func rewind() {
         queued = sent + queued
         sent = []
         cuts = []
+        billed = queued.count
+        hasGap = false
     }
 
     private mutating func drop(through end: Int) {

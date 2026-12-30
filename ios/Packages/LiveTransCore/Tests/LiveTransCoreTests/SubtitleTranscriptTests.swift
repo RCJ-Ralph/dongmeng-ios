@@ -100,4 +100,57 @@ final class SubtitleTranscriptTests: XCTestCase {
         transcript.apply(kind: .translationFinal, text: "Again", segmentId: 1, side: .near)
         XCTAssertEqual(transcript.lines.map(\.translation), ["Old", "Done", "Again"])
     }
+
+    /// 断得太久，说到一半那句的声音已经不在了：字留着、当作说完，后面来的另起一行。
+    func testALongOutageKeepsTheHalfFinishedText() {
+        var transcript = SubtitleTranscript()
+        transcript.apply(kind: .translationFinal, text: "done", segmentId: 1, side: .near)
+        transcript.apply(kind: .sourcePartial, text: "说到一半", segmentId: 2, side: .near)
+        transcript.apply(kind: .translationPartial, text: "half", segmentId: 2, side: .near)
+        let kept = transcript.restartSession(keepsText: true)
+        XCTAssertEqual(kept.map(\.source), ["说到一半"])
+        XCTAssertTrue(kept.allSatisfy { $0.completedAt != nil && $0.isSourceFinal })
+        transcript.apply(kind: .translationFinal, text: "next", segmentId: 2, side: .near)
+        XCTAssertEqual(transcript.lines.map(\.translation), ["done", "half", "next"])
+    }
+
+    /// 上一段的最后一句晚到，新的一段已经在说：补进原来的位置，新说的接着写在自己那行。
+    func testALateLastLineGoesBackToItsPlace() throws {
+        for segment in [nil, 1] as [Int64?] {
+            var old = SubtitleTranscript()
+            old.apply(kind: .sourceFinal, text: "一", segmentId: segment, side: .near)
+            var screen = old
+            screen.beginSession()
+            screen.apply(kind: .sourcePartial, text: "二", segmentId: segment, side: .near)
+
+            let line = try XCTUnwrap(old.apply(kind: .translationFinal, text: "one", segmentId: segment, side: .near)).line
+            screen.settle(line, after: nil)
+            screen.apply(kind: .translationFinal, text: "two", segmentId: segment, side: .near)
+            XCTAssertEqual(screen.lines.map(\.source), ["一", "二"])
+            XCTAssertEqual(screen.lines.map(\.translation), ["one", "two"])
+        }
+    }
+
+    /// 关麦时还没出字的那一句，屏幕上没有位置：插在上一段末尾，新的一段的编号跟着挪。
+    func testALateNewLineIsInsertedBeforeTheNewSession() throws {
+        for segment in [nil, 2] as [Int64?] {
+            var old = SubtitleTranscript()
+            old.apply(kind: .translationFinal, text: "one", segmentId: 1, side: .near)
+            let first = old.lines[0].id
+            var screen = old
+            screen.beginSession()
+            screen.apply(kind: .sourcePartial, text: "三", segmentId: segment, side: .near)
+
+            let line = try XCTUnwrap(old.apply(kind: .translationFinal, text: "two", segmentId: 2, side: .near)).line
+            screen.settle(line, after: first)
+            screen.apply(kind: .translationFinal, text: "three", segmentId: segment, side: .near)
+            XCTAssertEqual(screen.lines.map(\.translation), ["one", "two", "three"])
+            XCTAssertEqual(screen.lines.last?.source, "三")
+
+            // 新的一段断线重来：只撤它自己没说完的。
+            screen.apply(kind: .sourcePartial, text: "四", segmentId: 9, side: .near)
+            screen.restartSession()
+            XCTAssertEqual(screen.lines.map(\.translation), ["one", "two", "three"])
+        }
+    }
 }

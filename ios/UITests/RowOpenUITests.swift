@@ -1,0 +1,165 @@
+import XCTest
+
+/// 从菜单点开一个项目：一碰就亮，松手马上滑进来，先到的是键和标题，里面的停稳了再淡出来（2026-12-30 Ralph：「菜单和打断规则都做」）。
+/// 时刻看 debug.row，画在哪儿看 debug.edge，都是 App 自己记的，不受测试机来回问的快慢影响。
+final class RowOpenUITests: XCTestCase {
+    private func open(_ args: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "side-menu"] + args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].firstMatch.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 1.5)
+        return app
+    }
+
+    private func value(_ app: XCUIApplication, _ id: String) -> String {
+        let mark = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 10), id)
+        let text = mark.value as? String ?? ""
+        print("EDGE \(id) \(text)")
+        return text
+    }
+
+    /// 每碰一次一段：「亮 → 0.061」这样，同名的只留头一个。
+    private func touches(_ app: XCUIApplication) -> [[String: Double]] {
+        value(app, "debug.row").components(separatedBy: " | ").map { piece in
+            var marks: [String: Double] = [:]
+            for word in piece.split(separator: " ") {
+                let name = String(word.prefix { !$0.isNumber })
+                if let time = Double(word.dropFirst(name.count)), marks[name] == nil { marks[name] = time }
+            }
+            return marks
+        }
+    }
+
+    private func leave(_ app: XCUIApplication) {
+        let back = app.buttons["project.back"]
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 30), "退出去了")
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// 松手就滑，内容等停稳了才出来。打出松手到开始滑隔了多久。
+    private func check(_ app: XCUIApplication, _ name: String) {
+        app.buttons["menu.projectHeader"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 20), "\(name)：里面的出来了")
+        Thread.sleep(forTimeInterval: 1)
+        leave(app)
+        let marks = touches(app).last ?? [:], edge = value(app, "debug.edge").components(separatedBy: " | ")
+        guard let up = marks["抬"], let go = marks["滑"], let still = marks["停"], let content = marks["内容"], marks["亮"] != nil || marks["开"] != nil else {
+            return XCTFail("\(name)：少了一步 \(marks)")
+        }
+        print(String(format: "EDGE \(name)：松手到开始滑 %.3f 秒", go - up))
+        XCTAssertNil(marks["作废"], name)
+        XCTAssertGreaterThanOrEqual(still - go, 0.35, "\(name)：滑满才算停")
+        XCTAssertGreaterThanOrEqual(content, still, "\(name)：内容等停稳了才出来")
+        XCTAssertEqual(edge.map { String($0.prefix(1)) }.suffix(2), ["进", "出"], "\(name)：是滑进来的，不是直接出来")
+    }
+
+    func testProjectSlidesInOnRelease() {
+        let app = open()
+        for turn in 1...3 { check(app, "不忙 \(turn)") }
+    }
+
+    /// 主线程一直忙着，照样松手就滑，不等它稳下来。
+    func testSlidesWhenThePhoneIsBusy() {
+        for load in ["0.06", "0.15"] {
+            let app = open(["-LTHog", load])
+            for turn in 1...2 { check(app, "每次忙 \(load) 秒 \(turn)") }
+        }
+    }
+
+    /// 半路上：键和标题已经在了，里面的还没有；点开它的那一行还亮着，返回以后才灭。
+    func testTheShellComesFirst() throws {
+        // 放慢 50 倍，进来走 18 秒。先等 4 秒，看的一定是半路。
+        let app = open(["-LTEdgeSlow", "50"]), row = app.buttons["menu.projectHeader"].firstMatch
+        let title = row.label.replacingOccurrences(of: "项目：", with: ""), spot = CGPoint(x: row.frame.minX + 5, y: row.frame.midY)
+        let before = try light(at: spot, app)
+        row.tap()
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertGreaterThan(try light(at: spot, app), before + 10, "那一行还亮着")
+        XCTAssertTrue(app.buttons["project.back"].exists, "返回键先到")
+        XCTAssertTrue(app.buttons["project.more"].exists, "右上角的键先到")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch.exists, "标题先到")
+        XCTAssertFalse(app.buttons["project.newTranslation"].exists, "里面的还没出来")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 38, dy: 81)).tap()
+        XCTAssertTrue(app.buttons["project.back"].waitForNonExistence(timeout: 40), "进来的途中点返回，照样退出去")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(try light(at: spot, app), before, accuracy: 3, "返回以后灭了")
+        XCTAssertNil(touches(app).last?["内容"], "没进完就退了，里面的不出来")
+    }
+
+    /// 快速划列表：从项目那一行起手也不亮、不开。
+    func testScrollingDoesNotFlash() {
+        let app = open(), from = app.buttons["menu.projectHeader"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        for _ in 1...3 {
+            from.press(forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -160)), withVelocity: 2_000, thenHoldForDuration: 0)
+            Thread.sleep(forTimeInterval: 1)
+            let back = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35))
+            back.press(forDuration: 0, thenDragTo: back.withOffset(CGVector(dx: 0, dy: 300)), withVelocity: 2_000, thenHoldForDuration: 0)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        let all = touches(app)
+        XCTAssertTrue(all.contains { $0["作废"] != nil }, "碰着了那一行：\(all)")
+        XCTAssertTrue(all.allSatisfy { $0["开"] == nil }, "没开：\(all)")
+        XCTAssertTrue(all.allSatisfy { $0["亮"] == nil }, "也没亮：\(all)")
+        XCTAssertFalse(app.buttons["project.back"].exists)
+    }
+
+    /// 长按是弹菜单，不开那一页。
+    func testHoldingOpensTheMenuOnly() {
+        let app = open()
+        app.buttons["menu.projectHeader"].firstMatch.press(forDuration: 1.4)
+        XCTAssertTrue(app.buttons["编辑项目"].waitForExistence(timeout: 10), "长按菜单")
+        XCTAssertFalse(app.buttons["project.back"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+        XCTAssertTrue(app.buttons["编辑项目"].waitForNonExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        let marks = touches(app).first ?? [:]
+        XCTAssertNotNil(marks["作废"], "\(marks)")
+        XCTAssertNil(marks["开"], "\(marks)")
+    }
+
+    /// 进来的途中又点另一行：还是那一页，只进一次。
+    func testTwoRowsOpenOnePage() {
+        let app = open(["-LTEdgeSlow", "50"]), rows = app.buttons.matching(identifier: "menu.projectHeader")
+        XCTAssertGreaterThan(rows.count, 1)
+        let first = rows.element(boundBy: 0), title = first.label.replacingOccurrences(of: "项目：", with: "")
+        let second = rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+        first.tap()
+        second.tap()
+        XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 40))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch.exists, "是先点的那个")
+        leaveSlowly(app)
+        XCTAssertEqual(value(app, "debug.edge").components(separatedBy: " | ").map { String($0.prefix(1)) }, ["进", "出"])
+    }
+
+    /// 「减弱动态效果」：不滑，淡进来，里面的照样等停稳。
+    func testStillFadesIn() {
+        let app = open(["-LTEdgeStill", "YES"])
+        app.buttons["menu.projectHeader"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 20))
+        leave(app)
+        let marks = touches(app).last ?? [:]
+        XCTAssertGreaterThanOrEqual(marks["内容"] ?? 0, marks["停"] ?? .infinity, "\(marks)")
+    }
+
+    private func leaveSlowly(_ app: XCUIApplication) {
+        app.buttons["project.back"].tap()
+        XCTAssertTrue(app.buttons["project.back"].waitForNonExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// 屏幕上这一点有多亮，0–255。
+    private func light(at point: CGPoint, _ app: XCUIApplication) throws -> Double {
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let spot = try XCTUnwrap(image.cropping(to: CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)))
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(spot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return bytes[0..<3].map(Double.init).reduce(0, +) / 3
+    }
+}
