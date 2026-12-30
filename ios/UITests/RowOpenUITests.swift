@@ -42,6 +42,7 @@ final class RowOpenUITests: XCTestCase {
 
     /// 测试机忙起来，光排队就能把松手到开始滑拖过 1 秒（52747142688：1.6 秒），App 照规矩直接显示，量不到滑进来这一下。
     /// 「超过 1 秒直接显示」有另外一条管；要看滑的这几条放到 30 秒，改看主线程自己算了多久：还是不许到 1 秒。
+    /// 只数自己算的，查不出松手以后在干等（读文件、等锁）：那种由 `testProjectSlidesInOnRelease` 看真实的时间。
     private static let patient = ["-LTEdgePatience", "30"]
 
     private func checkWork(_ marks: [String: Double], _ name: String) {
@@ -51,14 +52,16 @@ final class RowOpenUITests: XCTestCase {
     }
 
     /// 松手就滑，内容等停稳了才出来。打出松手到开始滑隔了多久。
-    private func check(_ app: XCUIApplication, _ name: String) {
+    @discardableResult
+    private func check(_ app: XCUIApplication, _ name: String) -> Double? {
         app.buttons["menu.projectHeader"].firstMatch.tap()
         XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 20), "\(name)：里面的出来了")
         Thread.sleep(forTimeInterval: 1)
         leave(app)
         let marks = touches(app).last ?? [:], edge = value(app, "debug.edge").components(separatedBy: " | ")
         guard let up = marks["抬"], let go = marks["滑"], let still = marks["停"], let content = marks["内容"], marks["亮"] != nil || marks["开"] != nil else {
-            return XCTFail("\(name)：少了一步 \(marks)")
+            XCTFail("\(name)：少了一步 \(marks)")
+            return nil
         }
         print(String(format: "EDGE \(name)：松手到开始滑 %.3f 秒", go - up))
         checkWork(marks, name)
@@ -66,11 +69,15 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(still - go, 0.35, "\(name)：滑满才算停")
         XCTAssertGreaterThanOrEqual(content, still, "\(name)：内容等停稳了才出来")
         XCTAssertEqual(edge.map { String($0.prefix(1)) }.suffix(2), ["进", "出"], "\(name)：是滑进来的，不是直接出来")
+        return go - up
     }
 
+    /// 三次里最快的一次，真实的时间也不许到 1 秒：测试机偶尔卡一下不算，App 每次都在等就过不了。
     func testProjectSlidesInOnRelease() {
         let app = open(Self.patient)
-        for turn in 1...3 { check(app, "不忙 \(turn)") }
+        let waits = (1...3).compactMap { check(app, "不忙 \($0)") }
+        XCTAssertEqual(waits.count, 3)
+        XCTAssertLessThan(waits.min() ?? .infinity, 1, "最快的一次，松手到开始滑也要不到 1 秒：\(waits)")
     }
 
     /// 主线程一直忙着，照样松手就滑，不等它稳下来：页面盖上来以后最多再忙 3 轮就要开始滑，松手到开始滑总共最多 12 轮。

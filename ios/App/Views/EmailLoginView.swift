@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// 登录 · 输入邮箱。
 /// 设计稿是「邮箱 + 6 位验证码」，但同事的后端现在只有「用户名或邮箱 + 密码」，
@@ -83,37 +82,14 @@ struct EmailLoginView: View {
         .onAppear { if LaunchScreen.name == nil { focused = .identifier } }
     }
 
-    /// 只为了量：几种收法轮着来。
     private func leave() {
-        let way = Leave.next()
-        KeyboardLog.note(way, Leave.worked)
-        KeyboardLog.note("返回", Leave.worked)
-        switch way {
-        case "甲":
-            focused = nil
-            Keyboard.drop()
-            KeyboardLog.note("放", Leave.holds)
-            onBack()
-        case "乙":
-            Keyboard.drop()
-            KeyboardLog.note("放", Leave.holds)
-            focused = nil
-            onBack()
-        case "丙":
-            Keyboard.drop()
-            KeyboardLog.note("放", Leave.holds)
-            focused = nil
-            DispatchQueue.main.async { onBack() }
-        default:
-            // 对照：只收键盘，1.5 秒以后才走。
-            Keyboard.drop()
-            KeyboardLog.note("放", Leave.holds)
-            focused = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { onBack() }
-        }
-        KeyboardLog.note("走", Leave.worked)
-        DispatchQueue.main.async { KeyboardLog.note("转", Leave.worked) }
-        Leave.watch()
+        #if DEBUG
+        KeyboardLog.note("返回")
+        #endif
+        // 这一页淡出要半秒多，键盘先收，和它一起走。
+        focused = nil
+        Keyboard.drop()
+        onBack()
     }
 
     private var canSubmit: Bool { !busy && !identifier.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }
@@ -158,40 +134,5 @@ struct EmailLoginView: View {
                 AccessibilityNotification.Announcement(reason).post()
             }
         }
-    }
-}
-
-@MainActor final class Leave: NSObject {
-    static let shared = Leave()
-    private var count = 0, frames = 0
-    private var link: CADisplayLink?
-
-    static func next() -> String {
-        shared.count += 1
-        return ["甲", "乙", "丙", "丁"][(shared.count - 1) % 4]
-    }
-
-    /// 主线程自己算了多少毫秒。
-    static var worked: Int { Int(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1_000_000) }
-
-    /// 还有没有输入框握着键盘。
-    static var holds: Int {
-        func find(_ view: UIView) -> Bool { view.isFirstResponder || view.subviews.contains(where: { find($0) }) }
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        return windows.contains(where: { find($0) }) ? 1 : 0
-    }
-
-    static func watch() {
-        shared.link?.invalidate()
-        shared.frames = 0
-        let link = CADisplayLink(target: shared, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        shared.link = link
-    }
-
-    @objc private func tick() {
-        frames += 1
-        KeyboardLog.note("帧", Self.worked)
-        if frames >= 8 { link?.invalidate() }
     }
 }

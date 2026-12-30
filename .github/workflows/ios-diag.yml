@@ -23,13 +23,13 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  keys:
-    name: 只查键盘和点开项目 ${{ matrix.part }}
+  wait:
+    name: 只查点开项目有没有干等 ${{ matrix.part }}
     strategy:
       matrix:
-        part: [keys]
+        part: [wait]
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +57,7 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 测试
-        run: scripts/ci-keys.sh
+        run: scripts/ci-wait.sh
       - name: 加密截图和日志
         if: always()
         run: |

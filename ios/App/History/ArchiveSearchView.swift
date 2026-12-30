@@ -127,16 +127,7 @@ struct ArchiveSearchView: View {
             .contentShape(Capsule(style: .circular))
             .onTapGesture { focused = true }
 
-            Button {
-                SearchClose.count += 1
-                let isNew = SearchClose.count % 2 == 0
-                KeyboardLog.note(isNew ? "先收" : "照旧")
-                if isNew {
-                    focused = false
-                    Keyboard.drop()
-                }
-                onClose()
-            } label: {
+            Button(action: onClose) {
                 FigmaIcon.close()
                     .frame(width: 26 * u, height: 26 * u)
                     .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
@@ -427,5 +418,3 @@ final class SearchDictation: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
 }
-
-@MainActor enum SearchClose { static var count = 0 }
