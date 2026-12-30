@@ -37,8 +37,14 @@ struct BrandMarkArt: View {
     var position: CGFloat
     /// 手指正拖着多走的那一段。
     var drag: CGFloat = 0
+    /// 屏幕上这一刻转到哪、字母环在哪。还在转的时候 `position` 已经是终点，手按上来要从这里接着算。
+    @ObservationIgnored var drawn: CGFloat
+    @ObservationIgnored var drawnLetter: CGFloat = 0
 
-    init(position: CGFloat) { self.position = position }
+    init(position: CGFloat) {
+        self.position = position
+        drawn = position
+    }
 
     var index: CGFloat { position + drag }
 }
