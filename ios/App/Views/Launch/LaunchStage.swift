@@ -70,14 +70,14 @@ import LiveTransCore
         return UIAccessibility.isReduceMotionEnabled
     }
 
-    init(_ scene: LoginShow.Scene, isCalm: Bool = LaunchStage.prefersCalm, size: CGSize = UIScreen.main.bounds.size,
+    init(_ scene: LoginShow.Scene, isCalm: Bool? = nil, size: CGSize = UIScreen.main.bounds.size,
          still: ((inout LoginShow) -> Void)? = nil) {
         self.scene = scene
         self.size = size
         phrases = LoginPhrase.order(phone: DialLanguage.uiLanguage)
         isStill = still != nil
         let layout = LoginShow.Layout(width: size.width, height: size.height)
-        show = LoginShow(scene, phrases: phrases, layout: layout, isCalm: isCalm)
+        show = LoginShow(scene, phrases: phrases, layout: layout, isCalm: isCalm ?? Self.prefersCalm)
         measure(layout)
         if isStill { for index in texts.indices { measure(index) } }
         still?(&show)
