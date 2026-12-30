@@ -13,6 +13,9 @@ public struct CapsuleNotice: Equatable, Sendable {
         case planEnding, planEnded
         /// 用了百分之多少：外圈是进度，中间只放数字。
         case usage(Int)
+        case volumeLow
+        /// 连着耳机：怎么戴、哪边在出声，见 `HeadphoneCapsule`。
+        case headphones(HeadphoneFace)
     }
 
     public enum Tone: Equatable, Sendable {
@@ -56,6 +59,9 @@ public struct CapsuleNotice: Equatable, Sendable {
     /// 展开以后几秒没人碰就收成圆；nil 是一直开着，或者像「已保存」那样自己消失。
     /// 专注时商标键被胶囊占着，「用量已用完」也要收，不然键点不到。
     public func dwell(isFocused: Bool) -> Double? {
+        if let headphones { return headphones.dwell }
+        // 说一声就自己消失，不收成圆。
+        if icon == .volumeLow { return nil }
         guard tone != .success, collapses || isFocused else { return nil }
         return action == nil ? Self.glance : 4
     }
@@ -64,6 +70,8 @@ public struct CapsuleNotice: Equatable, Sendable {
 
     public static let saved = CapsuleNotice(text: "录音已保存到本机", icon: .check, tone: .success, collapses: false)
     public static let connecting = CapsuleNotice(text: "正在连接", icon: .spinner, tone: .neutral)
+    /// 「只有我戴」时放给对方听的扬声器快没声了（2026-12-30 Ralph 定）。
+    public static let quiet = CapsuleNotice(text: "手机音量太小", icon: .volumeLow, tone: .neutral, collapses: false)
     public static let recordingCut = CapsuleNotice(
         text: "录音未完整保存", icon: .recordingCut, tone: .danger, action: .dismiss, actionTitle: "知道了",
         explanation: "这台手机的存储空间可能不足。已录制的部分保留在存档中。")
@@ -74,13 +82,17 @@ public struct CapsuleNotice: Equatable, Sendable {
         text: "云端历史已满", icon: .cloudFull, tone: .warning, action: .openArchive, actionTitle: "去清理",
         explanation: "新的文字照常保存在这台手机里，只是还没同步到云端。删除一些旧记录后，会自动补上。")
 
+    /// 用完了：翻译被服务器拒绝时回的这句，查到用量满了也用它说明。
+    private static let usedUp = "当前账户没有可用时长"
+
     /// 用量到 80% 才提醒；90% 起变红；用完后一直展开。
     public static func usage(percent: Int) -> CapsuleNotice? {
         guard percent >= 80 else { return nil }
         let percent = min(percent, 100)
         let text = percent >= 100 ? "用量已用完" : (percent >= 90 ? "用量即将用完" : "剩余用量不多")
         return CapsuleNotice(text: text, icon: .usage(percent), tone: percent >= 90 ? .danger : .warning,
-                             action: .showUsage, actionTitle: "查看", collapses: percent < 100)
+                             action: .showUsage, actionTitle: "查看",
+                             explanation: percent >= 100 ? usedUp : nil, collapses: percent < 100)
     }
 
     // MARK: - 出错
@@ -116,10 +128,7 @@ public struct CapsuleNotice: Equatable, Sendable {
             notice.explanation = failure.explanation
             notice.collapses = false
             return notice
-        case "当前账户没有可用时长":
-            var notice = usage(percent: 100)!
-            notice.explanation = failure.title
-            return notice
+        case usedUp: return usage(percent: 100)!
         default: return warning(failure.title, .alert)
         }
     }

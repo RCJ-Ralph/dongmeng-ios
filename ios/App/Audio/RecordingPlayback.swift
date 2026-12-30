@@ -9,6 +9,11 @@ final class RecordingPlayback: NSObject, ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
 
+    /// 放到头以后还有没有下一段：有就先不把手机的声音还回去，中间不会漏进别的 App 的音乐。
+    var hasNext: (() -> Bool)?
+    /// 自己放到头了；按暂停、来电话不算。
+    var onFinish: (() -> Void)?
+
     private var player: AVAudioPlayer?
     private var url: URL?
     private var ticking: Task<Void, Never>?
@@ -67,6 +72,12 @@ final class RecordingPlayback: NSObject, ObservableObject {
         }
     }
 
+    func playFromStart() {
+        player?.currentTime = 0
+        position = 0
+        play()
+    }
+
     func pause() {
         guard isPlaying else { return }
         player?.pause()
@@ -95,10 +106,16 @@ final class RecordingPlayback: NSObject, ObservableObject {
 
     func skip(_ seconds: Double) { seek(to: (isPlaying ? player?.currentTime ?? position : position) + seconds) }
 
-    private func finish() {
+    private func finish(releases: Bool = true) {
         isPlaying = false
         ticking?.cancel()
         ticking = nil
+        if releases { release() }
+    }
+
+    /// 不放了，把手机的声音还回去。
+    func release() {
+        guard !isPlaying else { return }
         // 收音已经把音频会话拿走了，就不能再关。
         if AVAudioSession.sharedInstance().category == .playback { AudioSessionSetup.deactivate() }
     }
@@ -108,8 +125,9 @@ extension RecordingPlayback: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             guard player === self.player, self.isPlaying else { return }
-            self.finish()
+            self.finish(releases: self.hasNext?() != true)
             self.position = self.duration
+            self.onFinish?()
         }
     }
 }

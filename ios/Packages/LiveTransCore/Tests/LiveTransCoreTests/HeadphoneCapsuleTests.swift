@@ -1,0 +1,238 @@
+import XCTest
+@testable import LiveTransCore
+
+/// 耳机那团和状态提醒在同一行里怎么排（2026-12-30 Ralph 看过小样定的）。
+final class HeadphoneCapsuleTests: XCTestCase {
+    private let red = CapsuleNotice.failure("登录已过期"), yellow = CapsuleNotice.failure("翻译连接超时"), grey = CapsuleNotice.connecting
+    private let face = HeadphoneCapsule.Scene.face(canSplit: true)
+
+    private func open(_ notice: CapsuleNotice) -> NoticeQueue.Front { .init(notice: notice, isCircle: false, turn: 1) }
+    private func circle(_ notice: CapsuleNotice) -> NoticeQueue.Front { .init(notice: notice, isCircle: true, turn: 1) }
+    private func shown(_ capsule: HeadphoneCapsule, _ front: NoticeQueue.Front? = nil, use: HeadphoneUse = .onlyMe) -> NoticeQueue.Front? {
+        capsule.first(front, use: use)
+    }
+
+    private func connected(_ scene: HeadphoneCapsule.Scene? = nil, asked: Bool = false, asks: Bool = true, _ front: NoticeQueue.Front? = nil,
+                           isBusy: Bool = false) -> HeadphoneCapsule {
+        var capsule = HeadphoneCapsule(hasAsked: asked)
+        capsule.connect(scene ?? face, asks: asks, front: front, isBusy: isBusy)
+        return capsule
+    }
+
+    func testColoursAreWhatTheTestsAssume() {
+        XCTAssertEqual(red.tone, .danger)
+        XCTAssertEqual(yellow.tone, .warning)
+        XCTAssertGreaterThan(grey.urgency, yellow.urgency)
+        XCTAssertEqual(CapsuleNotice.saved.tone, .success)
+    }
+
+    func testNothingWithoutHeadphones() {
+        let capsule = HeadphoneCapsule()
+        XCTAssertNil(shown(capsule))
+        XCTAssertEqual(shown(capsule, open(red)), open(red), "没连耳机和现在一样")
+        XCTAssertNil(capsule.second(circle(red)))
+    }
+
+    func testFirstTimeHasBothNamesAndStaysLonger() {
+        var capsule = connected()
+        XCTAssertEqual(shown(capsule)?.isCircle, false)
+        XCTAssertEqual(shown(capsule)?.notice.headphones?.layout, .full)
+        XCTAssertEqual(shown(capsule)?.notice.dwell(isFocused: false), 7)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule)?.isCircle, true, "没选，7 秒后收成小圆")
+        XCTAssertEqual(shown(capsule)?.notice.headphones?.layout, .full, "收的路上样子不变")
+        capsule.disconnect()
+        XCTAssertNil(shown(capsule))
+        capsule.connect(face, asks: true, front: nil, isBusy: false)
+        XCTAssertEqual(shown(capsule)?.notice.headphones?.layout, .short, "以后没选中的只留图标")
+        XCTAssertEqual(shown(capsule)?.notice.dwell(isFocused: true), 4)
+    }
+
+    /// 一分钟内断开又连回来，和单声道的耳机：只有小圆。
+    func testOnlyACircle() {
+        let back = connected(asks: false), mono = connected(.face(canSplit: false))
+        for capsule in [back, mono] {
+            XCTAssertEqual(shown(capsule)?.isCircle, true)
+            XCTAssertFalse(capsule.isDue(front: nil, isBusy: false, isHeld: false))
+        }
+        XCTAssertEqual(shown(mono, use: .oneEach)?.notice.headphones?.use, .onlyMe)
+        XCTAssertEqual(shown(mono)?.notice.headphones?.canChoose, false)
+    }
+
+    func testChannelsChangingDoesNotAskAgain() {
+        var capsule = connected()
+        capsule.fold()
+        capsule.change(.face(canSplit: false))
+        XCTAssertFalse(capsule.isOpen)
+        capsule.change(face)
+        XCTAssertFalse(capsule.isOpen)
+        XCTAssertFalse(capsule.isDue(front: nil, isBusy: false, isHeld: false))
+    }
+
+    func testChoosingOneEachTellsWhichEar() {
+        var capsule = connected()
+        let turn = shown(capsule)?.turn
+        capsule.choose(.oneEach, changed: true)
+        XCTAssertNotEqual(shown(capsule, use: .oneEach)?.turn, turn, "停留时间从头算")
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.notice.headphones?.dwell, HeadphoneCapsule.chosenDwell)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.notice.headphones?.isTip, true)
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.notice.headphones?.dwell, 2.5)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.isCircle, true)
+        // 本来就是「一人一只」，又点了一下：不再提示。
+        capsule.ask()
+        capsule.choose(.oneEach, changed: false)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.isCircle, true)
+        capsule.ask()
+        capsule.choose(.onlyMe, changed: true)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule)?.isCircle, true, "「只有我戴」不用提示")
+    }
+
+    func testSoloOnlyTells() {
+        var capsule = connected(.solo)
+        XCTAssertEqual(shown(capsule, use: .oneEach)?.notice.headphones?.layout, .solo)
+        XCTAssertEqual(shown(capsule)?.notice.headphones?.canChoose, false)
+        XCTAssertEqual(shown(capsule)?.notice.dwell(isFocused: false), 2.4)
+        capsule.rest()
+        XCTAssertEqual(shown(capsule)?.isCircle, true, "一直留着小圆")
+        XCTAssertFalse(capsule.hasAsked, "单向没让人选，不算问过")
+    }
+
+    func testTalkingFoldsRightAway() {
+        var capsule = connected()
+        capsule.fold()
+        XCTAssertFalse(capsule.isOpen)
+        XCTAssertTrue(capsule.hasAsked)
+    }
+
+    func testMoreUrgentTakesOverAndHeadphonesAskAgain() {
+        for notice in [red, yellow] {
+            var capsule = connected()
+            capsule.update(front: open(notice), isHeld: false, isBusy: false)
+            XCTAssertEqual(shown(capsule, open(notice)), open(notice))
+            XCTAssertNil(capsule.second(open(notice)))
+            XCTAssertFalse(capsule.isDue(front: open(notice), isBusy: false, isHeld: false))
+            capsule.update(front: nil, isHeld: false, isBusy: false)
+            XCTAssertTrue(capsule.isDue(front: nil, isBusy: false, isHeld: false), "没选过，点掉以后再问一次")
+            XCTAssertFalse(capsule.isDue(front: nil, isBusy: true, isHeld: false), "有人在说话先不出来")
+            capsule.ask()
+            XCTAssertTrue(capsule.isOpen)
+        }
+        var capsule = connected(asked: true)
+        capsule.update(front: open(red), isHeld: false, isBusy: false)
+        capsule.update(front: nil, isHeld: false, isBusy: false)
+        XCTAssertFalse(capsule.isDue(front: nil, isBusy: false, isHeld: false), "选过的不再问")
+    }
+
+    func testGreyWaits() {
+        var capsule = connected()
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertTrue(capsule.isOpen, "「正在连接」不抢")
+        capsule.fold()
+        capsule.update(front: open(grey), isHeld: false, isBusy: true)
+        XCTAssertNotNil(shown(capsule, open(grey))?.notice.headphones, "有人在说，也等着")
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertEqual(shown(capsule, open(grey)), open(grey))
+    }
+
+    func testSavedIsSkippedWhileOpen() {
+        var capsule = connected()
+        capsule.update(front: open(.saved), isHeld: false, isBusy: false)
+        capsule.fold()
+        capsule.update(front: open(.saved), isHeld: false, isBusy: false)
+        XCTAssertNotNil(shown(capsule, open(.saved))?.notice.headphones, "这一次不说了")
+        capsule.update(front: nil, isHeld: false, isBusy: false)
+        capsule.update(front: open(.saved), isHeld: false, isBusy: false)
+        XCTAssertEqual(shown(capsule, open(.saved)), open(.saved), "下一次照常说")
+    }
+
+    func testNothingSwapsUnderAFinger() {
+        var capsule = connected()
+        capsule.update(front: open(red), isHeld: true, isBusy: false)
+        XCTAssertTrue(capsule.isOpen)
+        capsule.update(front: open(red), isHeld: false, isBusy: false)
+        XCTAssertFalse(capsule.isOpen)
+    }
+
+    func testTwoCirclesSideBySide() {
+        var capsule = connected()
+        XCTAssertNil(capsule.second(circle(yellow)), "展开着的时候只有它")
+        capsule.fold()
+        XCTAssertNotNil(shown(capsule, circle(yellow))?.notice.headphones)
+        XCTAssertEqual(capsule.second(circle(yellow)), yellow)
+        // 点了提醒圆：有人在说也拉开。
+        capsule.yield()
+        capsule.update(front: open(yellow), isHeld: true, isBusy: true)
+        XCTAssertEqual(shown(capsule, open(yellow)), open(yellow))
+    }
+
+    func testWaitsForWhatIsAlreadyThere() {
+        for capsule in [connected(open(yellow)), connected(circle(red)), connected(isBusy: true)] {
+            XCTAssertFalse(capsule.isOpen)
+        }
+        var capsule = connected(open(yellow))
+        capsule.update(front: circle(yellow), isHeld: false, isBusy: false)
+        XCTAssertTrue(capsule.isDue(front: circle(yellow), isBusy: false, isHeld: false), "黄的收成圆就算看过")
+        XCTAssertFalse(connected(circle(red)).isDue(front: circle(red), isBusy: false, isHeld: false), "红的没点掉不问")
+    }
+
+    func testFocusKeepsNoCircle() {
+        var capsule = connected()
+        XCTAssertNotNil(capsule.first(nil, use: .onlyMe, isFocused: true)?.notice.headphones, "专注时也让他选")
+        capsule.fold()
+        XCTAssertNil(capsule.first(nil, use: .onlyMe, isFocused: true))
+        XCTAssertEqual(capsule.first(circle(yellow), use: .onlyMe, isFocused: true), circle(yellow))
+        XCTAssertNil(capsule.second(circle(yellow), isFocused: true))
+    }
+
+    func testLitSides() {
+        XCTAssertTrue(HeadphoneFace(use: .onlyMe, sounding: [.bothEars]).isLeftLit)
+        let both = HeadphoneFace(use: .oneEach, sounding: [.leftEar, .rightEar]), speaker = HeadphoneFace(use: .onlyMe, sounding: [.speaker])
+        XCTAssertTrue(both.isLeftLit && both.isRightLit)
+        XCTAssertFalse(speaker.isLeftLit || speaker.isRightLit, "从扬声器出来的，耳机不亮")
+        XCTAssertFalse(HeadphoneFace(use: .oneEach, sounding: [.rightEar]).isLeftLit)
+    }
+
+    // MARK: - 推白键
+
+    /// 每 0.01 秒一步，从 `from` 挪到 `to`，松手前停 `rest` 秒。
+    private func slide(from: CGFloat, to: CGFloat, steps: Int, knob: CGFloat, rest: Double = 0, isCancelled: Bool = false) -> HeadphoneUse? {
+        var slide = HeadphoneSlide(at: from, time: 0, isCircle: false), time = 0.0
+        for step in 1...steps {
+            time = Double(step) * 0.01
+            let x = from + (to - from) * CGFloat(step) / CGFloat(steps)
+            if slide.starts(at: x) { slide.begin(at: x, time: time, knob: knob) }
+            if slide.isSliding { _ = slide.move(to: x, time: time, run: 108) }
+        }
+        return slide.isSliding ? slide.end(time: time + rest, isCancelled: isCancelled).use : nil
+    }
+
+    func testATinyMoveIsATap() {
+        XCTAssertNil(slide(from: 100, to: 97, steps: 5, knob: 1))
+    }
+
+    func testFollowsTheFinger() {
+        var slide = HeadphoneSlide(at: 200, time: 0, isCircle: false)
+        XCTAssertTrue(slide.starts(at: 195))
+        slide.begin(at: 195, time: 0.01, knob: 1)
+        XCTAssertEqual(slide.move(to: 195, time: 0.02, run: 108).knob, 1, "刚开始不跳")
+        XCTAssertEqual(slide.move(to: 141, time: 0.5, run: 108).knob, 0.5, accuracy: 0.001)
+    }
+
+    /// 滑过四成就换，慢慢松手；不到就回去。
+    func testPastFourTenths() {
+        XCTAssertEqual(slide(from: 200, to: 145, steps: 60, knob: 1, rest: 0.2), .oneEach)
+        XCTAssertEqual(slide(from: 200, to: 165, steps: 60, knob: 1, rest: 0.2), .onlyMe)
+        XCTAssertEqual(slide(from: 100, to: 155, steps: 60, knob: 0, rest: 0.2), .onlyMe)
+        XCTAssertEqual(slide(from: 100, to: 135, steps: 60, knob: 0, rest: 0.2), .oneEach)
+    }
+
+    func testAQuickFlickCounts() {
+        XCTAssertEqual(slide(from: 200, to: 175, steps: 4, knob: 1), .oneEach)
+        XCTAssertEqual(slide(from: 200, to: 175, steps: 4, knob: 1, rest: 0.2), .onlyMe, "停住再松手不算拨")
+        XCTAssertEqual(slide(from: 200, to: 120, steps: 4, knob: 1, isCancelled: true), .onlyMe, "被系统打断的按原来的")
+    }
+}

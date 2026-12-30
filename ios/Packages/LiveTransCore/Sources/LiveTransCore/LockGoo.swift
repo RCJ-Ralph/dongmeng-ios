@@ -62,8 +62,9 @@ public struct LockGoo: Equatable, Sendable {
     }
 
     /// `distance`：两个圆心隔多远。`length`：话筒中间直的那一段。`cut`：0 连着，1 刚断，2 尖角收完。`neck`：连着时脖子半高。
+    /// `waist`：不按距离算，中间就这么高（半高）。
     public init(micRadius r1: CGFloat, lockRadius r2: CGFloat, distance d: CGFloat, length: CGFloat, cut: CGFloat, neck: CGFloat,
-                tail: CGFloat = 0) {
+                tail: CGFloat = 0, waist fixed: CGFloat? = nil) {
         micRadius = r1
         lockRadius = r2
         distance = d
@@ -82,7 +83,7 @@ public struct LockGoo: Equatable, Sendable {
         let k = 0.28 * r1 * r1 * t * t
         let soft = (y + (y * y + k * k).squareRoot()) / 2 - max(0, y)
         let joined = 1 - min(1, cut)
-        let h = min(r1 - 0.5, (max(0, y) + (soft + thick * thick) * joined * joined).squareRoot())
+        let h = fixed ?? min(r1 - 0.5, (max(0, y) + (soft + thick * thick) * joined * joined).squareRoot())
         waist = h
         let c = a * a - r1 * r1 + h * h
         let e = r1 - h - a * b
@@ -162,7 +163,8 @@ public struct LockGoo: Equatable, Sendable {
                         points.append(CGPoint(x: last.x + (arc.from.x - last.x) * x, y: last.y + (arc.from.y - last.y) * x))
                     }
                 }
-                let count = max(1, Int((abs(arc.turn) / 0.11).rounded(.up)))
+                // 很平的长弧也要够密，不然挪到弯线上还是直的。
+                let count = max(1, Int((abs(arc.turn) * max(1 / 0.11, arc.radius / 6)).rounded(.up)))
                 for step in 0...count {
                     let angle = arc.start + arc.turn * CGFloat(step) / CGFloat(count)
                     points.append(CGPoint(x: arc.center.x + arc.radius * cos(angle), y: arc.center.y + arc.radius * sin(angle)))
