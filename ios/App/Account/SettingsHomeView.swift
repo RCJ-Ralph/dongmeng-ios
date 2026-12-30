@@ -19,10 +19,13 @@ struct SettingsHomeView: View {
     @State private var showPlans = false
     /// 用量全屏打开（2026-12-16 Ralph：用量几页图表多，弹窗里太挤）。
     @State private var showUsage = false
+    @AppStorage(SoloVoice.key) private var speaksSolo = true
+    @AppStorage(DuoTalk.leftKey) private var isLeftHanded = false
+    @AppStorage(HeadphoneUse.key) private var headphoneUse = HeadphoneUse.onlyMe
 
     private typealias L = SettingsMetrics
 
-    enum Destination: Hashable { case profile, security, about }
+    enum Destination: Hashable { case profile, custom, headphones, security, about }
 
     var body: some View {
         GeometryReader { proxy in
@@ -30,8 +33,8 @@ struct SettingsHomeView: View {
             NavigationStack {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
-                        header(u)
                         accountCard(u)
+                            .edgeBlurred()
                             // 关闭键底 → 账户卡顶 26。
                             .padding(.top, 26 * u)
                         SettingsSection(title: "账户") {
@@ -52,6 +55,27 @@ struct SettingsHomeView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.usage")
+                        }
+                        SettingsSection(title: "翻译") {
+                            NavigationLink(value: Destination.custom) {
+                                SettingsRow(title: "自定义", value: app.preferences.current.startMode == .faceToFace ? "面对面" : "单向翻译",
+                                            valueIcon: AnyView(ModeIcon(isFaceToFace: app.preferences.current.startMode == .faceToFace, color: LT.Color.secondary, lineWidth: 1.6)),
+                                            icon: AnyView(FigmaIcon.sliders()))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.custom")
+                            SettingsDivider()
+                            SettingsToggleRow(title: "单向翻译念出译文", icon: AnyView(FigmaIcon.speaker()), isOn: $speaksSolo)
+                                .accessibilityIdentifier("settings.soloVoice")
+                            SettingsDivider()
+                            SettingsToggleRow(title: "短频快用左手", icon: AnyView(FigmaIcon.hand()), isOn: $isLeftHanded)
+                                .accessibilityIdentifier("settings.leftHand")
+                            SettingsDivider()
+                            NavigationLink(value: Destination.headphones) {
+                                SettingsRow(title: "面对面戴耳机", value: headphoneUse.title, icon: AnyView(HeadphoneIcon(color: LT.Color.text)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.headphones")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -75,26 +99,37 @@ struct SettingsHomeView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.logout")
                         }
+                        #if PERF_PANEL
+                        if PerfPanel.isOffered { PerfSection() }
+                        #endif
                         Color.clear.frame(height: 32 * u)
                     }
                     .frame(width: proxy.size.width, alignment: .leading)
                 }
+                // 标题和关闭键停在顶上，内容从后面滑过去，和二级页一样。
+                .edgeHeader(EdgeLine(y: (L.closeTop + L.close) * u, unit: u)) { header(u) }
                 .environment(\.settingsUnit, u)
                 .background(LT.Color.page)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Destination.self) { destination in
                     switch destination {
                     case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
+                    case .custom: CustomPage(store: app.preferences)
+                    case .headphones: HeadphonePage(phones: app.translator.headphones)
                     case .security: AccountSecurityPage(model: model)
                     case .about: AppAboutPage()
                     }
                 }
             }
         }
-        // 拖动条用系统的：固定在弹窗顶上，推进二级页（个人资料、安全…）也一直在；用量是全屏打开的，不在这个弹窗里，提示下拉能关掉整个设置（Ralph 2026-12-16：每页都加）。
-        .presentationDragIndicator(.visible)
-        .presentationBackground(LT.Color.page)
+        // 整个设置全屏打开，下级页在里面往左推（2026-12-28 Ralph：「每一个下级界面都弄成全屏显示」）。
         .task { await model.refresh() }
+        .onChange(of: speaksSolo) { _, speaks in app.translator.soloVoiceChanged(speaks: speaks) }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { VoiceProbe(translator: app.translator) }
+        #endif
+        // 在这里买成了套餐，「订阅」「用量」两行跟着换。
+        .onChange(of: app.planChanges) { _, _ in Task { await model.refresh() } }
         .fullScreenCover(isPresented: $showUsage) {
             NavigationStack {
                 AccountUsagePage(model: model)
@@ -102,8 +137,8 @@ struct SettingsHomeView: View {
             }
             .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showPlans) {
-            PlansView(store: app.subscriptions, onClose: { showPlans = false })
+        .fullScreenCover(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }
         // 数据跟着弹窗一起给：分成「开没开」和「内容」两个状态时，打开的那一下内容还是空的，盖着一层什么都没有。
         .fullScreenCover(item: $unsynced, onDismiss: { if leaving { logout() } }) { unsynced in
@@ -123,7 +158,7 @@ struct SettingsHomeView: View {
 
     private func askToLogout() {
         leaving = false
-        if let lost = app.history.unsynced { showLosing(lost) } else { confirmLogout = true }
+        if let lost = app.history.unsynced(onScreen: app.translator.unsavedCount) { showLosing(lost) } else { confirmLogout = true }
     }
 
     /// 弹窗自己淡入淡出，不要系统那下从底部滑上来。
@@ -138,7 +173,7 @@ struct SettingsHomeView: View {
         Task { await app.logout() }
     }
 
-    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17。拖动条是系统的（presentationDragIndicator）
+    // MARK: 顶部：关闭键 44（圆形，X 18）、居中标题「设置」Bold 17
 
     private func header(_ u: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
@@ -177,13 +212,11 @@ struct SettingsHomeView: View {
                 .frame(width: 43 * u, height: 43 * u)
                 .padding(.leading, 15 * u)
                 VStack(alignment: .leading, spacing: 2 * u) {
-                    Text(email)
-                        .font(LTFont.hanFixed(L.title * u))
+                    ProjectText.mixed(email, size: L.title * u, latin: true)
                         .foregroundStyle(LT.Color.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    Text(subtitle)
-                        .font(LTFont.hanFixed(15 * u))
+                    ProjectText.mixed(subtitle, size: 15 * u, latin: true)
                         .foregroundStyle(LT.Color.secondary)
                         .lineLimit(1)
                 }
@@ -260,3 +293,28 @@ struct UsageCloseButton: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+/// 界面测试（`-LTVoiceFeed solo|face`）：设置开着时一直当作有译音送来，把放没放、收音停没停写在读屏元素 debug.voice 上。
+private struct VoiceProbe: View {
+    let translator: TranslationController
+    @State private var text = ""
+
+    var body: some View {
+        if let kind = UserDefaults.standard.string(forKey: "LTVoiceFeed") {
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel("译音记录")
+                .accessibilityValue(text)
+                .accessibilityIdentifier("debug.voice")
+                .task {
+                    while !Task.isCancelled {
+                        let now = translator.feedVoiceForTest(isFace: kind == "face")
+                        text = (now.isPlaying ? "在念" : "没念") + (now.isDeaf ? "，没在听" : "，在听")
+                        try? await Task.sleep(for: .seconds(0.25))
+                    }
+                }
+        }
+    }
+}
+#endif

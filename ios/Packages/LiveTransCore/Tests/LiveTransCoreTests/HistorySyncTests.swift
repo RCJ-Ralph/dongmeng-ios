@@ -15,6 +15,10 @@ private actor FakeCloud: HistoryCloud {
     private var maxTurns: Int
     private let namesOperation: Bool
     private var isOffline = false
+    /// 上传卡住太久，服务器等不下去了。
+    private var isStuck = false
+    /// 这几句的内容服务器不收（400）；nil 是什么都不收。
+    private var refusedTexts: Set<String>? = []
 
     init(maxTurns: Int, namesOperation: Bool = false) {
         self.maxTurns = maxTurns
@@ -22,7 +26,9 @@ private actor FakeCloud: HistoryCloud {
     }
 
     func setOffline(_ value: Bool) { isOffline = value }
+    func setStuck(_ value: Bool) { isStuck = value }
     func setMaxTurns(_ value: Int) { maxTurns = value }
+    func setRefusedTexts(_ value: Set<String>?) { refusedTexts = value }
     func texts() -> [String] {
         turns.compactMap { HistoryTurnRecord(id: $0.id, payload: Data(base64Encoded: $0.payload) ?? Data())?.sourceText }
     }
@@ -33,6 +39,7 @@ private actor FakeCloud: HistoryCloud {
     func pushHistory(_ operations: [HistoryOperation]) async throws -> [Int64] {
         if isOffline { throw URLError(.notConnectedToInternet) }
         pushes.append(operations)
+        if isStuck { throw CloudAPIError(statusCode: 408, code: "request_timeout") }
         for operation in operations {
             do { try apply(operation) } catch var error as CloudAPIError {
                 if namesOperation { error.operationId = operation.operationId }
@@ -45,8 +52,11 @@ private actor FakeCloud: HistoryCloud {
     private func apply(_ operation: HistoryOperation) throws {
         guard !seen.contains(operation.operationId) else { return }
         let session = operation.sessionId ?? ""
+        guard let refusedTexts else { throw CloudAPIError(statusCode: 400, code: "invalid_request") }
         switch operation.kind {
         case .turnUpsert:
+            let text = HistoryTurnRecord(id: operation.turnId ?? "", payload: Data(base64Encoded: operation.payload ?? "") ?? Data())?.sourceText
+            if let text, refusedTexts.contains(text) { throw CloudAPIError(statusCode: 400, code: "invalid_request") }
             if sessions[session]?.isDeleted == true { throw CloudAPIError(statusCode: 409, code: "conflict") }
             if !turns.contains(where: { $0.id == operation.turnId }) {
                 guard turns.count < maxTurns else { throw CloudAPIError(statusCode: 409, code: "history_limit_exceeded") }
@@ -120,11 +130,11 @@ private final class Phone: HistorySyncHost {
         file.save(library) { XCTFail("写不进去") }
     }
 
-    func say(_ text: String, in session: String, project: String? = nil) {
+    func say(_ text: String, in session: String, project: String? = nil, isAdded: Bool = false, isKept: Bool = false) {
         update { library in
             XCTAssertTrue(library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: text,
                                                            translatedText: "T", completedAt: clock),
-                                         sessionId: session, kind: .solo, startedAt: clock, projectId: project), text)
+                                         sessionId: session, kind: .solo, startedAt: clock, projectId: project, isAdded: isAdded, isKept: isKept), text)
         }
         clock += 1
     }
@@ -324,10 +334,6 @@ final class HistorySyncTests: XCTestCase {
         }
         try await phone.exchange(cloud)
         XCTAssertEqual(phone.library.unsyncedTurnCount, total)
-        // 界面上每说一句要算的：不能慢到掉帧。
-        let started = Date()
-        for _ in 0..<20 { _ = phone.library.nextBatch(includesProjects: true) }
-        XCTAssertLessThan(Date().timeIntervalSince(started) / 20, 0.05)
         await cloud.setMaxTurns(10_000)
         phone.update { $0.delete("old") }
         let before = await cloud.pushes.count
@@ -337,6 +343,114 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertLessThanOrEqual(pushes - before, total / 100 + 2)
         XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
         XCTAssertEqual(phone.library.sessions.reduce(0) { $0 + $1.turns.count }, total)
+    }
+
+    /// 界面上每说一句都要算一次：等着的句子多四倍，用时也该差不多四倍。
+    /// 测试机有快有慢，不看用了多少秒，只看多出来几倍；每种量二十次取最快的，别的活打断了也不要紧。
+    func testMoreWaitingSentencesDoNotSlowEachOther() async throws {
+        let few = try await waiting(1000), many = try await waiting(4000)
+        let growth = Self.quickest { _ = many.nextBatch(includesProjects: true) } / Self.quickest { _ = few.nextBatch(includesProjects: true) }
+        XCTAssertLessThan(growth, 8, "句子多四倍，用时多了 \(growth) 倍")
+    }
+
+    /// 上面那条量得出毛病：每一句都从头找一遍时，多四倍就慢十几倍。
+    func testGrowthCatchesSearchingFromTheStart() {
+        func slow(_ count: Int) -> TimeInterval {
+            let ids = (0..<count).map { "s\($0)" }
+            return Self.quickest(3) { XCTAssertEqual(ids.filter { ids.contains($0) }.count, count) }
+        }
+        XCTAssertGreaterThan(slow(2000) / slow(500), 8)
+    }
+
+    private static func quickest(_ times: Int = 20, _ body: () -> Void) -> TimeInterval {
+        (0..<times).map { _ in
+            let started = DispatchTime.now().uptimeNanoseconds
+            body()
+            return TimeInterval(DispatchTime.now().uptimeNanoseconds - started) / 1e9
+        }.min() ?? 0
+    }
+
+    /// 云端满着，还有 `count` 句等着推。
+    private func waiting(_ count: Int) async throws -> HistoryLibrary {
+        let (phone, cloud) = try await fullPhone()
+        phone.update { library in
+            for index in 0..<count {
+                library.record(HistoryTurnRecord(id: "n\(index)", sourceLanguage: "zh", targetLanguage: "en", sourceText: "\(index)",
+                                                 translatedText: "T", completedAt: phone.clock.addingTimeInterval(Double(index))),
+                               sessionId: "s\(index / 50)", kind: .solo, startedAt: phone.clock)
+            }
+        }
+        try await phone.exchange(cloud)
+        XCTAssertEqual(phone.library.unsyncedTurnCount, count)
+        return phone.library
+    }
+
+    /// 旧服务器回 400 不说是哪一句：对半分着找出来，只跳过那一句，别的都上去，顺序不变。
+    func testUnnamedRejectionSkipsOnlyThatSentence() async throws {
+        for bad in [0, 137, 249] {
+            let phone = newPhone(), cloud = FakeCloud(maxTurns: 1000)
+            await cloud.setRefusedTexts(["\(bad)"])
+            phone.update { library in
+                for index in 0..<250 {
+                    library.record(HistoryTurnRecord(id: "b\(index)", sourceLanguage: "zh", targetLanguage: "en", sourceText: "\(index)",
+                                                     translatedText: "T", completedAt: phone.clock.addingTimeInterval(Double(index))),
+                                   sessionId: "s", kind: .solo, startedAt: phone.clock)
+                }
+            }
+            try await phone.exchange(cloud)
+            let texts = await cloud.texts(), pushes = await cloud.pushes.count
+            XCTAssertEqual(texts, (0..<250).filter { $0 != bad }.map(String.init), "\(bad)")
+            XCTAssertLessThanOrEqual(pushes, 40, "\(bad)")
+            XCTAssertTrue(phone.library.outbox.isEmpty)
+            XCTAssertEqual(phone.library.unsyncedTurnCount, 1)
+            XCTAssertEqual(phone.library.session("s")?.turns.count, 250, "本机内容不动")
+        }
+    }
+
+    /// 什么都不收是服务器的问题：试几次就停，一句都不丢，好了以后全部补上。
+    func testRejectingEverythingKeepsTheQueue() async throws {
+        for count in [1, 10] {
+            let phone = newPhone(), cloud = FakeCloud(maxTurns: 100)
+            for index in 0..<count { phone.say("\(index)", in: "s") }
+            await cloud.setRefusedTexts(nil)
+            do {
+                try await phone.exchange(cloud)
+                XCTFail("什么都不收")
+            } catch { XCTAssertEqual((error as? CloudAPIError)?.statusCode, 400) }
+            let pushes = await cloud.pushes.count
+            XCTAssertLessThanOrEqual(pushes, 10)
+            XCTAssertEqual(phone.library.outbox.count, count)
+            await cloud.setRefusedTexts([])
+            try await phone.exchange(cloud)
+            let texts = await cloud.texts()
+            XCTAssertEqual(texts, (0..<count).map(String.init))
+            XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
+        }
+    }
+
+    /// 上传卡住（408）是网络慢，不是哪一句不行：一次就停，一条都不跳过，下次照原样全部补上。
+    func testStuckUploadSkipsNothing() async throws {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 1000)
+        for index in 0..<120 { phone.say("\(index)", in: "s") }
+        phone.update { $0.rename("s", to: "标题", at: phone.clock) }
+        let queue = phone.library.outbox
+        await cloud.setStuck(true)
+        for _ in 0..<3 {
+            do {
+                try await phone.exchange(cloud)
+                XCTFail("上传卡住")
+            } catch { XCTAssertEqual((error as? CloudAPIError)?.statusCode, 408) }
+        }
+        let pushes = await cloud.pushes.count
+        XCTAssertEqual(pushes, 3)
+        XCTAssertEqual(phone.library.outbox.map(\.operationId), queue.map(\.operationId))
+        await cloud.setStuck(false)
+        try await phone.exchange(cloud)
+        let texts = await cloud.texts(), title = await cloud.sessions["s"]?.title
+        XCTAssertEqual(texts, (0..<120).map(String.init))
+        XCTAssertEqual(title, "标题")
+        XCTAssertTrue(phone.library.outbox.isEmpty)
+        XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
     }
 
     /// 断网没推上去的也算没同步。
@@ -377,6 +491,140 @@ final class HistorySyncTests: XCTestCase {
     }
 
     /// 点过「去清理」，重开 App 也不再弹；下一次再满才弹。
+    // MARK: - 接着翻的那条在别的设备上被删了
+
+    /// 旧的一条传上去了；点回来，新说一句。
+    private func continuing(leaves: Bool = false) async throws -> (Phone, FakeCloud) {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100, namesOperation: true)
+        phone.say("旧1", in: "old")
+        phone.say("旧2", in: "old")
+        try await phone.exchange(cloud)
+        phone.update { $0.keepWriting(to: "old") }
+        phone.say("新1", in: "old", isAdded: true)
+        if leaves { phone.update { $0.stopWriting() } }
+        return (phone, cloud)
+    }
+
+    private func texts(_ phone: Phone) -> [[String]] { phone.library.sessions.map { $0.turns.map(\.sourceText) } }
+
+    /// 翻到一半，同步来了删除（推新句子时服务器回 409）：刚说的那句另起一条，再说一句也在，两句都传上去。旧句子不回来。
+    func testNewSentencesOutliveADeletionElsewhere() async throws {
+        let (phone, cloud) = try await continuing()
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        let fresh = phone.library.current("old")
+        XCTAssertNotEqual(fresh, "old")
+        XCTAssertEqual(texts(phone), [["新1"]])
+
+        phone.say("新2", in: phone.library.current("old"), isAdded: true)
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1", "新2"]], "同一条，不散成两条")
+        XCTAssertEqual(phone.library.sessions.first?.id, fresh)
+        XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1", "新2"])
+        phone.reopen()
+        XCTAssertEqual(texts(phone), [["新1", "新2"]])
+    }
+
+    /// 这次说的已经传上去、还在屏幕上接着翻：一样留着。
+    func testUploadedSentencesStayWhileStillTalking() async throws {
+        let (phone, cloud) = try await continuing()
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1"])
+    }
+
+    /// 没网时说的，App 关过再开，联网才知道被删了：新句子还在。
+    func testOfflineSentencesOutliveADeletionAfterReopening() async throws {
+        let (phone, cloud) = try await continuing(leaves: true)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        phone.reopen()
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1"])
+    }
+
+    /// 都传上去了、也离开了，后来在别处删掉：是真的不要了，不冒回来。
+    func testFinishedRecordStaysDeleted() async throws {
+        let (phone, cloud) = try await continuing(leaves: true)
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [])
+    }
+
+    /// 在这台手机上自己删的：新句子跟着删，不另起。
+    func testDeletingItHereTakesTheNewSentencesToo() async throws {
+        let (phone, cloud) = try await continuing()
+        phone.update { $0.delete("old") }
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [])
+    }
+
+    /// 同一句后来又存一遍（编号还是原来的），不多出一句；另起的那条又被删，再换一条。
+    func testMovedSentenceIsNotSavedTwice() async throws {
+        let (phone, cloud) = try await continuing()
+        let turn = try XCTUnwrap(phone.library.session("old")?.turns.last)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        let second = phone.library.current("old")
+        phone.update { _ = $0.record(turn, sessionId: second, kind: .solo, startedAt: turn.completedAt, isAdded: true) }
+        XCTAssertEqual(texts(phone), [["新1"]])
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: second)])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        XCTAssertNotEqual(phone.library.current("old"), second)
+        phone.update { _ = $0.record(turn, sessionId: $0.current("old"), kind: .solo, startedAt: turn.completedAt, isAdded: true) }
+        XCTAssertEqual(texts(phone), [["新1"]])
+    }
+
+    /// 一段对话录过音，前面的已经存了、传了，还在屏幕上接着说：那条在别处被删，这一段说的都留着。
+    /// 它不是点回来接着翻的，「最近使用」照旧写第一句。
+    func testRecordedTalkOutlivesADeletionElsewhere() async throws {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100, namesOperation: true)
+        phone.update { $0.keepWriting(to: "talk") }
+        phone.say("一", in: "talk", isKept: true)
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "talk")])
+        try await phone.exchange(cloud)
+        phone.say("二", in: phone.library.current("talk"), isKept: true)
+        XCTAssertEqual(texts(phone), [["一", "二"]])
+        XCTAssertEqual(phone.library.recentSessions().first?.recentSentence, "一")
+        XCTAssertNil(phone.library.sessions.first?.continuedAt)
+
+        phone.update { $0.stopWriting() }
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: phone.library.current("talk"))])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [], "传完、离开了再删，是真的不要了")
+    }
+
+    /// 「最近使用」：接着翻过的提到最前面，写最新的一句和最近的时间；存档里开始的那天不变。
+    func testContinuedRecordComesFirst() {
+        let phone = newPhone()
+        phone.say("甲1", in: "a")
+        phone.say("乙1", in: "b")
+        phone.say("丙1", in: "c")
+        XCTAssertEqual(phone.library.recentSessions().map(\.id), ["c", "b", "a"])
+        let started = phone.library.session("a")?.createdAt
+        phone.clock += 86_400
+        let later = phone.clock
+        phone.say("甲2", in: "a", isAdded: true)
+        phone.reopen()
+        let recents = phone.library.recentSessions()
+        XCTAssertEqual(recents.map(\.id), ["a", "c", "b"])
+        XCTAssertEqual(recents.map(\.recentSentence), ["甲2", "丙1", "乙1"])
+        XCTAssertEqual(recents.first?.usedAt, later)
+        XCTAssertEqual(recents.first?.createdAt, started)
+        XCTAssertEqual(phone.library.visibleSessions().map(\.id), ["c", "b", "a"], "存档的先后不变")
+    }
+
     func testNoticeStaysDismissedUntilTheNextTime() async throws {
         let (phone, cloud) = try await fullPhone()
         phone.say("新", in: "new")

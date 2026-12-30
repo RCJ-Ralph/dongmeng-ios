@@ -1,4 +1,5 @@
 import SwiftUI
+import LiveTransCore
 
 /// 登录 · 输入邮箱。
 /// 设计稿是「邮箱 + 6 位验证码」，但同事的后端现在只有「用户名或邮箱 + 密码」，
@@ -12,11 +13,17 @@ struct EmailLoginView: View {
     @State private var busy = false
     @State private var error: String?
     @FocusState private var focused: Field?
+    /// 手指按在「登录」上。
+    @GestureState private var isPressed = false
+    /// 正在问要不要换账户：键盘收着，这一页停在按下「登录」之前的样子（画板）。
+    private var isAsking: Bool { app.switching != nil }
     private enum Field { case identifier, password }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassCircleButton(systemImage: "chevron.left", action: onBack)
+            GlassCircleButton(action: leave) { FigmaIcon.chevronLeft() }
+                // 正在登录时先不能退：请求取消不干净，人退出去了还会登录进来。
+                .disabled(busy)
                 .accessibilityLabel("返回")
                 .padding(.top, 8)
             Text("用邮箱登录")
@@ -50,27 +57,54 @@ struct EmailLoginView: View {
 
             Spacer()
 
-            Button(action: submit) {
+            Button {
+                // 旁白激活时没有「按下」。按键盘上的「前往」没碰到这枚键，不震（2026-12-30 Jason 定）。
+                if canSubmit { Hand.press() }
+                submit()
+            } label: {
                 ZStack {
-                    if busy { ProgressView().tint(LT.Color.page) }
+                    if busy, !isAsking { ProgressView().tint(LT.Color.page) }
                     else { Text("登录").font(.system(size: 17, weight: .medium)) }
                 }
                 .foregroundStyle(LT.Color.page)
                 .frame(maxWidth: .infinity).frame(height: 52)
-                .background(canSubmit ? LT.Color.primaryButton : LT.Color.disabled, in: Capsule())
+                .background(canSubmit || isAsking ? LT.Color.primaryButton : LT.Color.disabled, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!canSubmit)
+            // 手指一碰到就震，样子还是系统的 .plain。
+            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isPressed) { _, isDown, _ in isDown = true })
+            .onChange(of: isPressed) { _, isDown in
+                guard isDown, canSubmit else { return }
+                // 认手指的那一层在主页上，登录页要自己报：这是新的一次触摸。
+                Hand.touched(at: ProcessInfo.processInfo.systemUptime)
+                Hand.press()
+            }
+            .disabled(!canSubmit && !isAsking)
+            // 转圈时字没了，旁白照样知道这是哪枚键、在做什么。
+            .accessibilityLabel("登录")
+            .accessibilityValue(busy ? "正在登录" : "")
             .padding(.bottom, 12)
         }
         .padding(.horizontal, LT.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(LT.Color.page)
+        .watchesKeyboard()
         .onChange(of: identifier) { error = nil }
         .onChange(of: password) { error = nil }
+        .onChange(of: isAsking) { _, isAsking in if isAsking { focused = nil } }
         // 截图要看完整的一屏，不弹键盘。
         .onAppear { if LaunchScreen.name == nil { focused = .identifier } }
+    }
+
+    private func leave() {
+        #if DEBUG
+        KeyboardLog.note("返回")
+        #endif
+        // 这一页淡出要半秒多，键盘先收，和它一起走。
+        focused = nil
+        Keyboard.drop()
+        onBack()
     }
 
     private var canSubmit: Bool { !busy && !identifier.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }
@@ -92,16 +126,31 @@ struct EmailLoginView: View {
         .frame(height: 52)
         .background(LT.Color.page, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(focused == focus ? LT.Color.accent : LT.Color.divider, lineWidth: 1.1))
+            .stroke(focused == focus || (isAsking && focus == .password) ? LT.Color.accent : LT.Color.divider, lineWidth: 1.1))
     }
 
     private func submit() {
+        guard !busy else { return }
         busy = true
         error = nil
         Task {
-            defer { busy = false }
-            do { try await app.login(identifier: identifier, password: password) }
-            catch { self.error = app.message(for: error) }
+            do {
+                try await app.login(identifier: identifier, password: password)
+                // 成功了：键盘收起，这一页让开（见 `LaunchFlow`）；按钮一直转到看不见，不跳回「登录」。
+                focused = nil
+            } catch is SwitchDeclined {
+                // 点了「取消」：填好的还在，什么都没变。
+                busy = false
+            } catch {
+                busy = false
+                let reason = app.loginMessage(for: error)
+                self.error = reason
+                // 报错出来那一刻一下。在后台等到的不震，回来也不补。
+                let isWrong = (error as? CloudAPIError)?.isWrongPassword == true
+                if UIApplication.shared.applicationState != .background { Hand.play(.refused, share: isWrong ? 1 : HandFeel.softRefusal) }
+                // 红字在输入框下面，旁白的焦点不在那儿，说一声。
+                AccessibilityNotification.Announcement(reason).post()
+            }
         }
     }
 }

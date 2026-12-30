@@ -4,7 +4,7 @@ import LiveTransCore
 /// 录音文件。默认只存在这台手机的 App 文件夹里，不上传（2026-12-25 Ralph 定）。
 ///
 /// 录的时候先写没压缩的 `.pcm`（16 kHz 单声道，一小时约 115 MB）：随写随存，App 中途被关掉也不丢已经录到的。
-/// 停下以后压成 `<会话编号>.m4a`（一小时约 14 MB），压好并确认能读才删掉 `.pcm`。
+/// 停下以后压成 `<会话编号>.<开始时间>.m4a`（一小时约 14 MB），压好并确认能读才删掉 `.pcm`。一条记录可以有好几段。
 struct RecordingFiles: Sendable {
     let folder: URL
 
@@ -23,12 +23,15 @@ struct RecordingFiles: Sendable {
             .appendingPathComponent("Recordings", isDirectory: true)
     }
 
-    func audio(_ sessionId: String) -> URL { folder.appendingPathComponent(sessionId + ".m4a") }
+    /// `fileName`：`RecordingTake.fileName`，或者 `RecordingName.joined`。
+    func audio(_ fileName: String) -> URL { folder.appendingPathComponent(fileName + ".m4a") }
     func raw(_ name: RecordingName) -> URL { folder.appendingPathComponent(name.text + ".pcm") }
 
-    func hasAudio(_ sessionId: String) -> Bool {
-        FileManager.default.fileExists(atPath: audio(sessionId).path)
+    func hasAudio(_ fileName: String) -> Bool {
+        FileManager.default.fileExists(atPath: audio(fileName).path)
     }
+
+    func removeAudio(_ fileName: String) { try? FileManager.default.removeItem(at: audio(fileName)) }
 
     private var contents: [URL] {
         (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -51,6 +54,11 @@ struct RecordingFiles: Sendable {
         }
     }
 
+    /// 这一段换到另一条记录名下。
+    func rename(_ name: RecordingName, to other: RecordingName) {
+        try? FileManager.default.moveItem(at: raw(name), to: raw(other))
+    }
+
     /// 只丢掉这一段没压的声音，已经存好的不动。
     func discard(_ name: RecordingName) { try? FileManager.default.removeItem(at: raw(name)) }
 
@@ -71,26 +79,63 @@ struct RecordingFiles: Sendable {
 
     /// 压成 m4a。失败时 `.pcm` 原样留着，下次打开 App 再压。
     func encode(_ name: RecordingName) throws {
-        let part = folder.appendingPathComponent(name.sessionId + ".part.m4a")
+        try replace(name.take) { try Self.write(raw(name), to: $0) }
+        try? FileManager.default.removeItem(at: raw(name))
+    }
+
+    /// 几段按先后拼成一整段，返回有多长（秒）。有一段读不了就整个不要，原来的分段一个字节都不动。
+    func join(_ takes: [String], as fileName: String) throws -> Double {
+        var frames: AVAudioFramePosition = 0
+        try replace(fileName) { frames = try Self.write(takes.map(audio), to: $0) }
+        return Double(frames) / Double(AudioFormat.sampleRate)
+    }
+
+    /// 先写到旁边，确认能读再换上：中途出错，原来的文件还在。
+    private func replace(_ fileName: String, by write: (URL) throws -> Void) throws {
+        let part = folder.appendingPathComponent(fileName + ".part.m4a")
         try? FileManager.default.removeItem(at: part)
-        try Self.write(raw(name), to: part)
-        guard try AVAudioFile(forReading: part).length > 0 else { throw EncodeError.unreadable }
-        let output = audio(name.sessionId)
+        do {
+            try write(part)
+            guard try AVAudioFile(forReading: part).length > 0 else { throw EncodeError.unreadable }
+        } catch {
+            try? FileManager.default.removeItem(at: part)
+            throw error
+        }
+        let output = audio(fileName)
         try? FileManager.default.removeItem(at: output)
         try FileManager.default.moveItem(at: part, to: output)
-        try? FileManager.default.removeItem(at: raw(name))
+    }
+
+    private static let settings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatMPEG4AAC,
+        AVSampleRateKey: Double(AudioFormat.sampleRate),
+        AVNumberOfChannelsKey: 1,
+        AVEncoderBitRateKey: 32_000,
+    ]
+
+    /// 返回写了多少帧。同样单独一个函数：返回时文件才算写完。
+    private static func write(_ takes: [URL], to output: URL) throws -> AVAudioFramePosition {
+        let file = try AVAudioFile(forWriting: output, settings: settings)
+        var written: AVAudioFramePosition = 0
+        for url in takes {
+            let input = try AVAudioFile(forReading: url)
+            guard input.processingFormat == file.processingFormat,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32_768) else { throw EncodeError.unreadable }
+            while input.framePosition < input.length {
+                try input.read(into: buffer)
+                guard buffer.frameLength > 0 else { break }
+                try file.write(from: buffer)
+                written += AVAudioFramePosition(buffer.frameLength)
+            }
+        }
+        return written
     }
 
     /// 单独一个函数：返回时 `AVAudioFile` 释放，文件才算写完。
     private static func write(_ raw: URL, to output: URL) throws {
         let input = try FileHandle(forReadingFrom: raw)
         defer { try? input.close() }
-        let file = try AVAudioFile(forWriting: output, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: Double(AudioFormat.sampleRate),
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 32_000,
-        ], commonFormat: .pcmFormatInt16, interleaved: true)
+        let file = try AVAudioFile(forWriting: output, settings: settings, commonFormat: .pcmFormatInt16, interleaved: true)
         var done = false
         while !done {
             try autoreleasepool {

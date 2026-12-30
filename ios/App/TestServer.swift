@@ -1,0 +1,132 @@
+#if DEBUG || PREVIEW_BYPASS
+import Foundation
+import LiveTransCore
+
+/// 界面测试用的假服务器（`-LTServer YES`，正式包里没有）：不联网、不碰钥匙串和存档文件，登录、重新登录、买套餐走的都是真的那条路。
+/// `-LTPlan expired|ending`：试用已经到期、还剩 5 小时；买了以后变成订阅。
+/// `-LTLeftover solo|face|both`：屏幕上留着没存的句子。单向 2 句，面对面 3 句。
+/// `-LTLeftoverProject pending|empty`：先有一个项目，`pending` 是这一段定好要放进去。
+/// `-LTFailure <那句话>`：停在这种失败上。
+/// `-LTLogin fail|slow`：密码不对；过 4 秒才回。`timeout`、`offline`：服务器一直不回、没网（邮箱和 Apple 都是）。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
+/// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
+/// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
+/// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
+final class TestServer: HTTPTransport, @unchecked Sendable {
+    static let shared = TestServer()
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "LTServer") }
+
+    static let userID = "11111111-2222-3333-4444-555555555555"
+    static let otherID = "99999999-8888-7777-6666-555555555555"
+    static let project = "测试项目"
+    static let solo = [("第一句单向", "Solo one"), ("第二句单向", "Solo two")]
+    static let face = [("第一句面对面", "Face one"), ("第二句面对面", "Face two"), ("第三句面对面", "Face three")]
+
+    private let lock = NSLock()
+    private var bought: CloudSubscription.Plan?
+
+    static func argument(_ name: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+        return args[index + 1]
+    }
+
+    static var tokens: AuthTokens { forged(for: userID) }
+
+    private static func forged(for user: String) -> AuthTokens {
+        let claims = Data(#"{"sub":"\#(user)"}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        return AuthTokens(accessToken: "test.\(claims).test", refreshToken: "test-refresh")
+    }
+
+    /// 这次登录给谁的令牌。
+    private static var signedIn: AuthTokens {
+        switch argument("-LTLogin") {
+        case "other": forged(for: otherID)
+        case "opaque": AuthTokens(accessToken: "opaque-other", refreshToken: "test-refresh")
+        default: tokens
+        }
+    }
+
+    private static var keeps: String? { argument("-LTKeeps") }
+    /// 关掉以后再打开：不重新摆，看上次留下的。
+    static var isReopened: Bool { keeps == "again" }
+    static var keepsFiles: Bool { keeps != nil }
+    static var showsLedger: Bool { isOn && UserDefaults.standard.bool(forKey: "LTLedger") }
+
+    private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-server", isDirectory: true)
+    static var historyFile: URL? { keeps == nil ? nil : folder.appendingPathComponent("history.json") }
+    static var recordings: URL? {
+        keeps != nil || UserDefaults.standard.bool(forKey: "LTLeavesAudio") ? folder.appendingPathComponent("recordings", isDirectory: true) : nil
+    }
+    static var hasRecordingFiles: Bool {
+        recordings.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }?.isEmpty == false
+    }
+
+    /// 令牌放哪；从头来的先把上次测试留下的收走。
+    static func openStore() -> TokenStore {
+        if !isReopened { try? FileManager.default.removeItem(at: folder) }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard keeps != nil else { return InMemoryTokenStore(tokens) }
+        let store = FileTokenStore(url: folder.appendingPathComponent("tokens.json"))
+        if !isReopened { store.write(keeps == "half" ? forged(for: otherID) : tokens) }
+        return store
+    }
+
+    /// 只放测试用的假令牌。
+    private final class FileTokenStore: TokenStore {
+        private let url: URL
+        init(url: URL) { self.url = url }
+        func read() -> AuthTokens? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(AuthTokens.self, from: $0) } }
+        func write(_ tokens: AuthTokens) { try? JSONEncoder().encode(tokens).write(to: url, options: .atomic) }
+        func clear() { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// 相当于 App Store 付完款、后端认了这一笔。
+    func buy(_ plan: CloudSubscription.Plan) -> CloudSubscription {
+        lock.withLock { bought = plan }
+        return CloudSubscription(plan: plan)
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!
+        if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" { try await Task.sleep(for: .seconds(4)) }
+        if url.path.contains("/auth/") {
+            if Self.argument("-LTLogin") == "timeout" { throw URLError(.timedOut) }
+            if Self.argument("-LTLogin") == "offline" { throw URLError(.notConnectedToInternet) }
+        }
+        let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
+        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther)
+        return (try JSONSerialization.data(withJSONObject: body),
+                HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+
+    private func answer(_ path: String, isOther: Bool) -> (Int, [String: Any]) {
+        let plan = lock.withLock { bought }
+        func date(_ hours: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(hours * 3600)) }
+        switch path {
+        case "auth/login" where Self.argument("-LTLogin") == "fail":
+            return (401, ["error": "invalid_credentials"])
+        case "auth/login", "auth/apple":
+            return (200, ["access_token": Self.signedIn.accessToken, "refresh_token": Self.signedIn.refreshToken])
+        case "auth/refresh":
+            return (200, ["access_token": Self.tokens.accessToken, "refresh_token": Self.tokens.refreshToken])
+        case "users/me":
+            return (200, ["id": isOther ? Self.otherID : Self.userID, "username": "tester"])
+        // `-LTOwned pro` 早就买过；`lost` 查不到（服务器还没有这个接口）。
+        case "subscriptions/current" where Self.argument("-LTOwned") == "lost":
+            return (404, ["error": "not_found"])
+        case "subscriptions/current":
+            return (200, ["plan": plan?.rawValue ?? Self.argument("-LTOwned") ?? "free"])
+        case "account/identity":
+            return (200, ["username": "tester", "email": "tester@example.com"])
+        case "account/overview":
+            let ends: Double = plan != nil ? 720 : Self.argument("-LTPlan") == "ending" ? 5 : -5
+            return (200, ["username": "tester", "usage": ["audio_seconds": 0, "session_count": 0],
+                          "entitlement": ["kind": plan == nil ? "trial" : "subscription", "active": ends > 0,
+                                          "expires_at": date(ends), "remaining_seconds": Int(max(0, ends) * 3600)] as [String: Any]])
+        default:
+            return (404, ["error": "not_found"])
+        }
+    }
+}
+#endif

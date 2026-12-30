@@ -226,6 +226,123 @@ final class NoticeMotionTests: XCTestCase {
         }
     }
 
+    // MARK: - 连着耳机：和提醒同一团（2026-12-30 Ralph 看过小样定的）
+
+    private static let ear = CapsuleNotice.headphones(.init(use: .onlyMe))
+    private static let wide = NoticeMotion.Goal(notice: first, isOpen: true, length: 249)
+    private static let earCircle = NoticeMotion.Goal(notice: ear, length: 160)
+    private static let pair = NoticeMotion.Goal(notice: ear, length: 160, side: first)
+
+    /// 画出来的最左边在哪；和商标键连着时不看它。
+    private func leftmost(_ motion: NoticeMotion, on row: NoticeRow) -> CGFloat {
+        let whole = row.spot(NoticePose(motion, row: row).start).point.x
+        return NoticePair(motion, row: row).map { min(whole, $0.blobs.flatMap(\.outline).map(\.x).min() ?? whole) } ?? whole
+    }
+
+    /// 走到停稳。每一帧最左边都接着上一帧。
+    private func drive(_ motion: inout NoticeMotion, to goal: NoticeMotion.Goal, frames: Int = 240, _ name: String,
+                     each: (NoticeMotion) -> Void = { _ in }) {
+        let row = self.row(0)
+        var left = leftmost(motion, on: row)
+        for frame in 1...frames {
+            let moves = motion.step(1.0 / 60, to: goal)
+            let now = leftmost(motion, on: row)
+            XCTAssertEqual(now, left, accuracy: 36, "\(name) 第 \(frame) 帧跳了")
+            left = now
+            each(motion)
+            if !moves { return }
+        }
+        if frames == 240 { XCTFail("\(name) 4 秒还没停") }
+    }
+
+    /// 换成提醒时不收回商标键：同一团直接换字、变长短。
+    func testHeadphonesAndNoticesSwapInPlace() {
+        var motion = NoticeMotion(settled: .init(notice: Self.ear, isOpen: true, length: 160))
+        var faintest: CGFloat = 1
+        drive(&motion, to: Self.wide, "耳机换成提醒") {
+            XCTAssertGreaterThan($0.out, 0.99)
+            faintest = min(faintest, $0.ink)
+        }
+        XCTAssertEqual(faintest, 0, "旧字淡完才换新字")
+        XCTAssertEqual(motion, NoticeMotion(settled: Self.wide))
+    }
+
+    /// 一整条从中间拉细、断开，剩提醒圆和耳机圆，圆心距 56；点提醒圆倒着来。
+    func testNoticePinchesIntoTwoCirclesAndBack() {
+        let row = self.row(0)
+        var motion = NoticeMotion(settled: Self.wide), counts: [Int] = []
+        drive(&motion, to: Self.pair, "收起") {
+            XCTAssertFalse($0.isJoined, "不经过商标键")
+            if let count = NoticePair($0, row: row)?.blobs.count, counts.last != count { counts.append(count) }
+        }
+        XCTAssertEqual(counts, [1, 2], "先是一团，再断成两团")
+        XCTAssertEqual(motion, NoticeMotion(settled: Self.pair))
+        XCTAssertEqual(NoticePair(motion, row: row)!.center, row.end - 22 - 56, accuracy: 0.001)
+
+        counts = []
+        var wasWhole = false
+        drive(&motion, to: Self.wide, "点开") {
+            XCTAssertFalse($0.isJoined)
+            XCTAssertEqual($0.facing, Self.first)
+            guard let pair = NoticePair($0, row: row) else { return }
+            if counts.last != pair.blobs.count { counts.append(pair.blobs.count) }
+            if pair.blobs.count == 1 { wasWhole = true }
+            if $0.open * ($0.length - 44) > 80 { XCTAssertTrue(wasWhole, "先连上，再拉长") }
+        }
+        XCTAssertEqual(counts, [2, 1])
+        XCTAssertEqual(motion, NoticeMotion(settled: Self.wide))
+    }
+
+    /// 收到一半：点别处、拔耳机、来了新提醒，从当时的样子接着走。
+    func testPinchChangesItsMind() {
+        let ends: [(String, NoticeMotion.Goal)] = [
+            ("又点开", Self.wide), ("拔了耳机", .init(notice: Self.first, length: 249)), ("都没了", .init()),
+            ("来了新提醒", .init(notice: Self.second, isOpen: true, length: 180)), ("耳机展开", .init(notice: Self.ear, isOpen: true, length: 160)),
+        ]
+        for (name, end) in ends {
+            for frames in stride(from: 1, through: 36, by: 3) {
+                var motion = NoticeMotion(settled: Self.wide)
+                drive(&motion, to: Self.pair, frames: frames, "收起")
+                drive(&motion, to: end, "\(name)（第 \(frames) 帧）")
+                XCTAssertEqual(motion.notice, end.notice, "\(name)（第 \(frames) 帧）")
+                XCTAssertFalse(motion.isPinched)
+            }
+        }
+    }
+
+    /// 提醒圆从耳机小圆里分裂出来，耳机要展开时先融回去。
+    func testSideCircleComesAndGoes() {
+        var motion = NoticeMotion(settled: Self.earCircle)
+        drive(&motion, to: Self.pair, "提醒圆出来")
+        XCTAssertEqual(motion.sideRoom, 1)
+        let open = NoticeMotion.Goal(notice: Self.ear, isOpen: true, length: 160)
+        drive(&motion, to: open, "耳机展开") { if $0.open > 0.3 { XCTAssertLessThan($0.sideOut, 0.55) } }
+        XCTAssertNil(motion.side)
+        XCTAssertEqual(motion.sideRoom, 0)
+    }
+
+    /// 白键推到哪就在哪，松手弹到选中的那边。
+    func testKnobFollowsAndSettles() {
+        let goal = NoticeMotion.Goal(notice: Self.ear, isOpen: true, length: 160)
+        var motion = NoticeMotion(settled: goal)
+        XCTAssertEqual(motion.knob, 1)
+        motion.grab(0.3, speed: -2)
+        XCTAssertTrue(motion.step(1.0 / 60, to: goal))
+        XCTAssertEqual(motion.knob, 0.3, "按着时弹簧不管")
+        motion.release(speed: -2)
+        var chosen = goal
+        chosen.notice = .headphones(.init(use: .oneEach))
+        drive(&motion, to: chosen, "松手")
+        XCTAssertEqual(motion.knob, 0)
+        // 轻推一下，自己回来。
+        motion.release(speed: 3.6)
+        var far: CGFloat = 0
+        drive(&motion, to: chosen, "轻推") { far = max(far, $0.knob) }
+        XCTAssertGreaterThan(far, 0.05)
+        XCTAssertLessThan(far, 0.4)
+        XCTAssertEqual(motion.knob, 0)
+    }
+
     // MARK: - 单向：从缩放键左边分裂出来（画板 SoloFocus）
 
     private let top = NoticeRow(straightAt: 82, width: 393, inset: 16)
@@ -394,4 +511,34 @@ final class NoticeMotionTests: XCTestCase {
     leave 22|0.110 0.012 0.007 180.000 0.000 1.000|16.02 776.89 60.88 820.87 1556.40
     leave 40|0.002 0.000 0.000 180.000 0.000 1.000|16.02 776.90 59.99 820.86 1516.89
     """
+
+    /// 减弱动态效果时没有消息，翻译卡右边不让位；消息淡出的途中还让着，淡完才收回（2026-12-28）。
+    func testCalmGivesRoomOnlyWhileANoticeIsThere() {
+        let shown = Stage.come.goal
+        var motion = NoticeMotion(settled: .init(), style: .calm)
+        XCTAssertEqual(motion.out, 1)
+        XCTAssertEqual(motion.room, 0)
+        _ = motion.step(1.0 / 60, to: shown, style: .calm)
+        XCTAssertEqual(motion.room, 1)
+        for _ in 0..<60 { _ = motion.step(1.0 / 60, to: shown, style: .calm) }
+        var frames = 0
+        while motion.step(1.0 / 60, to: .init(), style: .calm), frames < 200 {
+            frames += 1
+            XCTAssertEqual(motion.room, 1, "第 \(frames) 帧，还有 \(motion.opacity)")
+        }
+        XCTAssertGreaterThan(frames, 5)
+        XCTAssertEqual(motion.opacity, 0)
+        XCTAssertEqual(motion.room, 0)
+    }
+
+    /// 平时和挤出来多少一样。
+    func testRoomFollowsTheCapsuleOtherwise() {
+        var motion = NoticeMotion()
+        for stage in [Stage.come, .leave] {
+            for _ in 0..<stage.frames {
+                _ = motion.step(1.0 / 60, to: stage.goal)
+                XCTAssertEqual(motion.room, max(0, motion.out))
+            }
+        }
+    }
 }

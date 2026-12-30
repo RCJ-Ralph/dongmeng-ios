@@ -62,11 +62,9 @@ struct RecordKeyFace: View {
                 shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28 * glass), radius: 7, y: 4)
             }
             shape.fill(LT.Color.pressed)
-            if glass > 0 {
-                shape.fill(LT.Color.glassOnPage.opacity(glass))
-                shape.strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(glass)
-            }
+            if glass > 0 { shape.fill(LT.Color.glassOnPage.opacity(glass)) }
             if isLit { light.transition(.opacity) }
+            if glass > 0 { shape.strokeBorder(LT.glassEdge, lineWidth: 0.75).opacity(glass) }
             Circle()
                 .strokeBorder(LT.Color.accent, lineWidth: Self.dotStroke * unit)
                 .background(Circle().fill(LT.Color.accentLight))
@@ -78,7 +76,7 @@ struct RecordKeyFace: View {
         .frame(width: size + stretch, height: size)
         // 往右长，左边不动。
         .offset(x: stretch / 2)
-        .animation(.easeOut(duration: 0.3), value: isLit)
+        .animation(LT.Motion.appear, value: isLit)
         .onChange(of: isLit) { _, on in
             if on { litSince = .now }
         }
@@ -91,9 +89,7 @@ struct RecordKeyFace: View {
         } else if reduceMotion {
             edge
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
-                edge.opacity(Breathing.opacity(at: context.date.timeIntervalSince(litSince)))
-            }
+            SystemLoop(loops: [.breathing(since: litSince)]) { edge }
         }
     }
 }
