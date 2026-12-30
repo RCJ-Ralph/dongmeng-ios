@@ -186,13 +186,15 @@ final class HistoryFileTests: XCTestCase {
     /// 存档写成了、留底还没收掉 App 就关了：下次打开不多一份。
     func testClosingBetweenTheTwoWritesLosesNothing() {
         let file = HistoryFile(url: url)
+        // 每造一份，里面待推的操作编号都是新的，要和存进去的那一份比。
+        let archived = self.library(3)
         file.save(unsaved: [talk(3)])
-        file.save(self.library(3)) { XCTFail("写不进去") }
+        file.save(archived) { XCTFail("写不进去") }
         file.flush()
         let next = HistoryFile(url: url)
         guard case .library(var library) = next.load() else { return XCTFail("读不出来") }
         XCTAssertFalse(library.recover(next.loadUnsaved() ?? []))
-        XCTAssertEqual(library, self.library(3))
+        XCTAssertEqual(library, archived)
     }
 
     /// 那几句原来定好的项目已经删了：照样存，不在项目里。

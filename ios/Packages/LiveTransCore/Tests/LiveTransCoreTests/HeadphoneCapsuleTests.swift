@@ -12,7 +12,7 @@ final class HeadphoneCapsuleTests: XCTestCase {
         capsule.first(front, use: use)
     }
 
-    private func connected(_ scene: HeadphoneCapsule.Scene? = nil, asked: Bool = false, asks: Bool = true, _ front: NoticeQueue.Front? = nil,
+    private func connected(_ scene: HeadphoneCapsule.Scene? = nil, asked: Bool = false, asks: Bool = true, front: NoticeQueue.Front? = nil,
                            isBusy: Bool = false) -> HeadphoneCapsule {
         var capsule = HeadphoneCapsule(hasAsked: asked)
         capsule.connect(scene ?? face, asks: asks, front: front, isBusy: isBusy)
@@ -170,13 +170,13 @@ final class HeadphoneCapsuleTests: XCTestCase {
     }
 
     func testWaitsForWhatIsAlreadyThere() {
-        for capsule in [connected(open(yellow)), connected(circle(red)), connected(isBusy: true)] {
+        for capsule in [connected(front: open(yellow)), connected(front: circle(red)), connected(isBusy: true)] {
             XCTAssertFalse(capsule.isOpen)
         }
-        var capsule = connected(open(yellow))
+        var capsule = connected(front: open(yellow))
         capsule.update(front: circle(yellow), isHeld: false, isBusy: false)
         XCTAssertTrue(capsule.isDue(front: circle(yellow), isBusy: false, isHeld: false), "黄的收成圆就算看过")
-        XCTAssertFalse(connected(circle(red)).isDue(front: circle(red), isBusy: false, isHeld: false), "红的没点掉不问")
+        XCTAssertFalse(connected(front: circle(red)).isDue(front: circle(red), isBusy: false, isHeld: false), "红的没点掉不问")
     }
 
     func testFocusKeepsNoCircle() {

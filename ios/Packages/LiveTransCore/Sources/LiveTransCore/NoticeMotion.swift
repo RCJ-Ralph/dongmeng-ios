@@ -462,8 +462,9 @@ public struct NoticeMotion: Equatable, Sendable {
     }
 
     private mutating func settleKnob(_ goal: Goal) {
-        guard let face = goal.notice?.headphones else { return }
         isGrabbed = false
+        // 换成提醒了：白键没有了，不留着上次停在哪。
+        guard let face = goal.notice?.headphones else { return (knobSpring, tipSpring) = (Spring(), Spring()) }
         knobSpring = Spring(value: face.knob)
         tipSpring = Spring(value: face.isTip ? 1 : 0)
     }

@@ -464,22 +464,11 @@ struct NoticeCapsule: View {
     /// 耳机那团：左右两格选怎么戴；一句提示的，点了就收。
     @ViewBuilder private func ears(_ face: NoticeFace, _ ear: HeadphoneFace, from start: CGFloat, to end: CGFloat, in box: CGRect) -> some View {
         if ear.canChoose {
-            let middle = start + NoticeFace.keyInset + (ear.layout == .full || ear.use == .oneEach ? face.option : NoticeFace.smallOption)
-            ForEach([HeadphoneUse.oneEach, .onlyMe], id: \.self) { use in
-                area(row.band(from: use == .oneEach ? start : middle, to: use == .oneEach ? middle : end, thickness: NoticeRow.height), in: box) { shape in
-                    Button {
-                        touch.tap {
-                            touch.opens = true
-                            onUse(use)
-                        }
-                    } label: { Color.clear.contentShape(shape) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(use.title)
-                        .accessibilityHint(use.detail)
-                        .accessibilityAddTraits(ear.use == use ? .isSelected : [])
-                        .accessibilityIdentifier("capsule.ear.\(use.rawValue)")
-                }
-            }
+            let isWide = ear.layout == .full || ear.use == .oneEach
+            let option: CGFloat = isWide ? face.option : NoticeFace.smallOption
+            let middle: CGFloat = start + NoticeFace.keyInset + option
+            half(.oneEach, ear, from: start, to: middle, in: box)
+            half(.onlyMe, ear, from: middle, to: end, in: box)
         } else {
             area(row.band(from: start, to: end, thickness: NoticeRow.height), in: box) { shape in
                 Button { touch.tap { onFold(false) } } label: { Color.clear.contentShape(shape) }
@@ -488,6 +477,23 @@ struct NoticeCapsule: View {
                     .accessibilityHint("收起")
                     .accessibilityIdentifier("capsule.ear.tip")
             }
+        }
+    }
+
+    /// 其中一格。
+    private func half(_ use: HeadphoneUse, _ ear: HeadphoneFace, from start: CGFloat, to end: CGFloat, in box: CGRect) -> some View {
+        area(row.band(from: start, to: end, thickness: NoticeRow.height), in: box) { shape in
+            Button {
+                touch.tap {
+                    touch.opens = true
+                    onUse(use)
+                }
+            } label: { Color.clear.contentShape(shape) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(use.title)
+                .accessibilityHint(use.detail(isSwapped: ear.isSwapped))
+                .accessibilityAddTraits(ear.use == use ? .isSelected : [])
+                .accessibilityIdentifier("capsule.ear.\(use.rawValue)")
         }
     }
 

@@ -87,7 +87,7 @@ final class LiveAudioBufferTests: XCTestCase {
         for value in 1...(limit + 40) { skipped += buffer.appendLatest(packet(Int16(value))) }
         XCTAssertEqual(skipped, 40)
         XCTAssertTrue(buffer.hasGap)
-        XCTAssertEqual(values(&buffer), (41...(limit + 40)).map(Int16.init))
+        XCTAssertEqual(values(&buffer), (41...(limit + 40)).map { Int16($0) })
     }
 
     /// 断之前收的已经算进断掉的那次会话了，丢掉它们不能再扣一遍。
