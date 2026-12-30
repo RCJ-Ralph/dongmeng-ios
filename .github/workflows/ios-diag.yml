@@ -23,13 +23,13 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  openfeel:
-    name: 只查开屏乱震、长按项目、返回键盘 ${{ matrix.part }}
+  rowcap:
+    name: 只查点开项目和通知中心 ${{ matrix.part }}
     strategy:
       matrix:
-        part: [openfeel]
+        part: [rowcap]
     runs-on: macos-15-intel
-    timeout-minutes: 175
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +57,7 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 测试
-        run: scripts/ci-openfeel.sh
+        run: scripts/ci-rowcap.sh
       - name: 加密截图和日志
         if: always()
         run: |

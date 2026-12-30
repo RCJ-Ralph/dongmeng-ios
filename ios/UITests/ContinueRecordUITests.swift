@@ -234,7 +234,8 @@ final class ContinueRecordUITests: XCTestCase {
 
     /// 长的状态胶囊展开时详情键让开，胶囊收成圆它就回来；再点开圆，又让开。
     func testDetailKeyMakesRoomForTheCapsule() {
-        let app = openMenuScreen(["-LTCloudFull", "YES"])
+        // 有没推上去的句子才算满着；停得久一点，不会还没看就自己收成圆。
+        let app = openMenuScreen(["-LTUnsynced", "126", "-LTCloudFull", "YES", "-LTNoticeIdle", "60"])
         app.buttons["展开海防港 · 进口"].tap()
         settle()
         pick(app, "港口提货")

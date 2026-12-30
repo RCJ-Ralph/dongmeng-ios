@@ -161,6 +161,7 @@ private struct EdgeBackHook: UIViewRepresentable {
             wait.isRemovedOnCompletion = false
             view.layer.add(wait, forKey: "edge.enter")
             asked = isLight ? EdgeDoor.asked : CACurrentMediaTime()
+            if isLight { RowTrace.note("盖") }
             let link = CADisplayLink(target: self, selector: #selector(tick))
             link.add(to: .main, forMode: .common)
             starter = link

@@ -62,12 +62,21 @@ final class RowOpenUITests: XCTestCase {
         for turn in 1...3 { check(app, "不忙 \(turn)") }
     }
 
-    /// 主线程一直忙着，照样松手就滑，不等它稳下来。松手超过 1 秒直接显示的那条另外测，这里先放到 30 秒：
-    /// 测试机忙起来，从松手到能滑自己就要 1.2 秒（52713243079），原来那样量到的是另一条规矩。
+    /// 主线程一直忙着，照样松手就滑，不等它稳下来：页面盖上来以后最多再忙 3 轮就要开始滑，松手到开始滑总共最多 12 轮。
+    /// 要是等它稳下来，得等到这 3 秒忙完：每次 0.06 秒是四十来轮，0.15 秒是将近二十轮。数的是轮数，测试机快慢不影响。
+    /// 「超过 1 秒直接显示」另外测，这里放到 30 秒：测试机忙起来自己就要 1.2 秒（52713243079），那样量到的是另一条规矩。
     func testSlidesWhenThePhoneIsBusy() {
         for load in ["0.06", "0.15"] {
             let app = open(["-LTHog", load, "-LTEdgePatience", "30"])
-            for turn in 1...2 { check(app, "每次忙 \(load) 秒 \(turn)") }
+            for turn in 1...2 {
+                let name = "每次忙 \(load) 秒 \(turn)"
+                check(app, name)
+                let marks = touches(app).last ?? [:]
+                guard let up = marks["抬忙"], let cover = marks["盖忙"], let go = marks["滑忙"] else { return XCTFail("\(name)：没数到忙了几轮 \(marks)") }
+                print("EDGE \(name)：松手到盖上忙了 \(Int(cover - up)) 轮，盖上到开始滑 \(Int(go - cover)) 轮")
+                XCTAssertLessThanOrEqual(go - cover, 3, "\(name)：盖上来马上滑，不等主线程空下来")
+                XCTAssertLessThanOrEqual(go - up, 12, "\(name)：松手到开始滑")
+            }
         }
     }
 
@@ -121,19 +130,21 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertFalse(app.buttons["project.back"].exists)
     }
 
-    /// 长按是弹菜单，不开那一页。按 3 秒：刚打开的 App 头一次碰会卡住 0.7 秒（52713243079），
-    /// 按 1.4 秒时等 App 醒过来手指已经抬了，菜单没有机会弹。
+    /// 长按是弹菜单，不开那一页。头一下按 3 秒：刚打开的 App 头一次碰会卡住 0.7 秒（52713243079），
+    /// 按 1.4 秒时等 App 醒过来手指已经抬了，菜单没有机会弹。碰过一次就不卡了，第二下按 1.4 秒照样要弹。
     func testHoldingOpensTheMenuOnly() {
         let app = open()
-        app.buttons["menu.projectHeader"].firstMatch.press(forDuration: 3)
-        XCTAssertTrue(app.buttons["编辑项目"].waitForExistence(timeout: 10), "长按菜单")
-        XCTAssertFalse(app.buttons["project.back"].exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
-        XCTAssertTrue(app.buttons["编辑项目"].waitForNonExistence(timeout: 10))
-        Thread.sleep(forTimeInterval: 1)
-        let marks = touches(app).first ?? [:]
-        XCTAssertNotNil(marks["作废"], "\(marks)")
-        XCTAssertNil(marks["开"], "\(marks)")
+        for seconds in [3, 1.4] {
+            app.buttons["menu.projectHeader"].firstMatch.press(forDuration: seconds)
+            XCTAssertTrue(app.buttons["编辑项目"].waitForExistence(timeout: 10), "按 \(seconds) 秒：长按菜单")
+            XCTAssertFalse(app.buttons["project.back"].exists, "按 \(seconds) 秒")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+            XCTAssertTrue(app.buttons["编辑项目"].waitForNonExistence(timeout: 10), "按 \(seconds) 秒：菜单收走")
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        let all = touches(app).filter { $0["作废"] != nil || $0["开"] != nil }
+        XCTAssertEqual(all.count, 2, "两下都记到了：\(all)")
+        XCTAssertTrue(all.allSatisfy { $0["作废"] != nil && $0["开"] == nil }, "\(all)")
     }
 
     /// 按了 1.4 秒，但 App 从碰到起就卡住，松手以后才醒：这一下不是点，不能把项目打开。

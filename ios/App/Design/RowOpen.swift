@@ -164,8 +164,11 @@ final class RowTrace: ObservableObject {
     @Published private(set) var text = ""
     private var began: Double?
     private var hog: Timer?
+    /// 从手指碰到起，主线程被占了几轮。
+    private var rounds = 0
 
     static func begin() {
+        shared.rounds = 0
         shared.began = CACurrentMediaTime()
         shared.text = String((shared.text.isEmpty ? "碰" : shared.text + " | 碰").suffix(4_000))
         shared.keepBusy()
@@ -174,9 +177,11 @@ final class RowTrace: ObservableObject {
     static func note(_ name: String) {
         guard let began = shared.began else { return }
         shared.text += String(format: " %@%.3f", name, CACurrentMediaTime() - began)
+        if shared.hog != nil { shared.text += " \(name)忙\(shared.rounds)" }
     }
 
-    /// `-LTHog 0.06`：从手指碰到起 3 秒，主线程每忙 0.06 秒才空 0.01 秒。
+    /// `-LTHog 0.06`：从手指碰到起 3 秒，主线程每忙 0.06 秒才空 0.01 秒。每一刻后面多记一笔「滑忙7」：到这时忙过几轮。
+    /// 数轮数不数秒：测试机慢，同一轮要更久，轮数不变。
     private func keepBusy() {
         let load = UserDefaults.standard.double(forKey: "LTHog")
         guard load > 0 else { return }
@@ -185,6 +190,7 @@ final class RowTrace: ObservableObject {
         let timer = Timer(timeInterval: 0.01, repeats: true) { timer in
             if CACurrentMediaTime() > end { return timer.invalidate() }
             Thread.sleep(forTimeInterval: load)
+            MainActor.assumeIsolated { RowTrace.shared.rounds += 1 }
         }
         RunLoop.main.add(timer, forMode: .common)
         hog = timer

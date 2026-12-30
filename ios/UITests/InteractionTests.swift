@@ -1639,8 +1639,9 @@ final class InteractionTests: XCTestCase {
 
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
-        // App 自己报真的被盖住了，不然这条测试等于没测。
-        let covered = waitForValue(away, "盖住 1 切走 0 不在", timeout: 20)
+        // App 自己报真的被盖住了，不然这条测试等于没测。拉下来的途中，系统有时先报盖住、再报回来、又报盖住（52735173883 第 1 遍，
+        // 图上通知中心确实拉下来了），所以不限报了几次；一次都没切走、现在不在前面，这两样不能少。
+        let covered = meets(NSPredicate(format: "NOT value BEGINSWITH %@ AND value ENDSWITH %@", "盖住 0", " 切走 0 不在"), away, timeout: 20)
         save(app, "away-covered.png")
         print("AWAY 盖住后「\(away.value as? String ?? "没有")」\(away.label)")
         XCTAssertTrue(covered, "通知中心拉下来了：读到「\(away.value as? String ?? "没有")」，先后「\(away.label)」")
@@ -1648,7 +1649,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(near.value as? String, "已锁定，正在说", "盖住时还在收")
         let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
         bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
-        XCTAssertTrue(waitForValue(away, "盖住 1 切走 0 在", timeout: 20), "收回去了")
+        let returned = meets(NSPredicate(format: "value ENDSWITH %@", " 切走 0 在"), away, timeout: 20)
+        save(app, "away-returned.png")
+        print("AWAY 收回后「\(away.value as? String ?? "没有")」\(away.label)")
+        XCTAssertTrue(returned, "收回去了：读到「\(away.value as? String ?? "没有")」，先后「\(away.label)」")
         XCTAssertEqual(near.value as? String, "已锁定，正在说", "回来还锁着")
         XCTAssertTrue(app.buttons["f2f.lock.near"].exists)
 

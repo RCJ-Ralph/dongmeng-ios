@@ -79,7 +79,8 @@ final class HeadphoneUITests: XCTestCase {
 
     /// 扬声器放给对方听、音量只有一成：灰的说一声，自己走，耳机小圆还在。
     func testQuietSpeakerIsMentioned() {
-        let app = launch(["-LTEars", "3", "-LTEarsQuiet", "YES", "-LTNoticeIdle", "4"])
+        // 时间从 App 打开算起，测试机忙时十几秒后才开始看：说 15 秒，看得到它来，也看得到它走。
+        let app = launch(["-LTEars", "3", "-LTEarsQuiet", "YES", "-LTNoticeIdle", "15"])
         let notice = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '手机音量太小'")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 40))
         leaves(notice, within: 20)

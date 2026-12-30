@@ -63,6 +63,8 @@ extension HeadphoneUse {
 extension HeadphoneFace {
     /// 旁白读的：现在怎么戴，或者那句提示。
     var spoken: String { isTip ? tip : use.title }
+    /// 收成小圆以后旁白读的：现在怎么戴。圆刚收好时图标还是提示那一份，不能接着读那句提示。
+    var spokenAsCircle: String { layout == .solo ? tip : use.title }
     /// 两格换成的那句提示。
     var tip: String { layout == .solo ? HeadphoneUse.soloTip : HeadphoneUse.tip(isSwapped: isSwapped) }
 }

@@ -420,7 +420,7 @@ struct NoticeCapsule: View {
                     } label: { Color.clear.contentShape(shape) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(notice.text)
-                        .accessibilityValue(notice.headphones.map(\.spoken) ?? "")
+                        .accessibilityValue(notice.headphones.map(\.spokenAsCircle) ?? "")
                         .accessibilityHint("展开")
                         .accessibilityIdentifier(notice.headphones == nil ? "capsule.notice.circle" : "capsule.ear.circle")
                 }
