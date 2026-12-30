@@ -19,6 +19,8 @@ struct SettingsHomeView: View {
     @State private var showPlans = false
     /// 用量全屏打开（2026-12-16 Ralph：用量几页图表多，弹窗里太挤）。
     @State private var showUsage = false
+    @AppStorage(SoloVoice.key) private var speaksSolo = true
+    @AppStorage(DuoTalk.leftKey) private var isLeftHanded = false
 
     private typealias L = SettingsMetrics
 
@@ -61,6 +63,12 @@ struct SettingsHomeView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.custom")
+                            SettingsDivider()
+                            SettingsToggleRow(title: "单向翻译念出译文", icon: AnyView(FigmaIcon.speaker()), isOn: $speaksSolo)
+                                .accessibilityIdentifier("settings.soloVoice")
+                            SettingsDivider()
+                            SettingsToggleRow(title: "短频快用左手", icon: AnyView(FigmaIcon.hand()), isOn: $isLeftHanded)
+                                .accessibilityIdentifier("settings.leftHand")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -105,6 +113,10 @@ struct SettingsHomeView: View {
         }
         // 整个设置全屏打开，下级页在里面往左推（2026-12-28 Ralph：「每一个下级界面都弄成全屏显示」）。
         .task { await model.refresh() }
+        .onChange(of: speaksSolo) { _, speaks in app.translator.soloVoiceChanged(speaks: speaks) }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { VoiceProbe(translator: app.translator) }
+        #endif
         // 在这里买成了套餐，「订阅」「用量」两行跟着换。
         .onChange(of: app.planChanges) { _, _ in Task { await model.refresh() } }
         .fullScreenCover(isPresented: $showUsage) {
@@ -270,3 +282,28 @@ struct UsageCloseButton: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+/// 界面测试（`-LTVoiceFeed solo|face`）：设置开着时一直当作有译音送来，把放没放、收音停没停写在读屏元素 debug.voice 上。
+private struct VoiceProbe: View {
+    let translator: TranslationController
+    @State private var text = ""
+
+    var body: some View {
+        if let kind = UserDefaults.standard.string(forKey: "LTVoiceFeed") {
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel("译音记录")
+                .accessibilityValue(text)
+                .accessibilityIdentifier("debug.voice")
+                .task {
+                    while !Task.isCancelled {
+                        let now = translator.feedVoiceForTest(isFace: kind == "face")
+                        text = (now.isPlaying ? "在念" : "没念") + (now.isDeaf ? "，没在听" : "，在听")
+                        try? await Task.sleep(for: .seconds(0.25))
+                    }
+                }
+        }
+    }
+}
+#endif

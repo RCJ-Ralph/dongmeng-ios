@@ -69,8 +69,8 @@ struct UsageLangDetailPage: View {
                 }
             }
         }
-        .sensoryFeedback(.ltTick, trigger: "\(monday.timeIntervalSince1970)-\(at.timeIntervalSince1970)-\(selected?.timeIntervalSince1970 ?? 0)")
-        .task(id: weekStart) {
+        .feel(.dial, trigger: "\(monday.timeIntervalSince1970)-\(at.timeIntervalSince1970)-\(selected?.timeIntervalSince1970 ?? 0)")
+        .task(id: [weekStart, store.now]) {
             await store.loadWeek(weekStart)
             await store.loadSessions(week: weekStart, pair: pair)
         }
@@ -164,7 +164,7 @@ struct UsageLangDetailPage: View {
         let labels = days.indices.map { index -> String in
             let day = days[index]
             return StatsFormat.md(day, calendar) + " " + StatsFormat.weekdays[index] + "，"
-                + (day > store.today ? "还没到" : Credits.text(values[index]))
+                + (day > store.today ? "还没到" : loaded ? Credits.text(values[index]) : Self.missing(store.weeks[weekStart]))
         }
         return StatsWeekChart(days: bars, future: days.map { $0 > store.today }, top: top, average: average,
                               averageColor: selected == nil ? StatsColor.green : LT.Color.value,
@@ -186,7 +186,8 @@ struct UsageLangDetailPage: View {
         for session in scoped {
             let start = calendar.component(.hour, from: session.start) * 60 + calendar.component(.minute, from: session.start)
             let length = max(1, Int((Double(session.seconds) / 60).rounded()))
-            for minute in start..<(start + length) { perHour[(minute / 60) % 24] += 60 }
+            // 说过了零点的都算在 23 点：那几分钟是第二天的，不能画回这一天的 0 点。
+            for minute in start..<(start + length) { perHour[min(23, minute / 60)] += 60 }
         }
         let credits = perHour.map(rate.rounded)
         let top = Credits.languageHourTop(credits.max() ?? 0)
@@ -196,8 +197,15 @@ struct UsageLangDetailPage: View {
                               grow: turn.dir == 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(dayName(at) + "每个钟点用" + pair.title + "翻译的用量")
-            .accessibilityValue(StatsFormat.spokenHours(credits))
+            .accessibilityValue(weekSessions != nil ? StatsFormat.spokenHours(credits)
+                                : Self.missing(store.sessions[UsageStatsStore.sessionsKey(weekStart, pair)]))
             .accessibilityIdentifier("lang.dayChart")
+    }
+
+    /// 数字还没到时旁白怎么说，不能念成「没有使用」。
+    private static func missing<Value: Equatable>(_ load: AccountCenterModel.Load<Value>?) -> String {
+        if case .failed = load { return "没有取到" }
+        return "正在加载"
     }
 
     // MARK: - 时段

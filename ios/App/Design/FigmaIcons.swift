@@ -91,6 +91,16 @@ enum FigmaIcon {
         ], viewBox: CGSize(width: 24, height: 24), stroke: 1.846, color: color)
     }
 
+    /// 设置里的左手开关（Lucide Hand，弧线换成三次贝塞尔）。24 画板，线宽 2。
+    static func hand(color: Color = LT.Color.icon) -> some View {
+        Stroke(draws: [
+            "M18 11V6C18 4.9 17.1 4 16 4C14.9 4 14 4.9 14 6",
+            "M14 10V4C14 2.9 13.1 2 12 2C10.9 2 10 2.9 10 4V6",
+            "M10 10.5V6C10 4.9 9.1 4 8 4C6.9 4 6 4.9 6 6V14",
+            "M18 8C18 6.9 18.9 6 20 6C21.1 6 22 6.9 22 8V14C22 18.42 18.42 22 14 22H12C9.2 22 7.5 21.14 6.01 19.66L2.41 16.06C1.69 15.27 1.72 14.06 2.47 13.3C3.23 12.53 4.45 12.49 5.24 13.24L7 15",
+        ], viewBox: CGSize(width: 24, height: 24), stroke: 2, color: color)
+    }
+
     /// 提示胶囊「麦克风权限已关闭」（Figma `20:5921`，Lucide MicOff）。24 画板，线宽 2。
     static func micOff(color: Color = LT.Color.accent) -> some View {
         Stroke(draws: [

@@ -46,6 +46,24 @@ import LiveTransCore
         var isOpen = false
     }
 
+    /// 菜单打开了多少，那一行就往左退多少：始终比「×」多退一点，开着的一路和停稳时都不碰它。
+    struct Retreat: Equatable {
+        /// 开满时退多远（393 画板单位）；「×」自己走 317（`MenuKeyShift`）。
+        static let travel: CGFloat = 336
+        var push: CGFloat = 0
+        /// 快到位时整行收走：点不到，旁白也不读。
+        var isGone = false
+
+        init() {}
+        init(share: CGFloat, unit: CGFloat) {
+            push = -Self.travel * max(0, share) * unit
+            isGone = share > 0.985
+        }
+    }
+
+    /// 那一行现在一共往左让了多少：给消息让的，加上给「×」让的。
+    var push: CGFloat { yield.push + retreat.push }
+
     /// 胶囊那一条多高：三行，加上底下离底栏的 12。
     static let clearance: CGFloat = 12
     static let bandHeight = 3 * CapsuleFlow.pitch - CapsuleFlow.gap + clearance
@@ -63,6 +81,8 @@ import LiveTransCore
     @ObservationIgnored private(set) var exit: CapsuleExit?
     @ObservationIgnored private(set) var yield = CapsuleYield()
     @ObservationIgnored private(set) var follow = Follow()
+    /// 菜单打开时跟着「×」往左退到哪。
+    @ObservationIgnored private(set) var retreat = Retreat()
     /// 切换模式的路上：几行正合成一行，或者分回去。这会儿画的是它，`flow` 已经是停下来以后的那一套。
     @ObservationIgnored private(set) var merge: CapsuleMerge?
     /// 切到面对面（true）、切回单向要走多久：翻译卡和问候语一起停。
@@ -85,7 +105,6 @@ import LiveTransCore
     @ObservationIgnored private var painting: Task<Void, Never>?
     /// 打开 App 以后出来过了。
     @ObservationIgnored private var hasCome = false
-    @ObservationIgnored private let feel = UIImpactFeedbackGenerator(style: .rigid)
     /// 截图时直接停在原位，不演。
     @ObservationIgnored private let isStill = LaunchScreen.name != nil
 
@@ -94,9 +113,18 @@ import LiveTransCore
     /// 点开面板时，胶囊先走这么久，面板再上来。
     var headStart: Double { isHome && !isCalm && !isPushedOut ? 0.15 : 0 }
     /// 被展开的消息顶出屏幕了。
-    private var isPushedOut: Bool { yield.push <= -200 }
-    /// 小键开着、消息顶着的时候点不到。
-    var isTouchable: Bool { isHome && follow.fan <= 0.05 && yield.push > -4 }
+    var isPushedOut: Bool { yield.push <= -200 }
+    /// 小键开着、消息顶着的时候点不到。正飞回来快到位时，点得到、拖不动。
+    func isTouchable(at point: CGPoint) -> Bool {
+        guard follow.fan <= 0.05, push > -4 else { return false }
+        return isHome || landing(at: point) != nil
+    }
+
+    /// 飞回来快到位时，手指底下是哪一枚。
+    private func landing(at point: CGPoint) -> (spot: CapsuleFlow.Spot, shift: CGFloat)? {
+        guard !isHome, merge == nil, input?.isPanelOpen == false, let exit else { return nil }
+        return exit.spot(at: CGPoint(x: point.x - push, y: point.y), in: flow, dash)
+    }
 
     /// 省电模式、发热：系统一说就停，好了再接着流。
     func powerChanged() { refreshDrift() }
@@ -209,9 +237,18 @@ import LiveTransCore
         let before = selected
         selected = selection(in: input)
         stopDrift()
-        if let selected { flow.reveal(selected, at: tapped?.card == selected ? tapped : nil, isInstant: isCalm) }
+        if dash.isHome {
+            if let selected { flow.reveal(selected, at: tapped?.card == selected ? tapped : nil, isInstant: isCalm) }
+        } else {
+            revealsLater = true
+        }
         tapped = nil
-        band?.highlight(from: before, to: selected)
+        if let hero, hero.spot.card == before {
+            dimsLater = before
+            band?.highlight(from: nil, to: selected)
+        } else {
+            band?.highlight(from: before, to: selected)
+        }
         band?.place()
         if flow.isCoasting { run() } else { refreshDrift() }
     }
@@ -356,6 +393,7 @@ import LiveTransCore
         landing = nil
         endTouch()
         guard !dash.isOut else { return }
+        revealsLater = false
         stopDrift()
         setHome(false)
         flow = flow.settled()
@@ -433,6 +471,11 @@ import LiveTransCore
         band?.showAll(except: hero?.spot)
         band?.place()
         setHome(true)
+        if revealsLater {
+            revealsLater = false
+            if let selected { flow.reveal(selected) }
+            if flow.isCoasting { run() }
+        }
         refreshDrift()
     }
 
@@ -442,6 +485,8 @@ import LiveTransCore
         guard let spot = hero?.spot else { return }
         hero = nil
         band?.show(spot)
+        if let dimsLater, dimsLater != selected { band?.highlight(from: dimsLater, to: nil) }
+        dimsLater = nil
         refreshPill()
         refreshDrift()
     }
@@ -462,6 +507,13 @@ import LiveTransCore
         if closes || next.fan > 0.05 || next.isOpen { refreshDrift() }
     }
 
+    /// 菜单走一帧，这里跟一帧，不另起动画。
+    func retreat(to next: Retreat) {
+        guard next != retreat else { return }
+        retreat = next
+        band?.place()
+    }
+
     var edge: CGFloat { CapsuleYield.edge(fan: follow.fan, notice: follow.notice, page: flow.page) }
 
     private func settleYield() {
@@ -470,24 +522,36 @@ import LiveTransCore
 
     // MARK: - 手指
 
-    @ObservationIgnored private var touch: (spot: CapsuleFlow.Spot?, start: CGPoint, isDragging: Bool, isTap: Bool)?
+    /// `shift`：按下时这一枚离原位还差多远。`isTapOnly`：还没停稳，只认点，不认拖。
+    @ObservationIgnored private var touch: (spot: CapsuleFlow.Spot?, start: CGPoint, isDragging: Bool, isTap: Bool, shift: CGFloat, isTapOnly: Bool)?
+    /// 还没停稳就换了一枚：停稳了再挪进屏幕。
+    @ObservationIgnored private var revealsLater = false
+    /// 飞着的那枚已经不是选中的了：落稳、换回真的那一枚时再淡下去。
+    @ObservationIgnored private var dimsLater: Int?
     @ObservationIgnored private var tapped: CapsuleFlow.Spot?
     @ObservationIgnored private var speed: CGFloat = 0
     @ObservationIgnored private var last: (x: CGFloat, time: TimeInterval) = (0, 0)
 
     /// 坐标从第一行顶上量。
     func touchDown(_ point: CGPoint, at time: TimeInterval) {
-        guard isTouchable, let row = flow.row(at: point.y) else { return }
+        guard isTouchable(at: point), let row = flow.row(at: point.y) else { return }
+        if !isHome {
+            guard let (spot, shift) = landing(at: point) else { return }
+            touch = (spot, point, false, true, shift, true)
+            isHeld = true
+            Hand.ready()
+            return
+        }
         stopDrift()
         dropHero()
         let spot = flow.spot(at: point)
         let counts = flow.grab(row)
         band?.place()
-        touch = (counts ? spot : nil, point, false, counts)
+        touch = (counts ? spot : nil, point, false, counts, 0, false)
         last = (point.x, time)
         speed = 0
         isHeld = true
-        feel.prepare()
+        Hand.ready()
         if counts, let spot, capsules[spot.card].isUsable { band?.press(spot) }
     }
 
@@ -496,7 +560,7 @@ import LiveTransCore
         let dx = point.x - touch.start.x, dy = point.y - touch.start.y
         if abs(dy) > 10 { touch.isTap = false }
         if !touch.isDragging, abs(dx) >= 5 {
-            touch.isDragging = true
+            touch.isDragging = !touch.isTapOnly
             touch.isTap = false
         }
         if !touch.isTap { band?.press(nil) }
@@ -517,11 +581,11 @@ import LiveTransCore
             run()
         } else {
             // 只有两三枚、不循环的：弹回来的路上又碰了一下，接着弹回原位。
-            if !flow.loops {
+            if !flow.loops, dash.isHome {
                 flow.release(speed: 0)
                 run()
             }
-            if touch.isTap, !isCancelled, let spot = touch.spot { tap(spot, at: point) }
+            if touch.isTap, !isCancelled, let spot = touch.spot { tap(spot, at: CGPoint(x: point.x - touch.shift, y: point.y)) }
         }
         refreshDrift()
     }
@@ -546,7 +610,7 @@ import LiveTransCore
     /// 旁白选中，或者手指点中。
     func select(_ card: Int) {
         guard capsules.indices.contains(card), capsules[card].isUsable, card != selected else { return }
-        feel.impactOccurred(intensity: FeelLevel.tick)
+        Hand.tick()
         onSelect(capsules[card].pair)
     }
 
@@ -574,7 +638,9 @@ import LiveTransCore
             if flow.step(step) { moves = true } else { rests = true }
         }
         if !dash.isHome, !dash.isGone {
-            if dash.step(step) {
+            if isHalted {
+                rests = true
+            } else if dash.step(step) {
                 moves = true
             } else if dash.isOut {
                 left()
@@ -604,6 +670,16 @@ import LiveTransCore
         }
         if rests { refreshDrift() }
         return moves
+    }
+
+    /// 测试用：往回飞时停在离原位还差这么多的地方，`-LTCardHalt 0.05`。
+    private var isHalted: Bool {
+        #if DEBUG
+        let halt = UserDefaults.standard.double(forKey: "LTCardHalt")
+        return halt > 0 && !dash.isOut && (dash.outs.max() ?? 0) <= CGFloat(halt)
+        #else
+        return false
+        #endif
     }
 
     // MARK: - 自己慢慢流

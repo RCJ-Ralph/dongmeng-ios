@@ -98,9 +98,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     /// 最多 `usagePageLimit` 页（2000 次会话），免得重度用户一进页面就发一长串请求。
     static let usagePageLimit = 40
 
-    /// 统计页取过的留着：从它返回时用量页又出来一次，这时清掉，正在滑走的统计页会先变空。
-    private var hasShownUsage = false
-
+    /// `isRefresh`：统计页取过的也不要了。从统计页返回时用量页又出来一次，那时不清，不然正在滑走的统计页会先变空。
     func loadUsage(isRefresh: Bool = false) async {
         #if DEBUG
         if api == nil, usage == .idle {
@@ -113,8 +111,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         }
         #endif
         guard let api else { return }
-        if isRefresh || !hasShownUsage || stats.isOutdated(now: Date()) { stats.reset(now: Date()) }
-        hasShownUsage = true
+        if isRefresh || stats.isOutdated(now: Date()) { stats.reset(now: Date()) }
         if usage.value == nil { usage = .loading }
         let windowStart = UsageHeatmap.windowStart(now: Date())
         let latest = await Self.fetch { () async throws -> [AccountUsageItem] in

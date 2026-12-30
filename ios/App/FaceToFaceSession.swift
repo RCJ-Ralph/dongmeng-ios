@@ -45,6 +45,8 @@ final class FaceToFaceSession {
         var samples = 0
         /// 锁住以后一直没人说话，自己结束的：这一段不用翻。
         var isIdle = false
+        /// 什么时候开口的：存档按这个排先后，不看谁先翻完。
+        let began = Date()
 
         init(id: UUID, side: Side, source: String, target: String, socket: ConversationSocket) {
             self.id = id
@@ -91,6 +93,8 @@ final class FaceToFaceSession {
     /// 锁住了：松手也接着收。
     private var isLocked = false
     private var pace = TalkPace()
+    /// 换到短频快时还锁着：听完正在说的这句就收。
+    private var lockEnd = DuoLockEnd()
     private var isEnding = false
     private var enabled = false
     private(set) var stopped = false
@@ -136,9 +140,10 @@ final class FaceToFaceSession {
         self.player = player
         self.recorder = recorder
         self.settle = settle
-        microphone = ConversationMicrophone(recorder: recorder)
+        microphone = ConversationMicrophone(recorder: recorder, player: player)
         microphone.onOpen = { [weak self] in self?.endReopening() }
         player.onRest = { [weak self] in self?.releaseAudio() }
+        player.onUnplugged = { [weak self] turns in self?.timeline.silence(turns: turns) }
         backgrounding = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
                                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseAudio() }
@@ -296,14 +301,15 @@ final class FaceToFaceSession {
         guard !stopped, inputVisible, held == nil else { return }
         held = side
         isLocked = false
+        lockEnd.cancel()
         if enabled { record(side, source: source, target: target) }
     }
 
     private func record(_ side: Side, source: String, target: String) {
         rest?.cancel()
         // 正在念的译文马上停，不然会被话筒一起收进去（2026-12-26 Ralph 定）。
-        timeline.silence()
-        if player.isPlaying { player.stop() }
+        timeline.silence(player.playing)
+        if player.isPlaying { player.skip() }
         languages = Languages(near: source, far: target)
         startInput()
         let turn = makeTurn(side, source: side == .near ? source : target, target: side == .near ? target : source)
@@ -313,14 +319,35 @@ final class FaceToFaceSession {
         microphone.begin(id)
         recording = turn
         onCapture?(side)
-        // 按住够久才先占一句的位置（两边显示三个点）；一碰就松开的不算。
+        revealSoon(id)
+        link(turn)
+        if lockEnd.isOn { endLockSoon() }
+    }
+
+    /// 按住够久才先占一句的位置（两边显示三个点）；一碰就松开的不算。
+    private func revealSoon(_ id: UUID) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(TalkTurn.minimum))
             guard let self, recording?.id == id else { return }
             timeline.reveal(id)
             onLines?(timeline.shown)
         }
-        link(turn)
+    }
+
+    /// 短频快：手指按着不放滑到另一边，换那一方说。话筒不断，前一句照常收尾去翻；正在念的译文不停，靠回声消除（2026-12-29 Ralph 定）。
+    func turn(to side: Side, source: String, target: String) {
+        guard !stopped, let previous = held, previous != side else { return }
+        held = side
+        // 话筒还没开起来：开了直接收这一方。
+        guard let turn = recording else { return }
+        let next = makeTurn(side, source: side == .near ? source : target, target: side == .near ? target : source)
+        microphone.hand(turn.id, to: next.id)
+        recording = next
+        pace = TalkPace()
+        onCapture?(side)
+        revealSoon(next.id)
+        finishInput(turn)
+        link(next)
     }
 
     private func makeTurn(_ side: Side, source: String, target: String) -> Turn {
@@ -346,7 +373,11 @@ final class FaceToFaceSession {
         guard recording === turn else { return }
         let left = turn.authorization?.grant.expiresAt?.timeIntervalSinceNow
         let next = pace.feed(samples, timeLeft: left)
-        reportEnding(pace.isEnding)
+        reportEnding(pace.isEnding || lockEnd.isOn)
+        if lockEnd.feed(Double(samples.count) / Double(AudioFormat.sampleRate), quiet: pace.quietFor) {
+            turn.isIdle = !pace.hasSpeech
+            return release(turn.side)
+        }
         switch next {
         case .keep: break
         case .split: carryOn(from: turn)
@@ -380,6 +411,28 @@ final class FaceToFaceSession {
         pace.isLocked = true
     }
 
+    /// 换到了短频快，那里没有锁：锁着的这一方，听完正在说的这句就收，最多 3 秒；没人在说马上收。
+    func endLockSoon() {
+        guard isLocked, held != nil else { return }
+        // 话筒还没开起来时先记着，开了再从头数（`record`）。
+        let ticket = lockEnd.begin()
+        reportEnding(true)
+        // 声音停了不来，也不能一直锁着。
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DuoTalk.lastWords + 0.2))
+            guard let self, lockEnd.isDue(ticket), let turn = recording else { return }
+            turn.isIdle = !pace.hasSpeech
+            release(turn.side)
+        }
+    }
+
+    /// 又切回了讨论：接着锁着。
+    func keepLock() {
+        guard lockEnd.isOn else { return }
+        lockEnd.cancel()
+        reportEnding(pace.isEnding)
+    }
+
     private func makeSocket(_ id: UUID, buffer: TurnAudioBuffer = TurnAudioBuffer()) -> ConversationSocket {
         ConversationSocket(
             buffer: buffer,
@@ -406,7 +459,10 @@ final class FaceToFaceSession {
     func release(_ side: Side) {
         guard held == side else { return }
         held = nil
-        guard let turn = recording else { return }
+        guard let turn = recording else {
+            lockEnd.cancel()
+            return reportEnding(false)
+        }
         microphone.end(turn.id)
         clearRecording()
         finishInput(turn)
@@ -435,6 +491,7 @@ final class FaceToFaceSession {
     private func clearRecording() {
         recording = nil
         isLocked = false
+        lockEnd.cancel()
         reportEnding(false)
         restIfQuiet()
         onCapture?(nil)
@@ -509,14 +566,14 @@ final class FaceToFaceSession {
             // 声音很轻、没听出来时，出了字也算有人在说。
             if recording === turn, kind.isSource {
                 pace.heard()
-                reportEnding(false)
+                reportEnding(lockEnd.isOn)
             }
             let line = update.line
             if line.completedAt != nil { turn.hasResult = true }
             if line.isSourceFinal, let date = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty {
                 let record = HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: turn.source,
                                                targetLanguage: turn.target, sourceText: line.source,
-                                               translatedText: line.translation, completedAt: date)
+                                               translatedText: line.translation, completedAt: date, spokenAt: turn.began)
                 if let archive = turn.archive {
                     save(record, in: archive)
                 } else if let index = unsaved.firstIndex(where: { $0.id == record.id }) {
@@ -655,7 +712,7 @@ final class FaceToFaceSession {
         turns[id]?.hasResult = true
         guard !isMuted else { return }
         for item in timeline.audio(id, data: data) {
-            player.enqueue(item.data, speaker: item.side)
+            player.enqueue(item.data, speaker: item.side, line: item.line, turn: item.turn)
         }
     }
 
@@ -724,7 +781,7 @@ final class FaceToFaceSession {
             retireIfUnused(owner)
         }
         for item in timeline.finish(id) where !stopped && !isMuted {
-            player.enqueue(item.data, speaker: item.side)
+            player.enqueue(item.data, speaker: item.side, line: item.line, turn: item.turn)
         }
         // 没等到文字的占位句在这里消失。
         onLines?(timeline.shown)

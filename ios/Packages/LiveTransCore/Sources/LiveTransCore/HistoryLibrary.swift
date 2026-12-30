@@ -15,15 +15,26 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
     public var sourceText: String
     public var translatedText: String
     public var completedAt: Date
+    /// 什么时候开口说的。以前存的、单向翻译的、安卓端的没有。
+    public var spokenAt: Date?
 
     public init(id: String = UUID().uuidString.lowercased(), sourceLanguage: String, targetLanguage: String,
-                sourceText: String, translatedText: String, completedAt: Date) {
+                sourceText: String, translatedText: String, completedAt: Date, spokenAt: Date? = nil) {
         self.id = id
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
         self.sourceText = sourceText
         self.translatedText = translatedText
         self.completedAt = completedAt
+        self.spokenAt = spokenAt
+    }
+
+    /// 排先后用的时刻：先开口的在前面，不看译文谁先完成（2026-12-29 Ralph 要的）。
+    var order: Date { spokenAt ?? completedAt }
+
+    /// 放到该在的位置；同一刻开口的，照出来的先后。
+    func place(in turns: inout [HistoryTurnRecord]) {
+        turns.insert(self, at: (turns.lastIndex { $0.order <= order }).map { $0 + 1 } ?? 0)
     }
 
     /// 上传的 payload：和安卓端同一格式的 JSON（snake_case，时间是毫秒）。
@@ -39,6 +50,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         var completedAtMillis: Int64
         var sessionKind: String?
         var sessionStartedAtMillis: Int64?
+        /// 也是 iOS 加的，可选。
+        var spokenAtMillis: Int64?
     }
 
     /// 会话信息：从别的设备拉下来的一轮里带的会话类型和开始时间（老版本、安卓端上传的没有）。
@@ -53,7 +66,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let body = Payload(sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, sourceText: sourceText,
                            translatedText: translatedText, completedAtMillis: Self.millis(completedAt),
-                           sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis))
+                           sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis),
+                           spokenAtMillis: spokenAt.map(Self.millis))
         return (try? encoder.encode(body)) ?? Data()
     }
 
@@ -75,7 +89,8 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         guard let body = try? decoder.decode(Payload.self, from: payload) else { return nil }
         self.init(id: id, sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage,
                   sourceText: body.sourceText, translatedText: body.translatedText,
-                  completedAt: Date(timeIntervalSince1970: TimeInterval(body.completedAtMillis) / 1000))
+                  completedAt: Date(timeIntervalSince1970: TimeInterval(body.completedAtMillis) / 1000),
+                  spokenAt: body.spokenAtMillis.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) })
     }
 }
 
@@ -276,7 +291,8 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
             if let existing = sessions[index].turns.firstIndex(where: { $0.id == turn.id }) {
                 sessions[index].turns[existing] = turn
             } else {
-                sessions[index].turns.append(turn)
+                // 没有开口时刻的照旧接在后面。
+                if turn.spokenAt == nil { sessions[index].turns.append(turn) } else { turn.place(in: &sessions[index].turns) }
             }
         } else {
             createdInProject = projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil }
@@ -466,7 +482,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
                 sessions[index].turns[existing] = record
             } else {
                 sessions[index].turns.append(record)
-                sessions[index].turns.sort { $0.completedAt < $1.completedAt }
+                sessions[index].turns.sort { $0.order < $1.order }
             }
             if sessions[index].kind == .synced {
                 restoreSessionContext(at: index, from: HistoryTurnRecord.sessionContext(payload: plaintext), turn: record)

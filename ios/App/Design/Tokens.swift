@@ -45,6 +45,8 @@ enum LT {
         static let danger = SwiftUI.Color(hex: 0xFF453A)
         static let warning = SwiftUI.Color(hex: 0xFFD60A)
         static let success = SwiftUI.Color(hex: 0x30D158)
+        /// 开关关着时的底。
+        static let switchOff = SwiftUI.Color(hex: 0x39393D)
 
         /// 浅色芯片上的字（选中字母、选中的语言名）。
         static let onLight = SwiftUI.Color(hex: 0x151515)

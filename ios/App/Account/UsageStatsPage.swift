@@ -20,6 +20,7 @@ struct UsageStatsPage: View {
     /// 24 小时图最后真正显示过的那一天。
     @State private var lastDay = LastShown<Date>()
     @Environment(\.creditRate) private var rate
+    @Environment(\.scenePhase) private var scenePhase
 
     enum DragTarget { case week, hour }
 
@@ -91,8 +92,13 @@ struct UsageStatsPage: View {
             }
         }
         // 换周 / 换天 / 切周日时轻轻震一下（选择反馈）。
-        .sensoryFeedback(.ltTick, trigger: "\(mode)-\(selected.timeIntervalSince1970)-\(monday.timeIntervalSince1970)")
-        .task(id: weekStart) { await store.loadWeek(weekStart) }
+        .feel(.dial, trigger: "\(mode)-\(selected.timeIntervalSince1970)-\(monday.timeIntervalSince1970)")
+        .task(id: [weekStart, store.now]) { await store.loadWeek(weekStart) }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, store.renewIfOutdated() else { return }
+            selected = store.today
+            monday = store.monday(of: store.today)
+        }
         .onChange(of: moment, initial: true) { last.see(moment.scope, moment.state) }
         .onChange(of: dayMoment, initial: true) { _, now in
             // 看「周」的时候没有 24 小时图，再进来不留更早那天的。
@@ -106,7 +112,7 @@ struct UsageStatsPage: View {
                 withAnimation(LT.Motion.quick) { isFaint = false }
             }
         }
-        .task(id: isDay ? selected : nil) {
+        .task(id: isDay ? [selected, store.now] : []) {
             if isDay { await store.loadDay(selected) }
         }
     }
@@ -267,10 +273,12 @@ struct UsageStatsPage: View {
             if isDay && index != selectedIndex { return [StatsSegment(color: StatsColor.gray, credits: Double(credits[index]))] }
             return segments(day: index, rows: rows)
         }
+        let hasFailed = if case .failed = store.weeks[weekStart] { true } else { false }
         let labels = days.indices.map { index -> String in
             let day = days[index]
             let text = StatsFormat.md(day, calendar) + " " + StatsFormat.weekdays[index]
             if day > store.today { return text }
+            if hasFailed { return text + "，没有取到" }
             return text + "，" + (isLoading ? "正在加载" : credits[index] > 0 ? Credits.text(credits[index]) : "没有使用")
         }
         return StatsCard(bottom: 13) {
@@ -362,7 +370,7 @@ struct UsageStatsPage: View {
             .statsSlide(trigger: hourTurn.n, direction: hourTurn.dir, drag: drag?.target == .hour ? drag!.offset : 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("这一天各钟点的翻译用量")
-            .accessibilityValue(slice == nil && !hasFailed ? "正在加载"
+            .accessibilityValue(slice == nil ? (hasFailed ? "没有取到" : "正在加载")
                                 : StatsFormat.spokenHours(hours.map { Int($0.reduce(0) { $0 + $1.credits }.rounded()) }))
             .accessibilityIdentifier("stats.hourChart")
             #if DEBUG
@@ -502,7 +510,8 @@ private struct ModePicker: View {
                             .matchedGeometryEffect(id: "pill", in: pill)
                     }
                 }
-                .contentShape(Capsule())
+                // 画出来只有 28 高，上下各多点得到一截，凑够 44。
+                .contentShape(Rectangle().scale(x: 1, y: 44 / 28))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])

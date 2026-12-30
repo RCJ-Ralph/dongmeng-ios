@@ -178,6 +178,126 @@ final class LoginShowTests: XCTestCase {
         XCTAssertEqual(show.takeTouches().map(\.kind).drop { $0 != .press }, [.press, .success, .success])
     }
 
+    /// 用邮箱登录成功（画板 EmailNew）：不转圈，37 个点从里往外弹成橙色的六边形，半秒后收拢；收拢以后和用 Apple 登录一模一样。
+    func testEmailSignInArrives() {
+        var mail = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh")), apple = mail
+        // 不用 1/60：收拢后的几个时刻正好落在整帧上，小数误差会让两边差一帧。
+        let step = 1.0 / 59
+        mail.arrive()
+        XCTAssertTrue(mail.isSigningIn)
+        XCTAssertTrue(mail.isArriving)
+        var clock = 0.0, point: Double?, home: Double?, landed: Double?
+        while !mail.isOver, clock < 6 {
+            mail.step(step)
+            clock += step
+            let frame = mail.frame
+            // 登录页的字标、那句话、按钮都不出来。
+            XCTAssertEqual(frame.word?.opacity ?? 0, 0)
+            XCTAssertEqual(frame.line.opacity, 0)
+            XCTAssertTrue(frame.buttons.allSatisfy { $0.opacity == 0 })
+            if frame.hop == nil {
+                for piece in frame.pieces where piece.opacity > 0 {
+                    XCTAssertEqual([piece.red, piece.green, piece.blue], [249, 128, 79], "一出来就是橙的")
+                }
+            }
+            if clock < 0.06 { XCTAssertTrue(frame.pieces.allSatisfy { $0.opacity == 0 }, "表单先让开一点") }
+            if abs(clock - 0.15) < step / 2 {
+                XCTAssertGreaterThan(frame.pieces.map(\.opacity).max() ?? 0, 0.1, "里圈先出来")
+                XCTAssertEqual(frame.pieces.filter { $0.opacity == 0 }.count, 18, "最外一圈还没到")
+            }
+            if frame.hop != nil, point == nil { point = clock }
+            if frame.home != nil, home == nil { home = clock }
+            if (frame.home?.greeting ?? 0) > 0, landed == nil { landed = clock }
+        }
+        // 0.5 秒开始收，再过 0.4 秒成一点、0.5 秒主页垫上、1.2 秒落到话筒。
+        XCTAssertEqual(point ?? 9, 0.9, accuracy: 0.05)
+        XCTAssertEqual(home ?? 9, 1.0, accuracy: 0.05)
+        XCTAssertEqual(landed ?? 9, 1.7, accuracy: 0.05)
+        XCTAssertEqual(clock, 3.1, accuracy: 0.05)
+        XCTAssertEqual(mail.frame.home?.rise ?? 9, 0, accuracy: 0.01)
+        XCTAssertEqual(mail.takeTouches().map(\.kind), [.success, .success], "只有登录成功那一下")
+
+        // 从成一点起逐帧对：和 Apple 登录的那一段一样。
+        mail = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh"))
+        mail.arrive()
+        apple.beginSignIn()
+        apple.succeed()
+        for show in [0, 1] {
+            var left = 600
+            while (show == 0 ? mail.frame.hop : apple.frame.hop) == nil, left > 0 {
+                if show == 0 { mail.step(step) } else { apple.step(step) }
+                left -= 1
+            }
+        }
+        for frame in 0..<120 {
+            let a = mail.frame, b = apple.frame
+            XCTAssertEqual(a.hop?.x ?? -1, b.hop?.x ?? -1, accuracy: 0.01, "第 \(frame) 帧")
+            XCTAssertEqual(a.hop?.y ?? -1, b.hop?.y ?? -1, accuracy: 0.01, "第 \(frame) 帧")
+            XCTAssertEqual(a.hop?.radiusX ?? -1, b.hop?.radiusX ?? -1, accuracy: 0.01, "第 \(frame) 帧")
+            XCTAssertEqual(a.ring?.radius ?? -1, b.ring?.radius ?? -1, accuracy: 0.01, "第 \(frame) 帧")
+            XCTAssertEqual(a.home?.rise ?? -1, b.home?.rise ?? -1, accuracy: 0.01, "第 \(frame) 帧")
+            XCTAssertEqual(a.home?.greeting ?? -1, b.home?.greeting ?? -1, accuracy: 0.001, "第 \(frame) 帧")
+            XCTAssertEqual(a.home?.keys ?? -1, b.home?.keys ?? -1, accuracy: 0.001, "第 \(frame) 帧")
+            mail.step(step)
+            apple.step(step)
+        }
+    }
+
+    /// 登录成功以后点一下：很快就落到话筒，落下以后恢复平常的速度。用 Apple、用邮箱都一样；还在等服务器时点了没用。
+    func testSkippingAfterSignIn() {
+        let step = 1.0 / 60
+        for isMail in [true, false] {
+            var show = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh"))
+            if isMail {
+                show.arrive()
+            } else {
+                show.beginSignIn()
+                show.skip()
+                for _ in 0..<60 { show.step(step) }
+                XCTAssertFalse(show.isLeaving, "还没登录成功")
+                XCTAssertNil(show.frame.home, "点了也不往前跑")
+                show.succeed()
+            }
+            for _ in 0..<6 { show.step(step) }
+            XCTAssertTrue(show.isLeaving)
+            _ = show.takeTouches()
+            show.skip()
+            var taken = 0.0
+            while (show.frame.home?.greeting ?? 0) == 0, taken < 5 {
+                show.step(step)
+                taken += step
+            }
+            XCTAssertLessThan(taken, 0.4, isMail ? "邮箱" : "Apple")
+            var rest = 0.0
+            while !show.isOver, rest < 5 {
+                show.step(step)
+                rest += step
+            }
+            XCTAssertEqual(rest, 1.4, accuracy: 0.05, "落下以后照平常放完")
+            XCTAssertEqual(show.frame.home?.rise ?? 9, 0, accuracy: 0.01)
+        }
+    }
+
+    /// 放到一半切到后台：直接停在主页，不补震动。
+    func testSettlingInTheBackground() {
+        for moment in [0, 10, 50, 80] {
+            var show = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh"))
+            show.arrive()
+            for _ in 0..<moment { show.step(1.0 / 60) }
+            show.settle()
+            XCTAssertTrue(show.isOver, "第 \(moment) 帧")
+            XCTAssertNil(show.frame.hop)
+            XCTAssertTrue(show.takeTouches().isEmpty)
+            XCTAssertEqual(show.frame.home?.rise ?? 9, 0, accuracy: 0.01)
+        }
+        var waiting = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh"))
+        waiting.beginSignIn()
+        waiting.step(1.0 / 60)
+        waiting.settle()
+        XCTAssertFalse(waiting.isOver, "还在等服务器，不能进主页")
+    }
+
+
     /// 登录没成：标志、字、按钮都退回原来的样子，还能再按。
     func testFailedSignInComesBack() {
         var show = LoginShow(.page, phrases: LoginPhrase.order(phone: "zh"))

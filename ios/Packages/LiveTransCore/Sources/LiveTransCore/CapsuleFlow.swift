@@ -339,6 +339,12 @@ public struct CapsuleDash: Equatable, Sendable {
     /// 全在里面，停稳了。
     public var isHome: Bool { !isOut && !isMoving }
 
+    /// 往回飞时离原位还差这么多就能点（2026-12-29 Ralph 同意），不用等停稳。
+    public static let near: CGFloat = 0.15
+
+    /// 这一行眼看就到位了。
+    public func isNear(_ row: Int) -> Bool { !isOut && outs.indices.contains(row) && outs[row] <= Self.near }
+
     public mutating func go(out: Bool) {
         guard isOut != out else { return }
         isOut = out
@@ -393,6 +399,21 @@ public struct CapsuleExit: Equatable, Sendable {
     public func shift(_ spot: CapsuleFlow.Spot, out: CGFloat) -> CGFloat {
         guard let side = sides[spot], reach.indices.contains(spot.row) else { return 0 }
         return side * reach[spot.row] * out
+    }
+
+    /// 往回飞的路上点到了哪一枚：按这一刻看到的位置算。`shift`：它离原位还差多远。
+    public func spot(at point: CGPoint, in flow: CapsuleFlow, _ dash: CapsuleDash) -> (spot: CapsuleFlow.Spot, shift: CGFloat)? {
+        guard let row = flow.row(at: point.y), dash.isNear(row) else { return nil }
+        // 同一行有往左的、往右的、留在原地的，各按自己挪了多远去找，最后取离手指最近的。
+        var best: (spot: CapsuleFlow.Spot, shift: CGFloat)?, far = CGFloat.infinity
+        for place in 0..<flow.rows[row].count {
+            let spot = CapsuleFlow.Spot(row: row, place: place, card: flow.rows[row].card(place))
+            guard sides[spot] != nil else { continue }
+            let shift = shift(spot, out: dash.outs[row]), box = flow.frame(row, place).offsetBy(dx: shift, dy: 0)
+            let gap = max(box.minX - point.x, point.x - box.maxX, 0)
+            if gap < far { (best, far) = ((spot, shift), gap) }
+        }
+        return far < CapsuleFlow.slop ? best : nil
     }
 }
 

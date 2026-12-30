@@ -45,6 +45,8 @@ final class TranslationController: ObservableObject {
     @Published private(set) var isWaitingForService = false
     /// 面对面锁住以后太久没人说话，蓝边正在收短，收完就结束。
     @Published private(set) var isTalkEnding = false
+    /// 正在念译文的是屏幕上哪一句。
+    @Published private(set) var voicedLine: UUID?
 
     enum RecordingOutcome: Equatable { case saved, cut }
     /// 上一段录音存好没有；胶囊看过以后清掉。
@@ -60,6 +62,10 @@ final class TranslationController: ObservableObject {
     private var soloLanguages: (source: String, target: String)?
     /// 现在这次会话是按哪两种语言申请的；和上面不一样，就是听着的时候换了语言，要换一次会话。
     private var linkedLanguages: (source: String, target: String)?
+    /// 现在这条连接要的是字幕加声音，还是只要字幕。
+    private var linkedMode = StartMessage.Mode.speech
+    /// 后端认不认「只要字幕」。退出登录再登录也记着，关掉 App 才重新试。
+    private static var subtitlesOnly = SubtitlesOnly()
     /// 屏幕上单向翻译的每一句。
     private var soloTurns: [UUID: SoloTurn] = [:]
     /// 单向翻译正在录的那一段，一段录音在存档里一条，和面对面一样。
@@ -127,6 +133,21 @@ final class TranslationController: ObservableObject {
     private var counted = Usage(seconds: 0, characters: 0)
     /// 外放译文期间不往上推音频，避免把自己的播报再翻一遍。戴耳机时照常。放没放完、插没插耳机都由 `player` 看着。
     private var muted: Bool { player.echoes }
+
+    /// 设置里刚关掉「单向翻译念出译文」：正在念的马上停，接着听。
+    /// 刚打开：这条连接只要了字幕的话不会有声音，换一条接着听，没翻完的那句重发。
+    func soloVoiceChanged(speaks: Bool) {
+        if !speaks { player.hushSolo() } else if phase == .listening { changeLink() }
+    }
+
+    #if DEBUG
+    /// 界面测试：当作刚收到一块译音（没有声音的），看它放没放、收音停没停。
+    func feedVoiceForTest(isFace: Bool) -> (isPlaying: Bool, isDeaf: Bool) {
+        player.enqueue(PCMPacketizer.encode([Int16](repeating: 0, count: 8_000)), speaker: isFace ? .near : nil)
+        return (player.isPlaying, muted)
+    }
+    #endif
+
     private var characters = 0
     /// 每次 `start()` 领一个号；`teardown()`（停止、失败、结束都会走）把号作废。
     /// `start()` 每个 await 回来都核对一次：号变了说明用户已经取消或换了一次新的，这次尝试拿到的东西自己收拾掉。
@@ -156,6 +177,7 @@ final class TranslationController: ObservableObject {
         recorder.onFailure = { [weak self] in
             self?.stopRecording()
         }
+        player.onVoice = { [weak self] in self?.voicedLine = $0 }
     }
 
     #if DEBUG || PREVIEW_BYPASS
@@ -259,7 +281,8 @@ final class TranslationController: ObservableObject {
     /// 截图用：面对面对话中有 `count` 句。`talking` 这一方正按着话筒，nil 是没人在说。
     /// `long` 是第几句（0 是最新）换成高过半页的一句；`grows` 是最新一句从头开始一点点出字；`waits` 是刚开口、还没有字。
     static func boardPreview(count: Int, talking: Side? = nil, recording: Bool = false,
-                             long: Int? = nil, grows: Bool = false, waits: Bool = false) -> TranslationController {
+                             long: Int? = nil, isThree: Bool = false, grows: Bool = false, waits: Bool = false,
+                             voices: Bool = false) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
         let now = Date()
         var waiting = ConversationTimeline()
@@ -270,6 +293,10 @@ final class TranslationController: ObservableObject {
         }
         var board = Array(boardLines.prefix(count))
         if let long, board.indices.contains(long) { board[long] = (board[long].0, longSentence.near, longSentence.far) }
+        if isThree, !board.isEmpty {
+            board[0] = (board[0].0, "请您再确认一下这批货的数量和到港时间，没有问题我们下午就安排车去提货。",
+                        "Please confirm the quantity and arrival time, then we can pick it up.")
+        }
         controller.transcript = SubtitleTranscript(lines: board.reversed().map { side, near, far in
             side == .near ? Line(side: .near, source: near, translation: far, completedAt: now)
                 : Line(side: .far, source: far, translation: near, completedAt: now)
@@ -282,6 +309,8 @@ final class TranslationController: ObservableObject {
         }
         if recording { controller.startRecording() }
         if grows { controller.previewGrowth() }
+        // 当作正在念最新那句的译文。
+        if voices { controller.voicedLine = controller.transcript.lines.last { $0.completedAt != nil }?.id }
         return controller
     }
 
@@ -556,7 +585,8 @@ final class TranslationController: ObservableObject {
     }
 
     private func changeLink() {
-        guard let linkedLanguages, let soloLanguages, linkedLanguages != soloLanguages else { return }
+        guard let linkedLanguages, let soloLanguages,
+              linkedLanguages != soloLanguages || SubtitlesOnly.mustRelink(linked: linkedMode, speaks: SoloVoice.isOn()) else { return }
         if !reconnect(isForced: true), linkedAt == nil, !status.isPaused { relink() }
     }
 
@@ -572,6 +602,37 @@ final class TranslationController: ObservableObject {
             phase = pressed ? .listening : .idle
             if previewsTurns { previewTurn(side, pressed: pressed) }
         }
+    }
+
+    /// 短频快：按着不放，滑过去换另一方说。
+    func turnMicrophone(to side: Side, source: String, target: String) {
+        if let conversation {
+            conversation.turn(to: side, source: source, target: target)
+        } else if api == nil, phase == .listening, side != self.side {
+            if previewsTurns { previewTurn(self.side, pressed: false) }
+            self.side = side
+            if previewsTurns { previewTurn(side, pressed: true) }
+        }
+    }
+
+    /// 换到了短频快，那里没有锁：听完锁着的这一句就收。`keepLock`：又切回了讨论。
+    func endLockSoon() {
+        if let conversation { return conversation.endLockSoon() }
+        guard api == nil, previewsTurns, phase == .listening else { return }
+        previewQuiet?.cancel()
+        isTalkEnding = true
+        let side = self.side
+        previewQuiet = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(min(DuoTalk.lastWords, Self.previewQuietSeconds)))) != nil, !Task.isCancelled else { return }
+            self?.setMicrophone(side, pressed: false, source: "", target: "")
+        }
+    }
+
+    func keepLock() {
+        if let conversation { return conversation.keepLock() }
+        guard isTalkEnding else { return }
+        previewQuiet?.cancel()
+        isTalkEnding = false
     }
 
     /// 锁住：松手也接着收，再点一下才结束。
@@ -654,8 +715,9 @@ final class TranslationController: ObservableObject {
             let socket = URLSession.shared.webSocketTask(with: request)
             self.socket = socket
             socket.resume()
+            linkedMode = Self.subtitlesOnly.mode(speaks: SoloVoice.isOn())
             let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: source, targetLanguage: target,
-                                     userId: grant.userId, installId: grant.installId)
+                                     userId: grant.userId, installId: grant.installId, mode: linkedMode)
             try await socket.send(.string(start.jsonString()))
             guard attempt == self.attempt else {
                 // 发 start 期间取消了：grant 已经由 stop() → finish() 取走并 /end，这里只确保连接关掉。
@@ -1051,8 +1113,9 @@ final class TranslationController: ObservableObject {
         let socket = URLSession.shared.webSocketTask(with: api.translationSocketRequest(token: fresh.token))
         linking = socket
         socket.resume()
+        linkedMode = Self.subtitlesOnly.mode(speaks: SoloVoice.isOn())
         let start = StartMessage(sessionId: fresh.sessionId, sourceLanguage: languages.source, targetLanguage: languages.target,
-                                 userId: fresh.userId, installId: fresh.installId)
+                                 userId: fresh.userId, installId: fresh.installId, mode: linkedMode)
         try await socket.send(.string(start.jsonString()))
         while true {
             let message = try await socket.receive()
@@ -1068,6 +1131,9 @@ final class TranslationController: ObservableObject {
             case .error(let code, let message) where AgentProtocol.isBusy(code: code):
                 refusal = AgentProtocol.errorText(code: code, message: message)
                 throw AgentProtocolError(code)
+            // 后端还不认「只要字幕」：马上照原来的要法再接，存着的声音不动。
+            case .error(let code, _) where Self.subtitlesOnly.fallsBack(from: linkedMode, code: code):
+                return tryLink(after: 0)
             case .error, .sessionTerminated: return handle(text)
             default: break
             }
@@ -1147,6 +1213,8 @@ final class TranslationController: ObservableObject {
             teardown()
             releaseSession(reporting: usage)
         case .error(let code, let message):
+            // 后端还不认「只要字幕」：还没开始收音，照原来的要法再连一次，不提示。
+            if phase == .connecting, Self.subtitlesOnly.fallsBack(from: linkedMode, code: code) { return retryStart(after: 0) }
             // 上游自己断开了：和断线一样接回来，用户不用管。刚接上又断的照常提示。
             if AgentProtocol.isUpstreamDrop(code: code, message: message), reconnect() { return }
             if phase == .connecting, AgentProtocol.isConnectFailure(code: code), let delay = startRetry.next(.dropped, at: Date()) {

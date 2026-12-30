@@ -306,6 +306,36 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         return turns > 0 ? Unsynced(turns: turns, hasRecordings: library.hasRecordings || liveRecording != nil) : nil
     }
 
+    /// 换一个人登录会清掉的：没同步的句子、录音、改名和项目这些没推上去的改动。
+    /// 存档文件还读不了时当作都有：宁可多问一次。
+    func leftovers(onScreen: Int) -> (turns: Int, hasRecordings: Bool, hasChanges: Bool) {
+        unlock()
+        let hasRecordings = isLocked || library.hasRecordings || liveRecording != nil || recordings?.unfinished().isEmpty == false
+        return (library.unsyncedTurnCount + onScreen, hasRecordings, !library.outbox.isEmpty)
+    }
+
+    #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试用：先有这么多句没同步，和一条文字同步过、带录音的。
+    func leaveForTest(turns: Int, hasAudio: Bool) {
+        let started = Date().addingTimeInterval(-3600)
+        func add(_ index: Int, to session: String) {
+            library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: "第 \(index) 句",
+                                             translatedText: "Sentence \(index)", completedAt: started),
+                           sessionId: session, kind: .solo, startedAt: started)
+        }
+        if hasAudio, let files = recordings {
+            let name = RecordingName(sessionId: "test-audio", kind: .solo, startedAt: started)
+            add(0, to: name.sessionId)
+            library.acknowledge(library.outbox)
+            if (try? RecordingFiles.sampleTone(seconds: 2).withUnsafeBytes { Data($0) }.write(to: files.raw(name))) != nil {
+                saveRecording(name, seconds: 2)
+            }
+        }
+        for index in 0..<max(0, turns) { add(index + 1, to: "test-unsynced") }
+        persist()
+    }
+    #endif
+
     // MARK: - 录音
 
     /// 正在录的那一段（会话编号）：声音还在往文件里写，不能拿去压，也不能删。

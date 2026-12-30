@@ -135,6 +135,39 @@ struct SettingsRow: View {
     }
 }
 
+/// 一行：图标、标题、右边一个开关（画板 51×31，圆点 27，离卡边 14）。
+struct SettingsToggleRow: View {
+    var title: String
+    var icon: AnyView
+    @Binding var isOn: Bool
+    @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        SettingsRow(title: title, icon: icon, chevron: false)
+            .overlay(alignment: .trailing) {
+                Button { isOn.toggle() } label: {
+                    Capsule()
+                        .fill(isOn ? LT.Color.success : LT.Color.switchOff)
+                        .overlay(alignment: .leading) {
+                            Circle()
+                                .fill(.white)
+                                .shadow(color: .black.opacity(0.25), radius: 3 * u, y: 2 * u)
+                                .frame(width: 27 * u, height: 27 * u)
+                                .offset(x: (isOn ? 22 : 2) * u)
+                        }
+                        .frame(width: 51 * u, height: 31 * u)
+                        .padding(.horizontal, M.chevronRight * u)
+                        .frame(height: M.rowHeight * u)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .animation(reduceMotion ? nil : .timingCurve(0.3, 1.2, 0.5, 1, duration: 0.28), value: isOn)
+            }
+            .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+    }
+}
+
 /// 两行：标题 + 小字说明，右侧可选值。用于设备、使用记录。
 struct SettingsDetailRow: View {
     var title: String

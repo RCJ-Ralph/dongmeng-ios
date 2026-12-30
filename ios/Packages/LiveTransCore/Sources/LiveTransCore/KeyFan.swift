@@ -30,9 +30,12 @@ public struct KeyFan: Equatable, Sendable {
         public var menuFold: CGFloat
         /// 侧边菜单正开着、正被拖着：小键赶紧收回去。
         public var isHurried: Bool
+        /// 平时也有第三枚：换面对面的用法（讨论、短频快）。专注时那个位置是录音键。
+        public var hasSwitch: Bool
 
         public init(isOpen: Bool = false, isHolding: Bool = false, isPushed: Bool = false, held: Petal? = nil,
-                    isFocused: Bool = false, waits: Bool = false, menuFold: CGFloat = 0, isHurried: Bool = false) {
+                    isFocused: Bool = false, waits: Bool = false, menuFold: CGFloat = 0, isHurried: Bool = false,
+                    hasSwitch: Bool = false) {
             self.isOpen = isOpen
             self.isHolding = isHolding
             self.isPushed = isPushed
@@ -41,11 +44,12 @@ public struct KeyFan: Equatable, Sendable {
             self.waits = waits
             self.menuFold = menuFold
             self.isHurried = isHurried
+            self.hasSwitch = hasSwitch
         }
 
         fileprivate var fold: CGFloat { isOpen && !isHolding ? 1 : menuFold }
 
-        fileprivate var count: Int { isHolding ? 1 : isFocused ? 3 : 2 }
+        fileprivate var count: Int { isHolding ? 1 : isFocused || hasSwitch ? 3 : 2 }
     }
 
     private struct Spring: Equatable, Sendable {

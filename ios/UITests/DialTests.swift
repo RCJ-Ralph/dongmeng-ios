@@ -12,7 +12,7 @@ final class DialTests: XCTestCase {
     private func open(_ screen: String = "main-dial", language: String = "zh-Hans", _ extra: [String] = []) {
         app = XCUIApplication()
         app.launchArguments = ["-LTScreen", screen, "-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN",
-                               "-LTSpeechLanguages", "all"] + extra
+                               "-LTSpeechLanguages", "all", "-LTDialCount", "YES"] + extra
         app.launch()
         XCTAssertTrue(part("dial.selectedLanguage").waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 1)
@@ -22,6 +22,9 @@ final class DialTests: XCTestCase {
     private var target: String { part("dial.targetCode").value as? String ?? "" }
     private var source: String { part("dial.sourceCode").value as? String ?? "" }
 
+    /// App 收到松手、转盘归位了几次。
+    private var ends: Int { Int(part("debug.dial").value as? String ?? "") ?? -1 }
+
     /// 角度 0° 在正上方，顺时针为正，半径是 393 画板单位。
     private func drag(_ radius: CGFloat, _ from: CGFloat, _ to: CGFloat, hold: TimeInterval = 0) {
         let unit = app.frame.width / 393, origin = app.coordinate(withNormalizedOffset: .zero)
@@ -29,7 +32,13 @@ final class DialTests: XCTestCase {
             let a = degrees * .pi / 180
             return origin.withOffset(CGVector(dx: (196.5 + radius * sin(a)) * unit, dy: (822 - radius * cos(a)) * unit))
         }
+        let before = ends
+        XCTAssertGreaterThanOrEqual(before, 0, "读不到转盘的记录")
         point(from).press(forDuration: 0.1, thenDragTo: point(to), withVelocity: .default, thenHoldForDuration: hold)
+        // 模拟器有时晚几秒才把这次触摸交给 App，那时量到的是还没动过的转盘。App 说收到了再量。
+        let end = Date().addingTimeInterval(60)
+        while ends == before, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(ends, before + 1, "这一次拖动，App 应该正好收一次尾")
         Thread.sleep(forTimeInterval: 1.2)
     }
 
@@ -106,6 +115,18 @@ final class DialTests: XCTestCase {
         lands("按着中文往后一格", radius: 258, 24, 15, on: "VNM", letter: "Y")
         lands("按着印地语往回一格", radius: 258, -25, -14, on: "IDN", letter: "Y")
         lands("按着印地语往回一格，停一下再松", radius: 258, -25, -14, hold: 0.8, on: "IDN", letter: "Y")
+    }
+
+    /// 手指离开了，手势没说松手：转盘照样归位、换成停住的那种，接着还能再拖。
+    func testSettlesWhenTheReleaseIsLost() {
+        open("main-dial", ["-LTDialLost", "YES"])
+        drag(258, -25, -14, hold: 0.8)
+        XCTAssertEqual(target, "IDN", "外圈")
+        XCTAssertEqual(part("dial.selectedLanguage").label, "印尼语")
+        drag(200, 0, 25.5)
+        XCTAssertEqual(target, "UKR", "字母环")
+        XCTAssertEqual(part("dial.selectedLetter").label, "W")
+        app.terminate()
     }
 
     /// 中文 ↔ 阿拉伯语跨接缝：拖过去、拖回来、点过去，字母都对；换过一排以后字母照样点得到。

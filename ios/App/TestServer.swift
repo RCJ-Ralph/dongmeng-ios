@@ -7,11 +7,16 @@ import LiveTransCore
 /// `-LTLeftover solo|face|both`：屏幕上留着没存的句子。单向 2 句，面对面 3 句。
 /// `-LTLeftoverProject pending|empty`：先有一个项目，`pending` 是这一段定好要放进去。
 /// `-LTFailure <那句话>`：停在这种失败上。
+/// `-LTLogin fail|slow`：密码不对；过 4 秒才回。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
+/// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
+/// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
+/// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上。
 final class TestServer: HTTPTransport, @unchecked Sendable {
     static let shared = TestServer()
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "LTServer") }
 
     static let userID = "11111111-2222-3333-4444-555555555555"
+    static let otherID = "99999999-8888-7777-6666-555555555555"
     static let project = "测试项目"
     static let solo = [("第一句单向", "Solo one"), ("第二句单向", "Solo two")]
     static let face = [("第一句面对面", "Face one"), ("第二句面对面", "Face two"), ("第三句面对面", "Face three")]
@@ -25,9 +30,54 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         return args[index + 1]
     }
 
-    static var tokens: AuthTokens {
-        let claims = Data(#"{"sub":"\#(userID)"}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+    static var tokens: AuthTokens { forged(for: userID) }
+
+    private static func forged(for user: String) -> AuthTokens {
+        let claims = Data(#"{"sub":"\#(user)"}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         return AuthTokens(accessToken: "test.\(claims).test", refreshToken: "test-refresh")
+    }
+
+    /// 这次登录给谁的令牌。
+    private static var signedIn: AuthTokens {
+        switch argument("-LTLogin") {
+        case "other": forged(for: otherID)
+        case "opaque": AuthTokens(accessToken: "opaque-other", refreshToken: "test-refresh")
+        default: tokens
+        }
+    }
+
+    private static var keeps: String? { argument("-LTKeeps") }
+    /// 关掉以后再打开：不重新摆，看上次留下的。
+    static var isReopened: Bool { keeps == "again" }
+    static var keepsFiles: Bool { keeps != nil }
+    static var showsLedger: Bool { isOn && UserDefaults.standard.bool(forKey: "LTLedger") }
+
+    private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-server", isDirectory: true)
+    static var historyFile: URL? { keeps == nil ? nil : folder.appendingPathComponent("history.json") }
+    static var recordings: URL? {
+        keeps != nil || UserDefaults.standard.bool(forKey: "LTLeavesAudio") ? folder.appendingPathComponent("recordings", isDirectory: true) : nil
+    }
+    static var hasRecordingFiles: Bool {
+        recordings.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }?.isEmpty == false
+    }
+
+    /// 令牌放哪；从头来的先把上次测试留下的收走。
+    static func openStore() -> TokenStore {
+        if !isReopened { try? FileManager.default.removeItem(at: folder) }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard keeps != nil else { return InMemoryTokenStore(tokens) }
+        let store = FileTokenStore(url: folder.appendingPathComponent("tokens.json"))
+        if !isReopened { store.write(keeps == "half" ? forged(for: otherID) : tokens) }
+        return store
+    }
+
+    /// 只放测试用的假令牌。
+    private final class FileTokenStore: TokenStore {
+        private let url: URL
+        init(url: URL) { self.url = url }
+        func read() -> AuthTokens? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(AuthTokens.self, from: $0) } }
+        func write(_ tokens: AuthTokens) { try? JSONEncoder().encode(tokens).write(to: url, options: .atomic) }
+        func clear() { try? FileManager.default.removeItem(at: url) }
     }
 
     /// 相当于 App Store 付完款、后端认了这一笔。
@@ -38,19 +88,26 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
-        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "")
+        if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" { try await Task.sleep(for: .seconds(4)) }
+        let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
+        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther)
         return (try JSONSerialization.data(withJSONObject: body),
                 HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
-    private func answer(_ path: String) -> (Int, [String: Any]) {
+    private func answer(_ path: String, isOther: Bool) -> (Int, [String: Any]) {
         let plan = lock.withLock { bought }
         func date(_ hours: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(hours * 3600)) }
         switch path {
-        case "auth/login", "auth/refresh":
+        case "auth/login" where Self.argument("-LTLogin") == "fail":
+            return (401, ["error": "invalid_credentials"])
+        case "auth/login", "auth/apple":
+            return (200, ["access_token": Self.signedIn.accessToken, "refresh_token": Self.signedIn.refreshToken])
+        case "auth/refresh":
             return (200, ["access_token": Self.tokens.accessToken, "refresh_token": Self.tokens.refreshToken])
         case "users/me":
-            return (200, ["id": Self.userID, "username": "tester"])
+            return (200, ["id": isOther ? Self.otherID : Self.userID, "username": "tester"])
         case "subscriptions/current":
             return (200, ["plan": (plan ?? .free).rawValue])
         case "account/overview":

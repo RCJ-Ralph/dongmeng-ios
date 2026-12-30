@@ -97,7 +97,7 @@ struct CustomPage: View {
         .onChange(of: isFull) { _, isFull in
             if isFull, isExpanded, !isSaving { show(false) }
         }
-        .sensoryFeedback(.success, trigger: saveTicks)
+        .feel(.saved, trigger: saveTicks)
         .task { await warmUp() }
         .onAppear {
             if wheels == nil { wheels = AddWheels(pairs: pairs) { [supported] in supported.source == .fixed || $0.isEnabled(in: supported.enabledCodes) } }
@@ -191,7 +191,7 @@ struct CustomPage: View {
                     FigmaIcon.Stroke(draws: ["M21.5 12C21.5 17.247 17.247 21.5 12 21.5C6.753 21.5 2.5 17.247 2.5 12C2.5 6.753 6.753 2.5 12 2.5C17.247 2.5 21.5 6.753 21.5 12Z", "M12 7L12 13", "M12 16.8L12 16.9"],
                                      viewBox: CGSize(width: 24, height: 24), stroke: 2, color: isFullLit ? LT.Color.fullLit : LT.Color.fullNote)
                         .frame(width: 13 * u, height: 13 * u)
-                    Text("最多 \(TranslationPreferences.limit) 张，左滑删掉一张再加")
+                    Text(Self.fullNote)
                         .font(LTFont.hanFixed(13 * u))
                 }
                 .foregroundStyle(isFullLit ? LT.Color.fullLit : LT.Color.fullNote)
@@ -213,13 +213,20 @@ struct CustomPage: View {
         return wheels.canUse ? nil : "这种语言还没开通"
     }
 
+    fileprivate static let fullNote = "最多 \(TranslationPreferences.limit) 张，左滑删掉一张再加"
+
     private var spring: Animation { reduceMotion ? LT.Motion.quick : .interpolatingSpring(stiffness: 230, damping: 27) }
 
     /// 画板上轮子用一根软弹簧（150/19）追着窗口走，合起来和这一根差不到 3%。
     private var trailing: Animation { reduceMotion ? spring : .interpolatingSpring(stiffness: 70, damping: 13).delay(0.06) }
 
     private func add() {
-        if isFull { fullTicks += 1 } else { show(true) }
+        if isFull {
+            fullTicks += 1
+            AccessibilityNotification.Announcement(Self.fullNote).post()
+        } else {
+            show(true)
+        }
     }
 
     /// `speed`：手指松开时窗口正以多快在打开，每秒走多少份。
@@ -324,6 +331,7 @@ private struct CustomHeader: View {
                 Spacer()
                 CircleKey(label: "添加翻译卡", id: "custom.add", action: onAdd) { CircleKey<AnyView>.icon(["M5 12L19 12", "M12 5L12 19"], 2.267) }
                     .opacity(isFull ? 0.32 : 1)
+                    .accessibilityValue(isFull ? CustomPage.fullNote : "")
             }
             .padding(.horizontal, ArchiveTopBarMetrics.inset)
         }

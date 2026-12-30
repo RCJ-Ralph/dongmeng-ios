@@ -98,7 +98,7 @@ struct SoloSubtitles: View {
         }
         .frame(width: L.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
         .animation(LT.Motion.appear, value: rows.count > 1)
-        .sensoryFeedback(.ltTick, trigger: scrubTicks)
+        .feel(.dial, trigger: scrubTicks)
         .onAppear { seenID = rows.first?.id }
         #if DEBUG || PREVIEW_BYPASS
         .task {

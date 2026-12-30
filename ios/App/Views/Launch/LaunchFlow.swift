@@ -2,14 +2,17 @@ import SwiftUI
 import LiveTransCore
 
 /// 打开 App 以后的三种情况（画板「打开 App 的三种情况」，2026-12-27 Ralph 定）：
-/// 没登录，开场放完停在登录页，登录成功橙点落到话筒上、主页接上；登录着，开场放完直接落到话筒上；
+/// 没登录，开场放完停在登录页，登录成功橙点落到话筒上、主页接上（用 Apple、用邮箱都是）；登录着，开场放完直接落到话筒上；
 /// 从后台回来，停在哪就是哪，什么动画都没有。
 struct LaunchFlow: View {
     @EnvironmentObject private var app: AppModel
+    @Environment(\.scenePhase) private var phase
     @State private var stage: LaunchStage?
     @State private var showEmail = false
 
     private static let fade = Animation.spring(response: 0.45, dampingFraction: 0.9)
+    /// 邮箱登录成功，表单让开：0.24 秒，两头慢中间快，和画板的曲线一样。
+    private static let clear = Animation.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: 0.24)
 
     init(isLoggedIn: Bool) {
         // 界面测试、截图直接进主屏时不放开场，要看开场就带 `-LTOpening`。
@@ -33,19 +36,42 @@ struct LaunchFlow: View {
                     .opacity(isHere ? 1 : 0)
                     .allowsHitTesting(isHere)
                     .accessibilityHidden(!isHere)
-                    // 退出登录、点「重新登录」都淡过去；用 Apple 登录时由开场那一层接上，不用自己淡。
+                    // 退出登录、点「重新登录」都淡过去；登录成功由开场那一层接上，不用自己淡。
                     .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .opacity))
             }
-            if showEmail, !app.isLoggedIn {
+            // 登录成功的那一下它还在：下面换好了接着放的那一层，两样一起换。
+            if showEmail {
                 EmailLoginView(onBack: { showEmail = false })
+                    .accessibilityHidden(app.switching != nil)
                     .transition(.opacity)
             } else if let stage, !stage.isOver {
                 LaunchLayer(stage: stage, onEmail: { showEmail = true })
+                    .accessibilityHidden(app.switching != nil)
                     .id(ObjectIdentifier(stage))
-                    .transition(.opacity)
+                    // 邮箱登录接上来的：橙点自己会弹出来，在正让开的表单上面。
+                    .transition(.asymmetric(insertion: stage.isArriving ? .identity : .opacity, removal: .opacity))
+                    .zIndex(stage.isArriving ? 1 : 0)
             }
+            // 换一个账户登录会丢东西：先问（邮箱、Apple 都在这里）。直接盖在上面，不另开一层：Apple 的登录框可能还没收完，那时开不出来。
+            if let question = app.switching {
+                UnsyncedWarning(switching: question.loss) { app.answerSwitch($0) }
+                    .id(question.id)
+                    .ignoresSafeArea()
+                    .transition(.identity)
+                    .zIndex(2)
+            }
+            #if DEBUG || PREVIEW_BYPASS
+            if TestServer.showsLedger {
+                Color.clear.frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(app.ledger)
+                    .accessibilityIdentifier("debug.ledger")
+                    .zIndex(3)
+            }
+            #endif
         }
-        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: showEmail)
+        .animation(stage?.isArriving == true ? Self.clear : Self.fade, value: showEmail)
         // 减弱动态效果：登录成功没有落点的动画，淡过去。
         .transaction(value: stage?.isOver == true) { transaction in
             if let stage, stage.isCalm, stage.isOver { transaction.animation = .easeOut(duration: 0.2) }
@@ -58,11 +84,51 @@ struct LaunchFlow: View {
                 withAnimation(Self.fade) { stage = LaunchStage(.page) }
             } else if let stage, stage.isSigningIn {
                 stage.succeed()
+            } else if showEmail, phase != .background, !UIAccessibility.isReduceMotionEnabled {
+                // 用邮箱登录成功：接上橙点落到话筒那一段（2026-12-29 Ralph：「接上」）。
+                let next = LaunchStage(.page, isCalm: false)
+                next.arrive()
+                stage = next
+                showEmail = false
             } else {
-                // 用邮箱登录、预览访客：和以前一样淡过去。
+                // 预览访客，减弱动态效果，登录成功时 App 在后台：淡过去。
                 showEmail = false
                 stage = nil
             }
+        }
+        // 放到一半切到后台：回来就在主页，不接着放。
+        .onChange(of: phase) { _, phase in
+            if phase == .background { stage?.settle() }
+        }
+        // 主页接上了，旁白从主页重新开始读。
+        .onChange(of: stage?.isLanded == true && stage?.isLeaving == true) { _, isHome in
+            if isHome { AccessibilityNotification.ScreenChanged().post() }
+        }
+        .background(HomeShade(isOn: app.isLoggedIn && stage != nil && stage?.isHomeShown != true))
+    }
+}
+
+/// 主页还没露出来时，整个 App 先不给旁白读：在主页外面写 accessibilityHidden，里面的键照样读得到（52547180526）。
+private struct HomeShade: UIViewRepresentable {
+    let isOn: Bool
+
+    func makeUIView(context: Context) -> Shade { Shade() }
+    func updateUIView(_ view: Shade, context: Context) { view.isOn = isOn }
+
+    final class Shade: UIView {
+        var isOn = false { didSet { apply() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+            #if DEBUG || PREVIEW_BYPASS
+            if let window { LaunchTrace.shared.show(in: window) }
+            #endif
+        }
+
+        private func apply() {
+            guard let root = window?.rootViewController?.view, root.accessibilityElementsHidden != isOn else { return }
+            root.accessibilityElementsHidden = isOn
         }
     }
 }
@@ -94,13 +160,14 @@ struct LaunchLayer: View {
     }
 }
 
-/// 和画板逐帧对照用：`opening-at-<毫秒>` 登录着打开，`welcome-at-<毫秒>` 没登录打开，`login-at-<毫秒>` 按下登录以后（1.6 秒时成功）。
+/// 和画板逐帧对照用：`opening-at-<毫秒>` 登录着打开，`welcome-at-<毫秒>` 没登录打开，`login-at-<毫秒>` 按下登录以后（1.6 秒时成功），
+/// `email-at-<毫秒>` 邮箱登录成功以后。
 struct LaunchScreenshot: View {
     let translator: TranslationController
     @State private var stage: LaunchStage
 
     static func handles(_ screen: String) -> Bool {
-        ["opening-at-", "welcome-at-", "login-at-"].contains { screen.hasPrefix($0) }
+        ["opening-at-", "welcome-at-", "login-at-", "email-at-"].contains { screen.hasPrefix($0) }
     }
 
     init(screen: String, translator: TranslationController) {
@@ -109,7 +176,12 @@ struct LaunchScreenshot: View {
         func run(_ show: inout LoginShow, _ milliseconds: Double) {
             for _ in 0..<Int((milliseconds * 0.06).rounded()) { show.step(1.0 / 60) }
         }
-        _stage = State(initialValue: LaunchStage(screen.hasPrefix("opening") ? .home : .welcome, isCalm: false) { show in
+        let scene: LoginShow.Scene = screen.hasPrefix("opening") ? .home : screen.hasPrefix("email") ? .page : .welcome
+        _stage = State(initialValue: LaunchStage(scene, isCalm: false) { show in
+            if screen.hasPrefix("email") {
+                show.arrive()
+                return run(&show, moment)
+            }
             guard screen.hasPrefix("login") else { return run(&show, moment) }
             run(&show, 3600)
             show.beginSignIn()

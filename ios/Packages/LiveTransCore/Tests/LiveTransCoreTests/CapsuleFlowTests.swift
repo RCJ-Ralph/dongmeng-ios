@@ -146,6 +146,44 @@ final class CapsuleFlowTests: XCTestCase {
         XCTAssertEqual(dash.outs[0], half[0], accuracy: 0.01)
     }
 
+    /// 飞回来的后半段，按看到的位置点得到；前半段点不到。比停稳早 0.2 秒以上。
+    func testCardsCanBeTappedJustBeforeTheyLand() throws {
+        for (count, isFace) in [(5, true), (9, false), (2, true)] {
+            let all = flow(count, width: 120, isFace: isFace), exit = CapsuleExit(all)
+            for row in all.rows.indices {
+                var dash = CapsuleDash(rows: all.rows.count, isOut: true), time = 0.0, first: Double?
+                let y = all.frame(row, 0).midY
+                dash.go(out: false)
+                while dash.step(1 / 120) {
+                    time += 1.0 / 120
+                    for (spot, _) in exit.sides where spot.row == row {
+                        let shift = exit.shift(spot, out: dash.outs[row])
+                        let hit = exit.spot(at: CGPoint(x: all.frame(row, spot.place).midX + shift, y: y), in: all, dash)
+                        if dash.outs[row] > 0.15 {
+                            XCTAssertNil(hit, "还远着")
+                        } else {
+                            first = first ?? time
+                            XCTAssertEqual(hit?.spot, spot)
+                            XCTAssertEqual(hit?.shift ?? 0, shift, accuracy: 0.001)
+                        }
+                    }
+                }
+                let early = time - (try XCTUnwrap(first))
+                XCTAssertGreaterThan(early, 0.2, "\(count) 张第 \(row) 行")
+            }
+        }
+    }
+
+    /// 往外走的时候点不到；两张中间的空当、卡外面也点不到别的。
+    func testLeavingCardsCannotBeTapped() {
+        let all = flow(5, width: 120, isFace: true), exit = CapsuleExit(all)
+        var dash = CapsuleDash(rows: 1, isOut: false)
+        dash.go(out: true)
+        _ = dash.step(0.01)
+        XCTAssertLessThan(dash.outs[0], 0.15)
+        XCTAssertNil(exit.spot(at: CGPoint(x: 60, y: 20), in: all, dash))
+    }
+
     /// 让位时每一枚都出得去；屏幕外的不会跟着冲进来。
     func testEverythingLeavesTheScreen() {
         for count in 2...12 {

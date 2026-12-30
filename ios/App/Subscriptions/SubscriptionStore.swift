@@ -153,8 +153,18 @@ final class SubscriptionStore: ObservableObject {
         defer { busy = false }
         let epoch = self.epoch
         do {
-            // 登录后没取到编号的，付款前再取一次，这笔才记得到对的人。
-            if userID == nil, let user = try? await api?.me(), epoch == self.epoch { userID = UUID(uuidString: user.id) }
+            // 登录后没取到编号的，付款前先从本机的令牌里读，读不到再问一次；都不行就不付，免得钱付了记不到人。
+            if userID == nil, let id = api?.signedInUserID { userID = UUID(uuidString: id) }
+            if userID == nil, let api {
+                do {
+                    let user = try await api.me()
+                    guard epoch == self.epoch else { return }
+                    userID = UUID(uuidString: user.id)
+                } catch {
+                    if epoch == self.epoch { message = AppModel.describe(error) }
+                    return
+                }
+            }
             var options: Set<Product.PurchaseOption> = []
             if let userID { options.insert(.appAccountToken(userID)) }
             switch try await product.purchase(options: options) {

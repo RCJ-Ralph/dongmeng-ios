@@ -15,11 +15,15 @@ struct AccountUsagePage: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.creditRate) private var rate
     @State private var showPlans = false
+    /// 这次打开以后取过了。账户那一份从菜单打开时一直留着，不能记在它上面，不然统计一整天不更新。
+    @State private var hasLoaded = false
 
     /// 两样一起取：前一个慢或者断了，不耽误后一个。
     private func load(isRefresh: Bool = false) async {
         async let home: Void = model.refresh()
-        async let usage: Void = model.loadUsage(isRefresh: isRefresh)
+        let isFresh = isRefresh || !hasLoaded
+        hasLoaded = true
+        async let usage: Void = model.loadUsage(isRefresh: isFresh)
         _ = await (home, usage)
     }
 

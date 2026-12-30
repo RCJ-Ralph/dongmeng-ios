@@ -31,8 +31,6 @@ struct LanguageDial: View {
         nonmutating set { spin.drag = newValue }
     }
     @State private var iconAngle: Double = 0
-    @State private var selectionTicks = 0
-    @State private var swapTicks = 0
 
     init(source: Binding<DialLanguage>,
          target: Binding<DialLanguage>,
@@ -85,10 +83,17 @@ struct LanguageDial: View {
                     if value.translation == .zero { touch.began() }
                 })
         }
-        .sensoryFeedback(.ltTick, trigger: selectionTicks)
-        .sensoryFeedback(.ltLight, trigger: swapTicks)
+        .background {
+            TouchWatch(onDown: { _ in fingerDown() }, onMove: { _ in }, onUp: { fingerLeft() })
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { DialCountView() }
+        #endif
         .onChange(of: isDragging) { _, dragging in
-            if !dragging { endRingDrag() }
+            DialLog.add(dragging ? "拖" : "停")
+            if !dragging, !DialLog.losesEnd { endRingDrag() }
         }
         .onChange(of: anchoredIndex) { _, _ in
             // 点语言、松手时 `position` 已经在路上了；走到这里的是展开、收起、换一边。
@@ -277,17 +282,61 @@ struct LanguageDial: View {
         DragGesture(minimumDistance: 3)
             .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
-                guard languagesEnabled, !dragRejected else { return }
-                if ringDrag == nil {
-                    guard let hit = ringUnder(value.startLocation, layout) else {
-                        dragRejected = true
-                        return
-                    }
-                    beginRingDrag(hit, at: value.startLocation, layout)
-                }
-                trackRingDrag(to: value.location, layout)
+                DialLog.add(ringDrag == nil ? "起" : "动")
+                follow(value, layout)
             }
-            .onEnded { _ in endRingDrag() }
+            .onEnded { value in
+                DialLog.add("完[\(Int(value.location.x)),\(Int(value.location.y))]")
+                guard !DialLog.losesEnd else { return }
+                // 划得快、手机又忙的时候，最后一段移动只在松手里才有。
+                if touch.orphan == value.startLocation { touch.orphan = nil; return }
+                follow(value, layout)
+                endRingDrag()
+            }
+    }
+
+    private func follow(_ value: DragGesture.Value, _ layout: DialLayout) {
+        guard languagesEnabled, !dragRejected, !touch.isSettled, touch.orphan != value.startLocation else { return }
+        touch.orphan = nil
+        if ringDrag == nil {
+            guard let hit = ringUnder(value.startLocation, layout) else {
+                dragRejected = true
+                return
+            }
+            touch.start = value.startLocation
+            beginRingDrag(hit, at: value.startLocation, layout)
+        }
+        trackRingDrag(to: value.location, layout)
+    }
+
+    private func rescue() {
+        if !DialLog.losesEnd, ringDrag != nil { touch.orphan = touch.start }
+        endRingDrag()
+    }
+
+    /// 上一次还没归位就又按下来：先把上一次收尾，不从旧的角度接着算。
+    private func fingerDown() {
+        DialLog.add("按")
+        touch.downs += 1
+        if touch.isAway, ringDrag != nil || dragRejected { rescue() }
+        touch.isAway = false
+        touch.isSettled = false
+    }
+
+    /// 手指已经离开，手势却没说松手（或者先说完、又补来一段拖动）：转盘会一直停在半路。等它一会儿，还没归位就自己收尾。
+    private func fingerLeft() {
+        DialLog.add("离")
+        touch.isAway = true
+        let downs = touch.downs
+        Task { @MainActor in
+            for wait in [0.15, 0.45] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard touch.downs == downs else { return }
+                guard ringDrag != nil || dragRejected else { continue }
+                DialLog.add("补")
+                rescue()
+            }
+        }
     }
 
     /// 松手或手势被打断：停在最近的语言、字母上。没有在拖时什么都不做。
@@ -296,6 +345,10 @@ struct LanguageDial: View {
         touch.ended()
         guard let state = ringDrag else { return }
         ringDrag = nil
+        touch.isSettled = true
+        #if DEBUG
+        DialCount.shared.ends += 1
+        #endif
         guard languagesEnabled, editing == state.side else {
             drag = 0
             letterDrag = nil
@@ -408,7 +461,7 @@ struct LanguageDial: View {
             let marker = min(25, max(0, Int(w.rounded())))
             if marker != lastLetterMarker {
                 lastLetterMarker = marker
-                selectionTicks += 1
+                Hand.tick(.letter)
             }
         }
     }
@@ -429,7 +482,7 @@ struct LanguageDial: View {
             position = CGFloat(targetIndex)
         }
         // 顺势跳到下一种已开通的语言时补一下；对调有自己的震动。
-        if !apply(index: targetIndex), targetIndex != lastMarker { selectionTicks += 1 }
+        if !apply(index: targetIndex), targetIndex != lastMarker { Hand.tick() }
     }
 
     /// 字母环松手：选这个字母下的第一种语言（空字母规则同点按），字母环和外圈一起转到位，
@@ -468,8 +521,10 @@ struct LanguageDial: View {
     private func tickIfNeeded() {
         let marker = Int(displayIndex.rounded())
         if marker != lastMarker {
+            // 换了字母的那一格重一点，手上数得出过了几个字母。
+            let isLetter = DialLanguage.at(marker).letterIndex != DialLanguage.at(lastMarker).letterIndex
             lastMarker = marker
-            selectionTicks += 1
+            Hand.tick(isLetter ? .letter : .dial)
         }
     }
 
@@ -484,7 +539,7 @@ struct LanguageDial: View {
         let start = Int(position.rounded()) + step
         guard let next = DialLanguage.enabledIndex(from: start, direction: step, enabled: enabledLanguages) else { return }
         withAnimation(LT.Motion.letter(reduceMotion)) { position = CGFloat(next) }
-        if !apply(index: next) { selectionTicks += 1 }
+        if !apply(index: next) { Hand.tick() }
     }
 
     private func select(_ language: DialLanguage) {
@@ -492,7 +547,7 @@ struct LanguageDial: View {
         aim()
         let index = DialLanguage.index(of: language)
         withAnimation(LT.Motion.letter(reduceMotion)) { position = nearest(index) }
-        if !apply(index: index) { selectionTicks += 1 }
+        if !apply(index: index) { Hand.tick() }
     }
 
     private func jump(toLetterIndex index: Int) {
@@ -539,12 +594,12 @@ struct LanguageDial: View {
         guard languagesEnabled else { return }
         if editing == nil {
             withAnimation(openMotion) { editing = side }
-            selectionTicks += 1
+            Hand.press()
         } else if editing == side {
             withAnimation(openMotion) { editing = nil }
         } else {
             withAnimation(openMotion) { editing = side }
-            selectionTicks += 1
+            Hand.tick()
         }
     }
 
@@ -552,7 +607,7 @@ struct LanguageDial: View {
         guard languagesEnabled else { return }
         let newSource = target
         let newTarget = source
-        swapTicks += 1
+        Hand.play(.swap)
         let active = editing == .source ? newSource : newTarget
         withAnimation(LT.Motion.swap(reduceMotion)) {
             source = newSource
@@ -571,6 +626,15 @@ struct LanguageDial: View {
 /// 这一次触摸已经把环拖动了，松手时带出来的那一下点按不算。变了不用重画，所以不用 @State 的值。
 @MainActor
 private final class DialTouch {
+    /// 按下过几次。
+    var downs = 0
+    /// 手指都离开了。
+    var isAway = true
+    /// 这一次按下已经收过尾：迟来的移动、松手都不再算。
+    var isSettled = false
+    /// 正在拖的这一次从哪起手；替它收了尾、它自己还没说完的记在 `orphan`：下一次点按可能被并进它里面，都不算。
+    var start: CGPoint?
+    var orphan: CGPoint?
     private var hasMoved = false
     /// 手指还在上面时是 nil。
     private var endedAt: Date?
@@ -607,6 +671,49 @@ private final class DialTouch {
         return false
     }
 }
+
+/// 测试用：`-LTDialLost YES` 当作手势没说松手；`-LTDialLog YES` 把几件事的先后写进文件。正式包里什么都不做。
+@MainActor
+private enum DialLog {
+    #if DEBUG
+    static let losesEnd = UserDefaults.standard.bool(forKey: "LTDialLost")
+    private static let isOn = UserDefaults.standard.bool(forKey: "LTDialLog")
+    private static let file = URL.documentsDirectory.appending(path: "dial.txt")
+    private static var text = ((try? String(contentsOf: file, encoding: .utf8)) ?? "") + "\n"
+    static func add(_ what: String) {
+        guard isOn else { return }
+        text += String(format: "%.3f%@ ", ProcessInfo.processInfo.systemUptime, what)
+        try? Data(text.utf8).write(to: file)
+    }
+    #else
+    static let losesEnd = false
+    static func add(_ what: String) {}
+    #endif
+}
+
+#if DEBUG
+/// 测试用（`-LTDialCount YES`）：拖了几次、都收了尾。模拟器有时晚几秒才把触摸交给 App，没收到就量，量的是没动过的样子。
+@MainActor
+@Observable
+private final class DialCount {
+    static let shared = DialCount()
+    static let isOn = UserDefaults.standard.bool(forKey: "LTDialCount")
+    var ends = 0
+}
+
+private struct DialCountView: View {
+    var body: some View {
+        if DialCount.isOn {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel("dial")
+                .accessibilityValue("\(DialCount.shared.ends)")
+                .accessibilityIdentifier("debug.dial")
+        }
+    }
+}
+#endif
 
 /// 只让转盘下半部接到拖动手势，问候语和菜单仍能点。
 private struct DialBandShape: Shape {

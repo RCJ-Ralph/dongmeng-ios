@@ -23,6 +23,15 @@ enum PreviewCards {
 }
 #endif
 
+/// 正要换一个账户登录，会丢东西，等人回答。
+struct SwitchQuestion: Identifiable {
+    let id = UUID()
+    let loss: SwitchLoss
+}
+
+/// 换账户的提示上点了「取消」：没有登录，不是出错，不用说什么。
+struct SwitchDeclined: Error {}
+
 /// App 级状态：后端地址、登录状态、本机安装 ID。
 @MainActor
 final class AppModel: ObservableObject {
@@ -55,6 +64,9 @@ final class AppModel: ObservableObject {
     #if DEBUG || PREVIEW_BYPASS
     @Published private(set) var previewGuest: PreviewGuest?
     #endif
+    /// 正在问要不要换账户，见 `LaunchFlow`。只在内存里：App 被关掉就是没同意。
+    @Published private(set) var switching: SwitchQuestion?
+    private var reply: CheckedContinuation<Bool, Never>?
 
     let api: CloudAPIClient
     let installId: String
@@ -81,7 +93,7 @@ final class AppModel: ObservableObject {
     private func makeHistory() -> HistoryStore {
         #if DEBUG || PREVIEW_BYPASS
         // 假服务器：记录只放内存里，不动这台手机存着的。
-        if TestServer.isOn { return HistoryStore(api: api, fileURL: nil, recordingsFolder: nil) }
+        if TestServer.isOn { return HistoryStore(api: api, fileURL: TestServer.historyFile, recordingsFolder: TestServer.recordings) }
         #endif
         return HistoryStore(api: api)
     }
@@ -109,10 +121,14 @@ final class AppModel: ObservableObject {
         installId = Self.loadInstallId()
         #if DEBUG || PREVIEW_BYPASS
         if TestServer.isOn {
-            api = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(TestServer.tokens), transport: TestServer.shared)
-            isLoggedIn = true
-            UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
-            leaveForTest()
+            let store = TestServer.openStore()
+            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared)
+            isLoggedIn = store.read() != nil
+            if !TestServer.isReopened {
+                UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
+                leaveForTest()
+            }
+            if TestServer.keepsFiles { settleOwner(store) }
             return
         }
         #endif
@@ -126,8 +142,14 @@ final class AppModel: ObservableObject {
             return
         }
         #endif
-        // 上次换人登录到一半 App 就关了：进主屏之前先把上一个人的记录清掉。
-        if LaunchScreen.name == nil, let user = store.read()?.userID { claimRecords(for: user) }
+        if LaunchScreen.name == nil { settleOwner(store) }
+    }
+
+    /// 上次换人登录到一半 App 就关了：进主屏之前先把上一个人的记录清掉。会丢东西的不清，回到没登录，再登录时会问。
+    private func settleOwner(_ store: TokenStore) {
+        guard let user = store.read()?.userID, !claimUnasked(for: user) else { return }
+        store.clear()
+        isLoggedIn = false
     }
 
     #if DEBUG || PREVIEW_BYPASS
@@ -138,9 +160,17 @@ final class AppModel: ObservableObject {
             let made = history.createProject(name: TestServer.project, color: 0x30D158, sourceLanguage: nil, targetLanguage: nil)
             if project == "pending" { history.pendingProject = made?.id }
         }
+        history.leaveForTest(turns: UserDefaults.standard.integer(forKey: "LTLeaves"), hasAudio: UserDefaults.standard.bool(forKey: "LTLeavesAudio"))
         translator.leaveForTest(solo: leftover == "solo" || leftover == "both" ? TestServer.solo : [],
                                 face: leftover == "face" || leftover == "both" ? TestServer.face : [],
                                 failure: TestServer.argument("-LTFailure"))
+    }
+
+    /// 界面测试看的：记录归谁、登录着的是谁、还有几句没同步、录音文件在不在。
+    var ledger: String {
+        func name(_ id: String?) -> String { id == nil ? "无" : id?.lowercased() == TestServer.userID ? "甲" : "乙" }
+        let left = history.leftovers(onScreen: translator.unsavedCount)
+        return "归\(name(UserDefaults.standard.string(forKey: Self.ownerKey))) 登录\(name(api.signedInUserID)) 没同步\(left.turns) 录音\(left.hasRecordings ? "有" : "无") 文件\(TestServer.hasRecordingFiles ? "有" : "无")"
     }
 
     /// 预览用：本地访客，不请求后端，不写入令牌。
@@ -165,13 +195,13 @@ final class AppModel: ObservableObject {
     #endif
 
     func login(identifier: String, password: String) async throws {
-        try await api.login(identifier: identifier.trimmingCharacters(in: .whitespaces), password: password)
-        try await finishLogin()
+        let tokens = try await api.freshTokens(identifier: identifier.trimmingCharacters(in: .whitespaces), password: password)
+        try await finishLogin(tokens)
     }
 
     func signInWithApple(identityToken: String, nonce: AppleNonce) async throws {
-        try await api.signInWithApple(identityToken: identityToken, rawNonce: nonce.raw)
-        try await finishLogin()
+        let fresh = try await api.freshAppleTokens(identityToken: identityToken, rawNonce: nonce.raw)
+        try await finishLogin(fresh.tokens)
     }
 
     /// 本机的记录是谁的。
@@ -187,31 +217,66 @@ final class AppModel: ObservableObject {
         isLoggedIn = false
     }
 
-    /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去。
-    private func finishLogin() async throws {
-        subscriptions.reset()
-        if let user = api.signedInUserID {
-            claimRecords(for: user)
-        } else if UserDefaults.standard.string(forKey: Self.ownerKey) != nil {
-            // 令牌里读不出是谁（后端换了格式），问服务器。
-            do {
-                claimRecords(for: try await api.me().id)
-            } catch {
-                // 核对不了是谁就不能算登录成功：令牌留着的话，下次打开 App 会带着上一个人的记录进去。
-                await api.clearTokens()
-                throw error
-            }
+    /// 留着的记录是谁的：重新登录的不是同一个人，就先清掉再进去；会丢东西的先问（2026-12-30 Ralph：「照画的做」）。
+    /// 问完之前令牌不存、什么都不删：点「取消」、切到后台、App 被关掉，都和没登录过一样。
+    private func finishLogin(_ tokens: AuthTokens) async throws {
+        var user = tokens.userID
+        if user == nil, UserDefaults.standard.string(forKey: Self.ownerKey) != nil {
+            // 令牌里读不出是谁（后端换了格式），问服务器。核对不了就不能算登录成功。
+            user = try await api.me(as: tokens).id
         }
+        if let user, let lost = whatIsLost(for: user), !(await agrees(to: lost)) {
+            // 不要了：这组令牌让服务器作废，后台做。
+            Task { await api.revoke(tokens) }
+            throw SwitchDeclined()
+        }
+        await api.keep(tokens)
+        subscriptions.reset()
+        if let user { claimRecords(for: user) }
         isLoggedIn = true
+    }
+
+    /// 这个人登录，会丢掉上一个人的什么；不会丢是 nil。
+    private func whatIsLost(for user: String) -> SwitchLoss? {
+        guard let owner = UserDefaults.standard.string(forKey: Self.ownerKey), owner.lowercased() != user.lowercased() else { return nil }
+        let left = history.leftovers(onScreen: translator.unsavedCount)
+        return SwitchLoss(owner: owner, user: user, turns: left.turns, hasRecordings: left.hasRecordings, hasChanges: left.hasChanges)
+    }
+
+    private func agrees(to loss: SwitchLoss) async -> Bool {
+        // 已经有一个在问：没回答就不算同意。
+        guard reply == nil else { return false }
+        return await withCheckedContinuation {
+            reply = $0
+            switching = SwitchQuestion(loss: loss)
+        }
+    }
+
+    /// 弹窗淡出以后才来。
+    func answerSwitch(_ agreed: Bool) {
+        let waiting = reply
+        reply = nil
+        switching = nil
+        waiting?.resume(returning: agreed)
+    }
+
+    /// 没有机会问的时候：会丢东西就不换人，返回 false。
+    private func claimUnasked(for user: String) -> Bool {
+        guard whatIsLost(for: user) == nil else { return false }
+        claimRecords(for: user)
+        return true
     }
 
     /// 令牌里读不出是谁时才用：登录着的时候问服务器，记下账户编号。
     func rememberOwner() async {
-        guard api.signedInUserID == nil, let user = try? await api.me(), isLoggedIn else { return }
-        claimRecords(for: user.id)
+        guard api.signedInUserID == nil, let user = try? await api.me(), isLoggedIn, !claimUnasked(for: user.id) else { return }
+        // 不是同一个人，又会丢东西：回登录页，再登录时会问。
+        await api.clearTokens()
+        relogin()
     }
 
     /// 本机的记录归这个人；原来是别人的就先清掉。编号只存在这台手机上。
+    /// 只有 `finishLogin`（问过了）和 `claimUnasked`（没东西可丢）能叫它。
     private func claimRecords(for user: String) {
         let user = user.lowercased()
         let owner = UserDefaults.standard.string(forKey: Self.ownerKey)
@@ -375,6 +440,8 @@ final class AppModel: ObservableObject {
     nonisolated static func describe(_ error: Error) -> String {
         if let error = error as? CloudAPIError { return error.userMessage }
         if (error as? URLError) != nil { return networkUnavailable }
+        // 和面对面那边同一句。
+        if AudioSessionSetup.isTaken(error) { return "麦克风正被占用，通话或闹钟结束后再说一次" }
         return "出错了，请重试"
     }
 

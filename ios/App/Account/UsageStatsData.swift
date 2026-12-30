@@ -251,6 +251,13 @@ final class UsageStatsStore: ObservableObject {
         return current.timeZone != calendar.timeZone || current.startOfDay(for: now) != today
     }
 
+    /// 统计页开着过了一夜，回来时按今天重取。预览那份的「今天」是定死的，不算。
+    func renewIfOutdated() -> Bool {
+        guard followsSystem, isOutdated(now: Date()) else { return false }
+        reset(now: Date())
+        return true
+    }
+
     /// 第一次进用量页、下拉刷新：按现在的时间重取，刚翻的、过了零点的都算进来。
     func reset(now: Date) {
         epoch += 1

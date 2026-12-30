@@ -32,6 +32,10 @@ import LiveTransCore
     /// 登录页能点了。
     private(set) var isOpen = false
     private(set) var isSigningIn = false
+    /// 登录成功了，正往主页去：点一下快进。
+    private(set) var isLeaving = false
+    /// 用邮箱登录成功后接上来的，见 `arrive()`。
+    @ObservationIgnored private(set) var isArriving = false
     private(set) var isOver = false
     /// 橙点落到话筒上了：问候语、顶上的键、翻译卡胶囊从这一刻一起出来，一起停。
     private(set) var isLanded = false
@@ -110,7 +114,7 @@ import LiveTransCore
         guard !isStill, layers > 0, ticker == nil, !isOver else { return }
         feel.prepare()
         ticker = FrameTicker { [weak self] dt in MainActor.assumeIsolated { self?.tick(dt) ?? false } }
-        if scene != .home, !show.isCalm, lean == nil { lean = LeanSensor() }
+        if scene != .home, !show.isCalm, !isArriving, lean == nil { lean = LeanSensor() }
     }
 
     /// 被别的页面盖住时停下，回来接着走。
@@ -128,7 +132,7 @@ import LiveTransCore
         guard ticker != nil else { return false }
         if let lean { show.lean(x: lean.x, y: lean.y) }
         // 掉帧时拆成小步走，和画板一样每步最多 1/60 秒。
-        var rest = dt
+        var rest = dt / LaunchTrace.slow(isArriving)
         while rest > 1e-6 {
             let step = min(rest, 1.0 / 60)
             show.step(step)
@@ -140,7 +144,8 @@ import LiveTransCore
             feel.prepare()
         }
         for touch in show.takeTouches() { feel.play(touch) }
-        if !texts.isEmpty {
+        // 邮箱登录接上来的不打字，后面那些句子不用量。
+        if !texts.isEmpty, !isArriving {
             measure(show.frame.line.phrase)
             if let next = texts.firstIndex(where: { $0 == nil }) { measure(next) }
         }
@@ -180,10 +185,12 @@ import LiveTransCore
         set(\.buttons, frame.buttons)
         set(\.isOpen, show.isOpen)
         set(\.isSigningIn, show.isSigningIn)
+        set(\.isLeaving, show.isLeaving)
         set(\.home, show.isOver ? .settled : frame.home)
         set(\.isHomeShown, home != nil)
         set(\.isOver, show.isOver)
         set(\.isLanded, show.isOver || (frame.home?.greeting ?? 0) > 0)
+        LaunchTrace.note(self)
     }
 
     // MARK: 手指、登录
@@ -199,7 +206,10 @@ import LiveTransCore
     }
 
     var isCalm: Bool { show.isCalm }
-    func skip() { change { $0.skip() } }
+    func skip() {
+        if isArriving { LaunchTrace.mark("快进") }
+        change { $0.skip() }
+    }
     func rub(_ point: CGPoint) { change { $0.rub(x: point.x / unit, y: point.y / unit) } }
     func lift() { change { $0.lift() } }
     func tap(_ point: CGPoint) { change { $0.tap(x: point.x / unit, y: point.y / unit) } }
@@ -210,10 +220,26 @@ import LiveTransCore
         change { $0.beginSignIn() }
     }
     func succeed() {
-        feel.prepare(isSigningIn: true)
+        feel.prepare()
         change { $0.succeed() }
     }
     func fail() { change { $0.fail() } }
+    /// 邮箱登录成功：这一层刚换上来，从橙点弹出来开始放。
+    func arrive() {
+        feel.prepare()
+        isArriving = true
+        LaunchTrace.start()
+        change { $0.arrive() }
+        publish()
+    }
+    /// 登录成功的动画还没放完，App 就到后台了：直接停在主页。
+    func settle() {
+        guard isLeaving || isArriving, !isOver else { return }
+        LaunchTrace.mark("停下")
+        change { $0.settle() }
+        publish()
+        pause()
+    }
 }
 
 /// 一句「听懂每个人」排好以后的样子：每行整句先排好，再一个字一个字露出来，打到一半时前面的字不会换位置。
@@ -319,27 +345,71 @@ private final class LeanSensor {
 
 /// 手里的感觉：摸到点时轻轻的，撞上、打完、落下时重一点，登录成功用系统的「成功」。
 @MainActor private final class LaunchFeel {
-    private let light = UIImpactFeedbackGenerator(style: .medium)
-    private let medium = UIImpactFeedbackGenerator(style: .heavy)
-    private let notice = UINotificationFeedbackGenerator()
-
-    func prepare(isSigningIn: Bool = false) {
-        light.prepare()
-        medium.prepare()
-        if isSigningIn { notice.prepare() }
-    }
+    func prepare() { Hand.ready() }
 
     func play(_ touch: LoginShow.Touch) {
         switch touch.kind {
         case .success:
             // 系统的「成功」自己就是两下。
-            if touch.strength < 1 { notice.notificationOccurred(.success) }
+            if touch.strength < 1 { Hand.strike(.success, as: "launch.success") }
         case .letter, .dot:
-            light.impactOccurred(intensity: FeelLevel.launch(touch.strength))
-            light.prepare()
+            Hand.strike(.medium(FeelLevel.launch(touch.strength)), as: "launch.\(touch.kind)")
         case .hit, .typed, .mark, .phrase, .press, .land:
-            medium.impactOccurred(intensity: FeelLevel.launch(touch.strength))
-            medium.prepare()
+            Hand.strike(.heavy(FeelLevel.launch(touch.strength)), as: "launch.\(touch.kind)")
         }
     }
 }
+
+#if DEBUG || PREVIEW_BYPASS
+/// 只给界面测试看：邮箱登录成功以后这一段放到哪了、各在第几秒。读屏元素 debug.arrive，值像「弹出0.00 成一点0.93 主页1.03 落下1.74 完3.13」。
+@MainActor
+final class LaunchTrace {
+    static let shared = LaunchTrace()
+    private(set) var text = "" { didSet { spot.accessibilityValue = text } }
+    /// 直接放在窗口上：主页没露出来时整个 App 都读不到，这一个还要读得到。
+    private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    func show(in window: UIWindow) {
+        spot.isAccessibilityElement = true
+        spot.accessibilityIdentifier = "debug.arrive"
+        spot.isUserInteractionEnabled = false
+        window.addSubview(spot)
+    }
+
+    private var began = 0.0
+    private var seen: Set<String> = []
+
+    /// `-LTArriveSlow 8` 放慢，好在放到一半时点一下、切到后台。
+    static func slow(_ isArriving: Bool) -> Double {
+        isArriving ? max(1, UserDefaults.standard.double(forKey: "LTArriveSlow")) : 1
+    }
+
+    static func start() {
+        shared.began = CACurrentMediaTime()
+        shared.seen = []
+        mark("弹出")
+    }
+
+    static func mark(_ name: String) {
+        guard shared.seen.insert(name).inserted else { return }
+        let time = String(format: "%.2f", CACurrentMediaTime() - shared.began)
+        shared.text += (shared.text.isEmpty ? "" : " ") + name + time
+    }
+
+    static func note(_ stage: LaunchStage) {
+        guard stage.isArriving else { return }
+        if stage.flight.hop != nil { mark("成一点") }
+        if stage.home != nil { mark("主页") }
+        if stage.isLanded { mark("落下") }
+        if stage.isOver { mark("完") }
+    }
+}
+#else
+@MainActor
+enum LaunchTrace {
+    static func slow(_ isArriving: Bool) -> Double { 1 }
+    static func start() {}
+    static func mark(_ name: String) {}
+    static func note(_ stage: LaunchStage) {}
+}
+#endif

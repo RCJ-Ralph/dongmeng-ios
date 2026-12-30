@@ -8,13 +8,16 @@ public struct StartMessage: Equatable, Sendable {
     public var targetLanguage: String
     public var userId: String?
     public var installId: String?
+    public var mode: Mode
 
-    public init(sessionId: String, sourceLanguage: String, targetLanguage: String, userId: String? = nil, installId: String? = nil) {
+    public init(sessionId: String, sourceLanguage: String, targetLanguage: String, userId: String? = nil, installId: String? = nil,
+                mode: Mode = .speech) {
         self.sessionId = sessionId
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
         self.userId = userId
         self.installId = installId
+        self.mode = mode
     }
 
     /// 序列化为 `start` 消息。键顺序不影响服务端，测试里按字典比较。
@@ -22,7 +25,7 @@ public struct StartMessage: Equatable, Sendable {
         var object: [String: Any] = [
             "type": "start",
             "sessionId": sessionId,
-            "mode": "s2s",
+            "mode": mode.rawValue,
             "sourceLanguage": sourceLanguage,
             "targetLanguage": targetLanguage,
             "targetAudioFormat": "pcm",

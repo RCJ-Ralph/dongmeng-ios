@@ -182,6 +182,7 @@ struct ProjectsScreen: View {
     var onClose: () -> Void
 
     @State private var path: [ProjectRoute] = []
+    @State private var door = EdgeDoor()
 
     var body: some View {
         GeometryReader { geo in
@@ -202,14 +203,15 @@ struct ProjectsScreen: View {
             .environment(\.archiveUnit, u)
             .environment(\.archiveMicBusy, micBusy)
         }
-        .modifier(EdgeBack(isOn: initialProject != nil, isFirst: { path.isEmpty }, onBack: onClose))
+        .modifier(EdgeBack(isOn: initialProject != nil, door: door, isFirst: { path.isEmpty }, onBack: onClose))
         .preferredColorScheme(.dark)
         .task { await store.sync() }
     }
 
     @ViewBuilder private var firstPage: some View {
         if let initialProject {
-            ProjectPage(store: store, projectId: initialProject, onBack: onClose, onNewTranslation: onNewTranslation) { show(.record($0)) }
+            ProjectPage(store: store, projectId: initialProject, onBack: { door.leave { EdgeDoor.still(onClose) } },
+                        onNewTranslation: { project in door.leave { onNewTranslation(project) } }) { show(.record($0)) }
         } else {
             ProjectListPage(store: store, onClose: onClose) { show(.project($0)) }
         }

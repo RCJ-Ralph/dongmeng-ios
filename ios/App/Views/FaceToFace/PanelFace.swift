@@ -36,6 +36,7 @@ struct PanelFace: View, Animatable {
     @Environment(\.modeKeysLock) private var modeKeysLock
     @Environment(\.modeStage) private var modeStage
     @Environment(\.keyStage) private var keyStage
+    @Environment(\.duoStage) private var duoStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     typealias Pair = AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Double>>
@@ -106,23 +107,33 @@ struct PanelFace: View, Animatable {
 
     private var chrome: some View {
         ZStack {
-            if let modeKeysLock {
-                LockMoving(lock: modeKeysLock, side: .near) { motion in
-                    chromeBoard(ModeMerge(out: motion.out, reduceMotion: reduceMotion))
-                }
+            if let duoStage {
+                DuoMoving(duo: duoStage) { motion in chromeLayers(DuoBarPose(motion, dial: progress)) }
             } else {
-                chromeBoard(ModeMerge(out: 0, reduceMotion: reduceMotion))
+                chromeLayers(DuoBarPose(DuoMotion(), dial: progress))
             }
         }
     }
 
-    private func chromeBoard(_ merge: ModeMerge) -> some View {
+    private func chromeLayers(_ duo: DuoBarPose) -> some View {
+        ZStack {
+            if let modeKeysLock {
+                LockMoving(lock: modeKeysLock, side: .near) { motion in
+                    chromeBoard(ModeMerge(out: motion.out, reduceMotion: reduceMotion), duo)
+                }
+            } else {
+                chromeBoard(ModeMerge(out: 0, reduceMotion: reduceMotion), duo)
+            }
+        }
+    }
+
+    private func chromeBoard(_ merge: ModeMerge, _ duo: DuoBarPose) -> some View {
         Canvas { context, _ in
             var board = context
             board.scaleBy(x: unit, y: unit)
             board.translateBy(x: 0, y: -Self.chromeTop)
-            paintSheet(board)
-            paintSlot(board, merge: merge)
+            paintSheet(board, duo)
+            paintSlot(board, merge: merge, shift: duo.slotOffset)
             if bend.progress > 0.02, ringShown > 0.005 {
                 paintTicks(board)
                 paintPointer(board)
@@ -151,7 +162,7 @@ struct PanelFace: View, Animatable {
     }
 
     /// 底栏上沿的两端几乎不动，中间鼓成圆盘；两边角上的深色圆从按键底下长出来。
-    private func paintSheet(_ context: GraphicsContext) {
+    private func paintSheet(_ context: GraphicsContext, _ duo: DuoBarPose) {
         var sheet = Path()
         Self.addArch(&sheet, centerX: D.pageWidth / 2, top: bend.top, half: D.pageWidth / 2, sag: bend.sag)
         sheet.addLine(to: CGPoint(x: D.pageWidth, y: D.pageHeight + 1))
@@ -160,23 +171,25 @@ struct PanelFace: View, Animatable {
         context.fill(sheet, with: .color(LT.Color.sheet))
 
         let radius = bend.mix(30, D.notchRadius)
-        for (key, notch) in [(F.record, D.leftNotch), (F.archive, D.rightNotch)] {
+        for (key, notch, opacity) in [(F.record, D.leftNotch, duo.leftNotch), (F.archive, D.rightNotch, duo.rightNotch)] where opacity > 0.003 {
             let x = bend.mix(key.x, notch.x)
             let y = bend.mix(key.y, notch.y)
             let circle = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: circle), with: .color(LT.Color.well))
+            var faded = context
+            faded.opacity = opacity
+            faded.fill(Path(ellipseIn: circle), with: .color(LT.Color.well))
         }
     }
 
     /// 按键槽：直的胶囊弯成圆头弧。两枚模式键合成一枚时，右边那头跟着「面对面」键收过来，只剩一格。
-    private func paintSlot(_ context: GraphicsContext, merge: ModeMerge) {
+    private func paintSlot(_ context: GraphicsContext, merge: ModeMerge, shift: CGFloat) {
         let left = 1.5 * merge.progress
         let right = 104.92 * merge.progress
         var faded = context
         faded.opacity = merge.opacity
         var slot = Path()
         Self.addArch(&slot,
-                     centerX: bend.mix(F.slot.x, D.slotCenter.x) - (left + right) / 2,
+                     centerX: bend.mix(F.slot.x, D.slotCenter.x) - (left + right) / 2 + shift,
                      top: bend.mix(F.slot.y, 690.9),
                      half: max(0.4, bend.mix((F.slotWidth - F.slotHeight) / 2, 84.41) + (left - right) / 2),
                      sag: 30.55 * bend.progress)

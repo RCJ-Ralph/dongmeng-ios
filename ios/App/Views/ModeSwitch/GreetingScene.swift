@@ -23,14 +23,20 @@ struct GreetingScene: View {
     let capsules: CGFloat
     /// 进了专注，中线和我方那半边一起往下。
     let keys: KeyStage
+    /// 中线拉到哪了。
+    let pull: MidlineStage
+    /// 短频快里对方那半可以翻过来朝我。
+    let duo: DuoStage
     let sx: CGFloat
     let sy: CGFloat
+    /// 现在能换语言。
+    let canEdit: Bool
     let onSide: (DialSide) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum L {
-        static let dividerY: CGFloat = 386
+        static let dividerY = FaceToFaceSplitView.dividerY
         static let dividerHeight: CGFloat = 1
         static let leading: CGFloat = 32.5
         static let width: CGFloat = 328
@@ -71,17 +77,18 @@ struct GreetingScene: View {
         let solo = stage.layout(key(drawn(.solo)), at: .solo)
         let near = stage.layout(key(drawn(.near)), at: .near)
         let far = stage.layout(key(drawn(.far)), at: .far)
+        let isTurned = duo.isTurned
         ModeMoving(stage: stage) { turn, scene in
-            let dividerY = L.dividerY + FaceToFaceSplitView.dividerFall * keys.focus
+            let dividerY = pull.middle(keys.focus)
             ZStack(alignment: .topLeading) {
-                LT.Color.hairline
-                    .frame(width: L.width * sx, height: L.dividerHeight * sy)
+                MidlineLine(pull: pull, sx: sx, sy: sy)
                     .offset(x: L.leading * sx, y: dividerY * sy)
                     .opacity(turn.divider(in: scene))
                     .allowsHitTesting(false)
                 half(.far, layout: far, turn: turn, scene: scene)
+                    .padding(.top, isTurned ? DuoTurn.top * sy : 0)
                     .frame(width: FaceToFaceLayout.pageWidth * sx, height: dividerY * sy, alignment: .topLeading)
-                    .rotationEffect(.degrees(180))
+                    .modifier(DuoTurn(duo: duo))
                 half(.near, layout: near, turn: turn, scene: scene)
                     .offset(y: (dividerY + L.dividerHeight) * sy)
                 center(solo, turn: turn, scene: scene)
@@ -91,6 +98,7 @@ struct GreetingScene: View {
             }
             .frame(width: FaceToFaceLayout.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
         }
+        .preference(key: GreetingRoom.self, value: MidlinePage.Greeting(near: Double(near.height / sy), far: Double(far.height / sy)))
     }
 
     /// 换了语言：旧的一句淡掉，新的接着从头打。
@@ -108,7 +116,7 @@ struct GreetingScene: View {
                 .transition(Self.leaves)
         }
             .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
-            .modifier(Spoken(text: soloText, id: "greeting", isOn: !isFace && isShown))
+            .modifier(Spoken(text: soloText, language: near.id, id: "greeting", isOn: !isFace && isShown))
             .scaleEffect(isShown || reduceMotion ? 1 : 0.9)
             .offset(y: isShown || reduceMotion ? 0 : -8 * sy)
             .animation(LT.Motion.settle(reduceMotion, 0.46), value: isShown)
@@ -137,7 +145,7 @@ struct GreetingScene: View {
             }
                 .frame(width: L.width * sx, height: layout.height, alignment: .topLeading)
                 .allowsHitTesting(false)
-                .modifier(Spoken(text: side == .near ? nearText : farText, id: "f2f.\(name).greeting", isOn: isFace && isShown))
+                .modifier(Spoken(text: side == .near ? nearText : farText, language: language.id, id: "f2f.\(name).greeting", isOn: isFace && isShown))
             languageName(side, language, isOn: isFace && isShown)
                 .opacity(scene.isCalm ? 1 : turn.names(in: scene))
         }
@@ -180,11 +188,13 @@ struct GreetingScene: View {
         .animation(LT.Motion.settle(reduceMotion, 0.3), value: drawn.id)
         .padding(.horizontal, 10 * sx)
         .frame(height: L.nameHeight * sy)
-        .contentShape(Rectangle())
+        // 屏幕矮的手机上这一行跟着变矮，点按区照样够 44。
+        .contentShape(Rectangle().inset(by: min(0, (L.nameHeight * sy - 44) / 2)))
         return ZStack {
             if isOn {
                 Button { onSide(dial) } label: { label }
-                    .buttonStyle(LTPressStyle())
+                    // 转盘开着时是换一边，点成了才震，见 `editLanguage`。
+                    .buttonStyle(FeltStyle(LTPressStyle(), isOn: editing == nil && canEdit && !keys.isFocused))
                     .accessibilityLabel((side == .near ? "我方语言，" : "对方语言，") + language.displayName)
                     .accessibilityHint("更换语言")
                     .accessibilityIdentifier(side == .near ? "f2f.near.language" : "f2f.far.language")
@@ -212,19 +222,20 @@ struct GreetingScene: View {
 
     /// 三处光标换成屏幕上的位置，线从一处接到另一处，严丝合缝。
     private func line(solo: GreetingLayout, near: GreetingLayout, far: GreetingLayout, turn: ModeSwitch, scene: ModeSwitch.Scene) -> SwitchLine {
-        let left = L.leading * sx
+        let left = L.leading * sx, dividerY = pull.middle(0)
         func moved(_ caret: SwitchLine.Caret, _ x: CGFloat, _ y: CGFloat) -> SwitchLine.Caret {
             .init(center: CGPoint(x: x + caret.center.x, y: y + caret.center.y), height: caret.height)
         }
         let center = moved(solo.caret(letters: turn.letters(.solo, in: scene), isCentered: true), left, soloY * sy - solo.height / 2)
         let below = moved(near.caret(letters: turn.letters(.near, in: scene), isCentered: false), left,
-                          (L.dividerY + L.dividerHeight + L.top) * sy)
+                          (dividerY + L.dividerHeight + L.top) * sy)
         var above = moved(far.caret(letters: turn.letters(.far, in: scene), isCentered: false), left, L.top * sy)
         // 上半整个转了 180°。
-        above.center = CGPoint(x: FaceToFaceLayout.pageWidth * sx - above.center.x, y: L.dividerY * sy - above.center.y)
+        above.center = duo.isTurned ? CGPoint(x: above.center.x, y: above.center.y + DuoTurn.top * sy)
+            : CGPoint(x: FaceToFaceLayout.pageWidth * sx - above.center.x, y: dividerY * sy - above.center.y)
         return SwitchLine(progress: turn.line, solo: center, greetsSolo: scene.greetsSolo,
                           near: scene.greetsFace ? below : nil, far: scene.greetsFace ? above : nil,
-                          track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (L.dividerY + 0.5) * sy),
+                          track: .init(center: CGPoint(x: FaceToFaceLayout.pageWidth / 2 * sx, y: (dividerY + 0.5) * sy),
                                        reach: L.width / 2 * sx))
     }
 }
@@ -232,6 +243,7 @@ struct GreetingScene: View {
 /// 画的字拆成了一行一行、还会删删打打，旁白只读整句；`isOn` 为假时整个不在，旁白读不到。
 private struct Spoken: ViewModifier {
     let text: String
+    let language: String
     let id: String
     let isOn: Bool
 
@@ -242,7 +254,7 @@ private struct Spoken: ViewModifier {
                 if isOn {
                     Color.clear
                         .accessibilityElement()
-                        .accessibilityLabel(text)
+                        .spoken(text, in: GreetingLibrary.language(for: language))
                         .accessibilityAddTraits(.isStaticText)
                         .accessibilityIdentifier(id)
                         .allowsHitTesting(false)
@@ -353,4 +365,10 @@ private struct SwitchLineArt: View {
         .init(color: Color(.sRGB, red: stop.gray / 255, green: stop.gray / 255, blue: stop.blue / 255, opacity: isGlow ? stop.glow : 1),
               location: stop.location)
     }
+}
+
+/// 两句问候语各多高（画布上的），中线能拉到哪要看它。
+struct GreetingRoom: PreferenceKey {
+    static let defaultValue: MidlinePage.Greeting? = nil
+    static func reduce(value: inout MidlinePage.Greeting?, nextValue: () -> MidlinePage.Greeting?) { value = nextValue() ?? value }
 }

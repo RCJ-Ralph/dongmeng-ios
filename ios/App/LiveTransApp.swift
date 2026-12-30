@@ -5,21 +5,34 @@ import LiveTransCore
 struct LiveTransApp: App {
     @StateObject private var app = AppModel()
 
-    init() { GreetingWarm.begin() }
+    init() {
+        #if DEBUG
+        TestLog.quiet()
+        #endif
+        GreetingWarm.begin()
+    }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(app)
-                .environment(\.planTable, app.planTable)
-                .preferredColorScheme(.dark)
+            #if DEBUG || PREVIEW_BYPASS
+            if EchoCheck.isOn { EchoCheckView() } else { root }
+            #else
+            root
+            #endif
         }
+    }
+
+    private var root: some View {
+        RootView()
+            .environmentObject(app)
+            .environment(\.planTable, app.planTable)
+            .preferredColorScheme(.dark)
     }
 }
 
 /// CI 截图用的启动参数。`-LTScreen welcome|email|main|main-arc|main-dial|main-f2f|main-f2f-dial|main-key-recording|main-key-dim|main-f2f-key-recording|plans`，
 /// 以及置灰态 `main-dial-disabled|main-f2f-dial-disabled`（目标语言停在法语，两边邻居多是没开通的灰色），
-/// `main-arc`、`main-f2f-arc` 底部是弧形。开场和登录的某一刻是 `opening-at-<毫秒>`、`welcome-at-<毫秒>`、`login-at-<毫秒>`，见 `LaunchScreenshot`。单向翻译的字幕是 `solo-lines-<几句>`，见 `SoloScreenshot`。
+/// `main-arc`、`main-f2f-arc` 底部是弧形。开场和登录的某一刻是 `opening-at-<毫秒>`、`welcome-at-<毫秒>`、`login-at-<毫秒>`、`email-at-<毫秒>`，见 `LaunchScreenshot`。单向翻译的字幕是 `solo-lines-<几句>`，见 `SoloScreenshot`。
 /// `main-switch-<第几帧>` 停在单向翻译切到面对面的那一帧，`main-switch-back-<第几帧>` 是切回来。
 /// 提示胶囊 `main-notice-connecting|main-notice-mic|main-notice-error|main-notice-f2f`（连接中、没给麦克风权限 `21:17876`、启动失败、面对面对话中启动失败）。
 /// 其余几种提示胶囊都是 `main-notice-<名字>`（面对面，我方这边），名字见 `RootView.notice(_:)`。
@@ -252,6 +265,7 @@ private struct ConversationScreenshot: View {
 /// `long`（最新一句高过半页）、`longpast`（第 3 句高过半页）、`grow`（最新一句慢慢变长到高过半页）、
 /// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
 /// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`hour`（录满 100 分钟了）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`；
+/// `duo`（短频快）、`flip`（短频快、对方那半翻过来朝我）、`voice`（正在念最新一句译文）；
 /// `focus`（专注界面）、`fan`（小键展开着）、`hold`（按住商标键）、`push`（推到缩放键上了），例如 `f2f-lines-7-focus-fan`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
@@ -259,10 +273,13 @@ private struct BoardScreenshot: View {
     private let notice: CapsuleNotice?
     private let lock: TalkLock?
     private let keys: KeyStage.Still
+    private let duo: DuoStage.Still?
     private let seconds: Int
 
     init(screen: String) {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
+        duo = parts.contains("duo") || parts.contains("flip") ? DuoStage.Still(isDuo: true, isFlipped: parts.contains("flip"),
+            talking: parts.contains("near") ? .near : parts.contains("far") ? .far : nil) : nil
         let isHolding = parts.contains("hold") || parts.contains("push")
         keys = .init(isFocused: parts.contains("focus"), isOpen: isHolding || parts.contains("fan"),
                      isHolding: isHolding, isPushed: parts.contains("push"))
@@ -275,7 +292,8 @@ private struct BoardScreenshot: View {
             talking: isOver ? nil : parts.contains("near") ? .near : parts.contains("far") ? .far : nil,
             recording: parts.contains("rec"),
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
-            grows: parts.contains("grow"), waits: parts.contains("wait")))
+            isThree: parts.contains("three"),
+            grows: parts.contains("grow"), waits: parts.contains("wait"), voices: parts.contains("voice")))
         opensDial = parts.contains("dial")
         lock = moment.map { TalkLock(showing: parts.contains("far") ? .far : .near, at: $0) }
         notice = parts.compactMap { RootView.notice("main-notice-\($0)") }.first
@@ -283,7 +301,7 @@ private struct BoardScreenshot: View {
 
     var body: some View {
         MainView(translator: translator, opensDial: opensDial, faceToFace: true, conversation: true, noticePreview: notice,
-                 lockPreview: lock, keysPreview: keys, clockSeconds: seconds)
+                 lockPreview: lock, keysPreview: keys, clockSeconds: seconds, duoPreview: duo)
     }
 }
 
@@ -381,3 +399,16 @@ private struct HeldAccountCenter<Content: View>: View {
 
     var body: some View { content(model) }
 }
+
+#if DEBUG
+/// 由界面测试打开时，不把系统日志抄送到标准错误输出。
+/// 测试框架每比对一个元素就写一条，那头来不及读，主线程就卡着等，读一次屏要几十秒（52562921925）。
+enum TestLog {
+    static func quiet() {
+        // 界面测试打开时都带着语言参数；测试框架这时还没载进来，看不到它。
+        let info = ProcessInfo.processInfo
+        guard info.environment["OS_ACTIVITY_DT_MODE"] != nil, info.arguments.contains("-AppleLanguages") else { return }
+        freopen("/dev/null", "w", stderr)
+    }
+}
+#endif

@@ -43,14 +43,14 @@ struct MotionStill {
         let isFocused = motion == .focus || (motion != .normal && wasFocused)
         let hasFan = isFace && motion != .home && !parts.contains("dial")
         var flow = motion == .home ? MenuFlow(settled: .init(isOpen: true)) : MenuFlow()
-        var fan = KeyFan(settled: .init(isOpen: hasFan, isFocused: wasFocused, menuFold: motion == .home ? 1 : 0))
+        var fan = KeyFan(settled: .init(isOpen: hasFan, isFocused: wasFocused, menuFold: motion == .home ? 1 : 0, hasSwitch: true))
         var bend: CGFloat = parts.contains("dial") ? 1 : 0, speed: CGFloat = 0
         for frame in 1...max(1, frames) {
             if motion == .menu || motion == .home { _ = flow.step(1.0 / 60, to: .init(isOpen: motion == .menu)) }
             // 点缩放键：小键先收，60 毫秒后才进出专注。
             let turns = !hasFan || frame > 3
             _ = fan.step(1.0 / 60, to: .init(isFocused: turns ? isFocused : wasFocused,
-                                             menuFold: motion == .menu ? 1 : max(0, min(1, flow.share)), isHurried: motion == .menu))
+                                             menuFold: motion == .menu ? 1 : max(0, min(1, flow.share)), isHurried: motion == .menu, hasSwitch: true))
             // `LT.Motion.panel` 那根弹簧。
             let w = 2 * CGFloat.pi / 0.5, h: CGFloat = 1.0 / 240
             for _ in 0..<4 {

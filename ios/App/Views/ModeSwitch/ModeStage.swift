@@ -28,7 +28,6 @@ import LiveTransCore
     @ObservationIgnored private var ticker: FrameTicker?
     /// 主屏露着：打字时每个字轻轻震一下（2026-12-28 Ralph 定，和登录页第一句一样）。
     @ObservationIgnored var feelsTyping = false
-    @ObservationIgnored private let feel = UIImpactFeedbackGenerator(style: .medium)
     @ObservationIgnored private var sinceTap = 1.0
     /// 截图用：停在切换的第几帧。
     @ObservationIgnored private let stillFrames: Int?
@@ -173,8 +172,7 @@ import LiveTransCore
         sinceTap += dt
         guard feelsTyping, sinceTap >= 0.05, next.hasTyped(since: whole, in: scene) else { return }
         sinceTap = 0
-        feel.impactOccurred(intensity: FeelLevel.typing)
-        feel.prepare()
+        Hand.strike(.medium(FeelLevel.typing), as: "typing")
         TypingTaps.count += 1
     }
 
@@ -313,17 +311,22 @@ struct MenuMicKey: View {
     /// 两头的左边缘：单向的菜单键、面对面的对方话筒。
     let menuX: CGFloat
     let micX: CGFloat
+    /// 短频快时面对面这头是圆键「翻正」：两头一样大，只换图标。
+    let flip: FlipMic?
 
     var body: some View {
         ModeMoving(stage: stage) { turn, scene in
             let progress = CGFloat(turn.progress)
-            let grown: CGFloat = scene.isCalm ? (turn.isFace ? 1 : 0) : progress
+            let grown: CGFloat = flip != nil ? 0 : scene.isCalm ? (turn.isFace ? 1 : 0) : progress
             let shape = Capsule(style: .circular)
             ZStack {
                 shape.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
                 shape.fill(LT.Color.glassTint)
                 shape.strokeBorder(LT.glassEdge, lineWidth: 0.75)
-                if scene.isCalm {
+                if let flip {
+                    MenuMicArt().opacity(fade(1 - progress, 0.5, 0.95))
+                    FlipArt(art: flip).opacity(fade(progress, 0.5, 0.95))
+                } else if scene.isCalm {
                     MenuMicArt().opacity(fade(1 - progress, 0.55, 0.95))
                     MenuMicArt(progress: 1).opacity(fade(progress, 0.4, 0.85))
                 } else {

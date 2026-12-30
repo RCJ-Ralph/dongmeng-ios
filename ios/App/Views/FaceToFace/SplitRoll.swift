@@ -354,6 +354,8 @@ struct SplitRow: View {
     let long: LongSentence
     /// 正文第一行离滚动区顶多远。
     let inset: CGFloat
+    /// 正在念这一句（只在短频快）。
+    let isVoiced: Bool
     let sx: CGFloat
     let sy: CGFloat
 
@@ -378,6 +380,7 @@ struct SplitRow: View {
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。
                     .contentTransition(line.isOpen ? .identity : .interpolate)
+                    .modifier(VoiceGlow(isOn: isVoiced))
             }
         }
         .background {

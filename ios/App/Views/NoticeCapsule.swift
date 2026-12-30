@@ -186,12 +186,13 @@ struct NoticeFeed: ViewModifier {
     /// 胶囊正等着（小键开着、正在进出专注），和小键是不是开着。
     let isHeld: Bool
     let isOpen: Bool
+    /// 正在收音：手机不自己震。
+    let isListening: Bool
     /// 一打开 App 就有的不震。
     @State private var opened = Date()
     /// 刚按了用不了的话筒，那一下已经震过，胶囊接着冒出来时不再震。
     @State private var remindedAt = Date.distantPast
     @State private var bell = NoticeBell()
-    @State private var bellTicks = 0
 
     /// 换了一个、被盖住、露出来，都要重新看要不要震。
     private struct Showing: Equatable {
@@ -208,13 +209,12 @@ struct NoticeFeed: ViewModifier {
                 DispatchQueue.main.async { queue.remindMicrophone() }
             }
             .onChange(of: Showing(front: queue.front, isHidden: isHeld), initial: true) { _, showing in
-                guard bell.rings(showing.front, isHidden: showing.isHidden), Date().timeIntervalSince(opened) > 1,
+                guard bell.rings(showing.front, isHidden: showing.isHidden, isListening: isListening), Date().timeIntervalSince(opened) > 1,
                       Date().timeIntervalSince(remindedAt) > 0.5 else { return }
-                bellTicks += 1
+                Hand.play(.no)
             }
-            .sensoryFeedback(.warning, trigger: bellTicks)
             // 按了用不了的话筒，也震一下。
-            .sensoryFeedback(.warning, trigger: reminder)
+            .feel(.no, trigger: reminder)
             .modifier(NoticeSpeaker(notice: queue.front.flatMap { $0.isCircle ? nil : $0.notice }, reminder: reminder,
                                     isHeld: isHeld, isOpen: isOpen))
     }
@@ -250,9 +250,8 @@ struct NoticeCapsule: View {
     var onDetails: (CapsuleNotice) -> Void
 
     @State private var isPressed = false
-    @State private var openTicks = 0
     /// 上一次手指什么时候按下、抬起，这一种什么时候冒出来的：防误触用。
-    @State private var touch = NoticeTouch()
+    @State private var touch = NoticeTouchBox()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
 
@@ -290,9 +289,18 @@ struct NoticeCapsule: View {
                 controls(face)
                     .allowsHitTesting(front != nil)
             }
-            TouchWatch(onDown: touchDown, onMove: touchMoved, onUp: {
-                touch.up = Date()
-                isPressed = false
+            #if DEBUG
+            if NoticeLog.isOn {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel("看触摸")
+                    .accessibilityValue(touch.log.text)
+                    .accessibilityIdentifier("debug.notice")
+            }
+            #endif
+            TouchWatch(onDown: touchDown, onMove: touchMoved, onUp: { isPressed = false }, onTime: { time, isDown in
+                touch.log.note(isDown ? "按" : "松", at: time)
+                if isDown { touch.state.press(at: time) } else { touch.state.release(at: time, seen: ProcessInfo.processInfo.systemUptime) }
             })
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -303,10 +311,9 @@ struct NoticeCapsule: View {
         }
         .onChange(of: front?.turn) { _, turn in
             // 自己冒出来的才算；点圆展开的，接着就能按。
-            if turn != nil, !touch.opens { touch.born = Date() }
+            if turn != nil, !touch.opens { touch.state.appear(at: ProcessInfo.processInfo.systemUptime) }
             touch.opens = false
         }
-        .sensoryFeedback(.ltLight, trigger: openTicks)
         .task(id: IdleKey(turn: front?.turn, isCircle: front?.isCircle, isPressed: isPressed, isExplaining: isExplaining)) {
             guard let front, let idle = NoticeTiming.idle(front.notice, isFocused: row.isFocused), !front.isCircle, !isPressed,
                   !isExplaining, !UIAccessibility.isVoiceOverRunning else { return }
@@ -328,10 +335,12 @@ struct NoticeCapsule: View {
             if stage.isCircle {
                 area(whole, in: box) { shape in
                     Button {
-                        guard front?.notice.text == notice.text, touch.isTap else { return }
-                        openTicks += 1
-                        touch.opens = true
-                        onOpen()
+                        touch.tap {
+                            guard front?.notice.text == notice.text, front?.isCircle == true else { return }
+                            Hand.press()
+                            touch.opens = true
+                            onOpen()
+                        }
                     } label: { Color.clear.contentShape(shape) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(notice.text)
@@ -342,7 +351,7 @@ struct NoticeCapsule: View {
                 let textEnd = face.keyLength > 0 ? end - NoticeFace.keyInset - face.keyLength : end
                 area(row.band(from: start, to: textEnd, thickness: NoticeRow.height), in: box) { shape in
                     if notice.explanation != nil {
-                        Button { if touch.isTap { onDetails(notice) } } label: { Color.clear.contentShape(shape) }
+                        Button { touch.tap { onDetails(notice) } } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(notice.text)
                             .accessibilityHint("查看详情")
@@ -359,7 +368,7 @@ struct NoticeCapsule: View {
                 if let title = notice.actionTitle {
                     // 白键四周 4 的边也算按键。
                     area(row.band(from: textEnd, to: end, thickness: NoticeRow.height), in: box) { shape in
-                        Button { if touch.isTap { onAction(notice) } } label: { Color.clear.contentShape(shape) }
+                        Button { touch.tap { onAction(notice) } } label: { Color.clear.contentShape(shape) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(title)
                             .accessibilityIdentifier("capsule.notice.action")
@@ -382,11 +391,16 @@ struct NoticeCapsule: View {
 
     /// 手指落在屏幕上任何地方都会来一下；不影响别的按键和滚动。
     private func touchDown(_ point: CGPoint) {
-        touch.down = Date()
+        #if DEBUG
+        // 测试用：按下以后 App 卡这么久。
+        let stall = UserDefaults.standard.double(forKey: "LTNoticeStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
         guard let front, let shown = stage.notice, !isExplaining else { return }
         let range = range(shown)
         if row.band(from: range.lowerBound, to: range.upperBound, thickness: NoticeRow.height).contains(point) {
             isPressed = true
+            if front.isCircle { Hand.press() }
         } else if front.notice.collapses || row.isFocused, front.notice.tone != .success, !front.isCircle, !UIAccessibility.isVoiceOverRunning {
             onFold()
         }
@@ -402,22 +416,37 @@ struct NoticeCapsule: View {
     }
 }
 
-/// 胶囊刚冒出来的第 1 秒点不动，按超过约半秒再松手也不算：免得正要点别的，它忽然出来被点到（2026-12-27 做进 App）。
-/// 只给动作用，不影响画面，所以不用观察。
-private final class NoticeTouch {
-    var down = Date.distantPast
-    var up = Date.distantPast
-    var born = Date.distantPast
+/// 这一下算不算点见核心包的 `NoticeTouch`。只给动作用，不影响画面，所以不用观察。
+@MainActor private final class NoticeTouchBox {
+    var state = NoticeTouch()
     /// 刚点了圆，接下来那次展开是自己要的。
     var opens = false
+    let log = NoticeLog()
 
-    var isTap: Bool {
-        guard !UIAccessibility.isVoiceOverRunning else { return true }
-        let now = Date()
-        guard now.timeIntervalSince(born) >= 1 else { return false }
-        // 键盘、开关控制这些没有手指，不看按了多久。
-        let isFinger = down > up || now.timeIntervalSince(up) < 0.1
-        return !isFinger || now.timeIntervalSince(down) <= KeyStage.tapLimit
+    /// 算点才做。系统先叫到按键、松手的时刻还没记下时，等这一轮触摸都处理完再看。
+    func tap(_ action: @escaping @MainActor () -> Void) {
+        guard !UIAccessibility.isVoiceOverRunning else { return action() }
+        log.note(state.isDown ? "键" : "键(已松)")
+        guard state.isDown else {
+            if state.isTap(now: ProcessInfo.processInfo.systemUptime) { action() } else { log.note("不算") }
+            return
+        }
+        DispatchQueue.main.async { [self] in
+            if state.isTap(now: ProcessInfo.processInfo.systemUptime) { action() } else { log.note("不算") }
+        }
+    }
+}
+
+/// 测试用：`-LTNoticeLog YES` 记下手指什么时候按下、离开，系统什么时候叫到按键。括号里是手指自己的时刻。正式包里什么都不做。
+@MainActor @Observable private final class NoticeLog {
+    static let isOn = UserDefaults.standard.bool(forKey: "LTNoticeLog")
+    private(set) var text = ""
+
+    func note(_ what: String, at time: TimeInterval? = nil) {
+        #if DEBUG
+        guard Self.isOn else { return }
+        text += "\(what)\(Int(ProcessInfo.processInfo.systemUptime * 1000))" + (time.map { "(\(Int($0 * 1000)))" } ?? "") + " "
+        #endif
     }
 }
 
@@ -723,6 +752,8 @@ struct TouchWatch: UIViewRepresentable {
     var onDown: (CGPoint) -> Void
     var onMove: (CGPoint) -> Void
     var onUp: () -> Void
+    /// 手指自己的时刻，不是处理到它的时刻：什么时候按下（true）、全离开（false）。在另外几个前面叫。
+    var onTime: (TimeInterval, Bool) -> Void = { _, _ in }
 
     func makeUIView(context: Context) -> WatchView { WatchView() }
 
@@ -730,6 +761,7 @@ struct TouchWatch: UIViewRepresentable {
         view.watcher.onDown = onDown
         view.watcher.onMove = onMove
         view.watcher.onUp = onUp
+        view.watcher.onTime = onTime
     }
 
     final class WatchView: UIView, UIGestureRecognizerDelegate {
@@ -764,8 +796,11 @@ final class TouchWatcher: UIGestureRecognizer {
     var onDown: ((CGPoint) -> Void)?
     var onMove: ((CGPoint) -> Void)?
     var onUp: (() -> Void)?
+    var onTime: ((TimeInterval, Bool) -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        Hand.touched(at: event.timestamp)
+        onTime?(event.timestamp, true)
         for touch in touches { onDown?(touch.location(in: host)) }
     }
 
@@ -780,6 +815,7 @@ final class TouchWatcher: UIGestureRecognizer {
     private func finish(_ event: UIEvent) {
         let isDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
         guard !isDown else { return }
+        onTime?(event.timestamp, false)
         onUp?()
         state = .failed
     }

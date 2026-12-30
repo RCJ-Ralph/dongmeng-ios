@@ -196,6 +196,7 @@ struct ArchiveScreen: View {
     var onClose: () -> Void
 
     @State private var path: [ArchiveRoute]
+    @State private var door = EdgeDoor()
     /// 月视图正在看的月（月初）。放在这里，年视图点某个月时能直接换过去。
     @State private var shownMonth: Date?
     /// 月历上点选的那一天。没点过、换到别的月，按 `ArchiveData.defaultDay` 选。
@@ -256,7 +257,7 @@ struct ArchiveScreen: View {
         .overlay(alignment: .topLeading) { PageSwipeTraceElement() }
         #endif
         .background(LT.Color.page.ignoresSafeArea())
-        .modifier(EdgeBack(isOn: openSession != nil, isFirst: { path.isEmpty }, onBack: onClose))
+        .modifier(EdgeBack(isOn: openSession != nil, door: door, isFirst: { path.isEmpty }, onBack: onClose))
         .preferredColorScheme(.dark)
         .task { await store.sync() }
         // 离开「历史」列表就看不到「撤销」了，等着删的这时真删；从列表点进一条记录看，还留着。
@@ -276,7 +277,8 @@ struct ArchiveScreen: View {
 
     @ViewBuilder private var firstPage: some View {
         if let openSession {
-            ArchiveRecordView(store: store, sessionId: openSession, showsDay: false, onBack: onClose)
+            ArchiveRecordView(store: store, sessionId: openSession, showsDay: false,
+                              onBack: { door.leave { EdgeDoor.still(onClose) } })
         } else {
             ArchiveMonthView(store: store, shownMonth: $shownMonth, pickedDay: $pickedDay, onClose: onClose, open: open)
         }
@@ -449,7 +451,7 @@ struct ArchiveTodayKey: View {
     var body: some View {
         Button(action: action) {
             Text("今天")
-                .font(LTFont.hanFixed(16 * u))
+                .font(LTFont.hanFixed(22 * u, .medium))
                 .foregroundStyle(LT.Color.text)
                 .frame(width: 82 * u, height: ArchiveTopBarMetrics.key)
                 .archiveKeyBackground(Capsule(style: .circular))
@@ -734,7 +736,7 @@ struct DayRecordList: View {
             .transition(.opacity)
         }
         .animation(LT.Motion.quick, value: day)
-        .sensoryFeedback(.ltTick, trigger: turns)
+        .feel(.dial, trigger: turns)
     }
 }
 

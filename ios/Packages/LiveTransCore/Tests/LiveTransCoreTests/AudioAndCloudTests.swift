@@ -158,9 +158,32 @@ final class CloudAPIClientTests: XCTestCase {
         let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
         try await client.login(identifier: "jason", password: "pw")
         XCTAssertEqual(store.read(), AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        XCTAssertEqual(transport.requests.first?.timeoutInterval, 20, "登录页不让人等一分钟")
         XCTAssertEqual(transport.requests.first?.url?.path, "/api/v1/auth/login")
         let body = try XCTUnwrap(transport.requests.first?.httpBody)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["identifier": "jason", "password": "pw"])
+    }
+
+    /// 换账户登录要先问：问的时候令牌不能已经存下，不然 App 一关，再打开就当成同意了。
+    func testFreshTokensAreNotKeptUntilAskedTo() async throws {
+        let old = AuthTokens(accessToken: "old", refreshToken: "old-r"), store = InMemoryTokenStore(old)
+        let transport = FakeTransport([(200, #"{"access_token":"a1","refresh_token":"r1"}"#),
+                                       (200, #"{"access_token":"a2","refresh_token":"r2","created":true}"#),
+                                       (200, #"{"id":"u2","username":"second"}"#), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let email = try await client.freshTokens(identifier: "second", password: "pw")
+        XCTAssertEqual(email, AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        let apple = try await client.freshAppleTokens(identityToken: "jwt", rawNonce: "raw")
+        XCTAssertEqual(apple.tokens, AuthTokens(accessToken: "a2", refreshToken: "r2"))
+        XCTAssertTrue(apple.created)
+        let user = try await client.me(as: apple.tokens)
+        XCTAssertEqual(user.id, "u2")
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2", "问的是新的那个人")
+        await client.revoke(apple.tokens)
+        XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/auth/logout")
+        XCTAssertEqual(store.read(), old, "本机存着的一直没动")
+        await client.keep(email)
+        XCTAssertEqual(store.read(), email)
     }
 
     func testCreatesSessionAndDecodesGrant() async throws {

@@ -117,10 +117,10 @@ struct CardDeck: View {
                 .zIndex(1000)
         }
         .frame(width: PairCard.size.width * u, height: height * u, alignment: .topLeading)
-        .sensoryFeedback(.ltStrong, trigger: liftTicks)
-        .sensoryFeedback(.ltTick, trigger: slotTicks)
-        .sensoryFeedback(.ltLight, trigger: farTicks)
-        .sensoryFeedback(.ltStrong, trigger: deleteTicks)
+        .feel(.lifted, trigger: liftTicks)
+        .feel(.dial, trigger: slotTicks)
+        .feel(.past, trigger: farTicks)
+        .feel(.deleted, trigger: deleteTicks)
         .onAppear {
             guard !hasRisen else { return }
             hasRisen = LaunchScreen.name != nil || reduceMotion
@@ -133,7 +133,20 @@ struct CardDeck: View {
                 isRising = false
             }
         }
-        .onChange(of: pairs) { _, _ in draft = nil }
+        .onChange(of: pairs) { _, now in
+            guard let lifted else { return draft = nil }
+            guard let from = now.firstIndex(where: { $0.key == lifted.key }) else {
+                // 手里这张在别处删掉了。
+                self.lifted = nil
+                draft = nil
+                return
+            }
+            // 手里这张留在现在的格子上，其余的照新的排。
+            let slot = draft?.firstIndex { $0.key == lifted.key } ?? from
+            var next = now
+            next.insert(next.remove(at: from), at: min(slot, now.count - 1))
+            draft = next
+        }
         .onChange(of: lifted != nil || swipe != nil) { _, busy in isBusy = busy }
         .onChange(of: over) { _, over in
             if over > 0 { push = over } else { withAnimation(.easeOut(duration: 0.2)) { push = 0 } }

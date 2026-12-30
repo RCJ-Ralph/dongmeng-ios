@@ -7,6 +7,7 @@ struct TalkLight: View {
     var isEnding = false
     /// 1pt 画板长度在屏幕上的长度。
     var unit: CGFloat = 1
+    @Environment(\.talkEnding) private var ending
 
     var body: some View {
         Springing(value: isEnding ? 1 : 0) { gone in
@@ -15,7 +16,7 @@ struct TalkLight: View {
         }
         // 减弱动态效果时也收短：这是在报剩余时间，不是装饰。
         // 慢慢起步，匀速收完；又开口时从当下的长短弹回整圈。
-        .animation(isEnding ? .timingCurve(0.25, 0, 0.75, 0.75, duration: TalkTurn.ending)
+        .animation(isEnding ? .timingCurve(0.25, 0, 0.75, 0.75, duration: ending)
                             : .spring(response: 0.5, dampingFraction: 1), value: isEnding)
         .allowsHitTesting(false)
     }

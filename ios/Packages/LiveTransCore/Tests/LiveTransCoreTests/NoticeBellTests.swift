@@ -51,4 +51,16 @@ final class NoticeBellTests: XCTestCase {
     func testQuietOnes() {
         XCTAssertEqual(ring([([.saved], false), ([], false), ([.connecting], true), ([.connecting], false)]), [false, false, false, false])
     }
+
+    /// 正在收音时冒出来的只显示；收完音它还在，也不补震。收完音以后新来的照常震。
+    func testSilentWhileListening() {
+        var queue = NoticeQueue(), bell = NoticeBell()
+        queue.update([offline])
+        XCTAssertFalse(bell.rings(queue.front, isHidden: false, isListening: true))
+        XCTAssertFalse(bell.rings(queue.front, isHidden: false, isListening: false))
+        queue.update([])
+        XCTAssertFalse(bell.rings(queue.front, isHidden: false))
+        queue.update([login])
+        XCTAssertTrue(bell.rings(queue.front, isHidden: false))
+    }
 }

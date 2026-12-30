@@ -26,8 +26,6 @@ import LiveTransCore
     var folds: [String: Bool] = [:]
     /// 打开时胶囊正开着：那一条已经看到过，「×」不为它亮边。
     private(set) var seen: String?
-    /// 用手拖过一半，轻轻震一下。
-    private(set) var halfTicks = 0
     /// 手指正拖着页面，列表先别跟着滑。
     private(set) var isDragged = false
 
@@ -40,8 +38,6 @@ import LiveTransCore
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var from: CGFloat = 0
     @ObservationIgnored private var speed: CGFloat = 0
-    /// 拖着的时候在一半的哪边。
-    @ObservationIgnored private var wasPast = false
     @ObservationIgnored private var last: (share: CGFloat, at: CFTimeInterval) = (0, 0)
 
     /// 一进来就开着，截图用。
@@ -128,16 +124,20 @@ import LiveTransCore
 
     /// 认出是横着拖了，从 `y` 那里荡开。
     /// `speed`：认出来之前那一小段走得多快，每秒几个整程。
-    func beginDrag(from y: CGFloat, seen: String?, speed: CGFloat = 0, at now: TimeInterval) {
+    /// `ahead`：认得晚了，手指已经多走了几分之几个整程。
+    func beginDrag(from y: CGFloat, seen: String?, speed: CGFloat = 0, ahead: CGFloat = 0, at now: TimeInterval) {
         ateTouch = true
         hasDragged = true
         if !isShown { begin(from: y, seen: seen) }
         if !flow.isDragging { grab() }
         from = flow.share
-        wasPast = from > 0.5
         self.speed = speed
-        last = (from, now)
+        last = (from + ahead, now)
         if !isDragged { isDragged = true }
+        guard ahead != 0 else { return }
+        var next = flow
+        next.drag(to: from + ahead)
+        apply(next)
     }
 
     private func grab() {
@@ -157,12 +157,6 @@ import LiveTransCore
             last = (from + share, now)
         }
         apply(next)
-        // 停在一半手抖不反复震：走出中间那一小段才算过去了。
-        let isPast = flow.share > 0.5
-        if isPast != wasPast, abs(flow.share - 0.5) > 0.05 {
-            wasPast = isPast
-            halfTicks += 1
-        }
         run()
     }
 
@@ -187,6 +181,11 @@ import LiveTransCore
     }
 
     // MARK: - 一帧一帧走
+
+    #if DEBUG
+    /// 测试用：`-LTMenuHalt 0.5` 菜单开到一半就停住。
+    private static let halt = CGFloat(UserDefaults.standard.double(forKey: "LTMenuHalt"))
+    #endif
 
     private func apply(_ next: MenuFlow) {
         if flow != next { flow = next }
@@ -220,6 +219,12 @@ import LiveTransCore
             var next = flow
             let moves = next.step(dt, to: goal, isCalm: isCalm)
             apply(next)
+            #if DEBUG
+            if isOpen, Self.halt > 0, next.share >= Self.halt {
+                ticker = nil
+                return false
+            }
+            #endif
             let goesOn = moves || flow.isDragging
             if !goesOn { ticker = nil }
             return goesOn
@@ -371,16 +376,16 @@ struct MenuDrag: View {
             menu.drag(by: dx / travel, at: time)
         case .undecided:
             if track.isGrabbed {
-                if abs(dx) >= Self.grabSlop { follow(from: point, time) }
+                if abs(dx) >= Self.grabSlop { follow(from: point, slop: Self.grabSlop, time) }
             } else if menu.isOpen {
                 // 在列表上按住不动，是长按弹菜单，不是拖页面：后面再挪手指去选，页面不跟着走。
                 if time - track.startedAt >= Self.holds, track.start.x < travel {
                     track.phase = .ignored
-                } else if -dx >= Self.closeSlop, isLevel { follow(from: point, time) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
+                } else if -dx >= Self.closeSlop, isLevel { follow(from: point, slop: Self.closeSlop, time) } else if abs(dy) >= Self.closeSlop { track.phase = .ignored }
             } else if dx >= Self.openSlop, isLevel {
                 if isFree() {
                     onBegin()
-                    follow(from: point, time)
+                    follow(from: point, slop: Self.openSlop, time)
                 } else {
                     track.phase = .ignored
                 }
@@ -390,15 +395,22 @@ struct MenuDrag: View {
         }
     }
 
-    /// 从认出来的地方开始量，起步不跳。
-    private func follow(from point: CGPoint, _ time: TimeInterval) {
+    /// 从认出来的地方开始量，起步不跳；认得晚了，多走的那段补上。
+    private func follow(from point: CGPoint, slop: CGFloat, _ time: TimeInterval) {
         let passed = CGFloat(max(0.008, time - track.startedAt))
-        menu.beginDrag(from: point.y, seen: seen(), speed: (point.x - track.start.x) / travel / passed, at: time)
-        track.start = point
+        let late = MenuFlow.caughtUp(point.x - track.start.x, slop: slop)
+        menu.beginDrag(from: point.y, seen: seen(), speed: (point.x - track.start.x) / travel / passed, ahead: late / travel, at: time)
+        #if DEBUG
+        HandLog.shared.note("menu.follow", "\(Int(point.x - track.start.x))")
+        #endif
+        track.start = CGPoint(x: point.x - late, y: point.y)
         track.phase = .following
     }
 
     private func up(_ isCancelled: Bool, _ time: TimeInterval) {
+        #if DEBUG
+        if track.phase == .following { HandLog.shared.note("menu.up", isCancelled ? "取消" : "\(Int(menu.flow.share * 100))") }
+        #endif
         track.phase = .ignored
         if menu.endDrag(isCancelled: isCancelled, at: time) { onOpen() }
     }

@@ -33,6 +33,10 @@ for udid in "${UDIDS[@]}"; do
   xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 done
 
+# 不用测试框架自带的录像：它全程占着一个处理器核（VTEncoder 60%～170%，52562921925），整台机器跟着慢。改成截图，没过的照样留图。
+SCHEME=LiveTrans.xcodeproj/xcshareddata/xcschemes/LiveTrans.xcscheme
+grep -q preferredScreenCaptureFormat "$SCHEME" || perl -pi -e 's/<TestAction\b/<TestAction preferredScreenCaptureFormat = "screenshots"/' "$SCHEME"
+grep -c 'preferredScreenCaptureFormat = "screenshots"' "$SCHEME" || { echo "录像没关掉"; exit 1; }
 # 只编译一次测试包。
 xcodebuild build-for-testing \
   -project LiveTrans.xcodeproj \
@@ -49,6 +53,8 @@ for udid in "${UDIDS[@]}"; do
   xcrun simctl launch "$udid" com.livetrans.ios -LTScreen project-new >/dev/null || true
   for ((i = 0; i < 60; i++)); do pgrep -x kbd >/dev/null && break; sleep 2; done
   sleep 20
+  # 系统弹窗的玻璃第一次画要现编译，外面拍一张图都要等 585 秒（52568359811）。这里先等它画完一次，别占着测试的时间。
+  mkdir -p results; t0=$SECONDS; xcrun simctl io "$udid" screenshot --type=png results/warm.png >/dev/null 2>&1 || true; echo "弹窗先画一次用了 $((SECONDS - t0)) 秒"
   xcrun simctl terminate "$udid" com.livetrans.ios 2>/dev/null || true
 done
 
@@ -111,6 +117,7 @@ watch_shots() {
   done
 }
 
+source scripts/ci-watch.sh; settle; watch_hang results/shard-0.log
 watchers=()
 runs=()
 for ((s = 0; s < SHARDS; s++)); do
@@ -145,6 +152,7 @@ for ((s = 0; s < SHARDS; s++)); do
   touch "screenshots/.requests-$s/stop"
 done
 for w in "${watchers[@]}"; do wait "$w" || true; done
+watch_end
 rm -rf screenshots/.requests-*
 
 for ((i = 1; i < SHARDS; i++)); do

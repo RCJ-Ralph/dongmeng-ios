@@ -1,55 +1,65 @@
 import XCTest
 @testable import LiveTransCore
 
+/// 2026-12-29 规则变了（不是放宽）：手指一按下键就震一下，长出来、松手都不再震；快推只有按下那一下。
 final class PushFeelTests: XCTestCase {
-    private enum Move { case grow(quick: Bool), push(Double), back(Double), turn }
+    private enum Move { case press, grow(quick: Bool), push(Double), back(Double), lift }
 
-    /// 一次按住里，长出来、到位、进出专注各震了几下。
-    private func count(_ moves: [Move]) -> [Int] {
-        var feel = PushFeel(), counts = [0, 0, 0]
+    /// 一次按住里一共震几下。
+    private func count(_ moves: [Move]) -> Int {
+        var feel = PushFeel(), count = 0
         for move in moves {
             switch move {
-            case .grow(let quick): if feel.grow(isQuick: quick) { counts[0] += 1 }
-            case .push(let time): if feel.push(true, after: time) { counts[1] += 1 }
-            case .back(let time): if feel.push(false, after: time) { counts[1] += 1 }
-            case .turn: if feel.turn() { counts[2] += 1 }
+            case .press:
+                feel = PushFeel()
+                count += 1
+            case .grow(let quick): feel.grow(isQuick: quick)
+            case .push(let time): if feel.push(true, after: time) { count += 1 }
+            case .back(let time): if feel.push(false, after: time) { count += 1 }
+            case .lift: break
             }
         }
-        return counts
+        return count
     }
+
+    func testTapIsFeltOnce() { XCTAssertEqual(count([.press, .lift]), 1) }
+
+    /// 按住，长出缩放键，没推就松手：只有按下那一下。
+    func testHoldingWithoutPushingIsFeltOnce() { XCTAssertEqual(count([.press, .grow(quick: false), .lift]), 1) }
 
     func testSlowPushIsFeltTwice() {
-        XCTAssertEqual(count([.grow(quick: false), .push(0.7), .turn]), [1, 1, 0])
-        XCTAssertEqual(count([.grow(quick: false), .push(0.3), .turn]), [1, 1, 0])
+        XCTAssertEqual(count([.press, .grow(quick: false), .push(0.7), .lift]), 2)
+        XCTAssertEqual(count([.press, .grow(quick: false), .push(0.3), .lift]), 2)
     }
 
-    func testQuickPushIsFeltOnce() {
-        XCTAssertEqual(count([.grow(quick: true), .push(0.1), .turn]), [0, 0, 1])
+    func testQuickPushIsFeltOnce() { XCTAssertEqual(count([.press, .grow(quick: true), .push(0.1), .lift]), 1) }
+
+    /// 快推以后按着没松：一直停在位上，还是一下；退回来过了很久再慢慢推上去，过线算新的一下。
+    func testQuickPushThenHolding() {
+        XCTAssertEqual(count([.press, .grow(quick: true), .push(0.1), .back(0.2), .push(0.3), .lift]), 1)
+        XCTAssertEqual(count([.press, .grow(quick: true), .push(0.1), .back(0.6), .push(0.9), .lift]), 2)
+        XCTAssertEqual(count([.press, .grow(quick: true), .push(0.6), .lift]), 2)
     }
 
-    func testTappingTheKeyIsFeltOnce() {
-        XCTAssertEqual(count([.turn]), [0, 0, 1])
-    }
-
-    /// 快推以后按着没松：不管手指一直停在位上，还是退回来过了很久再推上去，都是一下。
-    func testQuickPushThenHoldingIsStillFeltOnce() {
-        XCTAssertEqual(count([.grow(quick: true), .push(0.1), .turn]), [0, 0, 1])
-        XCTAssertEqual(count([.grow(quick: true), .push(0.1), .back(0.6), .push(0.9), .turn]), [0, 1, 0])
-        XCTAssertEqual(count([.grow(quick: true), .push(0.6), .turn]), [0, 1, 0])
-        XCTAssertEqual(count([.grow(quick: true), .push(0.1), .back(0.2), .push(0.3), .turn]), [0, 0, 1])
-    }
-
-    /// 推上去又退回来松手：没有进出专注，也就没有那一下。
-    func testBackingOutIsNotFeltAgain() {
-        XCTAssertEqual(count([.grow(quick: false), .push(0.7), .back(1)]), [1, 1, 0])
-    }
+    /// 推上去又退回来松手：退回来、松手都不震。
+    func testBackingOutIsNotFeltAgain() { XCTAssertEqual(count([.press, .grow(quick: false), .push(0.7), .back(1), .lift]), 2) }
 
     func testEveryCrossingIsFelt() {
-        XCTAssertEqual(count([.grow(quick: false), .push(0.7), .back(1), .push(1.3), .turn]), [1, 2, 0])
+        XCTAssertEqual(count([.press, .grow(quick: false), .push(0.7), .back(1), .push(1.3), .lift]), 3)
     }
 
-    /// 上一次按住里震过到位，下一次点缩放键照旧震。
-    func testTheNextTurnIsFelt() {
-        XCTAssertEqual(count([.grow(quick: false), .push(0.7), .turn, .turn]), [1, 1, 1])
+    /// 阻力：手指停着没有，慢慢推越来越紧，到线是满的；一下快推没有。
+    func testPullFollowsTheFinger() {
+        var slow = PushFeel()
+        slow.grow(isQuick: false)
+        XCTAssertNil(slow.pull(moved: 0, need: 26, after: 0.3))
+        XCTAssertNil(slow.pull(moved: -20, need: 26, after: 0.3))
+        XCTAssertEqual(slow.pull(moved: 13, need: 26, after: 0.3) ?? 0, 0.5, accuracy: 0.001)
+        XCTAssertEqual(slow.pull(moved: 40, need: 26, after: 0.3), 1)
+        XCTAssertEqual(slow.pull(moved: 10, need: 0, after: 0.3), 1, "一开始就按在线边上")
+        var quick = PushFeel()
+        quick.grow(isQuick: true)
+        XCTAssertNil(quick.pull(moved: 13, need: 26, after: 0.1))
+        XCTAssertNotNil(quick.pull(moved: 13, need: 26, after: 0.6))
     }
 }

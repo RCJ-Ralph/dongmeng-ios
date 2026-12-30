@@ -37,16 +37,16 @@ final class InteractionTests: XCTestCase {
         let letterMoved = NSPredicate { _, _ in
             letter.label != beforeLetter && language.label != beforeName
         }
-        expectation(for: letterMoved, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: letterMoved, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "after-drag.png")
 
         // 外圈语言名：手指顺时针绕约 36°，语言名 1:1 跟手，松手吸到最近的语言。
         let ringBefore = language.label
         dragAroundDial(app, radius: 266, from: -18, to: 18)
         let ringMoved = NSPredicate { _, _ in language.label != ringBefore }
-        expectation(for: ringMoved, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: ringMoved, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "after-ring-drag.png")
     }
 
@@ -61,8 +61,8 @@ final class InteractionTests: XCTestCase {
         let language = app.descendants(matching: .any)["dial.selectedLanguage"]
         XCTAssertTrue(language.waitForExistence(timeout: 4), "拖字母环应当打开转盘")
         let moved = NSPredicate { _, _ in letter.label != beforeLetter }
-        expectation(for: moved, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: moved, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "letter-drag-opens-dial.png")
     }
 
@@ -76,8 +76,8 @@ final class InteractionTests: XCTestCase {
         // 中文正好是源语言，选它会两边对调，目标变成 CHN。
         dragAroundDial(app, radius: 200, from: 30, to: -30)
         let landed = NSPredicate { _, _ in letter.label == "Z" }
-        expectation(for: landed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: landed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         XCTAssertEqual(code(app.descendants(matching: .any)["dial.targetCode"]), "CHN")
         save(app, "letter-drag-stops-at-z.png")
     }
@@ -91,8 +91,8 @@ final class InteractionTests: XCTestCase {
 
         app.descendants(matching: .any)["dial.letter.X"].tap()
         let becameX = NSPredicate { _, _ in selected.label == "X" }
-        expectation(for: becameX, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: becameX, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "tap-letter-after.png")
     }
 
@@ -131,13 +131,13 @@ final class InteractionTests: XCTestCase {
         app.descendants(matching: .any)["dial.swap"].tap()
 
         let swapped = NSPredicate { _, _ in source.label == right && target.label == left }
-        expectation(for: swapped, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: swapped, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
 
         target.tap()
         let closed = NSPredicate { _, _ in !app.descendants(matching: .any)["dial.selectedLanguage"].exists }
-        expectation(for: closed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: closed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         // 收成一条以后写的是完整的语言名。
         let bar = app.descendants(matching: .any)["f2f.targetCode"]
         XCTAssertTrue(bar.waitForExistence(timeout: 4))
@@ -220,8 +220,8 @@ final class InteractionTests: XCTestCase {
         let letter = closed.descendants(matching: .any)["dial.selectedLetter"]
         let target = closed.descendants(matching: .any)["dial.targetCode"]
         let landed = NSPredicate { _, _ in letter.label == "W" && self.code(target) == "UKR" }
-        expectation(for: landed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: landed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         closed.terminate()
 
         let shots = [
@@ -262,22 +262,22 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(greeting.label, Self.morning)
         app.buttons["菜单"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 4))
-        // 每条记录：没起名的写语言，右边是时间；旁白先读模式。
+        // 每条记录：没起名的写语言，右边是时间；旁白读第一句话、模式、时间。
         let recents = app.buttons.matching(identifier: "menu.recent")
         let french = recents.matching(NSPredicate(format: "label == '法语'")).firstMatch
         XCTAssertTrue(french.exists)
-        XCTAssertEqual(french.value as? String, "面对面，21:49")
+        XCTAssertEqual(french.value as? String, "请问洗手间在哪里？，面对面，21:49")
         // 最近用过的项目展开着，别的折着；点右边的小箭头展开。
         XCTAssertTrue(app.buttons["收起样品与质检"].exists)
         XCTAssertFalse(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.exists)
         app.buttons["展开海防港 · 进口"].tap()
         XCTAssertTrue(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.waitForExistence(timeout: 4))
-        XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "单向播报，08:00")
+        XCTAssertEqual(recents.matching(NSPredicate(format: "label == '港口提货'")).firstMatch.value as? String, "您好，请问这批货什么时候到港？，单向播报，08:00")
         save(app, "side-menu.png")
         app.descendants(matching: .any)["menu.close"].tap()
         let closed = NSPredicate { _, _ in !app.descendants(matching: .any)["menu.panel"].exists }
-        expectation(for: closed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: closed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         XCTAssertTrue(greeting.waitForExistence(timeout: 4))
         XCTAssertEqual(greeting.label, Self.morning)
         save(app, "greeting-after-menu.png")
@@ -296,8 +296,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["menu.archive"].exists)
         app.descendants(matching: .any)["menu.close"].swipeLeft()
         let closed = NSPredicate { _, _ in !panel.exists }
-        expectation(for: closed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: closed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 从哪个键打开就从哪个键关上：键跟着页面走，停在页面露出来的那条边上。
@@ -901,8 +901,8 @@ final class InteractionTests: XCTestCase {
         app.buttons["重命名"].tap()
         let name = app.textFields["project.editor.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 4))
-        expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: name)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: name)
+        waitForAwaited(timeout: 4)
         save(app, "project-rename.png")
     }
 
@@ -916,8 +916,8 @@ final class InteractionTests: XCTestCase {
         identifier.tap()
         identifier.typeText("someone@example.com\n")
         let password = app.secureTextFields.firstMatch
-        expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: password)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: password)
+        waitForAwaited(timeout: 4)
         XCTAssertTrue(app.buttons["登录"].isHittable)
         save(app, "email-typing.png")
     }
@@ -983,14 +983,15 @@ final class InteractionTests: XCTestCase {
 
     /// 切到面对面就是两只话筒，不用等开始；按话筒只管说话，录音键只管录音，互不带动（2026-12-25 Ralph 定）。
     func testFaceToFaceMicrophonesAreAlwaysThere() {
-        let app = launch(skipLogin: true)
+        // 弧形 15 秒没人碰才收：默认的 4 秒里，读到键的位置再点下去，弧形可能刚好收走，点到的是底栏（52526800210）。
+        let app = launch(skipLogin: true, panelIdle: 15)
         let faceKey = app.descendants(matching: .any)["dial.mode.facetoface"]
         XCTAssertTrue(faceKey.waitForExistence(timeout: 8))
         faceKey.tap()
         XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.staticTexts["f2f.near.greeting"].firstMatch.exists, true)
         XCTAssertEqual(app.staticTexts["f2f.far.greeting"].firstMatch.exists, true)
-        XCTAssertTrue(app.descendants(matching: .any)["f2f.targetCode"].waitForExistence(timeout: 12), "弧形放着不动会收成一条")
+        XCTAssertTrue(app.descendants(matching: .any)["f2f.targetCode"].waitForExistence(timeout: 23), "弧形放着不动会收成一条")
         Thread.sleep(forTimeInterval: 1)
         assertMicrophones(app, locked: false)
         save(app, "f2f-idle-mics.png")
@@ -1105,13 +1106,13 @@ final class InteractionTests: XCTestCase {
         let play = app.buttons["archive.player.play"]
         let elapsed = app.staticTexts["archive.player.elapsed"]
         XCTAssertTrue(play.waitForExistence(timeout: 8))
-        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: play)
-        waitForExpectations(timeout: 12)
+        awaits(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: play)
+        waitForAwaited(timeout: 12)
         XCTAssertEqual(elapsed.label, "0:00")
         play.tap()
         XCTAssertTrue(waitForLabel(play, "暂停"))
-        expectation(for: NSPredicate(format: "label != %@", "0:00"), evaluatedWith: elapsed)
-        waitForExpectations(timeout: 8)
+        awaits(for: NSPredicate(format: "label != %@", "0:00"), evaluatedWith: elapsed)
+        waitForAwaited(timeout: 8)
         save(app, "archive-player-playing.png")
         if play.label == "暂停" { play.tap() }
         XCTAssertTrue(waitForLabel(play, "播放"))
@@ -1122,8 +1123,8 @@ final class InteractionTests: XCTestCase {
         let track = app.descendants(matching: .any)["archive.player.track"]
         track.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        expectation(for: NSPredicate { _, _ in ["0:05", "0:06"].contains(elapsed.label) }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in ["0:05", "0:06"].contains(elapsed.label) }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         app.buttons["archive.player.forward"].tap()
         XCTAssertTrue(waitForLabel(elapsed, "0:12"))
         XCTAssertEqual(play.label, "播放")
@@ -1240,13 +1241,13 @@ final class InteractionTests: XCTestCase {
         let page = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
         page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -90)))
         let moved = NSPredicate(format: "value != %@", "从新到旧第 1 句，共 7 句")
-        expectation(for: moved, evaluatedWith: nearBar)
-        waitForExpectations(timeout: 4)
+        awaits(for: moved, evaluatedWith: nearBar)
+        waitForAwaited(timeout: 4)
         XCTAssertEqual(farBar.value as? String, "从新到旧第 4 句，共 7 句")
         // 像歌词：停下后，最前面那句就是放大的那句。
         XCTAssertNotEqual(near.label, newestNear)
-        expectation(for: NSPredicate { _, _ in near.frame.height > 26 }, evaluatedWith: near)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in near.frame.height > 26 }, evaluatedWith: near)
+        waitForAwaited(timeout: 4)
         save(app, "f2f-position-both.png")
     }
 
@@ -1318,8 +1319,8 @@ final class InteractionTests: XCTestCase {
 
         // 拖回最新一句，又停在句尾。
         drag(nearBar, by: 60)
-        expectation(for: NSPredicate(format: "value == %@", "从新到旧第 1 句，共 7 句"), evaluatedWith: nearBar)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate(format: "value == %@", "从新到旧第 1 句，共 7 句"), evaluatedWith: nearBar)
+        waitForAwaited(timeout: 4)
         Thread.sleep(forTimeInterval: 1)
         assertAtTail("回到最新一句的句尾")
         app.terminate()
@@ -1330,8 +1331,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         XCTAssertEqual(near.label, "提单和装箱单都要准备好。")
         drag(nearBar, by: -22)
-        expectation(for: NSPredicate(format: "label BEGINSWITH %@", "这批货本来"), evaluatedWith: near)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate(format: "label BEGINSWITH %@", "这批货本来"), evaluatedWith: near)
+        waitForAwaited(timeout: 4)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(near.frame.minY, start, accuracy: 6, "停在开头")
         save(app, "f2f-long-past.png")
@@ -1340,8 +1341,8 @@ final class InteractionTests: XCTestCase {
         // 正在出字的一句，长过半页后一直看得到最新的字。
         app.launchArguments = ["-LTScreen", "f2f-lines-3-grow"] + arguments
         app.launch()
-        expectation(for: NSPredicate(format: "label ENDSWITH %@", "第一时间打电话通知您。"), evaluatedWith: near)
-        waitForExpectations(timeout: 25)
+        awaits(for: NSPredicate(format: "label ENDSWITH %@", "第一时间打电话通知您。"), evaluatedWith: near)
+        waitForAwaited(timeout: 25)
         Thread.sleep(forTimeInterval: 1.5)
         assertAtTail("跟着停在句尾")
         save(app, "f2f-long-grown.png")
@@ -1404,15 +1405,15 @@ final class InteractionTests: XCTestCase {
         expectLabel(far, "How many copies do we need?")
         expectLabel(near, "您好，请问这批货什么时候到港？")
         let unseen = NSPredicate(format: "value == %@", "从新到旧第 5 句，共 8 句，有新的句子")
-        expectation(for: unseen, evaluatedWith: nearBar)
-        waitForExpectations(timeout: 4)
+        awaits(for: unseen, evaluatedWith: nearBar)
+        waitForAwaited(timeout: 4)
         save(app, "f2f-unseen.png")
 
         nearBar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0)).withOffset(CGVector(dx: 0, dy: 7)).tap()
         expectLabel(near, "一共需要几份？")
         let latest = NSPredicate(format: "value == %@", "从新到旧第 1 句，共 8 句")
-        expectation(for: latest, evaluatedWith: nearBar)
-        waitForExpectations(timeout: 4)
+        awaits(for: latest, evaluatedWith: nearBar)
+        waitForAwaited(timeout: 4)
 
         app.buttons["f2f.mic.near"].press(forDuration: 0.8)
         expectLabel(near, "好的，我马上整理。")
@@ -1510,10 +1511,31 @@ final class InteractionTests: XCTestCase {
         assertMicrophones(app, locked: false)
     }
 
+    /// 读一次屏慢的时候要九秒，到点时读到一半的那次会作废：画面早就对了也判没过
+    /// （52534149179：锁 256.3 秒就锁上了，257 秒开始读，266 秒到点还没读完）。
+    /// 跟系统的 `waitForExistence` 一样，到点再看最后一眼，不再多等。
+    private func meets(_ predicate: NSPredicate, _ object: Any?, timeout: TimeInterval) -> Bool {
+        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: object)], timeout: timeout) == .completed { return true }
+        if let element = object as? XCUIElement, !element.exists { return false }
+        return predicate.evaluate(with: object)
+    }
+
+    private static var awaited: [(NSPredicate, Any?)] = []
+
+    /// 记下等什么，由紧跟着的 `waitForAwaited` 去等。
+    private func awaits(for predicate: NSPredicate, evaluatedWith object: Any?) { Self.awaited.append((predicate, object)) }
+
+    private func waitForAwaited(timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {
+        let all = Self.awaited
+        Self.awaited = []
+        XCTAssertEqual(all.count, 1, file: file, line: line)
+        for (predicate, object) in all {
+            XCTAssertTrue(meets(predicate, object, timeout: timeout), "等不到：\(predicate.predicateFormat)", file: file, line: line)
+        }
+    }
+
     private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 10) -> Bool {
-        let predicate = NSPredicate(format: "label == %@", label)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
-                                timeout: timeout) == .completed
+        meets(NSPredicate(format: "label == %@", label), element, timeout: timeout)
     }
 
     /// 锁正要出来的那一刻松手：锁照样收回去，两枚模式键都在。
@@ -1535,7 +1557,9 @@ final class InteractionTests: XCTestCase {
     /// 我方的锁出来时两枚模式键合成一枚，说完再分开。
     func testFaceToFaceLockTalk() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "120",
+        // 要比 `save()` 最多等的 120 秒长得多：截图慢的那次，锁按设定自己先结束了（52500716893，截图用了 120.9 秒）。
+        // 没人说话自己结束，由下面 `testFaceToFaceLockedTalkEndsWhenQuiet` 测。
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "600",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let near = app.buttons["f2f.mic.near"], far = app.buttons["f2f.mic.far"]
@@ -1606,14 +1630,17 @@ final class InteractionTests: XCTestCase {
     /// 锁住以后一直没人说话：蓝边慢慢收短，收完自己结束。
     func testFaceToFaceLockedTalkEndsWhenQuiet() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "3",
+        // 读一次屏慢的时候要九秒：设成 3 秒，还没读到「已锁定」就已经自己结束了（52534149179）。
+        app.launchArguments = ["-LTScreen", "f2f-split-live", "-LTTalkQuiet", "15",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let near = app.buttons["f2f.mic.near"]
         XCTAssertTrue(near.waitForExistence(timeout: 8))
         push(near, by: -70)
+        let locked = Date()
         XCTAssertTrue(waitForValue(near, "已锁定，正在说"))
-        Thread.sleep(forTimeInterval: 4)
+        // 蓝边正收到一半的时候。
+        Thread.sleep(forTimeInterval: max(0, 15 - Date().timeIntervalSince(locked)))
         save(app, "f2f-talk-ending.png")
         XCTAssertTrue(waitForValue(near, "按住说话", timeout: 12))
         // 收完那一刻锁还在往话筒后面退。
@@ -1633,8 +1660,8 @@ final class InteractionTests: XCTestCase {
     }
 
     private func expectLabel(_ element: XCUIElement, _ label: String) {
-        expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
-        waitForExpectations(timeout: 10)
+        awaits(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
+        waitForAwaited(timeout: 10)
     }
 
     /// 面对面的按键位置一直一样：左上角是对方话筒，右下角是我方话筒，录音键和模式键不动。
@@ -1722,9 +1749,7 @@ final class InteractionTests: XCTestCase {
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 10) -> Bool {
-        let predicate = NSPredicate(format: "value == %@", value)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
-                                timeout: timeout) == .completed
+        meets(NSPredicate(format: "value == %@", value), element, timeout: timeout)
     }
 
     func testEveryLanguageCodeIsFullyVisible() {
@@ -1934,18 +1959,18 @@ final class InteractionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         // 字母环往后拖到头：停在 Z 的中文，外圈跟着到。
         dragAroundDial(app, radius: 200, from: 20, to: -20, holding: 0.6)
-        expectation(for: NSPredicate { _, _ in letter.label == "Z" && name.label == "中文" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in letter.label == "Z" && name.label == "中文" }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
 
         let before = (name: name.label, letter: letter.label)
         dragAroundDial(app, radius: 266, from: -18, to: 18)
-        expectation(for: NSPredicate { _, _ in name.label != before.name }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in name.label != before.name }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "f2f-ring-drag.png")
 
         dragAroundDial(app, radius: 200, from: -25, to: 25)
-        expectation(for: NSPredicate { _, _ in letter.label != before.letter }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in letter.label != before.letter }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "f2f-letter-drag.png")
     }
 
@@ -1974,8 +1999,8 @@ final class InteractionTests: XCTestCase {
         // 中文界面点 X：拼音顺序里 X 的第一种是西班牙语。
         let target = app.descendants(matching: .any)["dial.targetCode"]
         app.descendants(matching: .any)["dial.letter.X"].tap()
-        expectation(for: NSPredicate { _, _ in name.label == "西班牙语" && self.code(target) == "ESP" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in name.label == "西班牙语" && self.code(target) == "ESP" }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "f2f-letter-x.png")
 
         // 点左边换去改源语言，转盘转到中文。
@@ -2001,8 +2026,8 @@ final class InteractionTests: XCTestCase {
         let name = app.descendants(matching: .any)["dial.selectedLanguage"]
         XCTAssertEqual(name.label, "阿拉伯语")
         dragAroundDial(app, radius: 266, from: -10, to: 10)
-        expectation(for: NSPredicate { _, _ in name.label != "阿拉伯语" }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in name.label != "阿拉伯语" }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "dial-seam.png")
     }
 
@@ -2045,12 +2070,12 @@ final class InteractionTests: XCTestCase {
         // Z 是中文（源语言）：照旧对调。
         app.descendants(matching: .any)["dial.letter.Z"].tap()
         let swapped = NSPredicate { _, _ in self.code(source) == "USA" && self.code(target) == "CHN" }
-        expectation(for: swapped, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: swapped, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         app.descendants(matching: .any)["dial.swap"].tap()
         let back = NSPredicate { _, _ in self.code(source) == "CHN" && self.code(target) == "USA" }
-        expectation(for: back, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: back, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 拖动停在没开通的语言上，顺着拖动方向跳到下一种已开通的：从英语往回拖一格，跳过印尼语……一直到法语。
@@ -2068,8 +2093,8 @@ final class InteractionTests: XCTestCase {
         // 停在英语往回的任何一个没开通的语言上，都会顺着方向跳到法语，所以拖几格结果都一样。
         dragAroundDial(app, radius: 266, from: -18, to: 18)
         let landed = NSPredicate { _, _ in self.code(target) == "FRA" && name.label == "法语" }
-        expectation(for: landed, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: landed, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "dial-disabled-drag.png")
     }
 
@@ -2088,13 +2113,13 @@ final class InteractionTests: XCTestCase {
 
         app.descendants(matching: .any)["dial.letter.D"].tap()
         let tie = NSPredicate { _, _ in self.code(target) == "USA" && letter.label == "E" }
-        expectation(for: tie, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: tie, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
 
         app.descendants(matching: .any)["dial.letter.G"].tap()
         let nearest = NSPredicate { _, _ in self.code(target) == "FRA" && letter.label == "F" }
-        expectation(for: nearest, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: nearest, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 面对面的面板：灰色名称点不了；拖过去会跳过没开通的。
@@ -2181,8 +2206,7 @@ final class InteractionTests: XCTestCase {
     }
 
     private func wait(_ element: XCUIElement, _ format: String, _ text: String, timeout: TimeInterval, _ message: String) {
-        let done = expectation(for: NSPredicate(format: format, text), evaluatedWith: element)
-        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: timeout), .completed, message)
+        XCTAssertTrue(meets(NSPredicate(format: format, text), element, timeout: timeout), message)
     }
 
     /// 用量页：等的时候、到了、取不到，「查看详细统计」都在同一个位置。
@@ -2418,8 +2442,8 @@ final class InteractionTests: XCTestCase {
         app.launch()
         let mic = app.buttons["solo.mic"]
         XCTAssertTrue(mic.waitForExistence(timeout: 12))
-        expectation(for: NSPredicate { _, _ in mic.isHittable }, evaluatedWith: nil)
-        waitForExpectations(timeout: 8)
+        awaits(for: NSPredicate { _, _ in mic.isHittable }, evaluatedWith: nil)
+        waitForAwaited(timeout: 8)
         XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLetter"].exists, "一打开就是一条，不是弧形")
         XCTAssertFalse(app.buttons["通过 Apple 继续"].exists)
         Thread.sleep(forTimeInterval: 3)
@@ -2439,8 +2463,8 @@ final class InteractionTests: XCTestCase {
         app.launch()
         let apple = app.buttons["通过 Apple 继续"], email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(apple.waitForExistence(timeout: 12))
-        expectation(for: NSPredicate { _, _ in apple.isEnabled && apple.isHittable && email.isHittable }, evaluatedWith: nil)
-        waitForExpectations(timeout: 8)
+        awaits(for: NSPredicate { _, _ in apple.isEnabled && apple.isHittable && email.isHittable }, evaluatedWith: nil)
+        waitForAwaited(timeout: 8)
         XCTAssertEqual(app.descendants(matching: .any)["welcome.phrase"].label, "听懂每个人")
         Thread.sleep(forTimeInterval: 2)
         save(app, "login-page.png")
@@ -2458,8 +2482,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["用邮箱登录"].waitForExistence(timeout: 4))
         app.buttons["返回"].firstMatch.tap()
         XCTAssertTrue(apple.waitForExistence(timeout: 4))
-        expectation(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 点进邮箱登录马上返回：登录页接着动，不会停住（停住的话再点登录也进不去）。
@@ -2495,8 +2519,8 @@ final class InteractionTests: XCTestCase {
         alert.buttons["退出登录"].tap()
         let apple = app.buttons["通过 Apple 继续"]
         XCTAssertTrue(apple.waitForExistence(timeout: 6))
-        expectation(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
         save(app, "login-after-signout.png")
     }
 
@@ -2582,13 +2606,13 @@ final class InteractionTests: XCTestCase {
 
         // 往下拖看更早的，和直接拉正文的方向一样。
         drag(bar, by: 110)
-        expectation(for: NSPredicate { _, _ in (bar.value as? String).map { $0.contains("第 13 句") || $0.contains("第 14 句") || $0.contains("第 15 句") } == true },
+        awaits(for: NSPredicate { _, _ in (bar.value as? String).map { $0.contains("第 13 句") || $0.contains("第 14 句") || $0.contains("第 15 句") } == true },
                     evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        waitForAwaited(timeout: 4)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)).press(forDuration: 0.05, thenDragTo:
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)))
-        expectation(for: NSPredicate { _, _ in (bar.value as? String)?.contains("第 14 句") == false }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in (bar.value as? String)?.contains("第 14 句") == false }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 来回甩字幕，松手后滑行时不能卡住：甩完还点得动、停得下来。
@@ -2625,18 +2649,18 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 12))
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 11.0 / 300)).tap()
         let looked = NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == false }
-        expectation(for: looked, evaluatedWith: nil)
+        awaits(for: looked, evaluatedWith: nil)
         // 测试机慢时光读一次屏幕就要一两秒，等短了会误报。
-        waitForExpectations(timeout: 10)
+        waitForAwaited(timeout: 10)
         let label = current.label
-        expectation(for: NSPredicate { _, _ in (bar.value as? String)?.contains("有新的句子") == true }, evaluatedWith: nil)
-        waitForExpectations(timeout: 15)
+        awaits(for: NSPredicate { _, _ in (bar.value as? String)?.contains("有新的句子") == true }, evaluatedWith: nil)
+        waitForAwaited(timeout: 15)
         XCTAssertEqual(current.label, label, "新句子不能把正在看的顶走")
         save(app, "solo-unseen.png")
         app.buttons["solo.mic"].tap()
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.98)).tap()
-        expectation(for: NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == true }, evaluatedWith: nil)
-        waitForExpectations(timeout: 4)
+        awaits(for: NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == true }, evaluatedWith: nil)
+        waitForAwaited(timeout: 4)
     }
 
     /// 定位条上写着第几句、一共几句。
@@ -3083,8 +3107,8 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(app.buttons["f2f.more"].frame.midY, 563.8, accuracy: 1, "点胶囊，转盘还开着")
         // 收成一条以后，两个回到底栏上面。
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
-        expectation(for: NSPredicate { _, _ in abs(app.buttons["f2f.more"].frame.midY - 667) < 1 }, evaluatedWith: nil)
-        waitForExpectations(timeout: 6)
+        awaits(for: NSPredicate { _, _ in abs(app.buttons["f2f.more"].frame.midY - 667) < 1 }, evaluatedWith: nil)
+        waitForAwaited(timeout: 6)
     }
 
     // MARK: - 商标键和专注界面（2026-12-27）
@@ -3244,6 +3268,53 @@ final class InteractionTests: XCTestCase {
         // 飘出屏幕时加号也会「不在」，到「自定义」里数一数才算真的存了。
         openCustomPage(app)
         waitFor("多了一张卡", timeout: 20) { self.customCards(app) == 4 }
+    }
+
+    /// 刚从虚线那枚存成卡，又到「自定义」里删掉：回到主页它不再冒出来，语言回到第一张卡。
+    func testDeletedCardDoesNotComeBack() {
+        let app = openWithCards(3, ["-LTCapsuleRest", "600"])
+        XCTAssertTrue(capsule(app, "zh-en").waitForExistence(timeout: 12))
+        let target = app.descendants(matching: .any)["f2f.targetCode"].firstMatch
+        target.tap()
+        let language = app.descendants(matching: .any)["dial.selectedLanguage"]
+        XCTAssertTrue(language.waitForExistence(timeout: 6))
+        app.descendants(matching: .any)["dial.letter.X"].firstMatch.tap()
+        waitFor("换成 X 开头的", timeout: 20) { language.label != "英语" }
+        let name = language.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).tap()
+        let plus = app.descendants(matching: .any)["capsule.save"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 8))
+        let screen = app.windows.firstMatch.frame
+        waitFor("加号露在屏幕里", timeout: 60) {
+            guard let frame = try? plus.snapshot().frame else { return false }
+            return frame.minX > 12 && frame.maxX < screen.width - 12
+        }
+        plus.tap()
+        waitFor("存好了", timeout: 20) { !plus.exists }
+
+        openCustomPage(app)
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        waitFor("多了一张卡", timeout: 20) { cards.count == 4 }
+        let known = ["custom.card.zh-en", "custom.card.zh-ja", "custom.card.zh-ko"]
+        guard let added = cards.allElementsBoundByIndex.map(\.identifier).first(where: { !known.contains($0) }) else { return XCTFail("找不到新存的那张") }
+        let card = app.descendants(matching: .any)[added].firstMatch
+        // 后面的卡只露出顶上一条，抓那一条。
+        let at = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.12))
+        at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+        waitFor("删掉了", timeout: 20) { cards.count == 3 }
+
+        app.buttons["settings.back"].tap()
+        let close = app.descendants(matching: .any)["settings.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        waitUntilTappable()
+        close.tap()
+        waitUntilTappable()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        waitFor("回到主页，语言换回第一张卡", timeout: 20) { self.capsule(app, "zh-en").exists && target.exists && target.label != name }
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(plus.exists, "没有虚线那枚")
+        XCTAssertFalse(app.descendants(matching: .any)["capsule." + added.dropFirst("custom.card.".count)].firstMatch.exists, "删掉的卡不再出来")
+        save(app, "cards-deleted.png")
     }
 
     /// 打开方式选了面对面：一打开就是面对面，胶囊只有一行。
@@ -3513,6 +3584,9 @@ final class InteractionTests: XCTestCase {
     private func waitFor(_ message: String, timeout: TimeInterval = 6, _ isTrue: @escaping () -> Bool) {
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isTrue() }, object: nil)
         guard XCTWaiter().wait(for: [expected], timeout: timeout) != .completed else { return }
+        // 读一次位置就要一两秒，到点时读到一半的那次会作废（52526800210：键已经停好还是判没过）。
+        // 跟系统的 `waitForExistence` 一样，到点再看最后一眼，不再多等。
+        if isTrue() { return }
         // 差多少写进日志：每个键这时候在哪、多大。
         let keys = XCUIApplication().buttons.allElementsBoundByIndex.prefix(20).map { "\($0.identifier)「\($0.label)」\($0.frame)" }
         XCTFail(message + "；" + keys.joined(separator: "；"))
@@ -4025,7 +4099,8 @@ final class InteractionTests: XCTestCase {
         app.terminate()
 
         let quick = XCUIApplication()
-        quick.launchArguments = ["-LTScreen", "main-f2f", "-LTKeyIdle", "2", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        // 点完到第一次读屏要两秒多，设成 2 秒时读的已经是收好的样子（52526800210）。
+        quick.launchArguments = ["-LTScreen", "main-f2f", "-LTKeyIdle", "6", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         quick.launch()
         XCTAssertTrue(quick.buttons["f2f.more"].waitForExistence(timeout: 8))
         quick.buttons["f2f.more"].tap()

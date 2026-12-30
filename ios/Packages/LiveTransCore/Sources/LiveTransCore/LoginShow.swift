@@ -137,6 +137,8 @@ public struct LoginShow: Sendable {
         /// 按下以后多久算登录成功。
         var done: Double?
         var hasSucceeded = false
+        /// 邮箱登录：成功了才来到这一层，不转圈，37 个点直接弹成橙色的六边形。
+        var isDirect = false
         var collapse: Double?
         var failed: Double?
     }
@@ -156,6 +158,8 @@ public struct LoginShow: Sendable {
     private static let jump = 0.8, landing = 1.2
     /// 登录成功后，变橙的六边形停多久再收拢。
     private static let celebrate = 0.8
+    /// 邮箱登录的没有「对齐、变橙」那一下，停得短一点。
+    private static let directCelebrate = 0.5
 
     // MARK: 字标
 
@@ -197,6 +201,8 @@ public struct LoginShow: Sendable {
     private var heat = [Double](repeating: 0, count: 37)
     private var ripples: [Ripple] = []
     private var signIn: SignIn?
+    /// 登录成功以后点了一下：快进到落下。
+    private var isRushing = false
     private(set) var busy = 0.0
     private(set) var presence = 1.0
     private var touches: [Touch] = []
@@ -225,6 +231,10 @@ public struct LoginShow: Sendable {
         scene != .home && time >= 2.6 && signIn == nil && !finger.isOn && finger.strength < 0.01 && pulled == nil && abs(pull) < 0.1
     }
     public var isSigningIn: Bool { signIn != nil && signIn?.failed == nil }
+    /// 登录成功了，正往主页去。
+    public var isLeaving: Bool { signIn?.hasSucceeded == true }
+    /// 是邮箱登录成功后接上来的。
+    public var isArriving: Bool { signIn?.isDirect == true }
     /// 主页已经完全接上，这一层可以拿掉。
     public var isOver: Bool {
         if isCalm { return scene == .home || signIn?.hasSucceeded == true }
@@ -242,9 +252,13 @@ public struct LoginShow: Sendable {
 
     // MARK: 手指
 
-    /// 开场中点一下：跳过去。
+    /// 开场中点一下：跳过去。登录成功以后点一下：快进到落下。
     public mutating func skip() {
         guard !isCalm else { return }
+        if signIn != nil {
+            if isLeaving { isRushing = true }
+            return
+        }
         if scene == .home { fastUntil = 2 } else if time < 1.9 { time = 1.98 }
     }
 
@@ -314,6 +328,24 @@ public struct LoginShow: Sendable {
         signIn?.done = max(least, clock - now.start)
     }
 
+    /// 用邮箱登录成功了：不转圈，橙点直接弹出来，收拢以后和用 Apple 登录是同一段（画板 EmailNew，2026-12-29）。
+    public mutating func arrive() {
+        guard scene != .home, signIn == nil else { return }
+        time = max(time, 1.98)
+        signIn = SignIn(start: clock, done: 0, isDirect: true)
+        draw()
+    }
+
+    /// 登录成功以后 App 被切到后台：回来直接停在主页，不接着放，也不补震动。
+    public mutating func settle() {
+        guard signIn?.done != nil else { return }
+        signIn?.hasSucceeded = true
+        signIn?.collapse = clock - 3
+        presence = 0
+        touches.removeAll()
+        draw()
+    }
+
     /// 没登录成：退回原来的样子。
     public mutating func fail() {
         guard let started = signIn, started.done == nil, started.failed == nil else { return }
@@ -327,7 +359,8 @@ public struct LoginShow: Sendable {
             stepCalm(dt)
             return
         }
-        clock += dt
+        let gone = rushed(dt)
+        clock += gone
         let q = max(0, time - Self.start), z = q.truncatingRemainder(dividingBy: Self.period)
         stepSignIn()
         let isHeld = signIn != nil || (finger.isOn && z > 1.2 && z < Self.period - 0.6)
@@ -348,6 +381,13 @@ public struct LoginShow: Sendable {
         draw()
     }
 
+    /// 快进是走快一点，不是跳过去；到落下那一刻恢复平常的速度。
+    private func rushed(_ dt: Double) -> Double {
+        guard isRushing else { return dt }
+        let g = sinceCollapse
+        return g < 0 ? dt * 7 : max(dt, min(dt * 7, Self.landing - g))
+    }
+
     private mutating func stepCalm(_ dt: Double) {
         if signIn != nil {
             clock += dt
@@ -360,7 +400,7 @@ public struct LoginShow: Sendable {
     private mutating func stepSignIn() {
         guard let now = signIn else { return }
         let u = clock - now.start
-        busy = MarkShapes.smooth(u / 0.35)
+        busy = now.isDirect ? 1 : MarkShapes.smooth(u / 0.35)
         if let failed = now.failed {
             busy *= 1 - MarkShapes.smooth((clock - failed) / 0.35)
             if clock - failed > 0.35 {
@@ -372,14 +412,14 @@ public struct LoginShow: Sendable {
         guard let done = now.done else { return }
         if !now.hasSucceeded, u > done {
             signIn?.hasSucceeded = true
-            ripples.append(Ripple(x: Layout.center, y: layout.mark, time: clock))
+            if !now.isDirect { ripples.append(Ripple(x: Layout.center, y: layout.mark, time: clock)) }
             touch(.success, 0.7)
             touches.append(Touch(kind: .success, strength: 1, time: clock + 0.12))
         }
         if isCalm { return }
-        if now.collapse == nil, u - Self.celebrate > done { signIn?.collapse = clock }
+        if now.collapse == nil, u - (now.isDirect ? Self.directCelebrate : Self.celebrate) > done { signIn?.collapse = clock }
         let g = sinceCollapse
-        presence = g < 0 ? 1 : 1 - MarkShapes.unit(g / 0.22)
+        presence = now.isDirect ? 0 : g < 0 ? 1 : 1 - MarkShapes.unit(g / 0.22)
     }
 
     /// 开场的震动只有一下：没登录是撞成一点，登录着是落到话筒（2026-12-28 Ralph 定）。
@@ -486,7 +526,7 @@ public struct LoginShow: Sendable {
         var word = opening(min(t, 1.2))
         word.y = place.y
         word.scale = place.scale
-        word.opacity = presence
+        word.opacity = signIn?.isDirect == true ? 0 : presence
         if t > parting {
             // 标志继续往上，点留在正中，散开成六边形；「i」上再长出一个新的点。
             let grown = MarkShapes.spring(t - parting - 0.34, 0.34, 0.55) * Self.dotRadius
@@ -504,13 +544,14 @@ public struct LoginShow: Sendable {
         }
         if let now = signIn {
             next.line.opacity = 1 - MarkShapes.unit((clock - now.start) / 0.25)
+            if now.isDirect { next.line.opacity = 0 }
             if let failed = now.failed { next.line.opacity = max(next.line.opacity, MarkShapes.unit((clock - failed) / 0.35)) }
         }
         // 空出来的 1 是还没开通的 Google。
         let sink = signIn?.collapse != nil ? 14 * (1 - presence) : 0
         for (row, slot) in [0.0, 2, 3].enumerated() {
             let u = Self.ease((t - 1.6 - slot * 0.05) / 0.4)
-            next.buttons[row] = Button(opacity: u * presence * (1 - 0.65 * busy), drop: 18 * (1 - u) + sink)
+            next.buttons[row] = Button(opacity: signIn?.isDirect == true ? 0 : u * presence * (1 - 0.65 * busy), drop: 18 * (1 - u) + sink)
         }
     }
 
@@ -634,7 +675,11 @@ public struct LoginShow: Sendable {
         typealias M = MarkShapes
         guard let now = signIn else { return }
         let x0 = Layout.center, y0 = layout.mark, u = clock - now.start, n = dot.n
-        if busy > 0 {
+        if now.isDirect {
+            // 里圈先弹、外圈跟上，边长大边往外推。
+            let i = M.spring(u - 0.06 - n * 0.035, 0.42, 0.74), out = (0.55 + 0.45 * i) * Self.zoom, size = 21.4 * max(0, i)
+            v = M.piece(x0 + dot.x * out, y0 + dot.y * out, size, size, M.orange, M.unit(i * 1.4))
+        } else if busy > 0 {
             let done = now.done ?? .infinity
             let ok = now.done == nil ? 0 : M.spring(u - done - n * 0.03, 0.5, 0.7), shown = M.unit(ok)
             let angle = dot.angle + (dot.ring % 2 == 1 ? 1 : -1) * min(u, done + 0.2) * 2.7

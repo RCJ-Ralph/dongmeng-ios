@@ -665,7 +665,7 @@ private struct KidDrop: ViewModifier, Animatable {
     }
 }
 
-/// 一条记录怎么读出来：名字，然后是模式和时间。
+/// 一条记录怎么读出来：名字，然后是第一句话、模式和时间。
 private struct RecordVoice: ViewModifier {
     let session: HistorySessionRecord
     let title: String
@@ -674,7 +674,7 @@ private struct RecordVoice: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(title)
-            .accessibilityValue([HistoryFormat.mode(session.kind), when].compactMap { $0 }.joined(separator: "，"))
+            .accessibilityValue([session.turns.first?.sourceText, HistoryFormat.mode(session.kind), when].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"))
             .accessibilityIdentifier("menu.recent")
     }
 }

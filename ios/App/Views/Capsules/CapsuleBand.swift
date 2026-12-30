@@ -141,7 +141,7 @@ final class CapsuleBand: UIView {
     }
 
     private func place(_ merge: CapsuleMerge) {
-        let push = stage.yield.push, floor = bounds.height - CapsuleStage.clearance - CapsuleFlow.height
+        let push = stage.push, floor = bounds.height - CapsuleStage.clearance - CapsuleFlow.height
         quietly {
             content.isHidden = true
             mix.isHidden = false
@@ -283,12 +283,12 @@ final class CapsuleBand: UIView {
     func place() {
         guard bounds.height > 0 else { return }
         if let merge = stage.merge { return place(merge) }
-        let outs = stage.dash.outs, exit = stage.exit, push = flow.isFace ? stage.yield.push : 0
+        let outs = stage.dash.outs, exit = stage.exit, push = flow.isFace ? stage.push : 0
         quietly {
             let fan = flow.isFace ? min(1, max(0, stage.follow.fan)) : 0
             content.transform = CATransform3DMakeTranslation(push, top, 0)
             content.opacity = Float(1 - 0.65 * fan)
-            content.isHidden = stage.dash.isGone
+            content.isHidden = stage.dash.isGone || stage.retreat.isGone
             mix.isHidden = true
             for row in rows.indices where flow.rows.indices.contains(row) {
                 rows[row].layer.transform = CATransform3DMakeTranslation(flow.offset(row), 0, 0)
@@ -298,7 +298,7 @@ final class CapsuleBand: UIView {
                     chip.transform = CATransform3DMakeTranslation(shift, 0, 0)
                 }
             }
-            cover.isHidden = !flow.isFace || rows.isEmpty || stage.dash.isGone
+            cover.isHidden = !flow.isFace || rows.isEmpty || content.isHidden
             guard !cover.isHidden else { return }
             cover.opacity = 1
             coverRight(from: top, height: flow.height, push: push)
@@ -397,8 +397,8 @@ final class CapsuleBand: UIView {
     // MARK: - 手指
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard stage.isTouchable, point.y >= top - 4, point.y <= bounds.height, point.x >= 0 else { return false }
-        return point.x <= (flow.isFace ? stage.edge + stage.yield.push : bounds.width)
+        guard point.y >= top - 4, point.y <= bounds.height, point.x >= 0, stage.isTouchable(at: CGPoint(x: point.x, y: point.y - top)) else { return false }
+        return point.x <= (flow.isFace ? stage.edge + stage.push : bounds.width)
     }
 
     private func spot(_ touch: UITouch) -> CGPoint {
@@ -427,8 +427,8 @@ final class CapsuleBand: UIView {
     /// 每张卡只读一次，重复排的那几遍不读。
     override var accessibilityElements: [Any]? {
         get {
-            guard stage.isHome else { return [] }
-            let flow = stage.flowNow, push = flow.isFace ? stage.yield.push : 0
+            guard stage.isHome, !stage.retreat.isGone, !stage.isPushedOut else { return [] }
+            let flow = stage.flowNow, push = flow.isFace ? stage.push : 0
             var all: [CapsuleElement] = []
             for (index, capsule) in stage.capsules.enumerated() {
                 let spot = flow.shown(index)
@@ -554,19 +554,27 @@ struct CapsuleFollower: View {
     let stage: CapsuleStage
     let keys: KeyStage
     let notices: NoticeStage
+    let menu: MenuStage
     let spin: DialSpin
     let isFace: Bool
     /// 转盘上正选着的那一种。
     let language: DialLanguage
     let width: CGFloat
     let inset: CGFloat
+    /// 1pt 画板长度在屏幕上的长度。
+    let unit: CGFloat
+
+    /// 专注时「×」在底栏左边，不从那一行上面过，不用退。
+    private var retreat: CapsuleStage.Retreat {
+        isFace && !keys.isFocused ? .init(share: menu.flow.share, unit: unit) : .init()
+    }
 
     private var follow: CapsuleStage.Follow {
         guard isFace, !keys.isFocused else { return .init() }
         let motion = notices.motion, key = NoticeRow.height
         let out = motion.room, reach = key + (motion.length - key) * max(0, motion.open)
         let right = width - inset - (key + NoticeRow.gap) * out
-        return .init(fan: max(0, keys.fan.out(.menu)), notice: out, left: out > 0.001 && motion.open > 0.001 ? right - reach : nil,
+        return .init(fan: max(0, keys.fan.out(.menu), 2 * keys.fan.out(.record)), notice: out, left: out > 0.001 && motion.open > 0.001 ? right - reach : nil,
                      isOpen: notices.notice != nil && !notices.isCircle && motion.open > 0.03)
     }
 
@@ -581,6 +589,7 @@ struct CapsuleFollower: View {
         Color.clear
             .frame(width: 0, height: 0)
             .onChange(of: follow, initial: true) { _, next in stage.track(next) }
+            .onChange(of: retreat, initial: true) { _, next in stage.retreat(to: next) }
             .onChange(of: isOnPointer, initial: true) { _, isOn in stage.setOnPointer(isOn) }
             .accessibilityHidden(true)
     }

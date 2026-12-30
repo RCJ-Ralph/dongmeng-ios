@@ -295,7 +295,7 @@ private struct WheelView: View {
             }
             .frame(width: Self.width * u, height: pose.height * u)
             // 手指拨着转过一格才震，刚碰到、松手不算。
-            .sensoryFeedback(.ltTick, trigger: first) { _, _ in start != nil }
+            .onChange(of: first) { _, _ in if start != nil { Hand.tick() } }
         }
         .contentShape(Rectangle())
         .gesture(drag)
