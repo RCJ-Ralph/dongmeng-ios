@@ -66,6 +66,7 @@ public struct NewMark: Equatable, Sendable {
     /// 屏幕上的句子变了。
     public mutating func update(_ lines: [SubtitleTranscript.Line]) {
         guard !isDone else { return }
+        let old = self.old
         isDone = lines.lazy.filter { $0.completedAt != nil && !old.contains($0.id) }.prefix(Self.stay).count == Self.stay
     }
 
