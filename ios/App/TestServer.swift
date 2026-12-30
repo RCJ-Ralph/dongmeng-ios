@@ -112,8 +112,13 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
             return (200, ["access_token": Self.tokens.accessToken, "refresh_token": Self.tokens.refreshToken])
         case "users/me":
             return (200, ["id": isOther ? Self.otherID : Self.userID, "username": "tester"])
+        // `-LTOwned pro` 早就买过；`lost` 查不到（服务器还没有这个接口）。
+        case "subscriptions/current" where Self.argument("-LTOwned") == "lost":
+            return (404, ["error": "not_found"])
         case "subscriptions/current":
-            return (200, ["plan": (plan ?? .free).rawValue])
+            return (200, ["plan": plan?.rawValue ?? Self.argument("-LTOwned") ?? "free"])
+        case "account/identity":
+            return (200, ["username": "tester", "email": "tester@example.com"])
         case "account/overview":
             let ends: Double = plan != nil ? 720 : Self.argument("-LTPlan") == "ending" ? 5 : -5
             return (200, ["username": "tester", "usage": ["audio_seconds": 0, "session_count": 0],

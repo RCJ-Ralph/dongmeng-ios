@@ -132,6 +132,9 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
         [400, 404, 409].contains(statusCode) && code != "history_limit_exceeded" ? operationId : nil
     }
 
+    /// 登录时填的账户或密码不对。没网、超时、服务忙、账户停用都不算。
+    public var isWrongPassword: Bool { code == "invalid_credentials" || code == "unauthorized" }
+
     /// 需要重新登录（refresh token 也失效了）。
     public var requiresLogin: Bool { statusCode == 401 }
 }

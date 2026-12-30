@@ -158,7 +158,7 @@ struct PlansView: View {
                 .lineLimit(2).minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
                 .accessibilityIdentifier(plan == current ? "plan.summary" : "plan.summary.\(plan.rawValue)")
-            MembershipCard(plan: plan, allowance: table.allowance(plan), isCurrent: store.status.plan == plan)
+            MembershipCard(plan: plan, allowance: table.allowance(plan), isCurrent: store.isKnown && store.status.plan == plan)
                 .padding(.top, 14)
         }
     }
@@ -207,9 +207,11 @@ struct PlansView: View {
 
     // MARK: 底部：按钮 + 恢复购买 + 条款
 
-    private enum Action { case current, purchase(Product?), downgrade }
+    private enum Action { case current, purchase(Product?), downgrade, check }
 
     private var action: Action {
+        // 方案还没查到：不说免费版是「当前方案」，也不说要降级。
+        if !store.isKnown, current == .free { return .check }
         if current == store.status.plan, !isOtherPeriod { return .current }
         if current == .free { return .downgrade }
         return .purchase(store.product(plan: current, period: period))
@@ -272,6 +274,7 @@ struct PlansView: View {
         case .current: return "当前方案"
         case .downgrade: return "降级至免费版"
         case .purchase: return "选择 \(current.displayName)"
+        case .check: return "重新查询当前方案"
         }
     }
 
@@ -288,7 +291,7 @@ struct PlansView: View {
     private var buttonEnabled: Bool {
         switch action {
         case .current: return false
-        case .downgrade, .purchase: return !store.busy
+        case .downgrade, .purchase, .check: return !store.busy
         }
     }
 
@@ -302,6 +305,7 @@ struct PlansView: View {
         switch action {
         case .current: break
         case .downgrade: manageSubscriptions = true
+        case .check: Task { await store.checkPlan() }
         case .purchase(let product):
             let plan = current, period = period
             Task {

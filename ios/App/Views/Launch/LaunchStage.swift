@@ -36,6 +36,8 @@ import LiveTransCore
     private(set) var isLeaving = false
     /// 用邮箱登录成功后接上来的，见 `arrive()`。
     @ObservationIgnored private(set) var isArriving = false
+    /// 字标「i」上的橙点在邮箱页的跳鼠那里，先不画；它回来了再画。
+    var isBallAway = false
     private(set) var isOver = false
     /// 橙点落到话筒上了：问候语、顶上的键、翻译卡胶囊从这一刻一起出来，一起停。
     private(set) var isLanded = false
@@ -54,24 +56,47 @@ import LiveTransCore
     /// 多久没人碰了。
     @ObservationIgnored private var resting = 0.0
     @ObservationIgnored private let feel = LaunchFeel()
+    /// 主页的话筒正在收音：落下以前就已经按得到了。
+    @ObservationIgnored var isHearing = false
     /// 落到话筒之前又预备过一次。
     @ObservationIgnored private var isPrimed = false
 
     /// 1 是 393 宽的画板上的 1。
     var unit: CGFloat { size.width / LoginShow.Layout.width }
 
-    init(_ scene: LoginShow.Scene, isCalm: Bool = UIAccessibility.isReduceMotionEnabled, size: CGSize = UIScreen.main.bounds.size,
+    /// 减弱动态效果。界面测试改不了系统的开关，用 `-LTCalm YES`，只管登录这一路。
+    static var prefersCalm: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "LTCalm") { return true }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
+
+    init(_ scene: LoginShow.Scene, isCalm: Bool? = nil, size: CGSize = UIScreen.main.bounds.size,
          still: ((inout LoginShow) -> Void)? = nil) {
         self.scene = scene
         self.size = size
         phrases = LoginPhrase.order(phone: DialLanguage.uiLanguage)
         isStill = still != nil
         let layout = LoginShow.Layout(width: size.width, height: size.height)
-        show = LoginShow(scene, phrases: phrases, layout: layout, isCalm: isCalm)
+        show = LoginShow(scene, phrases: phrases, layout: layout, isCalm: isCalm ?? Self.prefersCalm)
         measure(layout)
         if isStill { for index in texts.indices { measure(index) } }
         still?(&show)
         publish()
+    }
+
+    /// 橙点还在从跳鼠的尾巴尖飞过来。
+    var isApproaching: Bool { show.isApproaching }
+
+    var hasGathered: Bool { show.hasGathered }
+
+    /// 字标「i」上的橙点在屏幕哪里、多大，单位是屏幕上的点。
+    var logoBall: LoginShow.Ball? {
+        guard let word, let ball = word.balls.first else { return nil }
+        let unit = Double(self.unit), middle = Double(size.height) / 2 / unit, center = LoginShow.Word.center
+        let x = center + (ball.x - center) * word.scale, y = word.y + (ball.y - middle) * word.scale
+        return LoginShow.Ball(x: x * unit, y: y * unit, radius: ball.radiusX * word.scale * unit)
     }
 
     /// 这一句在屏幕上怎么排。
@@ -143,7 +168,8 @@ import LiveTransCore
             isPrimed = true
             feel.prepare()
         }
-        for touch in show.takeTouches() { feel.play(touch) }
+        // 正在收音就不震，会被收进去；也不留到后面补。
+        for touch in show.takeTouches() where !isHearing { feel.play(touch) }
         // 邮箱登录接上来的不打字，后面那些句子不用量。
         if !texts.isEmpty, !isArriving {
             measure(show.frame.line.phrase)
@@ -224,12 +250,14 @@ import LiveTransCore
         change { $0.succeed() }
     }
     func fail() { change { $0.fail() } }
-    /// 邮箱登录成功：这一层刚换上来，从橙点弹出来开始放。
-    func arrive() {
+    /// 邮箱登录成功：这一层刚换上来，从橙点弹出来开始放。`ball` 是跳鼠尾巴尖上的橙点（屏幕上的点），从那里飞过来再弹开。
+    func arrive(from ball: LoginShow.Ball? = nil) {
         feel.prepare()
         isArriving = true
         LaunchTrace.start()
-        change { $0.arrive() }
+        let unit = Double(self.unit)
+        let origin = ball.map { LoginShow.Ball(x: $0.x / unit, y: $0.y / unit, radius: $0.radiusX / unit) }
+        change { $0.arrive(from: origin) }
         publish()
     }
     /// 登录成功的动画还没放完，App 就到后台了：直接停在主页。
@@ -343,18 +371,17 @@ private final class LeanSensor {
     }
 }
 
-/// 手里的感觉：摸到点时轻轻的，撞上、打完、落下时重一点，登录成功用系统的「成功」。
+/// 手里的感觉：摸到点时轻轻的，撞上、打完时重一点；登录成功、落到话筒各有自己的一种（见 `HandFeel`）。
 @MainActor private final class LaunchFeel {
     func prepare() { Hand.ready() }
 
     func play(_ touch: LoginShow.Touch) {
         switch touch.kind {
-        case .success:
-            // 系统的「成功」自己就是两下。
-            if touch.strength < 1 { Hand.strike(.success, as: "launch.success") }
+        case .success: Hand.play(.signedIn, share: touch.strength)
+        case .land: Hand.play(.land, share: touch.strength)
         case .letter, .dot:
             Hand.strike(.medium(FeelLevel.launch(touch.strength)), as: "launch.\(touch.kind)")
-        case .hit, .typed, .mark, .phrase, .press, .land:
+        case .hit, .typed, .mark, .phrase, .press:
             Hand.strike(.heavy(FeelLevel.launch(touch.strength)), as: "launch.\(touch.kind)")
         }
     }
@@ -387,7 +414,6 @@ final class LaunchTrace {
     static func start() {
         shared.began = CACurrentMediaTime()
         shared.seen = []
-        mark("弹出")
     }
 
     static func mark(_ name: String) {
@@ -398,7 +424,10 @@ final class LaunchTrace {
 
     static func note(_ stage: LaunchStage) {
         guard stage.isArriving else { return }
-        if stage.flight.hop != nil { mark("成一点") }
+        // 从跳鼠的尾巴尖飞过来的，先离开、再弹出；没有跳鼠的直接弹出。
+        if stage.isApproaching { return mark("离开") }
+        mark("弹出")
+        if stage.hasGathered { mark("成一点") }
         if stage.home != nil { mark("主页") }
         if stage.isLanded { mark("落下") }
         if stage.isOver { mark("完") }

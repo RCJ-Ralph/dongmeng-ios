@@ -374,7 +374,9 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(french.waitForExistence(timeout: 20))
         waitFor("菜单开好", timeout: 20) { french.isHittable }
 
-        french.press(forDuration: 1)
+        // 头一下按 3 秒：刚打开的 App 头一次碰会卡一下，按 1 秒时等它醒过来手指已经抬了，菜单没有机会弹（52775633971）。
+        // 卡住时不能当成点开它，由 `RowOpenUITests.testALatePressOnARecordIsNotATap` 看。后面几下照旧按 1 秒。
+        french.press(forDuration: 3)
         XCTAssertTrue(app.buttons["删除会话"].waitForExistence(timeout: 20), "长按弹出菜单")
         XCTAssertTrue(app.buttons["移到项目"].exists)
         XCTAssertTrue(app.buttons["分享会话"].exists)

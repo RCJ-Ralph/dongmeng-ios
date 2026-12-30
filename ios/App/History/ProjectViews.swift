@@ -392,7 +392,7 @@ struct ProjectListPage: View {
                     } else {
                         ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                             if index > 0 { ProjectDivider(leading: 90) }
-                            Button { open(project.id) } label: {
+                            Button { TapGuard.tap { open(project.id) } } label: {
                                 ProjectListRow(project: project, count: store.library.sessions(inProject: project.id).count)
                             }
                             .buttonStyle(ProjectRowPressStyle())
@@ -550,7 +550,7 @@ struct ProjectPage: View {
                         } else {
                             ForEach(Array(records.enumerated()), id: \.element.id) { index, entry in
                                 if index > 0 { ProjectDivider(leading: 26) }
-                                Button { openRecord(entry.id) } label: { ProjectRecordRow(entry: entry, now: store.now) }
+                                Button { TapGuard.tap { openRecord(entry.id) } } label: { ProjectRecordRow(entry: entry, now: store.now) }
                                     .buttonStyle(ProjectRowPressStyle())
                                     .accessibilityIdentifier("project.record")
                                     .edgeBlurred(records.count > 12)

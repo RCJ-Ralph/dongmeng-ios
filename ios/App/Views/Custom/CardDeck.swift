@@ -322,10 +322,13 @@ struct CardDeck: View {
         swipe = next
     }
 
-    private func swipeEnded() {
+    /// 来电、切走 App 打断的不是松手：滑过线了也不删，弹回去。
+    private func swipeEnded(isCancelled: Bool) {
         guard let last = swipe else { return }
         swipe = nil
-        if last.isFar {
+        if isCancelled {
+            open = nil
+        } else if last.isFar {
             // 滑过线那下已经震过了。
             remove(last.key, from: last.x, isFelt: false)
         } else {
@@ -445,7 +448,11 @@ private struct DeckTouch: UIViewRepresentable {
     let onDrop: () -> Void
     let onSwipe: (CGPoint) -> Void
     let onSwipeMove: (CGFloat) -> Void
-    let onSwipeEnd: () -> Void
+    /// 被系统打断的给 true。
+    let onSwipeEnd: (Bool) -> Void
+
+    /// 按住这么久拿起来。
+    private static let hold = 0.24
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -453,7 +460,7 @@ private struct DeckTouch: UIViewRepresentable {
         let view = UIView()
         let hand = context.coordinator
         let press = UILongPressGestureRecognizer(target: hand, action: #selector(Coordinator.press))
-        press.minimumPressDuration = 0.24
+        press.minimumPressDuration = Self.hold
         press.allowableMovement = 8
         let pan = CardSwipe(target: hand, action: #selector(Coordinator.pan))
         pan.maximumNumberOfTouches = 1
@@ -488,8 +495,12 @@ private struct DeckTouch: UIViewRepresentable {
         init(_ touch: DeckTouch) { self.touch = touch }
 
         @objc func tap(_ gesture: UITapGestureRecognizer) {
-            note("点", gesture)
-            touch.onTap(gesture.location(in: gesture.view))
+            // 系统的「点」容许挪 45 左右。手机忙的时候，在红圆上划一下、按住再松开，都会先当成点，把卡删掉：再核对一遍。
+            let point = gesture.location(in: gesture.view)
+            TapGuard.tap(within: DeckTouch.hold + 0.06) { [self] in
+                note("点", gesture)
+                touch.onTap(point)
+            }
         }
 
         private func note(_ name: String, _ gesture: UIGestureRecognizer) {
@@ -541,7 +552,7 @@ private struct DeckTouch: UIViewRepresentable {
                 if !isSwiping { begin(gesture) }
                 touch.onSwipeMove(gesture.pull)
                 end()
-            case .cancelled, .failed: end()
+            case .cancelled, .failed: end(isCancelled: true)
             default: break
             }
         }
@@ -552,9 +563,9 @@ private struct DeckTouch: UIViewRepresentable {
             touch.onSwipeMove(gesture.pull)
         }
 
-        private func end() {
+        private func end(isCancelled: Bool = false) {
             isSwiping = false
-            touch.onSwipeEnd()
+            touch.onSwipeEnd(isCancelled)
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

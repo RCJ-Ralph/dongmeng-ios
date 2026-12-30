@@ -867,8 +867,9 @@ struct MainView: View {
         target = first.target
     }
 
-    /// 登录着打开，橙点还没落到话筒上：主页垫在开屏底下，看不见。登录成功以后那一段不算。
-    private var isUnderOpening: Bool { launch?.scene == .home && launch?.isLanded == false }
+    /// 橙点还没落到话筒上：主页垫在底下，看不见。登录着打开、登录成功以后（邮箱、Apple）都是，
+    /// 减弱动态效果时也是（2026-12-30 Jason：「主页没露出来之前，问候语打字一律不震，落下以后也不补」）。
+    private var isUnderOpening: Bool { launch?.isLanded == false }
 
     /// 语言、问候语、换模式。
     private func greet(_ content: some View) -> some View {
@@ -983,6 +984,7 @@ struct MainView: View {
             .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
             .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen || !menu.isAway,
                                  isListening: isHearing))
+            .onChange(of: isHearing) { _, isOn in launch?.isHearing = isOn }
             .modifier(HeadphoneFeed(phones: translator.headphones, isFace: modeStage.showsFaceCapsule, speaksSolo: speaksSolo, front: notices.front,
                                     isBusy: isBusyForEars, isHeld: holdsCapsule, capsule: $ears))
             .modifier(QuietTimer(phones: translator.headphones, front: noticesWait ? nil : shownNotice))

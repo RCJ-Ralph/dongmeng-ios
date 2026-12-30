@@ -163,7 +163,7 @@ struct HistoryView: View {
 
     private func row(_ entry: ArchiveEntry) -> some View {
         let isLive = store.isRecording(entry.id)
-        return Button { if swipe.allowsTap { open(.record(entry.id)) } } label: { ArchiveRecordRow(entry: entry, isLive: isLive) }
+        return Button { if swipe.allowsTap { TapGuard.tap(within: TapGuard.hold) { open(.record(entry.id)) } } } label: { ArchiveRecordRow(entry: entry, isLive: isLive) }
             .buttonStyle(LTPressStyle())
             .accessibilityLabel(entry.listTitle)
             .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，"

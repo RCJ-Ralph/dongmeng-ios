@@ -261,6 +261,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             if (try? tone.withUnsafeBytes { Data($0) }.write(to: files.raw(sample))) != nil {
                 store.saveRecording(sample, seconds: 12)
             }
+            #if DEBUG
+            // 界面测试用：`-LTTakes YES` 晚上又接着录了 6 秒，这条就有两段。
+            let later = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(20, 10))
+            if UserDefaults.standard.bool(forKey: "LTTakes"),
+               (try? RecordingFiles.sampleTone(seconds: 6).withUnsafeBytes { Data($0) }.write(to: files.raw(later))) != nil {
+                store.saveRecording(later, seconds: 6)
+            }
+            #endif
         }
         // 示例都当作已经同步过。
         store.library.acknowledge(store.library.outbox)

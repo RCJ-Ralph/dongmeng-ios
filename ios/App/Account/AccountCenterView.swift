@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import LiveTransCore
 
 // 设置首页（SettingsHomeView）的二级页。2026-12-16 从系统列表改成设置首页同款卡片（SettingsKit），
@@ -251,6 +252,32 @@ struct AccountSettingsPage: View {
     @State private var confirming = false
     @State private var typed = ""
     @State private var error: String?
+    /// 删了账户，Apple 那边的订阅还在扣钱：先说清楚，再给一条路去取消。
+    @State private var caution = DeletionCaution.none
+    @State private var isManaging = false
+
+    private var footer: String {
+        let lost = "删除后会退出登录，账户数据也会删除，无法恢复。"
+        switch caution {
+        case .none: return lost
+        case .renews: return "删除账户不会取消 Apple 订阅，Apple 会继续扣款，请先取消订阅。" + lost
+        case .maybe: return "删除账户不会取消 Apple 订阅。如果你订阅过，请先取消，否则 Apple 会继续扣款。" + lost
+        }
+    }
+
+    private var question: String {
+        let ask = "此操作不可恢复。请输入用户名“\(model.confirmationUsername ?? "")”以确认。"
+        switch caution {
+        case .none: return ask
+        case .renews: return "Apple 订阅不会跟着取消，会继续扣款。" + ask
+        case .maybe: return "如果你有 Apple 订阅，它不会跟着取消。" + ask
+        }
+    }
+
+    private func checkSubscription() async {
+        guard !app.usesPreviewData else { return }
+        caution = await app.subscriptions.deletionCaution()
+    }
 
     var body: some View {
         SettingsPage(title: "个人资料") {
@@ -270,10 +297,16 @@ struct AccountSettingsPage: View {
             }
             // 管理员看不到删除。
             if model.user.value?.isAdmin != true {
-                SettingsSection(footer: error ?? "删除后会退出登录，账户数据也会删除，无法恢复。") {
+                SettingsSection(footer: error ?? footer) {
                     if let reason = model.deletionBlockedReason {
                         SettingsNote(text: reason)
                     } else {
+                        if caution != .none {
+                            Button { isManaging = true } label: { SettingsRow(title: "管理 Apple 订阅", chevron: false) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("account.subscription")
+                            SettingsDivider(leading: SettingsMetrics.iconX)
+                        }
                         Button {
                             typed = ""
                             confirming = true
@@ -288,6 +321,12 @@ struct AccountSettingsPage: View {
             }
         }
         .task { await model.loadIdentity() }
+        .task { await checkSubscription() }
+        .manageSubscriptionsSheet(isPresented: $isManaging)
+        // 在那边取消了，回来就不再提。
+        .onChange(of: isManaging) { _, isShown in
+            if !isShown { Task { await checkSubscription() } }
+        }
         .alert("确认删除账户", isPresented: $confirming) {
             TextField("用户名", text: $typed)
                 .textInputAutocapitalization(.never)
@@ -296,7 +335,7 @@ struct AccountSettingsPage: View {
                 .disabled(typed != model.confirmationUsername)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("此操作不可恢复。请输入用户名“\(model.confirmationUsername ?? "")”以确认。")
+            Text(question)
         }
     }
 

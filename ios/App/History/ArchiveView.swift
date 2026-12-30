@@ -545,7 +545,9 @@ struct ArchiveMonthView: View {
                         .accessibilityAction(named: "下个月") { turnMonth(1, from: month) }
                         .edgeBlurred()
                     MonthGrid(month: month, today: store.now, selected: day, entries: entries,
-                              open: { if swipe.allowsTap { open($0) } }) { if swipe.allowsTap { pickedDay = $0 } }
+                              open: { route in if swipe.allowsTap { TapGuard.tap { open(route) } } }) { day in
+                        if swipe.allowsTap { TapGuard.tap { pickedDay = day } }
+                    }
                         .equatable()
                         .id(month)
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
@@ -726,7 +728,7 @@ struct DayRecordList: View {
                         .padding(.top, 40 * u)
                 }
                 ForEach(shown) { entry in
-                    Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
+                    Button { TapGuard.tap { open(.record(entry.id)) } } label: { ArchiveRecordRow(entry: entry) }
                         .buttonStyle(LTPressStyle())
                         .accessibilityLabel(entry.listTitle)
                         .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"))
@@ -919,7 +921,7 @@ private struct ArchiveDayPage: View {
                 ArchiveTimeline(day: day, entries: entries, hours: 0...23, width: 532 * u,
                                 showsNow: ArchiveData.calendar.isDateInToday(day)) { id in
                     PageSwipeTrace.note(swiping ? "tap blocked" : "tap open")
-                    if !swiping { open(.record(id)) }
+                    if !swiping { TapGuard.tap { open(.record(id)) } }
                 }
                     .padding(.top, 3 * u)
                     .padding(.bottom, 120 * u)
@@ -985,7 +987,7 @@ private struct WeekStrip: View {
                     let selected = calendar.isDate(date, inSameDayAs: day)
                     Button {
                         guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
-                        pick(date)
+                        TapGuard.tap { pick(date) }
                     } label: {
                         Text("\(calendar.component(.day, from: date))")
                             .font(LTFont.soraFixed(22 * u))

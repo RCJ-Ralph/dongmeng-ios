@@ -183,8 +183,9 @@ struct SideMenuPanel: View {
     private func moving(_ animation: Animation) -> Animation? { reduceMotion ? nil : animation }
 
     /// 拖过页面、半路按住过页面的那一下，松手时不算点。
-    private func act(_ action: () -> Void) {
-        if !menu.ateTouch { action() }
+    /// 能长按的行给 `within`。
+    private func act(within limit: Double = .infinity, _ action: @escaping () -> Void) {
+        TapGuard.tap(within: limit) { if !menu.ateTouch { action() } }
     }
 
     // MARK: - 列表
@@ -272,7 +273,10 @@ struct SideMenuPanel: View {
                         asks: errand.asks(project, in: history),
                         opens: RowOpening(opener: opener, isOpened: opened == project.id, band: band,
                                           prepare: { history.prepareProject(project.id) }, drop: { history.projectPrep.clear() }),
-                        action: { act { if opener.open() { onOpenProject(project.id) } } }) {
+                        action: { act(within: TapGuard.hold) {
+                            opener.open()
+                            onOpenProject(project.id)
+                        } }) {
                     MenuFolderIcon(isOpen: !kids.isEmpty, color: project.tint)
                 } name: {
                     text(project.name)
@@ -311,7 +315,7 @@ struct SideMenuPanel: View {
         return MenuRow(menu: menu, id: session.id, unit: unit, left: L.kidLeft, height: L.kidRow, iconSize: L.modeIcon, gap: L.kidGap,
                        held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
                        asks: errand.asks(session, in: history),
-                       action: { act { onOpenSession(session.id) } }) {
+                       action: { act(within: TapGuard.hold) { onOpenSession(session.id) } }) {
             modeIcon(session.kind)
         } name: {
             text(title, size: 15)
@@ -363,7 +367,7 @@ struct SideMenuPanel: View {
                 MenuRow(menu: menu, id: session.id, unit: unit,
                         held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
                         asks: errand.asks(session, in: history),
-                        action: { act { onOpenSession(session.id) } }) {
+                        action: { act(within: TapGuard.hold) { onOpenSession(session.id) } }) {
                     modeIcon(session.kind).frame(width: L.modeIcon * unit, height: L.modeIcon * unit)
                 } name: {
                     line(title, session.recentSentence ?? "")

@@ -23,11 +23,29 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  deck:
-    name: 只查快甩一张卡 ${{ matrix.part }}
+  core:
+    name: 核心包单元测试
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: 单元测试
+        run: swift test --package-path Packages/LiveTransCore
+
+  pet:
+    name: 跳鼠 ${{ matrix.part }}
     strategy:
+      fail-fast: false
+      # 今晚这批的补跑和打包先用机器（一共 5 台）。
+      max-parallel: 2
       matrix:
-        part: [deck]
+        part: [login, pet, look, extras]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -57,7 +75,9 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 测试
-        run: scripts/ci-deck.sh
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/${{ matrix.part == 'extras' && 'ci-n14.sh' || 'ci-pet.sh' }}
       - name: 加密截图和日志
         if: always()
         run: |

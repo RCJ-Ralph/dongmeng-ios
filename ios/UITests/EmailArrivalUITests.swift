@@ -17,10 +17,10 @@ final class EmailArrivalUITests: XCTestCase {
     private func trace(_ app: XCUIApplication) -> String { part(app, "debug.arrive").value as? String ?? "" }
 
     /// 登录过期 → 重新登录 → 登录页。
-    private func loginPage(_ args: [String] = []) -> XCUIApplication {
+    private func loginPage(_ args: [String] = [], mode: String = "solo") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60",
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", mode, "-LTNoticeIdle", "60", "-LTKeyIdle", "60",
                                "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + args
         app.launch()
         let action = app.buttons["capsule.notice.action"]
@@ -47,6 +47,151 @@ final class EmailArrivalUITests: XCTestCase {
         return app
     }
 
+    // MARK: 震动（2026-12-30 Jason 定）
+
+    private func beats(_ app: XCUIApplication) -> [(name: String, how: String)] {
+        (part(app, "debug.hand").value as? String ?? "").split(separator: " ").compactMap {
+            let parts = $0.split(separator: "@").map(String.init)
+            return parts.count == 3 ? (parts[0], parts[2]) : nil
+        }
+    }
+
+    /// 填好，手指点「登录」那枚键；`byKeyboard` 是按键盘上的「前往」。返回点之前已经震过几下。
+    private func press(_ app: XCUIApplication, byKeyboard: Bool = false) -> Int {
+        app.buttons["通过邮箱继续"].tap()
+        let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch, key = app.buttons["登录"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertTrue(part(app, "debug.hand").waitForExistence(timeout: 10), "登录页上也读得到震动记录")
+        // 登录页淡完、键盘停稳再开始数。
+        Thread.sleep(forTimeInterval: 1.5)
+        let empty = beats(app).count
+        // 还空着：点了没用，也不震。
+        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(beats(app).count, empty, "空着点「登录」不震")
+        name.tap()
+        name.typeText("tester")
+        password.tap()
+        password.typeText("not-a-real-one")
+        wait("「登录」能点") { key.isEnabled && key.isHittable }
+        let before = beats(app).count
+        if byKeyboard { password.typeText("\n") } else { key.tap() }
+        return before
+    }
+
+    /// 从按下「登录」起的每一下，打字也算在内。
+    private func felt(_ app: XCUIApplication, after count: Int, _ name: String) -> [(name: String, how: String)] {
+        dismissSave(app)
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(part(app, "debug.hand").waitForExistence(timeout: 20))
+        let all = Array(beats(app).dropFirst(count))
+        print("FELT \(name)：\(all.map { "\($0.name)@\($0.how)" }.joined(separator: " "))")
+        return all
+    }
+
+    /// 从按下到放完正好 3 下：按下、橙点放出来、碰到话筒。底下的主页一下都不震。
+    func testEmailSignInIsFeltThreeTimes() {
+        for mode in ["solo", "face_to_face"] {
+            let app = loginPage(["-LTHandLog", "YES"], mode: mode), before = press(app)
+            wait("放完", 60) { self.trace(app).contains("完") }
+            let all = felt(app, after: before, mode)
+            XCTAssertEqual(all.map(\.name), ["key", "signedIn", "land"], mode)
+            XCTAssertTrue(all.allSatisfy { !$0.how.contains("×") }, "\(mode)：都是原来的力度")
+            app.terminate()
+        }
+    }
+
+    /// 用 Apple 登录：按下那一下照旧，后面同样是成功一下、落下一下。
+    func testAppleSignInIsFelt() {
+        for mode in ["solo", "face_to_face"] {
+            let app = loginPage(["-LTHandLog", "YES"], mode: mode), apple = app.buttons["通过 Apple 继续"]
+            wait("能点") { apple.isHittable }
+            Thread.sleep(forTimeInterval: 2)
+            apple.tap()
+            let mic = part(app, mode == "solo" ? "solo.mic" : "f2f.mic.near")
+            XCTAssertTrue(mic.waitForExistence(timeout: 60), "到主页")
+            Thread.sleep(forTimeInterval: 4)
+            // 登录页自己打字也震，从按下算起。
+            let all = felt(app, after: 0, "Apple \(mode)").map(\.name)
+            guard let start = all.lastIndex(of: "launch.press") else { XCTFail("\(mode)：按下没震"); continue }
+            XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], mode)
+            app.terminate()
+        }
+    }
+
+    /// 没登录成正好 2 下：按下、报错出来。账户密码不对是原来的力度，别的都乘 0.6。
+    func testFailureIsFeltTwice() {
+        for (way, how) in [("fail", "系统"), ("offline", "系统×0.6"), ("timeout", "系统×0.6")] {
+            let app = loginPage(["-LTHandLog", "YES", "-LTLogin", way]), before = press(app), key = app.buttons["登录"]
+            wait("\(way)：报错出来，还能再点") { key.isEnabled && key.value as? String != "正在登录" && self.beats(app).count > before + 1 }
+            let all = felt(app, after: before, way)
+            XCTAssertEqual(all.map(\.name), ["key", "refused"], way)
+            XCTAssertEqual(all.last?.how, how, way)
+            app.terminate()
+        }
+    }
+
+    /// 按键盘上的「前往」没碰到「登录」键：成功只有放出来、落下两下，密码不对只有报错一下。
+    func testKeyboardReturnIsNotFeltAsAPress() {
+        let right = loginPage(["-LTHandLog", "YES"]), begun = press(right, byKeyboard: true)
+        wait("放完", 60) { self.trace(right).contains("完") }
+        XCTAssertEqual(felt(right, after: begun, "前往").map(\.name), ["signedIn", "land"])
+        right.terminate()
+        let wrong = loginPage(["-LTHandLog", "YES", "-LTLogin", "fail"]), before = press(wrong, byKeyboard: true)
+        XCTAssertTrue(wrong.staticTexts["账户或密码不对"].waitForExistence(timeout: 20))
+        XCTAssertEqual(felt(wrong, after: before, "前往，密码不对").map(\.name), ["refused"])
+    }
+
+    /// 换账户的提示上点「取消」：没登录成也不是出错，不震。
+    func testDecliningIsNotFelt() {
+        let app = loginPage(["-LTHandLog", "YES", "-LTLogin", "other", "-LTLeaves", "3"]), before = press(app)
+        let cancel = app.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "先问")
+        wait("能点") { cancel.isHittable }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(felt(app, after: before, "取消").map(\.name), ["key"])
+    }
+
+    /// 放到一半点一下快进：后面只剩落下那一下。
+    func testSkippingOnlyFeelsTheLanding() {
+        let app = loginPage(["-LTHandLog", "YES", "-LTArriveSlow", "20"]), before = press(app)
+        wait("开始放") { self.trace(app).contains("弹出") }
+        dismissSave(app)
+        Thread.sleep(forTimeInterval: 1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        wait("快进", 10) { self.trace(app).contains("快进") }
+        wait("放完", 60) { self.trace(app).contains("完") }
+        let steps = order(trace(app))
+        XCTAssertLessThan(steps.firstIndex(of: "快进") ?? 99, steps.firstIndex(of: "落下") ?? -1, "点的时候还没落下")
+        XCTAssertEqual(felt(app, after: before, "快进").map(\.name), ["key", "signedIn", "land"])
+    }
+
+    /// 减弱动态效果：没有落下的动画，只留成功那一下；主页淡出来，问候语也不打字。
+    func testReduceMotionOnlyFeelsTheSuccess() {
+        for mode in ["solo", "face_to_face"] {
+            let app = loginPage(["-LTHandLog", "YES", "-LTCalm", "YES"], mode: mode), before = press(app)
+            XCTAssertTrue(part(app, mode == "solo" ? "solo.mic" : "f2f.mic.near").waitForExistence(timeout: 40), "到主页")
+            Thread.sleep(forTimeInterval: 3)
+            XCTAssertEqual(trace(app), "", "没放动画")
+            XCTAssertEqual(felt(app, after: before, "减弱动态 \(mode)").map(\.name), ["key", "signedIn"], mode)
+            app.terminate()
+        }
+    }
+
+    /// 放到一半切到后台：回来停在主页，落下那一下错过了就不补。
+    func testBackgroundDoesNotMakeUpTheLanding() {
+        let app = loginPage(["-LTHandLog", "YES", "-LTArriveSlow", "30"]), before = press(app)
+        wait("开始放") { self.trace(app).contains("弹出") }
+        Thread.sleep(forTimeInterval: 1)
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        checkHome(app)
+        XCTAssertFalse(order(trace(app)).prefix { $0 != "停下" }.contains("落下"), "切走时还没落下")
+        XCTAssertEqual(felt(app, after: before, "切后台").map(\.name), ["key", "signedIn"])
+    }
+
     /// 系统可能问要不要存密码。
     private func dismissSave(_ app: XCUIApplication) {
         for place in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
@@ -68,13 +213,13 @@ final class EmailArrivalUITests: XCTestCase {
         text.split(separator: " ").map { String($0.prefix { !$0.isASCII }) }
     }
 
-    /// 从头放到尾：弹出、收成一点、主页垫上、落下，一步不少；到主页话筒能点，菜单打得开。
+    /// 从头放到尾：橙点离开跳鼠的尾巴、弹出、收成一点、主页垫上、落下，一步不少；到主页话筒能点，菜单打得开。
     func testLandsOnTheMicrophone() {
         let app = signIn()
         checkHome(app)
         wait("放完") { self.trace(app).contains("完") }
         print("ARRIVE \(trace(app))")
-        XCTAssertEqual(order(trace(app)), ["弹出", "成一点", "主页", "落下", "完"])
+        XCTAssertEqual(order(trace(app)), ["离开", "弹出", "成一点", "主页", "落下", "完"])
         app.buttons["solo.menu"].tap()
         XCTAssertTrue(part(app, "menu.panel").waitForExistence(timeout: 10), "菜单打得开")
         part(app, "menu.close").tap()

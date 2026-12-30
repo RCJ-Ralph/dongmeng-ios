@@ -1,0 +1,262 @@
+import XCTest
+
+/// 邮箱登录页的跳鼠（2026-12-30 Jason 看过小样同意）。它在干什么看 debug.pet：「心情 橙点在哪 走着还是停着 说了什么」。
+final class JerboaUITests: XCTestCase {
+    private func part(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    private func wait(_ name: String, _ seconds: TimeInterval = 20, _ isDone: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if isDone() { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTFail("等不到：\(name)")
+    }
+
+    private struct State { var mood = "", ball = "", pace = "", words = "" }
+
+    private func pet(_ app: XCUIApplication) -> State {
+        let all = (part(app, "debug.pet").value as? String ?? "").split(separator: " ", maxSplits: 3).map(String.init)
+        return all.count == 4 ? State(mood: all[0], ball: all[1], pace: all[2], words: all[3]) : State(mood: all.first ?? "")
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    /// 登录过期 → 重新登录 → 登录页 → 邮箱页，等橙点落到尾巴上。
+    private func emailPage(_ args: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPetLog", "YES",
+                               "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + args
+        app.launch()
+        let action = app.buttons["capsule.notice.action"]
+        XCTAssertTrue(action.waitForExistence(timeout: 40))
+        wait("胶囊能点") { action.isHittable }
+        Thread.sleep(forTimeInterval: 1)
+        action.tap()
+        open(app)
+        return app
+    }
+
+    private func open(_ app: XCUIApplication) {
+        let email = app.buttons["通过邮箱继续"]
+        XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
+        wait("登录页能点") { email.isHittable }
+        email.tap()
+        XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 10))
+        wait("键盘弹出来") { app.keyboards.firstMatch.exists }
+        wait("橙点落到尾巴上") { self.pet(app).ball == "尾巴" }
+        XCTAssertEqual(pet(app).mood, "看着")
+    }
+
+    private func fill(_ app: XCUIApplication) {
+        app.textFields["邮箱或用户名"].typeText("tester")
+        app.secureTextFields["密码"].tap()
+        wait("捂上眼") { self.pet(app).mood == "捂眼" }
+        app.secureTextFields["密码"].typeText("not-a-real-one")
+    }
+
+    /// 键盘弹着：返回键、两格、「登录」都完整，都点得到，谁也没压着谁。三种大小的手机都跑这一条。
+    private func checkWhole(_ app: XCUIApplication, _ name: String) {
+        let keyboard = app.keyboards.firstMatch.frame, window = app.windows.firstMatch.frame
+        let back = app.buttons["返回"].firstMatch, key = app.buttons["登录"], account = app.textFields["邮箱或用户名"]
+        let password = app.secureTextFields["密码"].exists ? app.secureTextFields["密码"] : app.textFields["密码"]
+        let all = [back, account, password, key]
+        print("PET \(name)：屏 \(window.size) 键盘 \(keyboard.minY) 框 \(account.frame) \(password.frame) 登录 \(key.frame)")
+        XCTAssertGreaterThan(keyboard.height, 100, "\(name)：键盘在")
+        for part in all {
+            XCTAssertTrue(part.isHittable, "\(name)：\(part.label)点得到")
+            XCTAssertLessThanOrEqual(part.frame.maxY, keyboard.minY + 0.5, "\(name)：\(part.label)没被键盘挡")
+            XCTAssertGreaterThanOrEqual(part.frame.minX, 0, name)
+            XCTAssertLessThanOrEqual(part.frame.maxX, window.maxX + 0.5, name)
+        }
+        for (above, below) in zip(all, all.dropFirst()) {
+            XCTAssertLessThanOrEqual(above.frame.maxY, below.frame.minY + 0.5, "\(name)：\(above.label)和\(below.label)没有叠在一起")
+        }
+        for part in [account, password, key] { XCTAssertEqual(part.frame.height, 52, accuracy: 1, "\(name)：\(part.label)没被压扁") }
+        XCTAssertTrue(app.staticTexts["用邮箱登录"].isHittable, "\(name)：标题看得见")
+        XCTAssertFalse(app.staticTexts["输入你的账户和密码"].exists, "\(name)：小标题拿掉了")
+    }
+
+    func testFormStaysWholeAboveTheKeyboard() {
+        let app = emailPage(["-LTLogin", "fail"])
+        checkWhole(app, "刚进来")
+        shot(app, "pet-arrived")
+        fill(app)
+        checkWhole(app, "填好了")
+        shot(app, "pet-cover")
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.staticTexts["账户或密码不对"].waitForExistence(timeout: 20))
+        wait("耳朵掉下来") { self.pet(app).mood == "耳朵掉了" }
+        checkWhole(app, "密码不对")
+        XCTAssertTrue(app.staticTexts["账户或密码不对"].isHittable, "报错看得见")
+        Thread.sleep(forTimeInterval: 1.5)
+        shot(app, "pet-wrong")
+    }
+
+    /// 系统大字体下也一样。
+    func testFormStaysWholeWithLargeText() {
+        let app = emailPage(["-LTLogin", "fail", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        fill(app)
+        checkWhole(app, "大字体")
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.staticTexts["账户或密码不对"].waitForExistence(timeout: 20))
+        checkWhole(app, "大字体，密码不对")
+        shot(app, "pet-large-text")
+    }
+
+    /// 看密码：字、键盘、光标都不丢，接着打的字接在后面，盖回去以后再打也不会整格清空。
+    func testShowingThePasswordKeepsEverything() {
+        let app = emailPage()
+        XCTAssertFalse(app.buttons["显示密码"].exists, "没字时没有小眼睛")
+        fill(app)
+        let shown = app.textFields["密码"], hidden = app.secureTextFields["密码"], eye = app.buttons["显示密码"], shut = app.buttons["隐藏密码"]
+        XCTAssertTrue(eye.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(eye.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(eye.frame.height, 44)
+        eye.tap()
+        XCTAssertTrue(shown.waitForExistence(timeout: 5))
+        XCTAssertEqual(shown.value as? String, "not-a-real-one")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "键盘还在")
+        wait("偷看") { self.pet(app).mood == "偷看" }
+        Thread.sleep(forTimeInterval: 0.6)
+        shot(app, "pet-peek")
+        checkWhole(app, "看着密码")
+        shown.typeText("12")
+        XCTAssertEqual(shown.value as? String, "not-a-real-one12", "接在后面")
+        shut.tap()
+        XCTAssertTrue(hidden.waitForExistence(timeout: 5))
+        wait("捂回去") { self.pet(app).mood == "捂眼" }
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "键盘还在")
+        hidden.typeText("3")
+        eye.tap()
+        XCTAssertTrue(shown.waitForExistence(timeout: 5))
+        XCTAssertEqual(shown.value as? String, "not-a-real-one123", "盖回去以后再打一个字，前面的还在")
+        // 再点回账户那一格：接着看你打字。
+        app.textFields["邮箱或用户名"].tap()
+        wait("看着账户") { self.pet(app).mood == "看着" }
+        XCTAssertEqual(app.textFields["邮箱或用户名"].value as? String, "tester")
+    }
+
+    /// 切走 App 再回来：密码盖回圆点，字还在，跳鼠捂回眼睛。
+    func testLeavingTheAppCoversThePassword() {
+        let app = emailPage()
+        fill(app)
+        app.buttons["显示密码"].tap()
+        wait("偷看") { self.pet(app).mood == "偷看" }
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 10), "盖回去了")
+        XCTAssertFalse(app.textFields["密码"].exists)
+        XCTAssertTrue(app.buttons["显示密码"].exists)
+        wait("捂回去") { self.pet(app).mood == "捂眼" }
+        app.buttons["显示密码"].tap()
+        XCTAssertEqual(app.textFields["密码"].value as? String, "not-a-real-one", "字还在")
+    }
+
+    /// 只有账户或密码不对才掉耳朵、把看着的密码盖回去；键盘和光标还在原处。再打字就捂回去。
+    func testOnlyAWrongPasswordDropsTheEars() {
+        for (way, reason) in [("fail", "账户或密码不对"), ("offline", "网络不可用"), ("timeout", "登录响应超时，请重试")] {
+            let app = emailPage(["-LTLogin", way]), isWrong = way == "fail"
+            fill(app)
+            app.buttons["显示密码"].tap()
+            wait("偷看") { self.pet(app).mood == "偷看" }
+            var moods = Set<String>()
+            app.buttons["登录"].tap()
+            let error = app.staticTexts[reason]
+            wait("\(way)：报错", 40) {
+                moods.insert(self.pet(app).mood)
+                return error.exists
+            }
+            for _ in 0..<12 {
+                moods.insert(pet(app).mood)
+                Thread.sleep(forTimeInterval: 0.15)
+            }
+            print("PET \(way)：\(moods.sorted())")
+            XCTAssertEqual(moods.contains("耳朵掉了"), isWrong, way)
+            XCTAssertEqual(app.secureTextFields["密码"].exists, isWrong, "\(way)：只有密码不对才盖回去")
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(way)：键盘还在")
+            let password = isWrong ? app.secureTextFields["密码"] : app.textFields["密码"]
+            password.typeText("4")
+            wait("\(way)：再打字") { self.pet(app).mood == (isWrong ? "捂眼" : "偷看") }
+            XCTAssertFalse(error.exists, "\(way)：一打字报错就收起来")
+            app.terminate()
+        }
+    }
+
+    /// 问要不要换账户：跳鼠停在等登录的样子；点「取消」回到捂着眼，填好的还在。
+    func testDecliningTheSwitchCoversAgain() {
+        let app = emailPage(["-LTLogin", "other", "-LTLeaves", "3"])
+        fill(app)
+        app.buttons["登录"].tap()
+        let cancel = app.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "先问")
+        wait("停住") { self.pet(app).pace == "停" }
+        XCTAssertEqual(pet(app).mood, "等登录")
+        wait("能点") { cancel.isHittable }
+        shot(app, "pet-asking")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        wait("捂回去") { self.pet(app).mood == "捂眼" }
+        let key = app.buttons["登录"]
+        XCTAssertTrue(key.isEnabled && key.value as? String != "正在登录", "填好的还在，能再点")
+    }
+
+    /// 旁白读不到跳鼠和气泡。
+    func testVoiceOverDoesNotReadThePet() {
+        let app = emailPage()
+        var words = Set<String>()
+        for _ in 0..<30 {
+            words.insert(pet(app).words)
+            for text in app.staticTexts.allElementsBoundByIndex.map(\.label) {
+                XCTAssertTrue(["用邮箱登录", "登录"].contains(text) || text.isEmpty, "多出来一句：\(text)")
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        print("PET 说过：\(words.sorted())")
+        XCTAssertGreaterThan(words.count, 1, "这段时间真的冒过气泡")
+    }
+
+    /// 点返回：橙点回到字标，跳鼠没了，也不再一帧一帧算；再进来一样。
+    func testLeavingReturnsTheBall() {
+        let app = emailPage()
+        for turn in 1...2 {
+            app.buttons["返回"].firstMatch.tap()
+            wait("第 \(turn) 次：回到字标") {
+                let now = self.pet(app)
+                return now.mood == "藏着" && now.ball == "字标" && now.pace == "停"
+            }
+            shot(app, "pet-left-\(turn)")
+            open(app)
+        }
+    }
+
+    /// 没人碰：睡着，再过一会儿停下来不算了；打一个字就醒。
+    func testStopsWhenNobodyTouches() {
+        let app = emailPage()
+        wait("睡着", 60) { self.pet(app).mood == "睡着" }
+        Thread.sleep(forTimeInterval: 2)
+        shot(app, "pet-sleep")
+        wait("停下", 120) { self.pet(app).pace == "停" }
+        XCTAssertEqual(pet(app).mood, "睡着")
+        app.textFields["邮箱或用户名"].typeText("a")
+        wait("醒了") { self.pet(app).mood == "看着" && self.pet(app).pace == "走" }
+    }
+
+    /// 减弱动态效果：样子照样跟着换。
+    func testCalm() {
+        let app = emailPage(["-LTCalm", "YES", "-LTLogin", "fail"])
+        fill(app)
+        app.buttons["显示密码"].tap()
+        wait("偷看") { self.pet(app).mood == "偷看" }
+        app.buttons["登录"].tap()
+        wait("耳朵掉下来") { self.pet(app).mood == "耳朵掉了" }
+        shot(app, "pet-calm-wrong")
+    }
+}
