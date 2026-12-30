@@ -24,6 +24,8 @@ import LiveTransCore
     /// 最后要的那一句，可能还在排。
     @ObservationIgnored private var asked: [ModeSwitch.Place: Phrase] = [:]
     @ObservationIgnored private var waits: [ModeSwitch.Place: Task<Void, Never>] = [:]
+    /// 这几处垫在开屏底下时没等分词，节奏先凑合着，分好了再换上。
+    @ObservationIgnored private var rough: Set<ModeSwitch.Place> = []
     @ObservationIgnored private var layouts: [ModeSwitch.Place: (key: GreetingLayout.Key, layout: GreetingLayout)] = [:]
     @ObservationIgnored private var ticker: FrameTicker?
     /// 主屏露着：打字时每个字轻轻震一下（2026-12-28 Ralph 定，和登录页第一句一样）。
@@ -68,6 +70,7 @@ import LiveTransCore
     /// 这一处的问候语。换了一句就从头打一遍；截图时、接着开场进来时，第一句直接是整句（`typesFirst`）。
     /// 垫在开屏底下时（`isCovered`）不管第几句都直接是整句：看不见的字不打，也就不震。
     /// 第一句马上要用，当场排；后面换的都在后台排：换一种文字，第一次要读字体文件和分词数据，当场读画面会停住。
+    /// 垫在开屏底下的第一句不打字，不等分词：词典读得慢时，开屏会停在那里（52840656791，主线程在这里读了 5 秒以上）。
     func say(_ next: Phrase, at place: ModeSwitch.Place, typesFirst: Bool = true, isCovered: Bool = false) {
         guard asked[place] != next else { return }
         let isFirst = asked[place] == nil, isSameText = asked[place]?.text == next.text
@@ -75,16 +78,24 @@ import LiveTransCore
         waits[place]?.cancel()
         waits[place] = nil
         // 换过去又换回来，新的还没上过屏，原来那句就不动。
-        if shown[place] == next { return }
+        if shown[place] == next { return refine(place) }
         if isSameText, shown[place]?.text == next.text {
             // 字没变，只换了字体，不用重打。
             shown[place] = next
-            return
+            return refine(place)
         }
         guard !isFirst, stillFrames == nil else {
             shown[place] = next
-            change { $0.say(TypingRhythm(next.text), at: place, types: !isCovered && (!isFirst || (typesFirst && LaunchScreen.name == nil))) }
-            if stillFrames == nil { run() } else { freeze() }
+            let types = !isCovered && (!isFirst || (typesFirst && LaunchScreen.name == nil))
+            guard isCovered, stillFrames == nil else {
+                change { $0.say(GreetingWarm.rhythm(next.text), at: place, types: types) }
+                if stillFrames == nil { run() } else { freeze() }
+                return
+            }
+            change { $0.say(TypingRhythm(unsplit: next.text), at: place, types: false) }
+            run()
+            rough.insert(place)
+            refine(place)
             return
         }
         var key = layouts[place]?.key
@@ -97,10 +108,25 @@ import LiveTransCore
             guard let self, let ready, !Task.isCancelled, asked[place] == next else { return }
             if let key, let layout = ready.layout { layouts[place] = (key, layout) }
             shown[place] = next
+            rough.remove(place)
             change { $0.say(ready.rhythm, at: place, types: !isCovered) }
             run()
         }
     }
+
+    /// 在后台分好词，等都停稳了换上真正的节奏。整句已经露着，换的时候看不出来；以后切换模式、重打时照它走。
+    private func refine(_ place: ModeSwitch.Place) {
+        guard rough.contains(place), let text = shown[place]?.text else { return }
+        waits[place] = Task { @MainActor [weak self] in
+            let rhythm = await Self.split(text)
+            while let self, isTurning || ticker != nil, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
+            guard let self, !Task.isCancelled, shown[place]?.text == text else { return }
+            rough.remove(place)
+            change { $0.say(rhythm, at: place, types: false) }
+        }
+    }
+
+    private nonisolated static func split(_ text: String) async -> TypingRhythm { TypingRhythm(text) }
 
     /// 不在主线程上做。排到之前又换了别的，就不排了。
     private nonisolated static func prepare(_ greeting: Phrase, _ key: GreetingLayout.Key?) async -> (rhythm: TypingRhythm, layout: GreetingLayout?)? {

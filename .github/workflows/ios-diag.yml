@@ -45,7 +45,7 @@ jobs:
       # 今晚这批的补跑和打包先用机器（一共 5 台）。
       max-parallel: 2
       matrix:
-        part: [login, pet, look, extras]
+        part: [dim, login, pet, look, extras]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:

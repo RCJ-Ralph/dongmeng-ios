@@ -18,8 +18,10 @@ if [ "$PART" = extras ]; then
     echo "== $kind 里有性能小窗的文件：$n"
     { [ "$kind" = 正式 ] && [ "$n" = 0 ]; } || { [ "$kind" = 测试包 ] && [ "$n" != 0 ]; } || { bad=1; echo "不对"; }
   done
-  T=(HandUITests/testOpeningIsFeltOnce HandUITests/testNothingIsFeltUnderTheOpening HandUITests/testNewWordsUnderTheOpeningAreNotTyped HandUITests/testNewWordsAfterTheOpeningAreTyped PerfPanelUITests PayGuardUITests)
+  want=12
+  T=(HandUITests/testOpeningIsFeltOnce HandUITests/testNothingIsFeltUnderTheOpening HandUITests/testNewWordsUnderTheOpeningAreNotTyped HandUITests/testNewWordsAfterTheOpeningAreTyped HandUITests/testOpeningDoesNotWaitForTheDictionary PerfPanelUITests PayGuardUITests)
 else
+  want=17
   T=(EmailArrivalUITests)
 fi
 xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
@@ -29,7 +31,20 @@ watch_hang results/test.log
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build -resultBundlePath results/t.xcresult "${O[@]}" CODE_SIGNING_ALLOWED=NO > results/test.log 2>&1 || bad=1
 watch_end
 grep -hE "^FELT|^ARRIVE|^HAND|^KEYS|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-900
-grep -q "Test Case.*passed" results/test.log || { bad=1; echo "一条都没跑"; }
+n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; [ "$n" = "$want" ] || bad=1
 xcrun xcresulttool export attachments --path results/t.xcresult --output-path screenshots/shots > /dev/null 2>&1
+if [ "$PART" = extras ]; then
+  # 把「不等分词」去掉再跑那一条：要没过，才说明它真的抓得到。改的只是测试机上的这一份。
+  M=App/Views/ModeSwitch/ModeStage.swift; cp "$M" results/ModeStage.good
+  perl -pi -e 's/guard isCovered, stillFrames == nil else \{/guard isCovered, stillFrames == 1 else {/' "$M"
+  if cmp -s "$M" results/ModeStage.good; then bad=1; echo "== 写坏的那一句没换上"
+  elif ! b; then bad=1; echo "== 写坏的没编过"; grep "error:" results/build.log | sort -u | head -20
+  else
+    xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build -resultBundlePath results/broken.xcresult -only-testing:LiveTransUITests/HandUITests/testOpeningDoesNotWaitForTheDictionary CODE_SIGNING_ALLOWED=NO > results/broken.log 2>&1
+    grep -hE "Test Case.*(passed|failed)|error: -" results/broken.log | cut -c1-400 | sed 's/^/写坏的：/'
+    grep -qE "testOpeningDoesNotWaitForTheDictionary.*failed" results/broken.log && echo "== 写坏的没过，对了" || { bad=1; echo "== 写坏的也过了，这条测试抓不到"; }
+  fi
+  cp results/ModeStage.good "$M"
+fi
 rm -rf results/*.xcresult
 exit $bad

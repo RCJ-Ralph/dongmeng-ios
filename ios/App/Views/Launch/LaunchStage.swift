@@ -76,7 +76,7 @@ import LiveTransCore
          still: ((inout LoginShow) -> Void)? = nil) {
         self.scene = scene
         self.size = size
-        phrases = LoginPhrase.order(phone: DialLanguage.uiLanguage)
+        phrases = scene == .home ? LoginPhrase.unused : LoginPhrase.order(phone: DialLanguage.uiLanguage)
         isStill = still != nil
         let layout = LoginShow.Layout(width: size.width, height: size.height)
         show = LoginShow(scene, phrases: phrases, layout: layout, isCalm: isCalm ?? Self.prefersCalm)

@@ -373,6 +373,20 @@ final class LoginShowTests: XCTestCase {
         }
     }
 
+    /// 用 Apple 登录没成：没网、超时、服务忙轻一点；验证没通过、账户停用这些不轻。
+    func testOnlyBusyOrOfflineIsSoft() {
+        for (status, code) in [(429, "rate_limited"), (500, "internal_error"), (503, "service_unavailable")] {
+            XCTAssertTrue(CloudAPIError.isBusyOrOffline(CloudAPIError(statusCode: status, code: code)), code)
+        }
+        for code in [URLError.Code.timedOut, .notConnectedToInternet, .networkConnectionLost] {
+            XCTAssertTrue(CloudAPIError.isBusyOrOffline(URLError(code)), "\(code)")
+        }
+        for (status, code) in [(401, "invalid_apple_token"), (403, "account_disabled"), (409, "email_in_use")] {
+            XCTAssertFalse(CloudAPIError.isBusyOrOffline(CloudAPIError(statusCode: status, code: code)), code)
+        }
+        XCTAssertFalse(CloudAPIError.isBusyOrOffline(CancellationError()))
+    }
+
     /// 减弱动态效果：没有开场，标志不动，点一下直接换一句；登录成功马上进主页。
     func testReduceMotion() {
         var show = LoginShow(.welcome, phrases: LoginPhrase.order(phone: "zh"), isCalm: true)
@@ -435,5 +449,17 @@ final class LoginShowTests: XCTestCase {
             // 两行字的底到 Apple 按钮的顶。
             XCTAssertLessThan(layout.text + 92, layout.height - 195, place)
         }
+    }
+
+    /// 登录着打开不打字：给不给那 27 句，每一帧、每一下震动都一样。
+    func testSignedInOpeningNeedsNoPhrases() {
+        var full = LoginShow(.home, phrases: LoginPhrase.bySpeakers), bare = LoginShow(.home, phrases: LoginPhrase.unused)
+        for step in 0..<360 {
+            full.step(1.0 / 60)
+            bare.step(1.0 / 60)
+            XCTAssertEqual(full.frame, bare.frame, "第 \(step) 帧")
+            XCTAssertEqual(full.takeTouches(), bare.takeTouches(), "第 \(step) 帧")
+        }
+        XCTAssertTrue(bare.isOver)
     }
 }

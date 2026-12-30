@@ -99,6 +99,66 @@ final class JerboaUITests: XCTestCase {
         shot(app, "pet-wrong")
     }
 
+    /// 屏幕上这一块的颜色：最多的那种是底，离底最远的是字。0 到 255，按 sRGB。
+    private func colors(_ app: XCUIApplication, _ frame: CGRect) -> (ground: [Int], ink: [Int]) {
+        let image = app.screenshot().image, scale = image.scale
+        guard let part = image.cgImage?.cropping(to: CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale)),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return ([], []) }
+        let width = part.width, height = part.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var count: [[Int]: Int] = [:]
+        for index in stride(from: 0, to: bytes.count, by: 4) { count[(0..<3).map { Int(bytes[index + $0]) }, default: 0] += 1 }
+        guard let ground = count.max(by: { $0.value < $1.value })?.key else { return ([], []) }
+        func far(_ color: [Int]) -> Int { zip(color, ground).map { abs($0 - $1) }.reduce(0, +) }
+        return (ground, count.keys.max { far($0) < far($1) } ?? ground)
+    }
+
+    private func check(_ color: [Int], _ hex: Int, _ name: String) {
+        let want = [hex >> 16 & 255, hex >> 8 & 255, hex & 255]
+        let isSame = color.count == 3 && zip(color, want).allSatisfy { abs($0 - $1) <= 2 }
+        XCTAssertTrue(isSame, "\(name)：量到 \(color)，该是 \(want)")
+    }
+
+    /// 「登录」键的颜色和小样一样，量的是屏幕上的像素：不能点时底 #4A4946、字 #151515，能点时、等登录时底 #F9F9F7（2026-12-31 Jason 定）。
+    /// 不能点的时候旁白照旧知道它不能点。
+    func testLoginKeyMatchesTheSample() {
+        let app = emailPage(["-LTLogin", "slow", "-LTSlow", "25"]), key = app.buttons["登录"]
+        func look(_ name: String) -> (ground: [Int], ink: [Int]) {
+            let color = colors(app, key.frame.insetBy(dx: key.frame.width * 0.35, dy: 8))
+            print("PET 登录键 \(name)：底 \(color.ground) 字 \(color.ink) 能点 \(key.isEnabled)")
+            return color
+        }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(key.isEnabled, "空着：不能点")
+        let empty = look("空着")
+        check(empty.ground, 0x4A4946, "空着，底")
+        check(empty.ink, 0x151515, "空着，字")
+        shot(app, "key-empty")
+
+        app.textFields["邮箱或用户名"].typeText("tester")
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertFalse(key.isEnabled, "只填了账户：不能点")
+        check(look("只填了账户").ground, 0x4A4946, "只填了账户，底")
+
+        app.secureTextFields["密码"].tap()
+        app.secureTextFields["密码"].typeText("not-a-real-one")
+        wait("能点") { key.isEnabled }
+        Thread.sleep(forTimeInterval: 0.5)
+        let ready = look("能点")
+        check(ready.ground, 0xF9F9F7, "能点，底")
+        check(ready.ink, 0x151515, "能点，字")
+
+        key.tap()
+        wait("正在登录", 10) { key.value as? String == "正在登录" }
+        check(look("等登录").ground, 0xF9F9F7, "等登录，底")
+        XCTAssertEqual(key.value as? String, "正在登录", "量的时候还在等")
+    }
+
     /// 系统大字体下也一样。
     func testFormStaysWholeWithLargeText() {
         let app = emailPage(["-LTLogin", "fail", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])

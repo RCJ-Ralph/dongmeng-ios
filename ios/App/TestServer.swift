@@ -1,4 +1,5 @@
 #if DEBUG || PREVIEW_BYPASS
+import AuthenticationServices
 import Foundation
 import LiveTransCore
 
@@ -7,7 +8,9 @@ import LiveTransCore
 /// `-LTLeftover solo|face|both`：屏幕上留着没存的句子。单向 2 句，面对面 3 句。
 /// `-LTLeftoverProject pending|empty`：先有一个项目，`pending` 是这一段定好要放进去。
 /// `-LTFailure <那句话>`：停在这种失败上。
-/// `-LTLogin fail|slow`：密码不对；过 4 秒才回。`timeout`、`offline`：服务器一直不回、没网（邮箱和 Apple 都是）。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
+/// `-LTLogin fail|slow`：密码不对；过 4 秒才回（`-LTSlow 25` 改成 25 秒）。`timeout`、`offline`：服务器一直不回、没网（邮箱和 Apple 都是）。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
+/// `busy`：服务器忙（邮箱和 Apple 都是）；`fail` 用 Apple 时是验证没通过。
+/// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
 /// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
@@ -28,6 +31,16 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
         return args[index + 1]
+    }
+
+    /// 代替 Apple 的登录框：给什么身份令牌，没给是 nil。
+    static func appleToken() throws -> String? {
+        switch argument("-LTApple") {
+        case "cancel": throw ASAuthorizationError(.canceled)
+        case "failed": throw ASAuthorizationError(.failed)
+        case "empty": return nil
+        default: return "test-apple"
+        }
     }
 
     static var tokens: AuthTokens { forged(for: userID) }
@@ -88,7 +101,9 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
-        if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" { try await Task.sleep(for: .seconds(4)) }
+        if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" {
+            try await Task.sleep(for: .seconds(Self.argument("-LTSlow").flatMap(Double.init) ?? 4))
+        }
         if url.path.contains("/auth/") {
             if Self.argument("-LTLogin") == "timeout" { throw URLError(.timedOut) }
             if Self.argument("-LTLogin") == "offline" { throw URLError(.notConnectedToInternet) }
@@ -106,6 +121,10 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         switch path {
         case "auth/login" where Self.argument("-LTLogin") == "fail":
             return (401, ["error": "invalid_credentials"])
+        case "auth/apple" where Self.argument("-LTLogin") == "fail":
+            return (401, ["error": "invalid_apple_token"])
+        case "auth/login" where Self.argument("-LTLogin") == "busy", "auth/apple" where Self.argument("-LTLogin") == "busy":
+            return (503, ["error": "service_unavailable"])
         case "auth/login", "auth/apple":
             return (200, ["access_token": Self.signedIn.accessToken, "refresh_token": Self.signedIn.refreshToken])
         case "auth/refresh":

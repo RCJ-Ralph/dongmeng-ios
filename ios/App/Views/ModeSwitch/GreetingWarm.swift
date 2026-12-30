@@ -14,6 +14,15 @@ import UIKit
         Task.detached(priority: .userInitiated) { _ = TypingRhythm("你好") }
     }
 
+    /// 当场要用的节奏。`-LTWordsWait N`：在主线程上分词就停 N 秒，像闪存慢的时候读词典那样。
+    nonisolated static func rhythm(_ text: String) -> TypingRhythm {
+        #if DEBUG
+        let wait = UserDefaults.standard.double(forKey: "LTWordsWait")
+        if wait > 0, Thread.isMainThread { Thread.sleep(forTimeInterval: wait) }
+        #endif
+        return TypingRhythm(text)
+    }
+
     static func up(_ languages: [DialLanguage]) {
         let time = GreetingTime(date: Date())
         let words = languages.filter { ready.insert($0.id).inserted }.map { ($0, GreetingLibrary.phrases(for: $0.id, at: time).first ?? "") }

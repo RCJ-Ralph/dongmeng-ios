@@ -147,7 +147,7 @@ struct EmailLoginView: View {
                 .background(canSubmit || busy ? LT.Color.primaryButton : LT.Color.disabled, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LoginKeyStyle())
             // 手指一碰到就震，样子还是系统的 .plain。
             .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isPressed) { _, isDown, _ in isDown = true })
             .onChange(of: isPressed) { _, isDown in
@@ -246,6 +246,25 @@ struct EmailLoginView: View {
                 AccessibilityNotification.Announcement(reason).post()
             }
         }
+    }
+}
+
+/// 「登录」键：能点时就是系统的 .plain；不能点时不让系统再压淡一层，颜色就是 `LT.Color.disabled`，和小样一样
+/// （2026-12-31 Jason 定。.plain 会把不能点的键画成一半透明，`#4A4946` 成了 `#302F2E`）。旁白照样读得出不能点。
+private struct LoginKeyStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Key(configuration: configuration) }
+
+    private struct Key: View {
+        @Environment(\.isEnabled) private var isEnabled
+        let configuration: PrimitiveButtonStyleConfiguration
+
+        var body: some View {
+            if isEnabled { Button(configuration).buttonStyle(.plain) } else { Button(configuration).buttonStyle(Steady()) }
+        }
+    }
+
+    private struct Steady: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label }
     }
 }
 

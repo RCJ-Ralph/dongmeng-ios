@@ -30,8 +30,38 @@ final class EmailArrivalUITests: XCTestCase {
         action.tap()
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        wait("登录页能点") { email.isHittable }
+        waitReady(app, email)
         return app
+    }
+
+    /// 等登录页能点，最多 30 秒，和原来一样。点不到时把当时的样子留下来：52840656791 有一次 30 秒都点不到，没有截图，查不出是什么挡着。
+    private func waitReady(_ app: XCUIApplication, _ email: XCUIElement) {
+        let end = Date().addingTimeInterval(30)
+        while Date() < end {
+            if email.isHittable { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()), tree = XCTAttachment(string: app.debugDescription)
+        (picture.name, tree.name) = ("login-stuck", "login-stuck-tree")
+        for each in [picture, tree] {
+            each.lifetime = .keepAlways
+            add(each)
+        }
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard"), apple = app.buttons["通过 Apple 继续"]
+        XCTFail("""
+            等不到：登录页能点。邮箱键 \(email.exists ? "\(email.frame) 能用 \(email.isEnabled)" : "没了")，\
+            Apple 键 \(apple.exists ? "\(apple.frame) 能用 \(apple.isEnabled) 点得到 \(apple.isHittable)" : "没了")，\
+            窗口 \(app.windows.count)，App 里的弹窗 \(app.alerts.count)，系统弹窗 \(board.alerts.count)，主页的键还在 \(app.buttons["capsule.notice.action"].exists)
+            """)
+    }
+
+    /// 点「重新登录」回到登录页，每一次都要点得到。两种模式各 5 次。
+    func testLoginPageIsReadyEveryTime() {
+        for turn in 1...10 {
+            let app = loginPage(mode: turn % 2 == 0 ? "face_to_face" : "solo")
+            XCTAssertTrue(app.buttons["通过 Apple 继续"].isHittable, "第 \(turn) 次")
+            app.terminate()
+        }
     }
 
     /// 从登录页进邮箱页，填好，按键盘上的「前往」。
@@ -117,6 +147,59 @@ final class EmailArrivalUITests: XCTestCase {
             XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], mode)
             app.terminate()
         }
+    }
+
+    /// 用 Apple 没登录成：从点那一下起，除了开始等服务器那一下（原来就有），正好一下，报错出来那一刻，和密码不对同一种；没网、超时、服务忙乘 0.6（2026-12-31 Jason 定）。
+    func testAppleFailureIsFeltOnce() {
+        for (args, reason, how) in [(["-LTApple", "failed"], "Apple 登录没有完成，请重试", "系统"),
+                                    (["-LTApple", "empty"], "Apple 登录没有返回身份信息，请重试", "系统"),
+                                    (["-LTLogin", "fail"], "Apple 登录验证没通过，请重试", "系统"),
+                                    (["-LTLogin", "offline"], "网络不可用", "系统×0.6"),
+                                    (["-LTLogin", "timeout"], "登录响应超时，请重试", "系统×0.6"),
+                                    (["-LTLogin", "busy"], "服务暂时不可用（service_unavailable）", "系统×0.6")] {
+            let (app, before) = pressApple(args), alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 30), "\(args)：说原因")
+            XCTAssertTrue(app.alerts.staticTexts[reason].exists, "\(args)：\(alert.label)")
+            alert.buttons["好"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+            let all = afterApple(app, before, "\(args)", waits: args[0] == "-LTLogin")
+            XCTAssertEqual(all.map(\.name), ["refused"], "\(args)")
+            XCTAssertEqual(all.last?.how, how, "\(args)")
+            app.terminate()
+        }
+    }
+
+    /// Apple 的框上自己点了取消、换账户的提示上点了取消：不算出错，不震，也不弹报错。
+    func testCancellingAppleIsNotFelt() {
+        let (quiet, begun) = pressApple(["-LTApple", "cancel"])
+        XCTAssertFalse(quiet.alerts.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(afterApple(quiet, begun, "Apple 取消", waits: false).map(\.name), [])
+        XCTAssertTrue(quiet.buttons["通过 Apple 继续"].isEnabled, "还能再点")
+        quiet.terminate()
+        let (other, before) = pressApple(["-LTLogin", "other", "-LTLeaves", "3"]), cancel = other.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "先问")
+        wait("能点") { cancel.isHittable }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(afterApple(other, before, "换账户取消", waits: true).map(\.name), [])
+    }
+
+    /// 点「通过 Apple 继续」。返回点之前已经震过几下。
+    private func pressApple(_ args: [String]) -> (app: XCUIApplication, before: Int) {
+        let app = loginPage(["-LTHandLog", "YES"] + args), apple = app.buttons["通过 Apple 继续"]
+        wait("能点") { apple.isHittable }
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(part(app, "debug.hand").waitForExistence(timeout: 10), "登录页上也读得到震动记录")
+        let before = beats(app).count
+        apple.tap()
+        return (app, before)
+    }
+
+    /// 从点那一下起的每一下。登录页自己打字、换语言的（launch. 开头）不算；`waits`：Apple 那边过了、开始等服务器，照旧有一下 launch.press。
+    private func afterApple(_ app: XCUIApplication, _ before: Int, _ name: String, waits: Bool) -> [(name: String, how: String)] {
+        let all = felt(app, after: before, name)
+        XCTAssertEqual(all.filter { $0.name == "launch.press" }.count, waits ? 1 : 0, "\(name)：开始等服务器那一下照旧")
+        return all.filter { !$0.name.hasPrefix("launch.") }
     }
 
     /// 没登录成正好 2 下：按下、报错出来。账户密码不对是原来的力度，别的都乘 0.6。

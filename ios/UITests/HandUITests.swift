@@ -289,6 +289,18 @@ final class HandUITests: XCTestCase {
         }
     }
 
+    /// 系统的分词词典读得很慢时，开屏照样放完：垫在底下的问候语不用在主线程上等它（52840656791 停了一分多钟）。
+    /// 开关让主线程每分一次词停 60 秒；`open` 等主页的 30 秒没有改。
+    func testOpeningDoesNotWaitForTheDictionary() {
+        for mode in ["solo", "face_to_face"] {
+            open(["-skipLogin", "-LTOpening", "-LTStartMode", mode, "-LTWordsWait", "60"])
+            let end = Date().addingTimeInterval(30)
+            while Date() < end, !beats().contains(where: { $0.name == "land" }) { Thread.sleep(forTimeInterval: 0.2) }
+            XCTAssertEqual(beats().map(\.name), ["land"], "\(mode)：橙点要落下，别的都不震")
+            app.terminate()
+        }
+    }
+
     /// 开屏放到一半换了语言：直接换成整句，当时不震，落下以后也不接着打。
     func testNewWordsUnderTheOpeningAreNotTyped() {
         for mode in ["solo", "face_to_face"] {

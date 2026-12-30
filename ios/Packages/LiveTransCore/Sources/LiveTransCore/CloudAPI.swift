@@ -135,6 +135,12 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
     /// 登录时填的账户或密码不对。没网、超时、服务忙、账户停用都不算。
     public var isWrongPassword: Bool { code == "invalid_credentials" || code == "unauthorized" }
 
+    /// 没网、超时、服务器忙或点得太频繁：不是这次登录本身被拒绝，报错那一下轻一点（见 `HandFeel.softRefusal`）。
+    public static func isBusyOrOffline(_ error: Error) -> Bool {
+        guard let error = error as? CloudAPIError else { return error is URLError }
+        return error.statusCode == 429 || error.statusCode >= 500
+    }
+
     /// 需要重新登录（refresh token 也失效了）。
     public var requiresLogin: Bool { statusCode == 401 }
 }

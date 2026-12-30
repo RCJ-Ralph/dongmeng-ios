@@ -28,7 +28,16 @@ import LiveTransCore
 
     /// 切到后台、问要不要换账户的时候停住，回来接着走。
     @ObservationIgnored var isAwake = true { didSet { if isAwake != oldValue { run() } } }
-    @ObservationIgnored var isFrozen = false { didSet { if isFrozen != oldValue { run() } } }
+    @ObservationIgnored var isFrozen = false {
+        didSet {
+            guard isFrozen != oldValue else { return }
+            settling = isFrozen ? Self.settle : 0
+            run()
+        }
+    }
+    /// 停住以前先把样子换完：服务器回得快时，弹窗出来它还没从捂眼换到等登录，马上停就一直捂着。
+    @ObservationIgnored private var settling = 0.0
+    private static let settle = 0.8
 
     init(from welcome: LaunchStage?, still: ((inout JerboaScene) -> Void)? = nil) {
         self.welcome = welcome
@@ -127,7 +136,7 @@ import LiveTransCore
     // MARK: 走起来
 
     private func run() {
-        guard still == nil, let scene, isAwake, !isFrozen, !scene.isStill, !scene.isGone else {
+        guard still == nil, let scene, isAwake, !isFrozen || settling > 0, !scene.isStill, !scene.isGone else {
             ticker = nil
             PetTrace.show(self.scene, isRunning: false)
             return
@@ -162,7 +171,8 @@ import LiveTransCore
             onGone()
             return false
         }
-        if scene.isStill {
+        if isFrozen { settling -= dt }
+        if scene.isStill || isFrozen && settling <= 0 {
             ticker = nil
             PetTrace.show(scene, isRunning: false)
             return false
