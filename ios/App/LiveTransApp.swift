@@ -228,6 +228,7 @@ struct RootView: View {
                 LaunchFlow(isLoggedIn: app.isLoggedIn)
             }
         }
+        .watchesTaps()
         .watchesKeyboard(isRoot: true)
         .onAppear {
             LaunchScreen.markDrawn()

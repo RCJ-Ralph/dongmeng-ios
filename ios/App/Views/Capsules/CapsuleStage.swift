@@ -573,6 +573,8 @@ import LiveTransCore
     }
 
     func touchUp(_ point: CGPoint, at time: TimeInterval, isCancelled: Bool) {
+        // 手机忙的时候，整个滑动可能只在松手里才有：先走到那儿，不当成点。
+        if !isCancelled, touch?.isTap == true { touchMoved(point, at: time) }
         guard let touch else { return }
         let speed = time - last.time > 0.09 || isCancelled ? 0 : speed
         endTouch()

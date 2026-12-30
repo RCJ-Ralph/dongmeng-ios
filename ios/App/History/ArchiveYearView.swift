@@ -30,7 +30,9 @@ struct ArchiveYearView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header(year).edgeBlurred()
-                YearGrid(year: year, today: store.now, recordDays: recordDays) { if swipe.allowsTap { onPick($0) } }
+                YearGrid(year: year, today: store.now, recordDays: recordDays) { month in
+                    if swipe.allowsTap { TapGuard.tap { onPick(month) } }
+                }
                     .equatable()
                     .id(year)
                     .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)

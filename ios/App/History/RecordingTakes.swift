@@ -108,9 +108,11 @@ struct RecordingTakesView: View {
             .padding(.top, 10 * p)
             if session.joined != nil {
                 Button("删除整段，分段留着") {
-                    deck.drop(joinedName)
-                    store.removeJoined(session.id)
-                    Feel.deleted()
+                    TapGuard.tap {
+                        deck.drop(joinedName)
+                        store.removeJoined(session.id)
+                        Feel.deleted()
+                    }
                 }
                 .font(LTFont.han(14 * p))
                 .foregroundStyle(LT.Color.danger)

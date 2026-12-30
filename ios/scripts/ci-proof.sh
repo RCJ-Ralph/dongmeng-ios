@@ -10,11 +10,15 @@ D=App/Views/Custom/CardDeck.swift; cp $D results/CardDeck.good
 perl -pi -e 's/ \|\| \(gesture as\? CardSwipe\)\?\.hold === other//' $D
 cmp -s $D results/CardDeck.good && { echo "卡叠没写坏成，这一份证明不了什么"; exit 1; }
 diff results/CardDeck.good $D
+# 三、只记录，不算过没过：不核对是不是真的点，下面这几条测试拦不拦得下。规矩本身由核心包的 TapCheckTests 管。
+H=Packages/LiveTransCore/Sources/LiveTransCore/TapCheck.swift; cp $H results/TapCheck.good; perl -pi -e 's/        return way <= Self\.slop .*/        return true/' $H
+cmp -s $H results/TapCheck.good && { echo "点的规矩没写坏成，这一份证明不了什么"; exit 1; }
+diff results/TapCheck.good $H
 b() { xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1; }
 b || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b; } || { grep "error:" results/build.log | sort -u | head -40; exit 1; }
 xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
 source scripts/ci-watch.sh; settle; watch_hang results/test.log
-xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build "-only-testing:$T/EmailArrivalUITests/testKeyboardDropsAsThePageLeaves" "-only-testing:$T/KeyboardUITests" "-only-testing:$T/CardTapUITests/testFastSwipeDeletesWhileThePhoneIsBusy" CODE_SIGNING_ALLOWED=NO > results/test.log 2>&1
+xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build "-only-testing:$T/EmailArrivalUITests/testKeyboardDropsAsThePageLeaves" "-only-testing:$T/KeyboardUITests" "-only-testing:$T/CardTapUITests/testFastSwipeDeletesWhileThePhoneIsBusy" "-only-testing:$T/RowOpenUITests/testALatePressOnARecordIsNotATap" "-only-testing:$T/RowOpenUITests/testALateSwipeOnARowIsNotATap" "-only-testing:$T/CardTapUITests/testOnlyARealTapOnTheBinDeletes" "-only-testing:$T/CardTapUITests/testALateSwipeOnTheCardsIsNotATap" CODE_SIGNING_ALLOWED=NO > results/test.log 2>&1
 watch_end; bad=0
 grep -hE "^KEYS|Test Case.*(passed|failed)|error: -" results/test.log | cut -c1-400
 for t in testKeyboardDropsAsThePageLeaves testSearchClosesWithTheKeyboard; do
@@ -22,4 +26,7 @@ for t in testKeyboardDropsAsThePageLeaves testSearchClosesWithTheKeyboard; do
 done
 t=testFastSwipeDeletesWhileThePhoneIsBusy
 grep -qE "Test Case.*$t\]' failed" results/test.log && grep -E "error: .*$t\]" results/test.log | grep "甩掉" | grep -q "拿起" && echo "$t：写坏的被拦下了，确实是当成了按住" || { echo "$t：写坏的没照预想没过，原因要重查"; bad=1; }
+for t in testALatePressOnARecordIsNotATap testALateSwipeOnARowIsNotATap testOnlyARealTapOnTheBinDeletes testALateSwipeOnTheCardsIsNotATap; do
+  grep -qE "Test Case.*$t\]' failed" results/test.log && echo "（只记录）$t：写坏的被拦下了" || echo "（只记录）$t：写坏的没被拦下，这条测试管不住，还要改"
+done
 exit $bad

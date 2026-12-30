@@ -139,6 +139,45 @@ final class CardTapUITests: XCTestCase {
         }
     }
 
+    /// 垃圾桶露着、App 卡住：在它上面短短划一下、按久了才松，都不是点，不能删。真的点一下才删。
+    func testOnlyARealTapOnTheBinDeletes() {
+        let (app, cards) = openDeck(["-LTHoldStall", "1.5"])
+        let card = cards.element(boundBy: 0), home = card.frame
+        let bin = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: home.maxX - 22, dy: home.midY))
+        func show() {
+            Thread.sleep(forTimeInterval: 2)
+            if abs(card.frame.minX - (home.minX - 64)) >= 1 {
+                let at = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: home.maxX - 72, dy: home.minY + home.height * 0.3))
+                at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+            }
+            waitFor("露出垃圾桶") { abs(card.frame.minX - (home.minX - 64)) < 1 }
+        }
+        show()
+        bin.press(forDuration: 0, thenDragTo: bin.withOffset(CGVector(dx: 0, dy: -30)), withVelocity: 1_500, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertEqual(cards.count, 7, "划一下不删：\(deck(app))")
+        show()
+        bin.press(forDuration: 1)
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertEqual(cards.count, 7, "按久了不删：\(deck(app))")
+        show()
+        bin.tap()
+        waitFor("真的点一下就删") { cards.count == 6 }
+        print("DECK 垃圾桶 \(deck(app))")
+    }
+
+    /// App 卡住时划胶囊那一行：是划，不是点，语言不能换。
+    func testALateSwipeOnTheCardsIsNotATap() {
+        let app = open(["-LTHoldStall", "1.5"])
+        let first = any(app, "capsule.zh-en"), target = any(app, "f2f.targetCode")
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        waitFor("卡停稳") { first.isHittable }
+        let at = second(app, first.frame), before = target.label
+        at.press(forDuration: 0, thenDragTo: at.withOffset(CGVector(dx: -40, dy: 0)), withVelocity: 1_500, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertEqual(target.label, before)
+    }
+
     /// 胶囊收成圆，按下后 App 卡 0.6 秒才处理到松手：点一下照样展开。
     func testNoticeCircleOpensWhenThePhoneIsBusy() {
         let app = open(["-LTUsagePercent", "85", "-LTNoticeIdle", "4", "-LTNoticeStall", "0.6", "-LTNoticeLog", "YES"])

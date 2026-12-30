@@ -548,7 +548,8 @@ struct NoticeCapsule: View {
             guard let front, let ear = front.notice.headphones else { return }
             // 说到一半被别的换掉了：这一下作废。
             guard front.isCircle || ear.canChoose else { return stage.letGo(speed: 0) }
-            if slide.starts(at: finger.place.x), finger.phase == .moved {
+            // 手机忙的时候，整个滑动可能只在松手里才有：也算滑过，不当成点。
+            if slide.starts(at: finger.place.x), finger.phase != .cancelled {
                 slide.begin(at: finger.place.x, time: finger.time, knob: stage.motion.knob)
                 if front.isCircle {
                     touch.opens = true

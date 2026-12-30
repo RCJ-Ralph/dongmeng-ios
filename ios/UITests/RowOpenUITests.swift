@@ -177,6 +177,59 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertNil(marks["开"], "\(marks)")
     }
 
+    /// 记录那几行也一样（52775633971：按了 1 秒，没弹菜单，把记录打开了）：侧边菜单里的、历史列表里的。
+    func testALatePressOnARecordIsNotATap() {
+        let app = open(["-LTHoldStall", "2"])
+        let rows = app.buttons.matching(identifier: "menu.recent"), seen = (0..<rows.count).filter { rows.element(boundBy: $0).isHittable }
+        XCTAssertGreaterThan(seen.count, 1)
+        // 看得见的头一条和最后一条：项目里的、「最近使用」里的。
+        for index in [seen[0], seen[seen.count - 1]] {
+            let row = rows.element(boundBy: index)
+            row.press(forDuration: 1.4)
+            Thread.sleep(forTimeInterval: 4)
+            // 菜单要是弹出来了，点空处收掉；没弹就别点，免得点到别的行。
+            if app.buttons["删除会话"].exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+                Thread.sleep(forTimeInterval: 4)
+            }
+            XCTAssertTrue(row.exists && row.isHittable, "第 \(index) 行：还在菜单里，没打开那条记录")
+        }
+        app.terminate()
+        app.launchArguments = ["-LTScreen", "archive-list", "-LTRich", "YES", "-LTHoldStall", "2", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let entry = app.buttons.matching(identifier: "history.row").element(boundBy: 1)
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 1.5)
+        entry.press(forDuration: 1.4)
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertFalse(app.buttons["archive.record.back"].exists, "没打开那条记录")
+    }
+
+    /// App 卡住时在一行上划一下（挪 40），不是点，哪个列表都不能把它打开。真的点一下，卡住了也照样打开。
+    func testALateSwipeOnARowIsNotATap() {
+        continueAfterFailure = false
+        // 能长按的那几行（菜单、历史列表）卡住时菜单可能先弹出来，这里不看「真的点一下」。
+        for (screen, id, back, taps) in [("side-menu", "menu.recent", "archive.record.back", false), ("side-menu", "menu.projectHeader", "project.back", false),
+                                         ("archive-list", "history.row", "archive.record.back", false), ("archive-search", "archive.search.result", "archive.record.back", true),
+                                         ("projects", "projects.row", "project.back", true), ("project-page", "project.record", "archive.record.back", true)] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-LTScreen", screen, "-LTHoldStall", "1.5", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let row = app.buttons.matching(identifier: id).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 30), "\(screen) 的 \(id)")
+            Thread.sleep(forTimeInterval: 1.5)
+            let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            from.press(forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 0)), withVelocity: 1_500, thenHoldForDuration: 0)
+            Thread.sleep(forTimeInterval: 4)
+            XCTAssertFalse(app.buttons[back].exists, "\(screen) 的 \(id)：划一下没打开")
+            if taps {
+                row.tap()
+                XCTAssertTrue(app.buttons[back].waitForExistence(timeout: 20), "\(screen) 的 \(id)：真的点一下，卡住了也打开")
+            }
+            app.terminate()
+        }
+    }
+
     /// 进来的途中又点另一行：还是那一页，只进一次。
     func testTwoRowsOpenOnePage() {
         let app = open(["-LTEdgeSlow", "50"] + Self.patient), rows = app.buttons.matching(identifier: "menu.projectHeader")

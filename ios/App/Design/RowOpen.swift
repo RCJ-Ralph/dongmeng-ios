@@ -13,22 +13,17 @@ final class RowOpener {
     @ObservationIgnored private var down: (id: String, at: CGPoint, drop: () -> Void)?
     /// 手指碰到的那一刻，按手指自己的时间。
     @ObservationIgnored private var pressed = 0.0
-    /// 这一下按得够久，是长按菜单，不是点。主线程卡住时系统会把它当成点一下，开页前要再看一眼。
-    @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var waiting: Task<Void, Never>?
 
     /// 晚这么一点才亮：快速划列表时手指早就动了，不会一路闪。
     private static let wait = 0.06
-    /// 按到这么久就是长按菜单了。
-    private static let hold = 0.5
     /// 挪了这么远就是在滑。列表自己要 10 才开始滚。
     private static let slop: CGFloat = 8
 
     func touch(_ id: String, at point: CGPoint, time: TimeInterval, prepare: () -> Void, drop: @escaping () -> Void) {
         cancel()
-        isHeld = false
-        lifted = nil
         pressed = time
+        lifted = nil
         down = (id, point, drop)
         RowTrace.begin()
         prepare()
@@ -37,7 +32,7 @@ final class RowOpener {
             guard !Task.isCancelled else { return }
             self?.lit = id
             RowTrace.note("亮")
-            try? await Task.sleep(for: .seconds(Self.hold - Self.wait))
+            try? await Task.sleep(for: .seconds(TapGuard.hold - Self.wait))
             guard !Task.isCancelled else { return }
             self?.cancel()
         }
@@ -49,17 +44,9 @@ final class RowOpener {
     }
 
     func lift(isCancelled: Bool, at time: TimeInterval) {
-        // 按手指自己的时间算按了多久：App 正忙、晚收到，也不会把长按当成点，或者把点当成长按。
-        isHeld = !isCancelled && time - pressed >= Self.hold
-        if isHeld {
-            // 只管紧跟着的那一下点击，不留给以后用旁白、键盘点的。
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(0.3))
-                self?.isHeld = false
-            }
-        }
         guard let down else { return }
-        guard !isCancelled, !isHeld else { return cancel() }
+        // 按手指自己的时间算按了多久：App 正忙、晚收到，也不会把长按当成点，或者把点当成长按。
+        guard !isCancelled, time - pressed < TapGuard.hold else { return cancel() }
         waiting?.cancel()
         self.down = nil
         lifted = time
@@ -72,16 +59,11 @@ final class RowOpener {
         }
     }
 
-    /// 要开页了：从松手算起。用旁白、键盘点的没有手指，从现在算。刚才那一下是长按就不开。
-    func open() -> Bool {
-        guard !isHeld else {
-            isHeld = false
-            return false
-        }
+    /// 要开页了：从松手算起。用旁白、键盘点的没有手指，从现在算。是长按还是点，叫它之前 `TapGuard` 已经看过。
+    func open() {
         EdgeDoor.asked = lifted ?? CACurrentMediaTime()
         lifted = nil
         RowTrace.note("开")
-        return true
     }
 
     private func cancel() {

@@ -160,10 +160,12 @@ struct ArchiveSearchView: View {
                 .padding(.bottom, 21 * u)
                 .accessibilityAddTraits(.isHeader)
                 .edgeBlurred()
-            MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: show) { picked in
-                // 键盘会挡住下面的记录。
-                focused = false
-                pickedDay = picked
+            MonthGrid(month: month, today: store.now, selected: day, entries: entries, open: { route in TapGuard.tap { show(route) } }) { picked in
+                TapGuard.tap {
+                    // 键盘会挡住下面的记录。
+                    focused = false
+                    pickedDay = picked
+                }
             }
             .edgeBlurred()
             DayRecordList(day: day, entries: entries, note: store.cloudNote, open: show)
@@ -199,7 +201,7 @@ struct ArchiveSearchView: View {
                     dayHeader(group.key).edgeBlurred()
                     ForEach(group.value.sorted { $0.start < $1.start }) { entry in
                         let hit = Self.hit(entry, library: store.library, query: needle)
-                        Button { show(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry, hit: hit) }
+                        Button { TapGuard.tap { show(.record(entry.id)) } } label: { ArchiveRecordRow(entry: entry, hit: hit) }
                             .buttonStyle(LTPressStyle())
                             .accessibilityLabel(entry.listTitle)
                             .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"
