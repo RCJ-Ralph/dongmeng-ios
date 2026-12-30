@@ -134,6 +134,34 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.audio(second, data: Data([4])).map(\.data), [Data([4])])
     }
 
+    /// 前一句的声音收完了、喇叭里还在念，这时按话筒：停的是它，排在后面的那句后来的声音照常要。
+    func testSilenceStopsTheTurnInTheSpeaker() {
+        var timeline = ConversationTimeline()
+        let first = UUID(), second = UUID()
+        timeline.begin(first, side: .near)
+        timeline.begin(second, side: .far)
+        XCTAssertEqual(timeline.audio(first, data: Data([1])).map(\.turn), [first])
+        XCTAssertTrue(timeline.audio(second, data: Data([2])).isEmpty)
+        XCTAssertEqual(timeline.finish(first).map(\.turn), [second])
+        timeline.silence(first)
+        XCTAssertEqual(timeline.audio(second, data: Data([3])).map(\.data), [Data([3])])
+        timeline.silence(second)
+        XCTAssertTrue(timeline.audio(second, data: Data([4])).isEmpty)
+    }
+
+    /// 拔掉耳机：排着的几轮后面再来的都不要，之后新说的照常念。
+    func testUnpluggingSilencesWhatWasQueued() {
+        var timeline = ConversationTimeline()
+        let first = UUID(), second = UUID()
+        timeline.begin(first, side: .near)
+        XCTAssertFalse(timeline.audio(first, data: Data([1])).isEmpty)
+        timeline.silence(turns: [first])
+        XCTAssertTrue(timeline.audio(first, data: Data([2])).isEmpty)
+        timeline.begin(second, side: .far)
+        XCTAssertTrue(timeline.finish(first).isEmpty)
+        XCTAssertEqual(timeline.audio(second, data: Data([3])).map(\.data), [Data([3])])
+    }
+
     func testSilenceBeforeAnySoundKeepsTheSentence() {
         var timeline = ConversationTimeline()
         let id = UUID()
