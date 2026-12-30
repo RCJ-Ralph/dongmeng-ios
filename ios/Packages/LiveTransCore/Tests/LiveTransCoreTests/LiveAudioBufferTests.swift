@@ -79,6 +79,45 @@ final class LiveAudioBufferTests: XCTestCase {
         XCTAssertThrowsError(try buffer.append(packet(0)))
     }
 
+    /// 录音时断网很久：只留最近 90 秒，不出错；丢掉的那些没翻过，用量里要扣掉。
+    func testALongOutageKeepsTheLatestNinetySeconds() {
+        var buffer = LiveAudioBuffer()
+        let limit = LiveAudioBuffer.queuedPackets
+        var skipped = 0
+        for value in 1...(limit + 40) { skipped += buffer.appendLatest(packet(Int16(value))) }
+        XCTAssertEqual(skipped, 40)
+        XCTAssertTrue(buffer.hasGap)
+        XCTAssertEqual(values(&buffer), (41...(limit + 40)).map { Int16($0) })
+    }
+
+    /// 断之前收的已经算进断掉的那次会话了，丢掉它们不能再扣一遍。
+    func testOnlySoundAfterTheCutCountsAsSkipped() throws {
+        var buffer = try buffer(sending: 1...30)
+        buffer.rewind()
+        XCTAssertFalse(buffer.hasGap)
+        let limit = LiveAudioBuffer.queuedPackets
+        var skipped = 0
+        for value in 31...(limit + 30) { skipped += buffer.appendLatest(packet(Int16(value))) }
+        XCTAssertEqual(skipped, 0)
+        XCTAssertTrue(buffer.hasGap)
+        for value in (limit + 31)...(limit + 35) { skipped += buffer.appendLatest(packet(Int16(value))) }
+        XCTAssertEqual(skipped, 5)
+        XCTAssertEqual(buffer.queuedCount, limit)
+    }
+
+    /// 接上又断：重新排过的都算过了，缺口也从头算。
+    func testASecondCutStartsOver() {
+        var buffer = LiveAudioBuffer()
+        let limit = LiveAudioBuffer.queuedPackets
+        for value in 1...(limit + 3) { _ = buffer.appendLatest(packet(Int16(value))) }
+        for _ in 0..<10 { _ = buffer.nextPacket() }
+        buffer.rewind()
+        XCTAssertFalse(buffer.hasGap)
+        XCTAssertEqual(buffer.queuedCount, limit)
+        XCTAssertEqual(buffer.appendLatest(packet(0)), 0)
+        XCTAssertEqual(buffer.nextPacket().map(AudioPacketValue.first), 5)
+    }
+
     func testFlushSendsTheTail() throws {
         var buffer = LiveAudioBuffer()
         try buffer.append([5, 5])

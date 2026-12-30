@@ -83,3 +83,50 @@ final class BusyWaitTests: XCTestCase {
         }
     }
 }
+
+final class RelinkPaceTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_000)
+
+    /// 头 20 秒和以前一样，催得紧；之后慢慢拉开，最多隔 15 秒。
+    func testSlowsDownAfterTwentySeconds() {
+        var pace = RelinkPace(at: start), now = start, early: [TimeInterval] = [], late: [TimeInterval] = []
+        while now < start + 120 {
+            let delay = pace.next(at: now)
+            if now < start + 20 { early.append(delay) } else { late.append(delay) }
+            now += delay
+        }
+        for (got, want) in zip(early, [0.3, 0.6, 1.2, 2, 2]) { XCTAssertEqual(got, want, accuracy: 0.001) }
+        XCTAssertEqual(early.max(), 2)
+        XCTAssertEqual(Array(late.prefix(5)), [4, 8, 15, 15, 15])
+    }
+
+    /// 等了 8 秒没动静的那次：头 20 秒里马上重来，之后也照样拉开。
+    func testAStuckTryDoesNotRushLater() {
+        var pace = RelinkPace(at: start)
+        XCTAssertEqual(pace.next(at: start + 8, isStuck: true), 0.2)
+        XCTAssertEqual(pace.next(at: start + 9), 0.4, accuracy: 0.001)
+        XCTAssertEqual(pace.next(at: start + 30, isStuck: true), 4)
+        XCTAssertEqual(pace.next(at: start + 45, isStuck: true), 8)
+    }
+
+    func testGivesUpAfterTwentySecondsWithoutARecording() {
+        var pace = RelinkPace(at: start)
+        XCTAssertFalse(pace.isOver(at: start + 19, isRecording: false))
+        XCTAssertTrue(pace.isOver(at: start + 20, isRecording: false))
+    }
+
+    /// 录着音就一直接；停了录音，再给 20 秒。
+    func testKeepsGoingWhileRecording() {
+        var pace = RelinkPace(at: start)
+        for second in 0...600 { XCTAssertFalse(pace.isOver(at: start + Double(second), isRecording: true)) }
+        XCTAssertFalse(pace.isOver(at: start + 619, isRecording: false))
+        XCTAssertTrue(pace.isOver(at: start + 620, isRecording: false))
+    }
+
+    /// 20 秒以内就停了录音：和没录音一样，还是从断的时候算。
+    func testAnEarlyStopDoesNotAddTime() {
+        var pace = RelinkPace(at: start)
+        XCTAssertFalse(pace.isOver(at: start + 15, isRecording: true))
+        XCTAssertTrue(pace.isOver(at: start + 20, isRecording: false))
+    }
+}

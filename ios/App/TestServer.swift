@@ -7,10 +7,10 @@ import LiveTransCore
 /// `-LTLeftover solo|face|both`：屏幕上留着没存的句子。单向 2 句，面对面 3 句。
 /// `-LTLeftoverProject pending|empty`：先有一个项目，`pending` 是这一段定好要放进去。
 /// `-LTFailure <那句话>`：停在这种失败上。
-/// `-LTLogin fail|slow`：密码不对；过 4 秒才回。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
+/// `-LTLogin fail|slow`：密码不对；过 4 秒才回。`timeout`、`offline`：服务器一直不回、没网（邮箱和 Apple 都是）。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
-/// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上。
+/// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
 final class TestServer: HTTPTransport, @unchecked Sendable {
     static let shared = TestServer()
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "LTServer") }
@@ -89,6 +89,10 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" { try await Task.sleep(for: .seconds(4)) }
+        if url.path.contains("/auth/") {
+            if Self.argument("-LTLogin") == "timeout" { throw URLError(.timedOut) }
+            if Self.argument("-LTLogin") == "offline" { throw URLError(.notConnectedToInternet) }
+        }
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
         let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
         let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther)

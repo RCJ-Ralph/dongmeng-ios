@@ -66,6 +66,7 @@ struct LaunchFlow: View {
                     .allowsHitTesting(false)
                     .accessibilityElement()
                     .accessibilityLabel(app.ledger)
+                    .accessibilityValue(app.history.talksForTest)
                     .accessibilityIdentifier("debug.ledger")
                     .zIndex(3)
             }

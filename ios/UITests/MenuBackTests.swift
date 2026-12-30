@@ -1,6 +1,7 @@
 import XCTest
 
 /// 从菜单点开的记录、项目，返回一次就回到打开的菜单（2026-12-29 Ralph：「最后还是回到主界面，而不是打开的菜单界面」）。
+/// 2026-12-30 起，知道是哪种主屏的记录点了是接着翻，只有以前同步来的还进详情：这里用的都是那种（`-LTOldRecords`）。
 /// 每一处返回键和从屏幕左边右滑各走一遍，每次都看菜单开着、那一行还在原处。
 final class MenuBackTests: XCTestCase {
     private enum Way: String, CaseIterable { case key = "返回键", swipe = "右滑" }
@@ -8,7 +9,7 @@ final class MenuBackTests: XCTestCase {
     private func open(_ screen: String, _ args: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", screen] + args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", screen, "-LTOldRecords", "YES"] + args + ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(part(app, "menu.panel").waitForExistence(timeout: 30))
         settle()

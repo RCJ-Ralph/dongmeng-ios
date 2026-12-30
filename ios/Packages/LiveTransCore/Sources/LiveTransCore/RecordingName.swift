@@ -18,6 +18,12 @@ public struct RecordingName: Equatable, Sendable {
         "\(sessionId).\(kind.rawValue).\(Int64((startedAt.timeIntervalSince1970 * 1000).rounded()))"
     }
 
+    /// 压好以后叫什么：`<会话编号>.<开始时间毫秒>`。一条记录可以有好几段，名字不能只用会话编号。
+    public var take: String { "\(sessionId).\(Int64((startedAt.timeIntervalSince1970 * 1000).rounded()))" }
+
+    /// 几段拼成的一整段。
+    public static func joined(_ sessionId: String) -> String { sessionId + ".all" }
+
     public init?(text: String) {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3, !parts[0].isEmpty, let kind = HistorySessionRecord.Kind(rawValue: parts[1]),

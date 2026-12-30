@@ -2,18 +2,39 @@ import XCTest
 @testable import LiveTransCore
 
 final class EchoCancellingTests: XCTestCase {
-    /// 手机外放时开；戴耳机不开，译文才能只进对方那只耳朵。
-    func testOnlyThePhoneSpeakerNeedsIt() {
-        XCTAssertTrue(EchoCancelling.isNeeded(headphones: false))
-        XCTAssertFalse(EchoCancelling.isNeeded(headphones: true))
+    /// 手机外放时开。有线耳机只在扬声器也要出声时开；蓝牙的先不开，免得变成电话音质（2026-12-30 Ralph 定）。
+    func testWhenItIsNeeded() {
+        for sharesSpeaker in [false, true] {
+            XCTAssertTrue(EchoCancelling.isNeeded(on: .phone, sharesSpeaker: sharesSpeaker))
+            XCTAssertEqual(EchoCancelling.isNeeded(on: .wired, sharesSpeaker: sharesSpeaker), sharesSpeaker)
+            XCTAssertFalse(EchoCancelling.isNeeded(on: .bluetooth, sharesSpeaker: sharesSpeaker))
+        }
     }
 
-    /// 插上、拔掉都要换；没变就不重开，话筒不断。
-    func testRestartsOnlyWhenTheAnswerChanges() {
-        XCTAssertTrue(EchoCancelling.needsRestart(isOn: true, headphones: true))
-        XCTAssertTrue(EchoCancelling.needsRestart(isOn: false, headphones: false))
-        XCTAssertFalse(EchoCancelling.needsRestart(isOn: true, headphones: false))
-        XCTAssertFalse(EchoCancelling.needsRestart(isOn: false, headphones: true))
+    /// 当音箱用：按设备记住，同一台放音乐和打电话的两个编号算一台。
+    func testLoudDevicesAreRemembered() {
+        let defaults = UserDefaults(suiteName: "loud-test")!
+        defaults.removePersistentDomain(forName: "loud-test")
+        XCTAssertFalse(LoudDevices.contains("00:11:22-tacl", in: defaults))
+        LoudDevices.set("00:11:22-tacl", isLoud: true, in: defaults)
+        LoudDevices.set("00:11:22-tacl", isLoud: true, in: defaults)
+        XCTAssertTrue(LoudDevices.contains("00:11:22-tacl", in: defaults))
+        XCTAssertTrue(LoudDevices.contains("00:11:22-tsco", in: defaults))
+        XCTAssertFalse(LoudDevices.contains("00:11:33-tacl", in: defaults), "别的设备照常问")
+        LoudDevices.set("00:11:22-tsco", isLoud: false, in: defaults)
+        XCTAssertFalse(LoudDevices.contains("00:11:22-tacl", in: defaults))
+        XCTAssertEqual(LoudDevices.name("my-speaker"), "my-speaker")
+    }
+
+    /// 低于两成才提醒；说完就走，排在黄的后面、绿的前面。
+    func testQuietSpeaker() {
+        XCTAssertTrue(SpeakerVolume.isTooLow(0))
+        XCTAssertTrue(SpeakerVolume.isTooLow(0.19))
+        XCTAssertFalse(SpeakerVolume.isTooLow(0.2))
+        for isFocused in [false, true] { XCTAssertNil(CapsuleNotice.quiet.dwell(isFocused: isFocused)) }
+        XCTAssertEqual(NoticeQueue([.quiet, .textCut]).front?.notice, .textCut)
+        XCTAssertEqual(NoticeQueue([.saved, .quiet]).front?.notice, .quiet)
+        XCTAssertNil(CapsuleNotice.quiet.action)
     }
 
     /// 偶尔停一两次照常接着开；一直停才不消回声。
@@ -123,5 +144,12 @@ final class EchoCancellingTests: XCTestCase {
         XCTAssertFalse(timeline.audio(speaking, data: Data([1])).isEmpty)
         timeline.silence()
         XCTAssertTrue(timeline.audio(speaking, data: Data([2])).isEmpty)
+    }
+
+    /// 外放、又没有回声消除时，有人说话要先停念；讨论、短频快一样。
+    func testOnlyTheSpeakerWithoutCancellingYields() {
+        XCTAssertTrue(EchoCancelling.mustYield(isCancelling: false, headphones: false))
+        XCTAssertFalse(EchoCancelling.mustYield(isCancelling: false, headphones: true), "戴着耳机收不进去")
+        XCTAssertFalse(EchoCancelling.mustYield(isCancelling: true, headphones: false), "消着回声照念")
     }
 }

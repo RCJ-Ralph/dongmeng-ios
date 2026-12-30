@@ -86,10 +86,12 @@ enum ArchiveData {
         library.visibleSessions().map { entry($0, project: library.project($0.projectId)) }
     }
 
+    static func records(inProject id: String, of library: HistoryLibrary) -> [ArchiveEntry] {
+        let project = library.project(id)
+        return library.sessions(inProject: id).map { entry($0, project: project) }
+    }
+
     static func entry(_ session: HistorySessionRecord, project: HistoryProject?) -> ArchiveEntry {
-        // 录音可能比最后一句话长。
-        let end = max(session.turns.map(\.completedAt).max() ?? session.createdAt,
-                      session.createdAt.addingTimeInterval(session.audioSeconds ?? 0))
         var codes: [String] = []
         for pair in session.languagePairs {
             for id in [pair.source, pair.target] {
@@ -98,7 +100,7 @@ enum ArchiveData {
             }
         }
         return ArchiveEntry(id: session.id, title: session.displayTitle, listTitle: HistoryFormat.listTitle(session),
-                            kind: session.kind, start: session.createdAt, end: end,
+                            kind: session.kind, start: session.createdAt, end: session.firstEnd(calendar),
                             codes: codes, color: project?.tint ?? unassigned)
     }
 
@@ -543,7 +545,9 @@ struct ArchiveMonthView: View {
                         .accessibilityAction(named: "下个月") { turnMonth(1, from: month) }
                         .edgeBlurred()
                     MonthGrid(month: month, today: store.now, selected: day, entries: entries,
-                              open: { if swipe.allowsTap { open($0) } }) { if swipe.allowsTap { pickedDay = $0 } }
+                              open: { route in if swipe.allowsTap { TapGuard.tap { open(route) } } }) { day in
+                        if swipe.allowsTap { TapGuard.tap { pickedDay = day } }
+                    }
                         .equatable()
                         .id(month)
                         .statsSlide(trigger: turn.n, direction: turn.dir, drag: dragOffset)
@@ -724,7 +728,7 @@ struct DayRecordList: View {
                         .padding(.top, 40 * u)
                 }
                 ForEach(shown) { entry in
-                    Button { open(.record(entry.id)) } label: { ArchiveRecordRow(entry: entry) }
+                    Button { TapGuard.tap { open(.record(entry.id)) } } label: { ArchiveRecordRow(entry: entry) }
                         .buttonStyle(LTPressStyle())
                         .accessibilityLabel(entry.listTitle)
                         .accessibilityValue(entry.spoken("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.time(entry.start))，\(entry.minutes) 分钟"))
@@ -917,7 +921,7 @@ private struct ArchiveDayPage: View {
                 ArchiveTimeline(day: day, entries: entries, hours: 0...23, width: 532 * u,
                                 showsNow: ArchiveData.calendar.isDateInToday(day)) { id in
                     PageSwipeTrace.note(swiping ? "tap blocked" : "tap open")
-                    if !swiping { open(.record(id)) }
+                    if !swiping { TapGuard.tap { open(.record(id)) } }
                 }
                     .padding(.top, 3 * u)
                     .padding(.bottom, 120 * u)
@@ -983,7 +987,7 @@ private struct WeekStrip: View {
                     let selected = calendar.isDate(date, inSameDayAs: day)
                     Button {
                         guard Date().timeIntervalSince(swipedAt) > 0.3 else { return }
-                        pick(date)
+                        TapGuard.tap { pick(date) }
                     } label: {
                         Text("\(calendar.component(.day, from: date))")
                             .font(LTFont.soraFixed(22 * u))
@@ -1255,11 +1259,6 @@ private struct EventBlock: View {
 
 // MARK: - 记录详情（20:3574，文字版）
 
-@MainActor
-private final class HeldPlayback: ObservableObject {
-    let playback = RecordingPlayback()
-}
-
 struct ArchiveRecordView: View {
     @ObservedObject var store: HistoryStore
     let sessionId: String
@@ -1274,9 +1273,8 @@ struct ArchiveRecordView: View {
     /// 在这一页点了删除：退场的途中还画着它，不闪出「已删除」。在别处删掉的不算。
     @State private var leaving: HistorySessionRecord?
     @State private var moving = false
-    /// 只拿着，不看它：播放时一秒变十次，跟着变的只有播放器那一块。
-    @StateObject private var held = HeldPlayback()
-    private var playback: RecordingPlayback { held.playback }
+    /// 换一段才通知这里：播放时一秒变十次，跟着变的只有播放器那一块。
+    @StateObject private var deck = RecordingDeck()
     @Environment(\.archiveKeyCenter) private var keyCenter
     @Environment(\.archiveUnit) private var u
     @Environment(\.archiveMicBusy) private var micBusy
@@ -1327,10 +1325,11 @@ struct ArchiveRecordView: View {
             .sheet(isPresented: $moving) { MoveToProjectSheet(store: store, sessionId: sessionId) }
             .onAppear { store.prepareAudio(sessionId) }
             // 刚停下的录音还在压，压好了再装进播放器。
-            .onChange(of: store.processing.contains(sessionId), initial: true) { _, isBusy in
-                if !isBusy { playback.load(store.audio(sessionId)) }
+            .onChange(of: session.recordings.map(\.fileName).filter { !store.processing.contains($0) }, initial: true) { _, ready in
+                guard !deck.playback.isReady, let name = deck.current ?? ready.first else { return }
+                deck.show(name, audio: store.audio(name))
             }
-            .onDisappear { playback.stop() }
+            .onDisappear { deck.stop() }
         } else {
             VStack(spacing: 0) {
                 ArchiveTopBar(backAccessibility: "返回", backId: "archive.record.back", onBack: onBack) { EmptyView() }
@@ -1373,6 +1372,10 @@ struct ArchiveRecordView: View {
         let first = calendar.component(.hour, from: entry.start)
         // 23 点多的、跨过午夜的，画到 24 时这条线。
         let last = calendar.isDate(entry.end, inSameDayAs: entry.start) ? calendar.component(.hour, from: entry.end) : 23
+        let takes = session.recordings
+        // 隔天接着翻过的：写从哪天到哪天。
+        let isLater = entry.end < session.endedAt
+        let days = dayTitles(session.turns)
         return VStack(alignment: .leading, spacing: 0) {
             Text(entry.title)
                 .font(LTFont.han(34 * u, .bold))
@@ -1382,7 +1385,8 @@ struct ArchiveRecordView: View {
                 .edgeBlurred()
                 .padding(.top, 24 * u)
                 .accessibilityAddTraits(.isHeader)
-            ProjectText.mixed("\(ArchiveData.monthDay(entry.start)) \(ArchiveData.weekday(entry.start)) · \(ArchiveData.range(entry))",
+            ProjectText.mixed(isLater ? "\(ArchiveData.monthDay(entry.start)) 至 \(RecordingTakesView.day(session.endedAt, now: store.now))"
+                                : "\(ArchiveData.monthDay(entry.start)) \(ArchiveData.weekday(entry.start)) · \(ArchiveData.range(entry))",
                               size: 17 * u, scales: true)
                 .foregroundStyle(LT.Color.secondary)
                 .edgeBlurred()
@@ -1412,14 +1416,22 @@ struct ArchiveRecordView: View {
             .edgeBlurred()
             .padding(.top, 12 * u)
 
-            if let seconds = session.audioSeconds {
-                RecordingPlayerView(playback: playback, recordedSeconds: seconds, audio: store.audio(sessionId),
+            if takes.count > 1 { heading("录音").padding(.top, 32 * u) }
+            if let first = takes.first {
+                let name = deck.current ?? first.fileName
+                RecordingPlayerView(playback: deck.playback, recordedSeconds: takes.first { $0.fileName == name }?.seconds ?? session.joined?.seconds ?? 0,
+                                    audio: store.audio(name),
                                     title: entry.title, isEnabled: !micBusy,
                                     onTranscript: session.turns.isEmpty ? nil : {
                                         withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(Self.transcriptId, anchor: .top) }
                                     })
                     .edgeBlurred()
-                    .padding(.top, 40 * u)
+                    .padding(.top, (takes.count > 1 ? 20 : 40) * u)
+            }
+            if takes.count > 1 {
+                RecordingTakesView(store: store, deck: deck, session: session, isEnabled: !micBusy)
+                    .edgeBlurred()
+                    .padding(.top, 24 * u)
             }
 
             ArchiveTimeline(day: calendar.startOfDay(for: entry.start), entries: [entry],
@@ -1427,21 +1439,18 @@ struct ArchiveRecordView: View {
                 .padding(.vertical, 18 * u)
                 .background(RoundedRectangle(cornerRadius: CardRadius.archive(u), style: .continuous).fill(LT.Color.card))
                 .edgeBlurred()
-                .padding(.top, (session.audioSeconds == nil ? 28 : 35) * u)
+                .padding(.top, (takes.isEmpty ? 28 : 35) * u)
 
             if !session.turns.isEmpty {
-                Text("翻译记录")
-                    .font(LTFont.han(19 * u, .medium))
-                    .foregroundStyle(LT.Color.title)
-                    .edgeBlurred()
+                heading("翻译记录")
                     .padding(.top, 32 * u)
                     .padding(.bottom, 4 * u)
-                    .accessibilityAddTraits(.isHeader)
                     .id(Self.transcriptId)
             }
             // 几百句的对话，看到哪儿画到哪儿。
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(session.turns) { turn in
+                    if let day = days[turn.id] { dayLine(day) }
                     VStack(alignment: .leading, spacing: 6 * u) {
                         ProjectText.mixed("\(ArchiveData.time(turn.completedAt)) · \(HistoryFormat.language(turn.sourceLanguage)) → \(HistoryFormat.language(turn.targetLanguage))",
                                           size: 13 * u, han: .medium, scales: true)
@@ -1465,6 +1474,43 @@ struct ArchiveRecordView: View {
                 }
             }
         }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(LTFont.han(19 * u, .medium))
+            .foregroundStyle(LT.Color.title)
+            .edgeBlurred()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 每天第一句上面写哪天：「12月28日」「今天 15:20」。
+    private func dayTitles(_ turns: [HistoryTurnRecord]) -> [String: String] {
+        let calendar = ArchiveData.calendar
+        var titles: [String: String] = [:]
+        var last: Date?
+        for turn in turns where last.map({ !calendar.isDate($0, inSameDayAs: turn.completedAt) }) ?? true {
+            last = turn.completedAt
+            let isToday = calendar.isDate(turn.completedAt, inSameDayAs: store.now)
+            titles[turn.id] = isToday ? RecordingTakesView.when(turn.completedAt, now: store.now) : ArchiveData.monthDay(turn.completedAt)
+        }
+        return titles
+    }
+
+    private func dayLine(_ text: String) -> some View {
+        let p = u * 532 / 393
+        let line = Rectangle().fill(Color(hex: 0x363635)).frame(height: 1)
+        return HStack(spacing: 10 * p) {
+            line
+            ProjectText.mixed(text, size: 12.5 * p, scales: true).foregroundStyle(LT.Color.secondary).fixedSize()
+            line
+        }
+        .padding(.top, 26 * p)
+        .padding(.bottom, 4 * p)
+        .edgeBlurred()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("archive.record.day")
     }
 
     private func saveTitle() {

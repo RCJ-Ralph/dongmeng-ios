@@ -27,6 +27,8 @@ struct GreetingScene: View {
     let pull: MidlineStage
     /// 短频快里对方那半可以翻过来朝我。
     let duo: DuoStage
+    /// 接着翻旧记录时，中线那里先画「New」；没有字幕时是 nil。
+    let marks: NewMarkStage?
     let sx: CGFloat
     let sy: CGFloat
     /// 现在能换语言。
@@ -83,8 +85,17 @@ struct GreetingScene: View {
             ZStack(alignment: .topLeading) {
                 MidlineLine(pull: pull, sx: sx, sy: sy)
                     .offset(x: L.leading * sx, y: dividerY * sy)
+                    .opacity(marks?.isOn == true ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: marks?.isOn)
                     .opacity(turn.divider(in: scene))
                     .allowsHitTesting(false)
+                if isFace, let marks, marks.isOn {
+                    NewMarkLine(stage: marks, unit: sx)
+                        .frame(width: L.width * sx)
+                        .offset(x: L.leading * sx, y: (dividerY + L.dividerHeight / 2) * sy - NewMarkLine.height / 2 * sx)
+                        .opacity(turn.divider(in: scene))
+                        .allowsHitTesting(false)
+                }
                 half(.far, layout: far, turn: turn, scene: scene)
                     .padding(.top, isTurned ? DuoTurn.top * sy : 0)
                     .frame(width: FaceToFaceLayout.pageWidth * sx, height: dividerY * sy, alignment: .topLeading)

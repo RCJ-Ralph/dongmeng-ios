@@ -5,7 +5,8 @@ U=$(cat .sim-udid); mkdir -p screenshots results; bad=0; core=0
 [ "$PART" = normal ] && { swift test --package-path Packages/LiveTransCore --filter "MidlineTests|MenuFlowTests" 2>&1 | grep -E "error:|Test Case.*(passed|failed)|Executed" | cut -c1-300; core=${PIPESTATUS[0]}; }
 b() { xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1; }
 b || { grep -q "error:.*swift" results/build.log || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b; }; } || { grep "error:" results/build.log | sort -u | head -40; exit 1; }
-make() { T=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])"); U=$(xcrun simctl create part "$1" "$T") || exit 1; xcrun simctl boot "$U"; }
+# 开工时先建好、开过一次的那台（ci-lane.sh warm）：接着用它。
+make() { [ -s ".sim-$PART" ] && { U=$(cat ".sim-$PART"); xcrun simctl boot "$U"; return; }; T=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])"); U=$(xcrun simctl create part "$1" "$T") || exit 1; xcrun simctl boot "$U"; }
 [ "$PART" = se ] && make "iPhone SE (3rd generation)"
 [ "$PART" = max ] && make "iPhone 16 Pro Max"
 xcrun simctl bootstatus "$U" -b >/dev/null

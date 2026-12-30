@@ -17,6 +17,8 @@ struct SoloSubtitles: View {
     let hasRing: Bool
     /// 进了专注，字幕一直铺到话筒上面。
     let keys: KeyStage
+    /// 接着翻旧记录时，上次最后一句底下的「New」。
+    let marks: NewMarkStage
     /// 数字一变就滑回最新一句：开始说话的时候。
     let toLatest: Int
     let sx: CGFloat
@@ -120,12 +122,13 @@ struct SoloSubtitles: View {
             }
             followsLatest = true
             seenID = latest
-            glide(to: 0, duration: 0.46)
+            glide(to: 0, duration: 0.38)
         }
         .onChange(of: topID) { _, id in
             followsLatest = id == nil || id == self.rows.first?.id
             if followsLatest { seenID = self.rows.first?.id }
         }
+        .onChange(of: followsLatest, initial: true) { _, follows in marks.isAtLatest = follows }
         .onChange(of: toLatest) { _, _ in
             if topIndex > 0 { glide(to: 0, duration: 0.46) }
         }
@@ -165,7 +168,8 @@ struct SoloSubtitles: View {
                 ForEach(Array(rows.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     let gap = (index == largeIndex ? L.gapAbove : index == largeIndex - 1 ? L.gapBelow : 0) * sy
                     SoloRow(line: line, index: index, base: base, roll: roll, isLarge: index == largeIndex, isCurrent: index == top,
-                            isWaiting: index == 0 && isBusy, source: source, target: target, long: long, sx: sx, sy: sy)
+                            isWaiting: index == 0 && isBusy, source: source, target: target, long: long,
+                            mark: marks.after == line.id ? marks : nil, sx: sx, sy: sy)
                         .padding(.bottom, gap)
                         // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,7 +197,7 @@ struct SoloSubtitles: View {
             .scrollTargetLayout()
             .coordinateSpace(.named("lines"))
             // 新的一句进来，其余往上让；正在说的一句折成两行时，上面的滑上去。往回看时不动。
-            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.46) : nil, value: rows.first?.id)
+            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.38) : nil, value: rows.first?.id)
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.34) : nil, value: rows.first?.translation)
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.34) : nil, value: rows.first?.source)
             .padding(.leading, L.textLeading * sx)
@@ -449,6 +453,8 @@ private struct SoloRow: View {
     let source: DialLanguage
     let target: DialLanguage
     let long: LongSentence
+    /// 上次停在这一句：底下画「New」。
+    let mark: NewMarkStage?
     let sx: CGFloat
     let sy: CGFloat
 
@@ -459,21 +465,31 @@ private struct SoloRow: View {
         let distance = abs(Double(index - base) - roll.fraction)
         let weight = max(0, 1 - distance)
         VStack(alignment: .leading, spacing: 0) {
-            if !line.source.isEmpty {
-                text(line.source, source, SubtitleStyle(size: isLarge ? 15 : 13, lineHeight: isLarge ? 21 : 18, han: .medium, sora: .regular,
-                                                language: source))
-                    .foregroundStyle(LT.Color.solo(isSource: true, current: weight))
+            VStack(alignment: .leading, spacing: 0) {
+                if !line.source.isEmpty {
+                    text(line.source, source, SubtitleStyle(size: isLarge ? 15 : 13, lineHeight: isLarge ? 21 : 18, han: .medium, sora: .regular,
+                                                    language: source))
+                        .foregroundStyle(LT.Color.solo(isSource: true, current: weight))
+                }
+                if !line.translation.isEmpty {
+                    text(line.translation, target, SubtitleStyle(size: isLarge ? (isLong ? 17 : 20) : 15, lineHeight: lineHeight,
+                                                         han: isLarge ? .bold : .regular, sora: isLarge ? .semibold : .regular, language: target))
+                        .foregroundStyle(LT.Color.solo(isSource: false, current: weight))
+                        .padding(.top, line.source.isEmpty ? 0 : isLarge ? 3 : 1)
+                } else if isWaiting, line.completedAt == nil {
+                    WaitingDots(unit: sx)
+                        .frame(height: 26)
+                        .padding(.top, line.source.isEmpty ? 0 : 3)
+                        .transition(.opacity)
+                }
             }
-            if !line.translation.isEmpty {
-                text(line.translation, target, SubtitleStyle(size: isLarge ? (isLong ? 17 : 20) : 15, lineHeight: lineHeight,
-                                                     han: isLarge ? .bold : .regular, sora: isLarge ? .semibold : .regular, language: target))
-                    .foregroundStyle(LT.Color.solo(isSource: false, current: weight))
-                    .padding(.top, line.source.isEmpty ? 0 : isLarge ? 3 : 1)
-            } else if isWaiting, line.completedAt == nil {
-                WaitingDots(unit: sx)
-                    .frame(height: 26)
-                    .padding(.top, line.source.isEmpty ? 0 : 3)
-                    .transition(.opacity)
+            .frame(width: SoloSubtitles.L.textWidth * sx, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(isCurrent ? "solo.current" : "solo.line")
+            if let mark {
+                NewMarkLine(stage: mark, unit: sx)
+                    .padding(.top, 26 * sy)
+                    .frame(height: (34 * sy + NewMarkLine.height * sx) * mark.room, alignment: .top)
             }
         }
         .frame(width: SoloSubtitles.L.textWidth * sx, alignment: .leading)
@@ -491,8 +507,6 @@ private struct SoloRow: View {
         }
         // 离正在看的那句越远越淡，最淡 0.8。
         .opacity(distance <= 1 ? 1 : max(0.8, 1.05 - distance * 0.05))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(isCurrent ? "solo.current" : "solo.line")
     }
 
     private func text(_ string: String, _ language: DialLanguage, _ style: SubtitleStyle) -> some View {

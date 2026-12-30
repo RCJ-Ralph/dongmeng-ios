@@ -91,6 +91,7 @@ struct RootView: View {
         case "linking": return .connecting
         case "failed": return .failure("翻译服务启动失败\nQWEN_SESSION_REJECTED")
         case "saved": return .saved
+        case "quiet": return .quiet
         case "cut": return .recordingCut
         case "text": return .textCut
         case "offline": return .failure("网络不可用")
@@ -227,6 +228,8 @@ struct RootView: View {
                 LaunchFlow(isLoggedIn: app.isLoggedIn)
             }
         }
+        .watchesTaps()
+        .watchesKeyboard(isRoot: true)
         .onAppear {
             LaunchScreen.markDrawn()
             LaunchScreen.scrollIfAsked()

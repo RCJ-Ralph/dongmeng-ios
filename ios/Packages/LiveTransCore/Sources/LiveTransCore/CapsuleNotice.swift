@@ -13,6 +13,9 @@ public struct CapsuleNotice: Equatable, Sendable {
         case planEnding, planEnded
         /// 用了百分之多少：外圈是进度，中间只放数字。
         case usage(Int)
+        case volumeLow
+        /// 连着耳机：怎么戴、哪边在出声，见 `HeadphoneCapsule`。
+        case headphones(HeadphoneFace)
     }
 
     public enum Tone: Equatable, Sendable {
@@ -56,6 +59,9 @@ public struct CapsuleNotice: Equatable, Sendable {
     /// 展开以后几秒没人碰就收成圆；nil 是一直开着，或者像「已保存」那样自己消失。
     /// 专注时商标键被胶囊占着，「用量已用完」也要收，不然键点不到。
     public func dwell(isFocused: Bool) -> Double? {
+        if let headphones { return headphones.dwell }
+        // 说一声就自己消失，不收成圆。
+        if icon == .volumeLow { return nil }
         guard tone != .success, collapses || isFocused else { return nil }
         return action == nil ? Self.glance : 4
     }
@@ -64,6 +70,8 @@ public struct CapsuleNotice: Equatable, Sendable {
 
     public static let saved = CapsuleNotice(text: "录音已保存到本机", icon: .check, tone: .success, collapses: false)
     public static let connecting = CapsuleNotice(text: "正在连接", icon: .spinner, tone: .neutral)
+    /// 「只有我戴」时放给对方听的扬声器快没声了（2026-12-30 Ralph 定）。
+    public static let quiet = CapsuleNotice(text: "手机音量太小", icon: .volumeLow, tone: .neutral, collapses: false)
     public static let recordingCut = CapsuleNotice(
         text: "录音未完整保存", icon: .recordingCut, tone: .danger, action: .dismiss, actionTitle: "知道了",
         explanation: "这台手机的存储空间可能不足。已录制的部分保留在存档中。")

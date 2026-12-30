@@ -15,6 +15,39 @@ public struct BusyWait: Sendable {
     }
 }
 
+/// 单向翻译断线以后隔多久接一次、接到什么时候为止。头 20 秒催得紧；没在录音，20 秒接不上就算失败。
+/// 正在录音就不停：一直接下去，间隔慢慢拉开；停了录音，再给 20 秒（2026-12-30 Ralph 定）。
+public struct RelinkPace: Sendable {
+    public static let limit: TimeInterval = 20
+    static let longest: TimeInterval = 15
+    private let start: Date
+    private var deadline: Date
+    private var delay: TimeInterval = 0.15
+
+    public init(at now: Date) {
+        start = now
+        deadline = now + Self.limit
+    }
+
+    /// 下一次隔几秒。`isStuck`：上一次等了 8 秒没动静，已经等过了，头 20 秒里马上重来。
+    public mutating func next(at now: Date, isStuck: Bool = false) -> TimeInterval {
+        if isLate(at: now) {
+            delay = min(Self.longest, max(2, delay) * 2)
+        } else {
+            delay = isStuck ? 0.2 : min(2, delay * 2)
+        }
+        return delay
+    }
+
+    public func isLate(at now: Date) -> Bool { now >= start + Self.limit }
+
+    /// 不接了，照常提示。
+    public mutating func isOver(at now: Date, isRecording: Bool) -> Bool {
+        if isRecording, isLate(at: now) { deadline = now + Self.limit }
+        return now >= deadline
+    }
+}
+
 /// 一句话还没翻出来就断了，声音都还在：隔多久换一条连接从头再翻。nil 是不试了，照常提示。
 public struct TurnRetry: Sendable {
     public enum Cause: Sendable {

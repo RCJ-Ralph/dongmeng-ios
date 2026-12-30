@@ -22,6 +22,8 @@ touch) T=(CardTapUITests DuoUITests KeyTapUITests);;
 edge) T=(EdgeDoorUITests HandUITests MenuPushTests);;
 voice) T=(EchoCheckUITests SoloVoiceUITests); xcrun simctl privacy "$U" grant microphone com.livetrans.ios || echo "话筒权限没先给上，测试里会点允许";;
 mid) T=(MidlineUITests EmailArrivalUITests);;
+talk) T=(ContinueRecordUITests HeadphoneUITests);;
+row) T=(RowOpenUITests KeyboardUITests);;
 *) echo "不认得 $PART"; exit 2;;
 esac
 for t in "${T[@]}"; do O+=("-only-testing:LiveTransUITests/$t"); done
@@ -31,7 +33,7 @@ for i in 1 2 3; do
   xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build -resultBundlePath "results/t$i.xcresult" "${O[@]}" CODE_SIGNING_ALLOWED=NO > results/test.log 2>&1; s=$?
   [ "$PART" = new ] && { kill -INT $r; wait $r; }
   grep -q "^Test Case.*started" results/test.log && break; echo "第 $i 次没能开始"; done
-grep -hE "^NOTICE|^ARRIVE|^HAND|^EDGE|^ECHO|^VOICE|^MIDLINE|Test Case.*(passed|failed)|error: -|Executed" results/test.log | awk '/^EDGE/{print;next}{print substr($0,1,700)}'
+grep -hE "^NOTICE|^KEYS|^ARRIVE|^HAND|^EDGE|^ECHO|^VOICE|^MIDLINE|Test Case.*(passed|failed)|error: -|Executed" results/test.log | awk '/^EDGE/{print;next}{print substr($0,1,700)}'
 xcrun xcresulttool export attachments --path "results/t$i.xcresult" --output-path screenshots/shots > /dev/null 2>&1
 watch_end; touch $Q/stop; wait $snap; rm -rf $Q results/*.xcresult
 exit $s

@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
             if !TestServer.isReopened {
                 UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
                 leaveForTest()
+            } else {
+                reopenForTest()
             }
             if TestServer.keepsFiles { settleOwner(store) }
             return
@@ -164,6 +166,11 @@ final class AppModel: ObservableObject {
         translator.leaveForTest(solo: leftover == "solo" || leftover == "both" ? TestServer.solo : [],
                                 face: leftover == "face" || leftover == "both" ? TestServer.face : [],
                                 failure: TestServer.argument("-LTFailure"))
+    }
+
+    /// 关掉以后再打开的：停在哪种失败上。
+    private func reopenForTest() {
+        translator.leaveForTest(solo: [], face: [], failure: TestServer.argument("-LTFailure"))
     }
 
     /// 界面测试看的：记录归谁、登录着的是谁、还有几句没同步、录音文件在不在。
@@ -432,7 +439,10 @@ final class AppModel: ObservableObject {
         #endif
     }
 
-    func message(for error: Error) -> String { Self.describe(error) }
+    /// 登录没成功说什么。服务器迟迟不回和真的没网分开说，别让人去查自己的网；别处的说法不变。
+    func loginMessage(for error: Error) -> String {
+        (error as? URLError)?.code == .timedOut ? "登录响应超时，请重试" : Self.describe(error)
+    }
 
     /// 主屏提示胶囊按这句换成断网图标。
     nonisolated static let networkUnavailable = "网络不可用"

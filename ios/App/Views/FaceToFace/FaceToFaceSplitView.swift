@@ -18,6 +18,7 @@ struct FaceToFaceSplitView: View {
     let pull: MidlineStage
     /// 短频快里对方那半可以翻过来朝我（「翻正」）。
     let duo: DuoStage
+    let marks: NewMarkStage
     let sx: CGFloat
     let sy: CGFloat
 
@@ -62,7 +63,7 @@ struct FaceToFaceSplitView: View {
     private func half(_ side: Side, language: DialLanguage) -> some View {
         SplitHalf(side: side, texts: Self.texts(lines, for: side), language: language,
                   isTalking: talking == side, someoneTalks: talking != nil, inConversation: inConversation,
-                  keys: keys, pull: pull, isTurned: side == .far && duo.isTurned,
+                  keys: keys, pull: pull, marks: marks, isTurned: side == .far && duo.isTurned,
                   hintText: duo.isDuo ? language.duoHint(isMine: side == .near, isLeft: duo.isLeft) : language.talkHint, sx: sx, sy: sy)
     }
 }
@@ -77,6 +78,7 @@ private struct SplitHalf: View {
     let inConversation: Bool
     let keys: KeyStage
     let pull: MidlineStage
+    let marks: NewMarkStage
     /// 对方那半翻过来朝我了：上面要让开顶上那排键，矮一截。
     let isTurned: Bool
     /// 还没有句子时提示怎么开口。
@@ -85,7 +87,7 @@ private struct SplitHalf: View {
     let sy: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.voicedLine) private var voicedLine
+    @Environment(\.voicedLines) private var voicedLines
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
     /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
@@ -229,11 +231,14 @@ private struct SplitHalf: View {
             }
             followsLatest = true
             seenID = latest
-            glide(to: 0, duration: 0.46)
+            glide(to: 0, duration: 0.38)
         }
         .onChange(of: topID) { _, id in
             followsLatest = id == nil || id == texts.first?.id
             if followsLatest { seenID = texts.first?.id }
+        }
+        .onChange(of: followsLatest, initial: true) { _, follows in
+            if side == .near { marks.isAtLatest = follows }
         }
         .task(id: isTalking) {
             // 和出现占位句同一个时间，误碰不会把人拉回来。
@@ -342,7 +347,7 @@ private struct SplitHalf: View {
                 ForEach(Array(texts.prefix(max(reach, SplitRoll.reach(for: top))).enumerated()), id: \.element.id) { index, line in
                     SplitRow(line: line, index: index, base: base, roll: roll, isLarge: line.id == large,
                              isCurrent: index == top, language: language, name: name, long: long, inset: inset,
-                             isVoiced: !line.isMine && line.id == voicedLine, sx: sx, sy: sy)
+                             isVoiced: !line.isMine && voicedLines.contains(line.id), sx: sx, sy: sy)
                         // 每行都占满：一列的宽度要是正好等于最宽那句，页面一平移，取整差一点它就折行。
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // 往回看着的时候清空，也是淡出去，不是一下没了。
@@ -355,7 +360,7 @@ private struct SplitHalf: View {
             .scrollTargetLayout()
             .coordinateSpace(.named("lines"))
             // 新的一句进来，其余往外让；正在说的一句折成两行时，下面的滑下去。往回看时不动。
-            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.46) : nil, value: texts.first?.id)
+            .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.38) : nil, value: texts.first?.id)
             .animation(followsLatest ? LT.Motion.settle(reduceMotion, 0.34) : nil, value: texts.first?.text)
             // 左边的空白留在滚动区里，圆圈画在那儿才不会被裁掉。
             .padding(.leading, L.textLeading * sx)

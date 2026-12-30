@@ -17,9 +17,11 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
     public var completedAt: Date
     /// 什么时候开口说的。以前存的、单向翻译的、安卓端的没有。
     public var spokenAt: Date?
+    /// 面对面里是不是对方说的。以前存的、单向翻译的、安卓端的没有。
+    public var isFar: Bool?
 
     public init(id: String = UUID().uuidString.lowercased(), sourceLanguage: String, targetLanguage: String,
-                sourceText: String, translatedText: String, completedAt: Date, spokenAt: Date? = nil) {
+                sourceText: String, translatedText: String, completedAt: Date, spokenAt: Date? = nil, isFar: Bool? = nil) {
         self.id = id
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
@@ -27,6 +29,7 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         self.translatedText = translatedText
         self.completedAt = completedAt
         self.spokenAt = spokenAt
+        self.isFar = isFar
     }
 
     /// 排先后用的时刻：先开口的在前面，不看译文谁先完成（2026-12-29 Ralph 要的）。
@@ -50,8 +53,9 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         var completedAtMillis: Int64
         var sessionKind: String?
         var sessionStartedAtMillis: Int64?
-        /// 也是 iOS 加的，可选。
+        /// 这两个也是 iOS 加的，可选。
         var spokenAtMillis: Int64?
+        var isFar: Bool?
     }
 
     /// 会话信息：从别的设备拉下来的一轮里带的会话类型和开始时间（老版本、安卓端上传的没有）。
@@ -67,7 +71,7 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         let body = Payload(sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, sourceText: sourceText,
                            translatedText: translatedText, completedAtMillis: Self.millis(completedAt),
                            sessionKind: sessionKind, sessionStartedAtMillis: sessionStartedAt.map(Self.millis),
-                           spokenAtMillis: spokenAt.map(Self.millis))
+                           spokenAtMillis: spokenAt.map(Self.millis), isFar: isFar)
         return (try? encoder.encode(body)) ?? Data()
     }
 
@@ -90,11 +94,37 @@ public struct HistoryTurnRecord: Codable, Equatable, Identifiable, Sendable {
         self.init(id: id, sourceLanguage: body.sourceLanguage, targetLanguage: body.targetLanguage,
                   sourceText: body.sourceText, translatedText: body.translatedText,
                   completedAt: Date(timeIntervalSince1970: TimeInterval(body.completedAtMillis) / 1000),
-                  spokenAt: body.spokenAtMillis.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) })
+                  spokenAt: body.spokenAtMillis.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }, isFar: body.isFar)
     }
 }
 
-/// 一次会话（一次开始到结束）。
+/// 一条记录里的一段录音。只在这台手机上，不上传。
+public struct RecordingTake: Codable, Equatable, Sendable {
+    public var startedAt: Date
+    public var seconds: Double
+    /// 压好的声音文件叫什么，不带扩展名。
+    public var fileName: String
+
+    public init(startedAt: Date, seconds: Double, fileName: String) {
+        self.startedAt = startedAt
+        self.seconds = seconds
+        self.fileName = fileName
+    }
+}
+
+/// 几段拼成的一整段：额外的一条，分段都还在，能单独删。
+public struct JoinedRecording: Codable, Equatable, Sendable {
+    /// 拼的是前几段。后来又录了，就比段数少。
+    public var count: Int
+    public var seconds: Double
+
+    public init(count: Int, seconds: Double) {
+        self.count = count
+        self.seconds = seconds
+    }
+}
+
+/// 一次会话（一次开始到结束，后来点回来接着翻的也算同一条）。
 public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case faceToFace = "face_to_face"
@@ -111,8 +141,14 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
     public var turns: [HistoryTurnRecord]
     /// 所在项目（`HistoryProject.id`）；nil 是不在项目里。
     public var projectId: String?
-    /// 这台手机上存着的录音有多长（秒）；nil 是没有录音。只在本机，不上传。
+    /// 这台手机上存着的录音有多长（秒），各段加起来；nil 是没有录音。只在本机，不上传。
     public var audioSeconds: Double?
+    /// 一段一段的录音，先录的在前。以前存的没有这一项，看 `recordings`。
+    public internal(set) var takes: [RecordingTake]?
+    /// 拼好的一整段。
+    public internal(set) var joined: JoinedRecording?
+    /// 点回来接着翻，最近一句是什么时候。只在本机，不上传。
+    public internal(set) var continuedAt: Date?
 
     public init(id: String = UUID().uuidString.lowercased(), kind: Kind, createdAt: Date, title: String? = nil,
                 titleUpdatedAt: Date? = nil, turns: [HistoryTurnRecord] = [], projectId: String? = nil,
@@ -125,6 +161,37 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         self.turns = turns
         self.projectId = projectId
         self.audioSeconds = audioSeconds
+    }
+
+    /// 每一段录音。以前一条只有一段，声音存在 `<编号>.m4a`。
+    public var recordings: [RecordingTake] {
+        takes ?? audioSeconds.map { [RecordingTake(startedAt: createdAt, seconds: $0, fileName: id)] } ?? []
+    }
+
+    /// 「最近使用」按这个排、写这个时间：接着翻过的算最近那一次。
+    public var usedAt: Date { max(createdAt, continuedAt ?? createdAt) }
+
+    /// 「最近使用」那一行里的话：平时是第一句，接着翻过就是最新的一句。
+    public var recentSentence: String? { (continuedAt == nil ? turns.first : turns.last)?.sourceText }
+
+    /// 拼好整段以后，又录了几段。
+    public var newerTakes: Int { joined.map { max(0, recordings.count - $0.count) } ?? 0 }
+
+    /// 到什么时候为止：最后一句，或者最后一段录音停下的时候。录音可能比最后一句话长。
+    public var endedAt: Date {
+        let ends = turns.map(\.completedAt) + recordings.map { $0.startedAt.addingTimeInterval($0.seconds) }
+        return max(createdAt, ends.max() ?? createdAt)
+    }
+
+    /// 存档日历按开始那天放：那一次到什么时候为止。隔天又点回来接着翻的不算；一口气说过了午夜的算。
+    public func firstEnd(_ calendar: Calendar) -> Date {
+        let spans: [(Date, Date)] = turns.map { ($0.order, $0.completedAt) } + recordings.map { ($0.startedAt, $0.startedAt.addingTimeInterval($0.seconds)) }
+        var end = createdAt
+        for (from, to) in spans.sorted(by: { $0.0 < $1.0 }) {
+            guard from.timeIntervalSince(end) < 3_600 || calendar.isDate(from, inSameDayAs: createdAt) else { break }
+            end = max(end, to)
+        }
+        return end
     }
 
     /// 有一句翻译，或者有录音，才在存档里显示。
@@ -236,11 +303,21 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     /// 删过的项目。云端再推来的同一项目一律不要。
     public private(set) var projectTombstones: Set<String> = []
 
+    /// 点回来接着翻的、先录了音又接着说的几条里，这次说的是哪几句。那条在别的设备上被删了，这几句另起一条，不跟着没了，见 `rescue`。
+    private var added: [String: Set<String>] = [:]
+    /// 屏幕上这一段正往里存的那条。不存盘。
+    private var writing: String?
+    public var isWriting: Bool { writing != nil }
+    /// 删掉以后另起的那条。旧编号 → 新编号。不存盘。
+    private var renewed: [String: String] = [:]
+    /// 搬过去的句子换了编号：云端一句话的编号只能用一次。不存盘。
+    private var renewedTurns: [String: String] = [:]
+
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case sessions, outbox, tombstones, cursor, quotaExceeded, projects, projectTombstones
-        case hasFreedSpace, isFullNoticeDismissed, refusedTurns
+        case hasFreedSpace, isFullNoticeDismissed, refusedTurns, added
     }
 
     /// 老版本存的文件没有后来加的字段，按空的读。
@@ -256,6 +333,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         hasFreedSpace = try container.decodeIfPresent(Bool.self, forKey: .hasFreedSpace) ?? false
         isFullNoticeDismissed = try container.decodeIfPresent(Bool.self, forKey: .isFullNoticeDismissed) ?? false
         refusedTurns = try container.decodeIfPresent(Set<String>.self, forKey: .refusedTurns) ?? []
+        added = try container.decodeIfPresent([String: Set<String>].self, forKey: .added) ?? [:]
         settleFull()
     }
 
@@ -275,11 +353,14 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     }
 
     /// 记下一轮。会话第一次有定稿的一轮时才建（安卓端也是这样）。删掉的会话返回 false。
-    /// `projectId`：「在此项目新建翻译」开的会话，建会话时放进这个项目。
+    /// `projectId`：「在此项目新建翻译」开的会话，建会话时放进这个项目。`isAdded`：点回来接着翻的新句子。
+    /// `isKept`：这一段还没结束，这条在别处被删了，这一句也要留，见 `rescue`。
     @discardableResult
     public mutating func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
-                                projectId: String? = nil) -> Bool {
+                                projectId: String? = nil, isAdded: Bool = false, isKept: Bool = false) -> Bool {
         guard !tombstones.contains(sessionId) else { return false }
+        var turn = turn
+        if let moved = renewedTurns[turn.id] { turn.id = moved }
         var createdInProject: String?
         var earlierTitle: String?
         if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
@@ -298,6 +379,10 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
             createdInProject = projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil }
             insert(HistorySessionRecord(id: sessionId, kind: kind, createdAt: startedAt, turns: [turn], projectId: createdInProject))
         }
+        if isAdded || isKept { added[sessionId, default: []].insert(turn.id) }
+        if isAdded, let index = sessions.firstIndex(where: { $0.id == sessionId }) {
+            sessions[index].continuedAt = max(sessions[index].continuedAt ?? turn.completedAt, turn.completedAt)
+        }
         let session = sessions.first { $0.id == sessionId }
         let sessionKind = (session?.kind ?? kind) == .synced ? nil : (session?.kind ?? kind).rawValue
         outbox.append(.upsertTurn(sessionId: sessionId, turnId: turn.id,
@@ -308,19 +393,105 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         return true
     }
 
-    /// 记下这次会话在本机有一段录音。一句翻译都没有时也建会话，否则录音没地方听。删掉的会话返回 false。
+    // MARK: - 接着翻
+
+    /// 这一条现在存在哪个编号下：没被删过就是它自己。
+    public func current(_ sessionId: String) -> String { renewed[sessionId] ?? sessionId }
+
+    /// 从现在起接着往这一条里存：点回来接着翻的，或者这一段已经存了一部分。
+    public mutating func keepWriting(to sessionId: String) {
+        renewed[sessionId] = nil
+        writing = sessionId
+        trimAdded()
+    }
+
+    /// 离开了接着翻的那条。以后它在别的设备上被删，只留还没传上去的新句子。
+    public mutating func stopWriting() {
+        writing = nil
+        trimAdded()
+    }
+
+    /// 这一条被删了、后面还要往里存：换一个编号另起。已经另起过的不再换。
+    public mutating func renew(_ sessionId: String) {
+        let now = current(sessionId)
+        guard tombstones.contains(now) else { return }
+        replace(now, with: UUID().uuidString.lowercased())
+    }
+
+    private mutating func replace(_ old: String, with fresh: String) {
+        for (key, value) in renewed where value == old { renewed[key] = fresh }
+        renewed[old] = fresh
+        if writing == old { writing = fresh }
+    }
+
+    /// 传上去了、也不在屏幕上接着翻的，不用再记：以后在别处删掉就是真的不要了。
+    private mutating func trimAdded() {
+        guard !added.isEmpty else { return }
+        let waiting = localTurns
+        for (id, turns) in added where id != writing {
+            let rest = turns.intersection(waiting)
+            added[id] = rest.isEmpty ? nil : rest
+        }
+    }
+
+    /// 接着翻的那条在别的设备上被删了：旧句子跟着没了，新说的另起一条。
+    /// 还在屏幕上的，这次说的都留；已经离开的，只留云端还没收到的。
+    private mutating func rescue(_ session: HistorySessionRecord) {
+        guard let mine = added.removeValue(forKey: session.id) else { return }
+        let waiting = localTurns
+        let turns = session.turns.filter { mine.contains($0.id) && (writing == session.id || waiting.contains($0.id)) }
+        guard let startedAt = turns.map(\.order).min() else { return }
+        let fresh = UUID().uuidString.lowercased()
+        replace(session.id, with: fresh)
+        for old in turns {
+            var turn = old
+            turn.id = UUID().uuidString.lowercased()
+            for (key, value) in renewedTurns where value == old.id { renewedTurns[key] = turn.id }
+            renewedTurns[old.id] = turn.id
+            record(turn, sessionId: fresh, kind: session.kind, startedAt: startedAt, isAdded: session.continuedAt != nil, isKept: true)
+        }
+    }
+
+    /// 记下这次会话在本机有一段录音，接着翻的排在前几段后面。一句翻译都没有时也建会话，否则录音没地方听。删掉的会话返回 false。
     @discardableResult
     public mutating func addRecording(sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date, seconds: Double,
                                       projectId: String? = nil) -> Bool {
         guard !tombstones.contains(sessionId) else { return false }
-        if let index = sessions.firstIndex(where: { $0.id == sessionId }) {
-            sessions[index].audioSeconds = seconds
-        } else {
+        if !sessions.contains(where: { $0.id == sessionId }) {
             insert(HistorySessionRecord(id: sessionId, kind: kind, createdAt: startedAt,
-                                        projectId: projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil },
-                                        audioSeconds: seconds))
+                                        projectId: projectId.flatMap { id in projects.contains { $0.id == id } ? id : nil }))
         }
+        guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else { return false }
+        let name = RecordingName(sessionId: sessionId, kind: kind, startedAt: startedAt)
+        let take = RecordingTake(startedAt: startedAt, seconds: seconds, fileName: name.take)
+        var takes = sessions[index].recordings
+        // 同一段又存了一次（压到一半 App 关了，下次打开接着压）：换掉，不多出一段。
+        if let same = takes.firstIndex(where: { RecordingName(sessionId: sessionId, kind: kind, startedAt: $0.startedAt).take == name.take }) {
+            takes[same] = take
+        } else {
+            let place = (takes.lastIndex { $0.startedAt <= startedAt }).map { $0 + 1 } ?? 0
+            takes.insert(take, at: place)
+            // 插到了拼好的那几段中间：整段对不上了。
+            if let joined = sessions[index].joined, place < joined.count { sessions[index].joined = nil }
+        }
+        sessions[index].takes = takes
+        sessions[index].audioSeconds = takes.reduce(0) { $0 + $1.seconds }
         return true
+    }
+
+    /// 前 `count` 段拼成了一整段。一段没什么可拼的；拼的时候这条被删了，返回 false。
+    @discardableResult
+    public mutating func setJoined(_ sessionId: String, count: Int, seconds: Double) -> Bool {
+        guard count > 1, let index = sessions.firstIndex(where: { $0.id == sessionId }),
+              count <= sessions[index].recordings.count else { return false }
+        sessions[index].joined = JoinedRecording(count: count, seconds: seconds)
+        return true
+    }
+
+    /// 只删整段，分段留着。
+    public mutating func removeJoined(_ sessionId: String) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        sessions[index].joined = nil
     }
 
     public mutating func rename(_ sessionId: String, to title: String, at date: Date) {
@@ -335,6 +506,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         let isLocalOnly = session(sessionId)?.isLocalOnly == true
         sessions.removeAll { $0.id == sessionId }
         tombstones.insert(sessionId)
+        added[sessionId] = nil
         // 这个会话还没推上去的内容不用再推了，只推删除。
         outbox.removeAll { $0.sessionId == sessionId }
         // 从没推上去的也推：正在路上的那一批可能已经收下了。服务器没见过的会话也收删除。
@@ -352,6 +524,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         let ids = Set(sent.map(\.operationId))
         outbox.removeAll { ids.contains($0.operationId) }
         if sent.contains(where: { $0.kind == .sessionDelete }) { hasFreedSpace = quotaExceeded }
+        trimAdded()
         settleFull()
     }
 
@@ -433,6 +606,7 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         if !arrived.isEmpty {
             outbox.removeAll { $0.kind == .turnUpsert && $0.turnId.map(arrived.contains) == true }
             refusedTurns.subtract(arrived)
+            trimAdded()
         }
         dropDeleted()
         cursor = page.nextCursor
@@ -453,9 +627,11 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         guard let remote = change.session else { return }
         let sessionId = remote.id
         if remote.deletedAt != nil {
+            let deleted = session(sessionId)
             sessions.removeAll { $0.id == sessionId }
             // 别的设备删的，云端腾出了地方。本机删的推上去时已经算过。
             if tombstones.insert(sessionId).inserted { hasFreedSpace = quotaExceeded }
+            if let deleted { rescue(deleted) }
             return
         }
         if tombstones.contains(sessionId) { return }
@@ -590,6 +766,13 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     private mutating func insert(_ session: HistorySessionRecord) {
         let index = sessions.firstIndex { $0.createdAt < session.createdAt } ?? sessions.endIndex
         sessions.insert(session, at: index)
+    }
+
+    /// 菜单「最近使用」的先后：接着翻过的提到前面，其余照旧按开始时间。
+    public func recentSessions() -> [HistorySessionRecord] {
+        let visible = visibleSessions()
+        guard visible.contains(where: { $0.continuedAt != nil }) else { return visible }
+        return visible.enumerated().sorted { ($0.element.usedAt, $1.offset) > ($1.element.usedAt, $0.offset) }.map(\.element)
     }
 
     /// 列表里显示的会话：有内容的，按搜索词过滤（标题、原文、译文、语言代码，规则见 `SearchText`）。

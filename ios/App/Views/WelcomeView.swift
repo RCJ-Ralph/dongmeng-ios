@@ -150,7 +150,7 @@ struct WelcomeView: View {
         } catch is ASAuthorizationError {
             notice = "Apple 登录没有完成，请重试"
         } catch {
-            notice = app.message(for: error)
+            notice = app.loginMessage(for: error)
         }
     }
 

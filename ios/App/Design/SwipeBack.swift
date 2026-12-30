@@ -30,6 +30,8 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 struct EdgeBack: ViewModifier {
     let isOn: Bool
     let door: EdgeDoor
+    /// 先进来的只有底色、键和标题（见 `LateContent`）：不用等画面稳，松手就滑。
+    var isLight = false
     /// 里面又推进了一页时，左滑归导航栈。
     let isFirst: () -> Bool
     let onBack: () -> Void
@@ -37,7 +39,7 @@ struct EdgeBack: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if isOn {
             content
-                .background(EdgeBackHook(door: door, isFirst: isFirst, onBack: onBack).accessibilityHidden(true))
+                .background(EdgeBackHook(door: door, isLight: isLight, isFirst: isFirst, onBack: onBack).accessibilityHidden(true))
                 // 透明的底，系统才把下面的菜单一直画着；页面自己有底，不划开看不到。
                 .presentationBackground(.clear)
         } else {
@@ -47,9 +49,19 @@ struct EdgeBack: ViewModifier {
 }
 
 /// 整页进出的门。页面自己画进出，所以盖上来、收走都不要系统那一下从下往上的动画：用 `still`。
-@MainActor
+@MainActor @Observable
 final class EdgeDoor {
-    fileprivate weak var hook: EdgeBackHook.Hook?
+    @ObservationIgnored fileprivate weak var hook: EdgeBackHook.Hook?
+    /// 进来停稳了：里面的可以出来了。
+    private(set) var isSettled = false
+    /// 点开它的那一下，手指是什么时候松的。
+    static var asked = 0.0
+
+    fileprivate func settle() {
+        guard !isSettled else { return }
+        RowTrace.note("停")
+        isSettled = true
+    }
 
     /// 往右退出去，走完再做 `action`。连点两下只退一次。不是从菜单点开的，直接做。
     func leave(_ action: @escaping () -> Void) {
@@ -65,10 +77,16 @@ final class EdgeDoor {
 
 private struct EdgeBackHook: UIViewRepresentable {
     let door: EdgeDoor
+    let isLight: Bool
     let isFirst: () -> Bool
     let onBack: () -> Void
 
-    func makeUIView(context: Context) -> Hook { Hook() }
+    func makeUIView(context: Context) -> Hook {
+        let hook = Hook()
+        hook.isLight = isLight
+        hook.door = door
+        return hook
+    }
 
     func updateUIView(_ hook: Hook, context: Context) {
         door.hook = hook
@@ -79,15 +97,16 @@ private struct EdgeBackHook: UIViewRepresentable {
     final class Hook: UIView, UIGestureRecognizerDelegate {
         var isFirst: () -> Bool = { false }
         var onBack: () -> Void = {}
+        var isLight = false
+        weak var door: EdgeDoor?
         private weak var page: UIViewController?
         private var isLeaving = false
         /// 手指按住时画面已经离左边多远：弹回去的途中又划，从那里接着走。
         private var grabbed: CGFloat = 0
         /// 进来之前先等页面排好，见 `enter`。
         private var starter: CADisplayLink?
-        private var firstTick = 0.0
+        private var asked = 0.0
         private var lastTick = 0.0
-        private var ticks = 0
         private var steady = 0
         private var width: CGFloat = 0
         private weak var shield: EdgeShield?
@@ -101,7 +120,12 @@ private struct EdgeBackHook: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard let window, page == nil, let found = presented else { return }
+            guard let window, page == nil else { return }
+            guard let found = presented else {
+                // 不是盖上来的（截图时直接摆着）：没有进来这一下，里面的马上出来。
+                DispatchQueue.main.async { [weak door] in door?.settle() }
+                return
+            }
             page = found
             // 底下的菜单还画着，旁白只读这一页。
             found.view.superview?.accessibilityViewIsModal = true
@@ -136,6 +160,8 @@ private struct EdgeBackHook: UIViewRepresentable {
             wait.fillMode = .both
             wait.isRemovedOnCompletion = false
             view.layer.add(wait, forKey: "edge.enter")
+            asked = isLight ? EdgeDoor.asked : CACurrentMediaTime()
+            if isLight { RowTrace.note("盖") }
             let link = CADisplayLink(target: self, selector: #selector(tick))
             link.add(to: .main, forMode: .common)
             starter = link
@@ -144,18 +170,44 @@ private struct EdgeBackHook: UIViewRepresentable {
             }
         }
 
-        /// 连着两帧都按时到，就是主线程空出来了。一直不稳也最多等三十帧、三秒：
-        /// 刚卡完那一帧不能开始，剩下的活会接着把画面挡住。
+        /// 连着两帧都按时到，就是主线程空出来了，开始滑。
+        /// 等了 1 秒还不稳就直接显示，不滑：再等，人会以为没点上；这时候滑，画面也会一跳一跳。
         @objc private func tick() {
-            let now = CACurrentMediaTime(), gap = now - lastTick
+            if isLight { return start() }
+            #if DEBUG || PREVIEW_BYPASS
+            // 界面测试用：一直不稳。
+            if UserDefaults.standard.bool(forKey: "LTEdgeBusy") { Thread.sleep(forTimeInterval: 0.06) }
+            #endif
+            let isFirst = lastTick == 0, now = CACurrentMediaTime(), gap = now - (isFirst ? asked : lastTick)
             lastTick = now
-            if firstTick == 0 { firstTick = now; return }
-            ticks += 1
-            steady = gap < 0.05 ? steady + 1 : 0
-            guard steady > 1 || ticks > 30 || now - firstTick > 3 else { return }
+            steady = gap < 0.05 && !isFirst ? steady + 1 : 0
+            let isLate = now - asked > EdgeMotion.patience
+            guard steady > 1 || isLate else { return }
             starter?.invalidate()
             starter = nil
-            if let view = page?.view, !isLeaving { slideIn(view) }
+            guard let view = page?.view, !isLeaving else { return }
+            EdgeTrace.note(String(format: "等%.2f隔%.2f", now - asked, gap))
+            if steady > 1 { slideIn(view) } else { showNow(view) }
+        }
+
+        /// 很轻的那种：第一遍排好、交出去了就滑，不看主线程忙不忙。滑是系统在画，主线程忙也不会一跳一跳。
+        /// 只有从松手算起已经过了 1 秒的，直接显示。
+        private func start() {
+            guard let view = page?.view, !isLeaving else { return }
+            cover(view)
+            starter?.invalidate()
+            starter = nil
+            let late = CACurrentMediaTime() - asked
+            EdgeTrace.note(String(format: "松%.3f", late))
+            RowTrace.note("滑")
+            if late > EdgeMotion.patience { showNow(view) } else { slideIn(view) }
+        }
+
+        private func showNow(_ view: UIView) {
+            EdgeTrace.watch(view, "直接", for: 0.1)
+            view.layer.removeAnimation(forKey: "edge.enter")
+            shield?.removeFromSuperview()
+            door?.settle()
         }
 
         private func slideIn(_ view: UIView) {
@@ -181,12 +233,15 @@ private struct EdgeBackHook: UIViewRepresentable {
             EdgeTrace.watch(view, "进", for: time)
             view.layer.add(motion, forKey: "edge.enter")
             shield?.isWaiting = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak shield] in shield?.removeFromSuperview() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak self, weak shield] in
+                shield?.removeFromSuperview()
+                if let self, !isLeaving { door?.settle() }
+            }
         }
 
         /// 画面还在往里走，点按却已经照停稳以后的位置算，点到的不是眼前看见的：走完之前先挡住。
         private func cover(_ view: UIView) {
-            guard !isLeaving, starter != nil, let room = view.superview else { return }
+            guard !isLeaving, starter != nil, shield == nil, let room = view.superview else { return }
             let shield = EdgeShield(frame: room.bounds)
             shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             room.addSubview(shield)
@@ -308,6 +363,14 @@ private enum EdgeMotion {
     static let slide = 0.36
     /// 「减弱动态效果」开着时不滑，淡进淡出，和别处的 `LT.Motion.quick` 一样长。
     static let fade = 0.2
+    /// 进来之前最多等画面稳多久。界面测试用 `-LTEdgePatience 30`：测试机慢，忙起来自己就超过 1 秒，量不到「忙的时候也滑」。
+    static var patience: Double {
+        #if DEBUG || PREVIEW_BYPASS
+        let seconds = UserDefaults.standard.double(forKey: "LTEdgePatience")
+        if seconds > 0 { return seconds }
+        #endif
+        return 1
+    }
 
     static var isStill: Bool {
         #if DEBUG || PREVIEW_BYPASS

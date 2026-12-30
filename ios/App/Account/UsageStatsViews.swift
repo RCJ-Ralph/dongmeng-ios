@@ -308,7 +308,7 @@ struct StatsWeekChart: View {
                     .foregroundStyle(highlight == index ? LT.Color.text : LT.Color.secondary)
                     .frame(height: 20 * u)
                     .offset(x: (CGFloat(index) * column + 5) * u, y: 101 * u)
-                Button { onTap(index) } label: {
+                Button { TapGuard.tap { onTap(index) } } label: {
                     Color.clear.frame(width: column * u, height: 120 * u).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

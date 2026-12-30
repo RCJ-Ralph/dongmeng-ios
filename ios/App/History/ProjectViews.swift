@@ -203,14 +203,17 @@ struct ProjectsScreen: View {
             .environment(\.archiveUnit, u)
             .environment(\.archiveMicBusy, micBusy)
         }
-        .modifier(EdgeBack(isOn: initialProject != nil, door: door, isFirst: { path.isEmpty }, onBack: onClose))
+        .modifier(EdgeBack(isOn: initialProject != nil, door: door, isLight: true, isFirst: { path.isEmpty }, onBack: onClose))
         .preferredColorScheme(.dark)
-        .task { await store.sync() }
+        // 滑进来的时候不添别的活。
+        .task(id: isIn) { if isIn { await store.sync() } }
     }
+
+    private var isIn: Bool { initialProject == nil || door.isSettled }
 
     @ViewBuilder private var firstPage: some View {
         if let initialProject {
-            ProjectPage(store: store, projectId: initialProject, onBack: { door.leave { EdgeDoor.still(onClose) } },
+            ProjectPage(store: store, projectId: initialProject, door: door, onBack: { door.leave { EdgeDoor.still(onClose) } },
                         onNewTranslation: { project in door.leave { onNewTranslation(project) } }) { show(.record($0)) }
         } else {
             ProjectListPage(store: store, onClose: onClose) { show(.project($0)) }
@@ -389,7 +392,7 @@ struct ProjectListPage: View {
                     } else {
                         ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                             if index > 0 { ProjectDivider(leading: 90) }
-                            Button { open(project.id) } label: {
+                            Button { TapGuard.tap { open(project.id) } } label: {
                                 ProjectListRow(project: project, count: store.library.sessions(inProject: project.id).count)
                             }
                             .buttonStyle(ProjectRowPressStyle())
@@ -462,6 +465,8 @@ private struct ProjectListRow: View {
 struct ProjectPage: View {
     @ObservedObject var store: HistoryStore
     let projectId: String
+    /// 从菜单直接点开的：停稳了里面的才出来，见 `LateContent`。
+    var door: EdgeDoor?
     /// 从菜单直接点开的，返回就关掉整页；不给就退一页。
     var onBack: (() -> Void)?
     var onNewTranslation: (HistoryProject) -> Void
@@ -501,8 +506,12 @@ struct ProjectPage: View {
 
     private var found: (project: HistoryProject, records: [ArchiveEntry])? {
         guard let project = store.library.project(projectId) else { return nil }
-        return (project, store.library.sessions(inProject: projectId).map { ArchiveData.entry($0, project: project) })
+        guard isIn else { return (project, []) }
+        return (project, store.projectPrep.page(projectId) ?? ArchiveData.records(inProject: projectId, of: store.library))
     }
+
+    /// 停稳了，也备好了。
+    private var isIn: Bool { door.map { $0.isSettled && store.projectPrep.working != projectId } ?? true }
 
     private func goBack() {
         if let onBack { onBack() } else { dismiss() }
@@ -515,45 +524,47 @@ struct ProjectPage: View {
     private func page(_ project: HistoryProject, _ records: [ArchiveEntry]) -> some View {
         let barBottom = projectBarBottom(u)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                // 分组标题顶 117，卡片顶 148。
-                ProjectSectionTitle(text: "项目设置")
-                    .edgeBlurred()
-                    .padding(.top, 117 * u - barBottom)
-                ProjectCard {
-                    Button { editing = true } label: { ProjectValueRow(title: "默认语言", value: project.languageSummary) }
-                        .buttonStyle(ProjectRowPressStyle())
-                        .accessibilityIdentifier("project.languages")
-                }
-                .padding(.top, (148 - 117 - 17 * 1.2) * u)
-                // 说明（正文/说明文字 16 / 1.5）紧贴卡片下 3（原稿术语表说明 305 = 卡片底 302 + 3）。
-                ProjectFootnote(text: "在这个项目里新建翻译时，自动用这对语言", size: 16, lineHeight: 1.5)
-                    .edgeBlurred()
-                    .padding(.top, 3 * u)
-                // 「记录 · 3 条」离说明底 31（原稿 384 - 353），记录卡片离标题顶 32（416 - 384）。
-                ProjectSectionTitle(text: "记录 · \(records.count) 条")
-                    .edgeBlurred()
-                    .padding(.top, 31 * u)
-                ProjectCard(isShort: records.count <= 12) {
-                    if records.isEmpty {
-                        ProjectEmptyNote(text: "还没有记录。在记录详情的「…」里选「移到项目」，或者点下面的按钮在这个项目里新建翻译。")
-                    } else {
-                        ForEach(Array(records.enumerated()), id: \.element.id) { index, entry in
-                            if index > 0 { ProjectDivider(leading: 26) }
-                            Button { openRecord(entry.id) } label: { ProjectRecordRow(entry: entry, now: store.now) }
-                                .buttonStyle(ProjectRowPressStyle())
-                                .accessibilityIdentifier("project.record")
-                                .edgeBlurred(records.count > 12)
+            LateContent(isIn: isIn, fades: door != nil) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // 分组标题顶 117，卡片顶 148。
+                    ProjectSectionTitle(text: "项目设置")
+                        .edgeBlurred()
+                        .padding(.top, 117 * u - barBottom)
+                    ProjectCard {
+                        Button { editing = true } label: { ProjectValueRow(title: "默认语言", value: project.languageSummary) }
+                            .buttonStyle(ProjectRowPressStyle())
+                            .accessibilityIdentifier("project.languages")
+                    }
+                    .padding(.top, (148 - 117 - 17 * 1.2) * u)
+                    // 说明（正文/说明文字 16 / 1.5）紧贴卡片下 3（原稿术语表说明 305 = 卡片底 302 + 3）。
+                    ProjectFootnote(text: "在这个项目里新建翻译时，自动用这对语言", size: 16, lineHeight: 1.5)
+                        .edgeBlurred()
+                        .padding(.top, 3 * u)
+                    // 「记录 · 3 条」离说明底 31（原稿 384 - 353），记录卡片离标题顶 32（416 - 384）。
+                    ProjectSectionTitle(text: "记录 · \(records.count) 条")
+                        .edgeBlurred()
+                        .padding(.top, 31 * u)
+                    ProjectCard(isShort: records.count <= 12) {
+                        if records.isEmpty {
+                            ProjectEmptyNote(text: "还没有记录。在记录详情的「…」里选「移到项目」，或者点下面的按钮在这个项目里新建翻译。")
+                        } else {
+                            ForEach(Array(records.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 { ProjectDivider(leading: 26) }
+                                Button { TapGuard.tap { openRecord(entry.id) } } label: { ProjectRecordRow(entry: entry, now: store.now) }
+                                    .buttonStyle(ProjectRowPressStyle())
+                                    .accessibilityIdentifier("project.record")
+                                    .edgeBlurred(records.count > 12)
+                            }
                         }
                     }
+                    .padding(.top, (32 - 17 * 1.2) * u)
+                    // 按钮顶 714 = 记录卡片底 692 + 22。
+                    NewInProjectButton { onNewTranslation(project) }
+                        .edgeBlurred()
+                        .padding(.top, 22 * u)
                 }
-                .padding(.top, (32 - 17 * 1.2) * u)
-                // 按钮顶 714 = 记录卡片底 692 + 22。
-                NewInProjectButton { onNewTranslation(project) }
-                    .edgeBlurred()
-                    .padding(.top, 22 * u)
+                .padding(.bottom, 40 * u)
             }
-            .padding(.bottom, 40 * u)
         }
         .scrollIndicators(.hidden)
         .edgeHeader(.projects(u)) {

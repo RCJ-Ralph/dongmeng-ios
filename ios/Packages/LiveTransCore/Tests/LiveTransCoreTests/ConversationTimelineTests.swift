@@ -45,6 +45,34 @@ final class ConversationTimelineTests: XCTestCase {
         XCTAssertTrue(timeline.audio(a, data: Data([99])).isEmpty)
     }
 
+    /// 一人一只耳机：两边各排各的，不等对方那句翻完（2026-12-30 Ralph 定）。
+    func testSplitSidesDoNotWaitForEachOther() {
+        var timeline = ConversationTimeline()
+        let a = UUID(), b = UUID(), c = UUID()
+        timeline.begin(a, side: .near)
+        timeline.begin(b, side: .far)
+        timeline.begin(c, side: .near)
+        XCTAssertTrue(timeline.audio(b, data: Data([1])).isEmpty)
+        XCTAssertEqual(timeline.split(true).map(\.data), [Data([1])], "换成一人一只，等着的马上念")
+        XCTAssertEqual(timeline.audio(b, data: Data([2])).map(\.data), [Data([2])])
+        XCTAssertTrue(timeline.audio(c, data: Data([3])).isEmpty, "同一个人说的还是按先后")
+        XCTAssertTrue(timeline.finish(b).isEmpty)
+        XCTAssertEqual(timeline.finish(a).map(\.data), [Data([3])])
+        XCTAssertTrue(timeline.split(false).isEmpty)
+    }
+
+    /// 念到一半换回来：念开头的那句接着念完，后面的又按先后。
+    func testSpokenTurnGoesOnAfterSplitting() {
+        var timeline = ConversationTimeline()
+        let a = UUID(), b = UUID()
+        timeline.begin(a, side: .near)
+        timeline.begin(b, side: .far)
+        _ = timeline.split(true)
+        XCTAssertFalse(timeline.audio(b, data: Data([1])).isEmpty)
+        _ = timeline.split(false)
+        XCTAssertEqual(timeline.audio(b, data: Data([2])).map(\.data), [Data([2])])
+    }
+
     func testWaitingLineKeepsItsIdentityWhenTextArrives() throws {
         var timeline = ConversationTimeline()
         let a = UUID()

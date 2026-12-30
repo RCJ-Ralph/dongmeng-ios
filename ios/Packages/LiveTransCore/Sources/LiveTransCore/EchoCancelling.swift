@@ -2,13 +2,16 @@ import Foundation
 
 /// 面对面收音时要不要开 iPhone 自带的回声消除（2026-12-29 Ralph 定要做）。
 public enum EchoCancelling {
-    /// 只有手机自己外放时才要。戴着耳机话筒听不到译文，而且开了以后两只耳朵可能分不开，
-    /// 「译文只进对方那只耳朵」就没了。
-    public static func isNeeded(headphones: Bool) -> Bool { !headphones }
-
-    /// 插上、拔掉耳机以后，正开着的收音要不要换一种重开。`isOn`：现在是照外放开的。
-    public static func needsRestart(isOn: Bool, headphones: Bool) -> Bool {
-        isOn != isNeeded(headphones: headphones)
+    /// 手机自己外放时要。有线耳机「只有我戴」时，我的译文也从手机扬声器出来，要（2026-12-30 Ralph 定）；
+    /// 「一人一只」扬声器不出声，不开，开了两只耳朵可能分不开。
+    /// 蓝牙的先不开，免得变成电话音质：真机确认音质没变差再开。
+    /// `sharesSpeaker`：连着耳机，扬声器也会出声。
+    public static func isNeeded(on output: SpeechOutput, sharesSpeaker: Bool) -> Bool {
+        switch output {
+        case .phone: true
+        case .wired: sharesSpeaker
+        case .bluetooth: false
+        }
     }
 
     /// 只数最近这么多秒里停的。
@@ -16,6 +19,41 @@ public enum EchoCancelling {
 
     /// 开着回声消除时引擎一直停，就不消了：先保证话筒收得到声音。`stops`：最近 `window` 秒里停了几次。
     public static func givesUp(stops: Int) -> Bool { stops > 5 }
+
+    /// 外放又没有回声消除：有人按着话筒时不念，新到的等松手再按顺序念，不然念出来的会被话筒收进去再翻一遍。
+    /// 讨论、短频快一样（2026-12-30 Ralph 定）。
+    public static func mustYield(isCancelling: Bool, headphones: @autoclosure () -> Bool) -> Bool {
+        !isCancelling && !headphones()
+    }
+}
+
+/// 手机现在接着什么出声。
+public enum SpeechOutput: Equatable, Sendable { case phone, wired, bluetooth }
+
+/// 当音箱用的蓝牙设备。系统分不出蓝牙音箱和蓝牙耳机，让用户自己说；按设备记住，只存在这台手机里（2026-12-30 Ralph 定）。
+public enum LoudDevices {
+    public static let key = "loudDevices"
+
+    /// 同一台设备放音乐和打电话是两个编号，只差最后一段。
+    static func name(_ id: String) -> String {
+        guard let dash = id.lastIndex(of: "-"), ["tacl", "tsco"].contains(id[id.index(after: dash)...].lowercased()) else { return id }
+        return String(id[..<dash])
+    }
+
+    public static func contains(_ id: String, in defaults: UserDefaults = .standard) -> Bool {
+        (defaults.stringArray(forKey: key) ?? []).contains(name(id))
+    }
+
+    public static func set(_ id: String, isLoud: Bool, in defaults: UserDefaults = .standard) {
+        let rest = (defaults.stringArray(forKey: key) ?? []).filter { $0 != name(id) }
+        defaults.set(isLoud ? rest + [name(id)] : rest, forKey: key)
+    }
+}
+
+/// 「只有我戴」时我的译文从手机扬声器放给对方听，音量太小对方听不见。
+public enum SpeakerVolume {
+    /// 低于两成才提醒，每次连接最多一次（2026-12-30 Ralph 定）。
+    public static func isTooLow(_ volume: Float) -> Bool { volume < 0.2 }
 }
 
 /// 正出声的引擎自己停了，没念完的要不要接着念。
@@ -73,12 +111,15 @@ public struct SpeechBacklog: Sendable {
 
     /// 换地方：剩下的都换新号，原来那边再来的「放完了」不算数。
     public mutating func renew() -> [Item] {
-        let rest = items
-        items = []
-        return rest.map { add($0.samples, speaker: $0.speaker, line: $0.line, turn: $0.turn) }
+        items = items.map { old in
+            lastID += 1
+            return Item(id: lastID, samples: old.samples, speaker: old.speaker, line: old.line, turn: old.turn)
+        }
+        return items
     }
 
-    /// 正念着的那一轮不念了，后面几轮留下，都换新号。返回要重新排的。
+    /// 正念着的那一轮不念了，也不补念；后面几轮留下，都换新号。返回要重新排的。
+    /// 同一轮里已经排着的后几句分不出从哪一块开始，留下会冒出半句，一起不要。
     public mutating func skip() -> [Item] {
         let turn = playing
         items.removeAll { $0.turn == turn }

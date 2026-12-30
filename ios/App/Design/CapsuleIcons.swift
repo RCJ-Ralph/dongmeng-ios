@@ -84,7 +84,8 @@ struct CapsuleIcon: View {
         ]
         case .planEnding: Self.calendar + ["M12 13.2L12 15.6", "M12 18.4L12.01 18.4"]
         case .planEnded: Self.calendar + ["M14 14L10 18", "M10 14L14 18"]
-        case .micOff, .wifiOff, .alert, .spinner, .usage: []
+        case .volumeLow: ["M11 5L6 9L2 9L2 15L6 15L11 19Z", "M15.54 8.46C17.49 10.41 17.49 13.59 15.54 15.54"]
+        case .micOff, .wifiOff, .alert, .spinner, .usage, .headphones: []
         }
     }
 

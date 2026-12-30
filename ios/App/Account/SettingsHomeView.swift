@@ -21,10 +21,11 @@ struct SettingsHomeView: View {
     @State private var showUsage = false
     @AppStorage(SoloVoice.key) private var speaksSolo = true
     @AppStorage(DuoTalk.leftKey) private var isLeftHanded = false
+    @AppStorage(HeadphoneUse.key) private var headphoneUse = HeadphoneUse.onlyMe
 
     private typealias L = SettingsMetrics
 
-    enum Destination: Hashable { case profile, custom, security, about }
+    enum Destination: Hashable { case profile, custom, headphones, security, about }
 
     var body: some View {
         GeometryReader { proxy in
@@ -69,6 +70,12 @@ struct SettingsHomeView: View {
                             SettingsDivider()
                             SettingsToggleRow(title: "短频快用左手", icon: AnyView(FigmaIcon.hand()), isOn: $isLeftHanded)
                                 .accessibilityIdentifier("settings.leftHand")
+                            SettingsDivider()
+                            NavigationLink(value: Destination.headphones) {
+                                SettingsRow(title: "面对面戴耳机", value: headphoneUse.title, icon: AnyView(HeadphoneIcon(color: LT.Color.text)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.headphones")
                         }
                         SettingsSection(title: "隐私与安全") {
                             NavigationLink(value: Destination.security) {
@@ -105,6 +112,7 @@ struct SettingsHomeView: View {
                     switch destination {
                     case .profile: AccountSettingsPage(model: model, onDeleted: { dismiss() })
                     case .custom: CustomPage(store: app.preferences)
+                    case .headphones: HeadphonePage(phones: app.translator.headphones)
                     case .security: AccountSecurityPage(model: model)
                     case .about: AppAboutPage()
                     }

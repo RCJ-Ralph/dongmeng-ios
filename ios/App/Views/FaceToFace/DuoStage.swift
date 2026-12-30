@@ -252,8 +252,8 @@ private struct TalkEndingKey: EnvironmentKey {
     static let defaultValue: Double = TalkTurn.ending
 }
 
-private struct VoicedLineKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
+private struct VoicedLinesKey: EnvironmentKey {
+    static let defaultValue: Set<UUID> = []
 }
 
 extension EnvironmentValues {
@@ -269,9 +269,9 @@ extension EnvironmentValues {
         set { self[TalkEndingKey.self] = newValue }
     }
 
-    /// 短频快里正在念译文的那一句；别的时候是 nil。
-    var voicedLine: UUID? {
-        get { self[VoicedLineKey.self] }
-        set { self[VoicedLineKey.self] = newValue }
+    /// 短频快里正在念译文的那几句；别的时候是空的。
+    var voicedLines: Set<UUID> {
+        get { self[VoicedLinesKey.self] }
+        set { self[VoicedLinesKey.self] = newValue }
     }
 }

@@ -207,4 +207,96 @@ final class SwitchAccountUITests: XCTestCase {
         checkHome()
         wait("换了人，清掉了") { self.ledger == "归乙 登录乙 没同步0 录音无 文件无" }
     }
+
+    // MARK: - 没保存就关掉的句子
+
+    private func reopen(_ args: [String] = []) {
+        app.terminate()
+        launch(["-LTKeeps", "again"] + args)
+    }
+
+    private func checkLedger(_ text: String, _ note: String) {
+        XCTAssertTrue(part("debug.ledger").waitForExistence(timeout: 40))
+        wait(note) { self.ledger == text }
+    }
+
+    /// 留底和存档里各有哪几段。
+    private var talks: String { part("debug.ledger").value as? String ?? "" }
+
+    /// 单向、面对面说了没保存，App 就被关掉：再打开直接在存档里，不问。各一条，句数、时间、项目照原来的；再开几次也只有一份。
+    func testUnsavedLinesAreSavedNextTime() {
+        for project in [false, true] {
+            launch(["-LTKeeps", "new", "-LTLeftover", "both"] + (project ? ["-LTLeftoverProject", "pending"] : []))
+            checkLedger("归甲 登录甲 没同步5 录音无 文件无", "屏幕上 5 句")
+            let before = talks
+            XCTAssertTrue(before.hasPrefix("留底[face_to_face3句@") && before.contains(",solo2句@") && before.hasSuffix(" 存档[]"), before)
+            XCTAssertEqual(before.components(separatedBy: project ? "#测试项目" : "#无").count, 3, before)
+            Thread.sleep(forTimeInterval: 3)
+            let kept = before.replacingOccurrences(of: "留底[", with: "留底[] 存档[").replacingOccurrences(of: "] 存档[]", with: "]")
+            for _ in 0..<3 {
+                reopen()
+                checkLedger("归甲 登录甲 没同步5 录音无 文件无", "还是 5 句")
+                XCTAssertEqual(talks, kept)
+                checkHome()
+                XCTAssertEqual(app.alerts.count, 0)
+                XCTAssertFalse(dialog.exists, "不弹窗")
+            }
+            app.terminate()
+        }
+    }
+
+    /// 只是切出去再回来：不存，屏幕上的照旧。
+    func testLeavingAndComingBackSavesNothing() {
+        launch(["-LTKeeps", "new", "-LTLeftover", "both"])
+        checkLedger("归甲 登录甲 没同步5 录音无 文件无", "屏幕上 5 句")
+        let before = talks
+        XCTAssertTrue(before.hasSuffix(" 存档[]"), before)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20) || app.state == .runningBackgroundSuspended)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        checkLedger("归甲 登录甲 没同步5 录音无 文件无", "还是 5 句")
+        XCTAssertEqual(talks, before)
+    }
+
+    /// 换一个人登录：上次没保存的也算进句数；答应了就一起清掉，再打开也没有。
+    func testUnsavedLinesFollowTheAccount() {
+        openLogin(["-LTKeeps", "new", "-LTLeaves", "3", "-LTLeftover", "solo"])
+        app.terminate()
+        openLogin(["-LTKeeps", "again", "-LTLogin", "other"])
+        XCTAssertEqual(ledger, "归甲 登录甲 没同步5 录音无 文件无", "3 句加上次没保存的 2 句，只算一遍")
+        signIn(byEmail: false)
+        XCTAssertTrue(dialog.waitForExistence(timeout: 20))
+        XCTAssertTrue(says("5 句翻译尚未同步"))
+        answer("仍然登录")
+        checkHome()
+        wait("换了人，清掉了") { self.ledger == "归乙 登录乙 没同步0 录音无 文件无" }
+        XCTAssertEqual(talks, "留底[] 存档[]")
+        reopen()
+        checkLedger("归乙 登录乙 没同步0 录音无 文件无", "没有上一个人的")
+        XCTAssertEqual(talks, "留底[] 存档[]")
+    }
+
+    // MARK: - 登录没回应
+
+    /// 服务器一直不回和真的没网，说法不一样；两种登录都是。说完停在原来那一页，还能再点。
+    func testTimeoutIsNotBlamedOnTheNetwork() {
+        let timeout = "登录响应超时，请重试", offline = "网络不可用"
+        for (kind, right, wrong) in [("timeout", timeout, offline), ("offline", offline, timeout)] {
+            openLogin(["-LTLogin", kind])
+            signIn(byEmail: false)
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 20), "\(kind)：Apple 登录没成功要说")
+            XCTAssertTrue(alert.staticTexts[right].exists || alert.label == right, "\(kind)：实际「\(alert.label)」")
+            XCTAssertFalse(alert.staticTexts[wrong].exists)
+            alert.buttons.firstMatch.tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+            wait("登录页能点") { app.buttons["通过邮箱继续"].isHittable }
+            signIn(byEmail: true)
+            XCTAssertTrue(app.staticTexts[right].waitForExistence(timeout: 20), "\(kind)：邮箱登录没成功要说")
+            XCTAssertFalse(app.staticTexts[wrong].exists)
+            XCTAssertTrue(app.buttons["登录"].isEnabled, "还能再点")
+            app.terminate()
+        }
+    }
 }

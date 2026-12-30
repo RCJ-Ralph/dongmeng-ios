@@ -4,6 +4,12 @@ import Foundation
 public enum TalkTurn {
     /// 按住不到这么久算误碰，不出句子，也不送去翻译。
     public static let minimum: TimeInterval = 0.2
+    /// 收到的声音够一句，不是误碰。
+    public static func isSaid(samples: Int) -> Bool { samples >= Int(minimum * Double(AudioFormat.sampleRate)) }
+    /// 点了「结束并保存」，正在翻的最后一句最多等这么久（2026-12-30 Ralph 定，原来 5 秒）。系统先收回后台时间的话，以系统为准。
+    public static let lastWait: TimeInterval = 20
+    /// 单向翻译说到一半停下时补多久安静，让服务器把那半句收尾。
+    public static let hush: TimeInterval = 1.5
     /// 锁住以后，连续这么久没人说话，蓝边开始收短。
     public static let quiet: TimeInterval = 30
     /// 蓝边收短要这么久，收完就结束；途中又有人说话就恢复整圈。

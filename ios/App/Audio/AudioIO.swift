@@ -1,5 +1,6 @@
 import AVFoundation
 import LiveTransCore
+import os
 
 /// 麦克风收音：把硬件格式转换成 16 kHz 单声道 PCM16 交给回调。
 final class AudioCapture {
@@ -11,19 +12,11 @@ final class AudioCapture {
     private(set) var cancelsEcho = false
     /// 开着回声消除时，译文接到这条线上放。
     private(set) var line: SpeechLine?
+    /// 同上，连着有线耳机时用的两条。
+    private(set) var ears: EarLine?
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16,
                                        sampleRate: Double(AudioFormat.sampleRate),
                                        channels: 1, interleaved: true)!
-    /// 在音频线程上回调。
-    var onSamples: (([Int16]) -> Void)?
-
-    func start() throws {
-        try start { [weak self, onSamples] converter in
-            { buffer, _ in
-                if let samples = self?.convert(buffer, using: converter) { onSamples?(samples) }
-            }
-        }
-    }
 
     /// 只有按住说话的那几段送去翻译；录音开着时，整条麦克风的声音都交给 `recorder`。
     /// `cancelsEcho`：把手机喇叭里正在念的译文从收到的声音里去掉。
@@ -67,6 +60,9 @@ final class AudioCapture {
         let line = SpeechLine(engine: engine)
         line.wire()
         self.line = line
+        let ears = EarLine(engine: engine)
+        ears.wire()
+        self.ears = ears
     }
 
     static var now: TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
@@ -166,9 +162,26 @@ final class ConversationMicrophone {
     /// 这段对话里开成过；后来再开不成，多半是暂时的，照平时那样过一会儿再试。
     private var hasCancelledEcho = false
     /// 电话、闹钟正占着麦克风。
-    private(set) var isInterrupted = false
+    private(set) var isInterrupted = false {
+        didSet {
+            guard isInterrupted != oldValue else { return }
+            if EchoFix.dropsLateSpeech { player.isBlocked = isInterrupted }
+            onInterruption?()
+        }
+    }
+    /// 被占了，或者又还回来了。
+    var onInterruption: (() -> Void)?
     private var interruption: NSObjectProtocol?
     private var restart: (() -> Void)?
+    private var reroute: (() -> Void)?
+    /// 单向翻译关了「念出译文」就不出声，没有回声要消，照平时那样收。
+    var speaks = true {
+        didSet { if speaks != oldValue { reroute?() } }
+    }
+    /// 面对面连着耳机「只有我戴」：我的译文从手机扬声器出来，有线的要消回声。
+    var sharesSpeaker = false {
+        didSet { if sharesSpeaker != oldValue { reroute?() } }
+    }
     private var isStopped = false
     /// 正在原来的引擎上接着开。
     private var isReopening = false
@@ -176,6 +189,13 @@ final class ConversationMicrophone {
     private var stops: [Double] = []
     /// 这一段对话里开成过：后来再开不成，多半是暂时的。
     private(set) var hasOpened = false
+    /// 开着时有没有在消回声；关着、还没开好是 nil。
+    private(set) var isCancelling: Bool?
+    /// 外放的译文会被收进去。还没开好时看这段对话是不是已经不消回声了：是的话一按下就不念，不用等开好才断。
+    var hearsSpeaker: Bool {
+        if let isCancelling { return !isCancelling }
+        return avoidsEchoCancelling || EchoFix.neverCancels || !AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
+    }
     var onOpen: (() -> Void)?
 
     init(recorder: AudioRecorder, player: TTSPlayer) {
@@ -206,7 +226,8 @@ final class ConversationMicrophone {
         let capture = AudioCapture()
         let turns = self.turns
         let recorder = self.recorder
-        let mayCancel = !avoidsEchoCancelling
+        let mayCancel = speaks && !avoidsEchoCancelling && !EchoFix.neverCancels
+        let sharesSpeaker = self.sharesSpeaker
         self.capture = capture
         let receive: @Sendable (UUID, [Int16], Bool) -> Void = { id, samples, last in
             DispatchQueue.main.async { onAudio(id, samples, last) }
@@ -214,11 +235,11 @@ final class ConversationMicrophone {
         let start = DispatchWorkItem { @Sendable [weak self] in
             do {
                 // 还是照外放消回声开着的：原样接着用。换回平时的模式再换过来，路线要变两次，刚开的引擎又会被停。
-                var cancels = mayCancel && EchoFix.keepsMode && AudioSessionSetup.isReadyForEcho()
+                var cancels = mayCancel && EchoFix.keepsMode && AudioSessionSetup.isReadyForEcho(sharesSpeaker: sharesSpeaker)
                 if !cancels {
                     try AudioSessionSetup.configure()
                     // 路线要等音频会话打开才看得准。
-                    cancels = mayCancel && EchoCancelling.isNeeded(headphones: AudioSessionSetup.usesHeadphones)
+                    cancels = mayCancel && AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
                     if cancels { AudioSessionSetup.beginEchoCancelling() }
                 }
                 try capture.start(turns: turns, recorder: recorder, cancelsEcho: cancels, onAudio: receive)
@@ -226,9 +247,10 @@ final class ConversationMicrophone {
                     guard let self, self.capture === capture else { return }
                     self.hasOpened = true
                     self.isInterrupted = false
-                    if let line = capture.line {
+                    self.isCancelling = capture.line != nil
+                    if capture.line != nil {
                         self.hasCancelledEcho = true
-                        self.player.join(line)
+                        self.join(capture)
                     }
                     self.onOpen?()
                 }
@@ -267,20 +289,23 @@ final class ConversationMicrophone {
             },
         ]
         restart = { [weak self] in self?.restartIfStopped(capture, onAudio: onAudio, onFailure: onFailure) }
+        reroute = { [weak self] in self?.restartIfRouteChanged(capture, onAudio: onAudio, onFailure: onFailure) }
     }
 
     /// 和启动排在同一条队列上，不会把正在启动的当成停了。
     private func restartIfStopped(_ capture: AudioCapture, onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
                                   onFailure: @escaping @MainActor (Error) -> Void) {
+        let sharesSpeaker = self.sharesSpeaker
         AudioSessionSetup.queue.async { [weak self] in
             guard !capture.engine.isRunning else { return }
-            let headphones = AudioSessionSetup.usesHeadphones
-            let stays = EchoFix.keepsEngine && capture.cancelsEcho && AudioSessionSetup.isReadyForEcho()
+            let headphones = AudioSessionSetup.usesHeadphones, hasSwitched = AudioSessionSetup.hasJustSwitched
+            let stays = EchoFix.keepsEngine && capture.cancelsEcho && AudioSessionSetup.isReadyForEcho(sharesSpeaker: sharesSpeaker)
             DispatchQueue.main.async {
                 guard let self, self.capture === capture, !self.isReopening else { return }
                 // 和播放引擎自己停下时一样：耳机没插拔就接着念，不然不念了，免得刚拔掉耳机就从喇叭里出来。
                 let keepsSpeech = self.player.resumes(on: capture.engine, headphones: headphones)
-                if EchoFix.keepsEngine, capture.cancelsEcho, !headphones {
+                // 连着耳机时，是我们自己在耳机和扬声器之间换才停的，不算。
+                if EchoFix.keepsEngine, capture.cancelsEcho, !hasSwitched {
                     let now = ProcessInfo.processInfo.systemUptime
                     self.stops = self.stops.filter { now - $0 < EchoCancelling.window } + [now]
                     // 一直停，话筒就一直收不到声音：这段对话不消回声了，照原来的办法收。
@@ -296,6 +321,10 @@ final class ConversationMicrophone {
                 self.start(onAudio: onAudio, onFailure: onFailure)
             }
         }
+    }
+
+    private func join(_ capture: AudioCapture) {
+        if let line = capture.line, let ears = capture.ears { player.join(line, ears: ears) }
     }
 
     /// 在原来的引擎上接着开；开不起来再换新的。
@@ -314,7 +343,8 @@ final class ConversationMicrophone {
                     return
                 }
                 self.isInterrupted = false
-                if let line = capture.line { self.player.join(line) }
+                self.isCancelling = capture.line != nil
+                self.join(capture)
                 self.onOpen?()
             }
         }
@@ -323,8 +353,10 @@ final class ConversationMicrophone {
     private func restartIfRouteChanged(_ capture: AudioCapture, onAudio: @escaping @MainActor (UUID, [Int16], Bool) -> Void,
                                        onFailure: @escaping @MainActor (Error) -> Void) {
         guard !avoidsEchoCancelling else { return }
+        let speaks = self.speaks, sharesSpeaker = self.sharesSpeaker
         AudioSessionSetup.queue.async { [weak self] in
-            guard EchoCancelling.needsRestart(isOn: capture.cancelsEcho, headphones: AudioSessionSetup.usesHeadphones) else { return }
+            // 不出声时话筒听不到译文，不用消。
+            guard capture.cancelsEcho != (speaks && AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)) else { return }
             DispatchQueue.main.async {
                 guard let self, self.capture === capture else { return }
                 self.suspend(keepsSpeech: false)
@@ -351,9 +383,11 @@ final class ConversationMicrophone {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         restart = nil
+        reroute = nil
         isReopening = false
         startup?.cancel()
         startup = nil
+        isCancelling = nil
         if let capture {
             // 先让译文离开这个引擎，再关它。
             player.leave(capture.engine, keepsSpeech: keepsSpeech, waits: reopens && EchoFix.holdsSpeech)
@@ -385,6 +419,7 @@ final class ConversationMicrophone {
         isStopped = true
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         interruption = nil
+        isInterrupted = false
         suspend(keepsSpeech: false)
         AudioSessionSetup.queue.async { AudioSessionSetup.deactivateOnQueue() }
     }
@@ -413,24 +448,52 @@ final class TTSPlayer {
     private var tail: DispatchWorkItem?
     /// 话筒那个引擎正在重开：没念完的先留着，开好了从那里接着念；等不到就回自己的引擎念。
     private var held: DispatchWorkItem?
+    /// 面对面连着耳机时由它念，这里只管单向翻译的、和从手机扬声器念的。
+    private let ears = EarSpeech()
+    /// 外放又没有回声消除，有人正按着话筒：还没念的、这时传来的都先留着，松手再念，见 `EchoCancelling.mustYield`。
+    private(set) var yields = false
+    /// 电话、闹钟占着：正在念的停掉，这时传来的不收，恢复以后也不补念。
+    var isBlocked = false {
+        didSet {
+            if isBlocked, !oldValue { stop() }
+            ears.isBlocked = isBlocked
+        }
+    }
     /// 面对面念完、播放引擎停下以后回调（主线程）。
     var onRest: (() -> Void)?
-    /// 念着的时候拔掉了耳机，停了：排着的是这几轮（主线程）。
-    var onUnplugged: ((Set<UUID>) -> Void)?
-    /// 念到屏幕上哪一句了；没在念是 nil（主线程）。单向翻译的不带句子。
-    var onVoice: ((UUID?) -> Void)?
-    private var voiced: UUID?
+    /// 念着的时候插拔了耳机、引擎停了没法接着念：排着的是这几轮，单向翻译的是空的（主线程）。后面才传来的旧声音也不念。
+    var onCut: ((Set<UUID>) -> Void)?
+    /// 念到屏幕上哪几句了（主线程）。「一人一只」时两边可以同时在念。单向翻译的不带句子。
+    var onVoice: ((Set<UUID>) -> Void)?
+    private var voiced: Set<UUID> = []
+    /// 面对面：连上、断开、换了戴法（主线程）。改从扬声器念之前先叫，好看要不要让着话筒。
+    var onHeadphones: (() -> Void)?
+    /// 同上，给胶囊用。`isNew`：新的一次连接。
+    var onLink: ((_ isNew: Bool) -> Void)?
+    /// 插拔了什么、换了从哪边出声（主线程）。
+    var onRoute: (() -> Void)?
+    /// 连着耳机时正从哪几边出声变了（主线程）。
+    var onPlaces: (([SpeechPlace]) -> Void)?
+    private var places: [SpeechPlace] = []
 
     private func reportVoice() {
-        guard voiced != backlog.voiced else { return }
-        voiced = backlog.voiced
+        // 单向翻译的译文，两只都给我。
+        let sounding = ears.places + (isSounding && headphones ? [.bothEars] : [])
+        if places != sounding {
+            places = sounding
+            onPlaces?(places)
+        }
+        var now = ears.voiced
+        if !yields, let line = backlog.voiced { now.insert(line) }
+        guard voiced != now else { return }
+        voiced = now
         onVoice?(voiced)
     }
 
     init() {
         // 插拔耳机、来电话会让播放引擎停下，没播完的不会再回调；不清掉的话收音一直以为还在播报。
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: own.engine, queue: .main) { [weak self] _ in
-            guard let self, self.line === self.own, !self.backlog.isEmpty, !self.own.engine.isRunning else { return }
+            guard let self, !self.yields, self.line === self.own, !self.backlog.isEmpty, !self.own.engine.isRunning else { return }
             // 面对面开话筒会换音频模式，播放引擎可能跟着停一下：耳机没插拔就接着念。
             if !self.isSounding, SpeechResume.isAllowed(resumes: self.resumes, headphonesBefore: self.startedOnHeadphones,
                                                         headphonesNow: AudioSessionSetup.usesHeadphones) {
@@ -438,18 +501,60 @@ final class TTSPlayer {
                 self.move(to: self.own)
             } else {
                 let turns = self.backlog.turns
-                let isUnplugged = self.startedOnHeadphones && !AudioSessionSetup.usesHeadphones
-                self.stop()
-                // 同一句后面的声音还在一包包传来，不拦的话会从喇叭里接着念。
-                if isUnplugged { self.onUnplugged?(turns) }
+                self.stopLine()
+                // 同一句后面的声音还在一包包传来，不拦的话会冒出半句，拔了耳机还是从喇叭里出来。
+                self.onCut?(turns)
                 // 切到后台以后停的：没有「念完了」来收尾，音频会话要在这里还给系统。
                 self.onRest?()
             }
         }
-        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.readRoute()
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
+                .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            if reason == .oldDeviceUnavailable, !isBlocked { AudioSessionSetup.unplugged() }
+            lookForHeadphones()
+        }
+        ears.onVoice = { [weak self] in self?.reportVoice() }
+        ears.onCut = { [weak self] in self?.onCut?($0) }
+        ears.onRest = { [weak self] in
+            guard let self, backlog.isEmpty else { return }
+            onRest?()
+        }
+        ears.onLink = { [weak self] isNew in
+            self?.onHeadphones?()
+            self?.onLink?(isNew)
+        }
+        ears.onSpeaker = { [weak self] items in
+            for item in items { self?.speak(item.samples, speaker: item.speaker, line: item.line, turn: item.turn) }
         }
     }
+
+    /// 连没连耳机、这一次怎么戴。
+    var link: HeadphoneLink { ears.link }
+
+    /// 刚打开 App：看一眼本来连没连着。
+    func lookForHeadphones() {
+        readRoute()
+        ears.readRoute()
+        onRoute?()
+    }
+
+    /// 设置里把这台蓝牙设备当音箱用，或者不当了：和拔掉、插上一样。
+    func setLoud(_ isLoud: Bool, device: AudioSessionSetup.Device) {
+        LoudDevices.set(device.id, isLoud: isLoud)
+        if isLoud { AudioSessionSetup.unplugged() }
+        lookForHeadphones()
+    }
+
+    /// 换戴法，只管这一次连接。`partner`：他自己选的「一人一只」，用对方的语言在那只里念一句。
+    func choose(_ use: HeadphoneUse, partner: String? = nil) { ears.choose(use, partner: partner) }
+
+    /// 左右对调。
+    func swap(_ isSwapped: Bool) { ears.swap(isSwapped) }
+
+    /// 面对面有人按下、松开话筒。连着耳机时他正在听的那边马上停、不补念，返回是哪几轮。
+    func listen(to side: SubtitleTranscript.Side?, isCancelling: Bool = false) -> Set<UUID> { ears.listen(to: side, isCancelling: isCancelling) }
 
     #if DEBUG || PREVIEW_BYPASS
     var ownEngine: AVAudioEngine { own.engine }
@@ -457,13 +562,14 @@ final class TTSPlayer {
     /// 没念完先留着几次。
     private(set) var holds = 0
     #endif
-    var isPlaying: Bool { !backlog.isEmpty }
+    var isPlaying: Bool { !backlog.isEmpty || !ears.isEmpty }
     /// 最后一点尾巴也放完了，播放引擎停着。
-    var isResting: Bool { backlog.isEmpty && tail == nil && !own.engine.isRunning }
+    var isResting: Bool { backlog.isEmpty && tail == nil && !own.engine.isRunning && ears.isResting }
     /// 正从话筒那个引擎出声。
     var isOnMicrophone: Bool { line !== own }
     /// 正在外放，话筒会把译文收回去：这时的声音不送去翻译（2026-12-27 Ralph 定）。
-    var echoes: Bool { isSounding && TTSPlaybackRoute.echoes(speaker: nil, headphones: headphones) }
+    /// 从话筒那个引擎出声时，系统把译文从收到的声音里去掉了，照样听、照样翻（2026-12-30 Ralph 定）。
+    var echoes: Bool { isSounding && !isOnMicrophone && TTSPlaybackRoute.echoes(speaker: nil, headphones: headphones) }
 
     private func readRoute() {
         headphones = AudioSessionSetup.usesHeadphones
@@ -477,15 +583,25 @@ final class TTSPlayer {
         // 设置里关了「单向翻译念出译文」：收到也不放，播放引擎不用开，也就不会停下收音。
         guard SoloVoice.plays(speaker: speaker, isOn: SoloVoice.isOn()) else { return }
         let samples = PCMPacketizer.decode(data)
-        guard !samples.isEmpty else { return }
-        if held != nil {
+        guard !samples.isEmpty, !isBlocked else { return }
+        if let speaker {
+            // 都停着的时候再看一眼：打开 App 以前就连着的，没有通知。
+            if !isPlaying { ears.readRoute() }
+            if ears.takes(speaker) { return ears.add(samples, speaker: speaker, line: sentence, turn: turn) }
+        }
+        speak(samples, speaker: speaker, line: sentence, turn: turn)
+    }
+
+    /// 单向翻译的，和面对面从手机扬声器念的。
+    private func speak(_ samples: [Int16], speaker: SubtitleTranscript.Side?, line sentence: UUID?, turn: UUID?) {
+        if held != nil || yields {
             _ = backlog.add(samples, speaker: speaker, line: sentence, turn: turn)
             return
         }
         // 话筒那个引擎正好停了：先回到自己的引擎上。
         if line !== own, !line.engine.isRunning { move(to: own) }
         // 排着的也放不出来了，不能一直算在播报。
-        guard run() else { return stop() }
+        guard run() else { return stopLine() }
         tail?.cancel()
         tail = nil
         isSounding = speaker == nil
@@ -505,6 +621,18 @@ final class TTSPlayer {
         return true
     }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 交出去放的每一块。
+    var onSchedule: ((SpeechBacklog.Item) -> Void)?
+    /// 连着耳机时正从哪几边出声。
+    var voicesForTest: [SpeechPlace] { ears.places }
+    /// 连着耳机时交出去的每一块。
+    var onEar: ((EarQueue.Piece) -> Void)? {
+        get { ears.onSchedule }
+        set { ears.onSchedule = newValue }
+    }
+    #endif
+
     private func schedule(_ item: SpeechBacklog.Item) {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: SpeechLine.format, frameCapacity: AVAudioFrameCount(item.samples.count)),
               let channel = buffer.floatChannelData else {
@@ -518,6 +646,9 @@ final class TTSPlayer {
             channel[0][index] = frame.left
             channel[1][index] = frame.right
         }
+        #if DEBUG || PREVIEW_BYPASS
+        onSchedule?(item)
+        #endif
         let engine = line.engine
         line.node.scheduleBuffer(buffer) { [weak self] in
             DispatchQueue.main.async {
@@ -532,7 +663,12 @@ final class TTSPlayer {
     }
 
     /// 话筒开着回声消除：之后的译文从它的引擎出声，正在念的也换过去。
-    func join(_ next: SpeechLine) {
+    func join(_ next: SpeechLine, ears line: EarLine) {
+        ears.join(line)
+        join(next)
+    }
+
+    private func join(_ next: SpeechLine) {
         // 刚开又停了：先不换，等它再开好。这时换过去放不出来，没念完的就丢了。
         guard line !== next, next.engine.isRunning else { return }
         move(to: next)
@@ -548,8 +684,13 @@ final class TTSPlayer {
 
     /// 话筒要关了：不再用它的引擎。用的不是它就什么都不做。`waits`：它马上又开，先别换到自己的引擎上念。
     func leave(_ engine: AVAudioEngine, keepsSpeech: Bool, waits: Bool = false) {
+        ears.leave(engine, waits: waits)
         guard line !== own, line.engine === engine else { return }
-        if !keepsSpeech { stop() }
+        if !keepsSpeech {
+            let turns = backlog.turns, wasPlaying = !backlog.isEmpty
+            stopLine()
+            if wasPlaying { onCut?(turns) }
+        }
         if waits, !backlog.isEmpty { hold() } else { move(to: own) }
     }
 
@@ -573,6 +714,8 @@ final class TTSPlayer {
     private func move(to next: SpeechLine) {
         held?.cancel()
         held = nil
+        // 有人在说话：只记下从哪条线出声，松手再念。
+        guard !yields else { return line = next }
         let rest = backlog.renew()
         let old = line
         line = next
@@ -581,15 +724,15 @@ final class TTSPlayer {
         if old.isWired { old.node.stop() }
         if old === own, next !== own { own.engine.stop() }
         // 换过去的这一小会儿，话筒的引擎又被系统停了：没念完的先留着，等它再开好。
-        guard run() else { return line === own ? stop() : hold() }
+        guard run() else { return line === own ? stopLine() : hold() }
         rest.forEach(schedule)
-        guard !backlog.isEmpty else { return stop() }
+        guard !backlog.isEmpty else { return stopLine() }
         play()
     }
 
     /// 引擎停着时不能叫它放，App 会退出。
     private func play() {
-        guard line.engine.isRunning else { return line === own ? stop() : hold() }
+        guard line.engine.isRunning else { return line === own ? stopLine() : hold() }
         if !line.node.isPlaying { line.node.play() }
     }
 
@@ -600,8 +743,9 @@ final class TTSPlayer {
             guard let self, self.backlog.isEmpty else { return }
             if isSolo {
                 self.isSounding = false
+                self.reportVoice()
             } else {
-                self.stop()
+                self.stopLine()
                 self.onRest?()
             }
         }
@@ -613,23 +757,76 @@ final class TTSPlayer {
 
     /// 有人按下话筒：正在念的那一轮马上停，排在后面、还没开始念的接着念。
     func skip() {
+        guard !backlog.isEmpty else { return }
         let rest = backlog.skip()
+        // 本来就停着：这一轮不要了，后面排着的照样等。
+        guard !yields else { return reportVoice() }
         // 话筒的引擎正在重开：开好了从剩下的念起。
         if held != nil, !rest.isEmpty { return reportVoice() }
-        guard !rest.isEmpty, run() else { return stop() }
+        guard !rest.isEmpty, run() else { return stopLine() }
         line.node.stop()
         rest.forEach(schedule)
-        guard !backlog.isEmpty else { return stop() }
+        guard !backlog.isEmpty else { return stopLine() }
+        reportVoice()
+        play()
+    }
+
+    /// 有人按着话筒，先不念：念到一半的不要了，后面排着的、这时新到的等松手再按顺序念。
+    func yield(_ wanted: Bool) {
+        guard yields != wanted, !EchoFix.talksOver else { return }
+        yields = wanted
+        if wanted { halt() } else if link.isOn { handToEars() } else { speakOn() }
+    }
+
+    /// 等松手的时候连上了耳机：排着的交给耳机那边，按现在的戴法念。留在这里念的话，换到扬声器时会跟着外放。
+    private func handToEars() {
+        let rest = backlog.items
+        guard !rest.isEmpty else { return speakOn() }
+        stopLine()
+        for item in rest { if let speaker = item.speaker { ears.add(item.samples, speaker: speaker, line: item.line, turn: item.turn) } }
+    }
+
+    private func halt() {
+        tail?.cancel()
+        tail = nil
+        held?.cancel()
+        held = nil
+        isSounding = false
+        // 都换了新号，再来的「放完了」不算数。
+        _ = backlog.skip()
+        if line.isWired { line.node.stop() }
+        line = own
+        if own.isWired { own.engine.stop() }
+        reportVoice()
+    }
+
+    private func speakOn() {
+        guard !backlog.isEmpty else {
+            stopLine()
+            onRest?()
+            return
+        }
+        // 话筒的引擎又停了就用自己的。
+        if !line.engine.isRunning { line = own }
+        guard run() else { return stopLine() }
+        backlog.renew().forEach(schedule)
+        guard !backlog.isEmpty else { return stopLine() }
         reportVoice()
         play()
     }
 
     /// 正念着单向翻译的译文就停下；面对面念的不动。
     func hushSolo() {
-        if isSounding { stop() }
+        if isSounding { stopLine() }
     }
 
     func stop() {
+        ears.stop()
+        stopLine()
+    }
+
+    private func stopLine() {
+        yields = false
         tail?.cancel()
         tail = nil
         held?.cancel()
@@ -656,11 +853,19 @@ enum EchoFix {
     static let holdsSpeech = level > 1
     static let keepsEngine = level > 2
     static let stopsForCalls = !UserDefaults.standard.bool(forKey: "LTCallKeeps")
+    /// 以前只清掉排着的，断掉那句剩下的声音恢复以后才到，会冒出半句。
+    static let dropsLateSpeech = stopsForCalls && !UserDefaults.standard.bool(forKey: "LTCallLate")
+    /// 当作回声消除停太多次、已经不用了；`talksOver` 是以前的做法：那时译文照念。
+    static let neverCancels = UserDefaults.standard.bool(forKey: "LTEchoNever")
+    static let talksOver = UserDefaults.standard.bool(forKey: "LTEchoTalksOver")
     #else
     static let keepsMode = true
     static let holdsSpeech = true
     static let keepsEngine = true
     static let stopsForCalls = true
+    static let dropsLateSpeech = true
+    static let neverCancels = false
+    static let talksOver = false
     #endif
 }
 
@@ -672,11 +877,136 @@ enum AudioSessionSetup {
         try queue.sync { try configure() }
     }
 
-    /// 声音只进耳机。蓝牙音箱和蓝牙耳机在系统里是同一种，分不出来，都算耳机。
-    static var usesHeadphones: Bool {
+    #if DEBUG || PREVIEW_BYPASS
+    /// 模拟器插不了耳机：测试时当作戴着、没戴。
+    nonisolated(unsafe) static var pretendsHeadphones: Bool?
+    nonisolated(unsafe) static var pretendedChannels = 2
+    nonisolated(unsafe) static var pretendedOutput = SpeechOutput.bluetooth
+    nonisolated(unsafe) static var pretendedVolume: Float?
+    #endif
+
+    /// 接着的耳机或音箱。
+    struct Device: Equatable, Sendable {
+        var id: String
+        var name: String
+        var output: SpeechOutput
+        var channels: Int
+        /// 用户说了当音箱用。只有蓝牙的要问，见 `LoudDevices`。
+        var isLoud = false
+    }
+
+    /// 「只有我戴」为了放给对方听，临时切到了扬声器：耳机还连着，记着是哪一台。
+    private struct Forced {
+        var device: Device?
+        var toSpeaker = false
+        /// 最近一次叫系统换是什么时候。
+        var askedAt = -Double.infinity
+    }
+
+    private static let forced = OSAllocatedUnfairLock(initialState: Forced())
+
+    /// 连着耳机。临时切到扬声器时也算，见 `route(to:)`。蓝牙音箱和蓝牙耳机在系统里是同一种，分不出来，都算耳机，除非用户在设置里说了当音箱用。
+    static var usesHeadphones: Bool { headphoneChannels != nil }
+
+    /// 连着的耳机有几个声道；没连、当音箱用是 nil。
+    static var headphoneChannels: Int? { device.flatMap { $0.isLoud ? nil : $0.channels } }
+
+    /// 接着的那一台，当音箱用的也算；没接是 nil。
+    static var device: Device? {
+        guard var device = plugged else { return nil }
+        device.isLoud = device.output == .bluetooth && LoudDevices.contains(device.id)
+        return device
+    }
+
+    private static var plugged: Device? {
+        #if DEBUG || PREVIEW_BYPASS
+        if let pretendsHeadphones {
+            return pretendsHeadphones ? Device(id: "pretend", name: "测试设备", output: pretendedOutput, channels: pretendedChannels) : nil
+        }
+        #endif
+        if let port = earPort {
+            return Device(id: port.uid, name: port.portName, output: port.portType == .headphones ? .wired : .bluetooth,
+                          channels: max(1, AVAudioSession.sharedInstance().outputNumberOfChannels))
+        }
+        return forced.withLock { $0.device }
+    }
+
+    /// 声音现在真的只进耳机：是哪一个口。
+    private static var earPort: AVAudioSessionPortDescription? {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        return outputs.count == 1 && [AVAudioSession.Port.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-            .contains(outputs[0].portType)
+        guard outputs.count == 1, [AVAudioSession.Port.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
+            .contains(outputs[0].portType) else { return nil }
+        return outputs[0]
+    }
+
+    /// 面对面收音要不要消回声。
+    static func needsEchoCancelling(sharesSpeaker: Bool) -> Bool {
+        EchoCancelling.isNeeded(on: device?.output ?? .phone, sharesSpeaker: sharesSpeaker)
+    }
+
+    /// 刚叫系统换过从哪边出声：引擎跟着停一下是正常的。
+    static var hasJustSwitched: Bool { ProcessInfo.processInfo.systemUptime - forced.withLock { $0.askedAt } < 1.5 }
+
+    /// 现在从哪边出，就是那边的音量，0～1。
+    static var volume: Float {
+        #if DEBUG || PREVIEW_BYPASS
+        if let pretendedVolume { return pretendedVolume }
+        #endif
+        return AVAudioSession.sharedInstance().outputVolume
+    }
+
+    /// 声音现在实际从哪边出去。
+    static var exit: SpeechExit {
+        #if DEBUG || PREVIEW_BYPASS
+        if pretendsHeadphones != nil { return pretendedExit }
+        #endif
+        return earPort == nil ? .speaker : .ears
+    }
+
+    #if DEBUG || PREVIEW_BYPASS
+    /// 当作戴着耳机时，换到了哪边；`exitDelay`：换一次要几秒，负的是一直换不成。
+    nonisolated(unsafe) static var pretendedExit = SpeechExit.ears
+    nonisolated(unsafe) static var exitDelay = 0.0
+    #endif
+
+    /// 连着耳机时换从哪边出声。系统换好了会报路线变了；有的耳机当场就换好，不一定再报一次，所以叫完也看一眼（`done`，主线程）。
+    static func route(to exit: SpeechExit, done: @escaping @Sendable () -> Void) {
+        #if DEBUG || PREVIEW_BYPASS
+        if pretendsHeadphones != nil {
+            guard exitDelay >= 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + exitDelay) {
+                pretendedExit = exit
+                done()
+            }
+            return
+        }
+        #endif
+        queue.async {
+            let device = self.device
+            forced.withLock { $0 = Forced(device: device, toSpeaker: exit == .speaker, askedAt: ProcessInfo.processInfo.systemUptime) }
+            try? AVAudioSession.sharedInstance().overrideOutputAudioPort(exit == .speaker ? .speaker : .none)
+            DispatchQueue.main.async(execute: done)
+        }
+    }
+
+    /// 已经从耳机出声了：接下来看系统报的就行，不用再记着。
+    static func settled() {
+        forced.withLock { if !$0.toSpeaker { $0 = Forced(askedAt: $0.askedAt) } }
+    }
+
+    /// 不再记着；返回刚才是不是切在扬声器上。
+    private static func forget() -> Bool {
+        forced.withLock { state -> Bool in
+            let was = state.toSpeaker
+            state = Forced()
+            return was
+        }
+    }
+
+    /// 耳机拔掉了：不用再记着。
+    static func unplugged() {
+        guard forget() else { return }
+        queue.async { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
     }
 
     /// 回声消除要用通话模式。先换好再开引擎：让系统自己换的话，引擎刚开就会被停一次。
@@ -686,12 +1016,18 @@ enum AudioSessionSetup {
         // 没换成也接着开，打开回声消除时系统还会自己换。
         try? session.setMode(.voiceChat)
         if let phone = session.availableInputs?.first(where: { $0.portType == .builtInMic }) { try? session.setPreferredInput(phone) }
+        keepSpeaker()
     }
 
-    /// 已经是照外放消回声开着的，耳机也没插：接着用就行。
-    static func isReadyForEcho() -> Bool {
+    /// 重新设一遍类别、模式，会把「切到扬声器」冲掉。
+    private static func keepSpeaker() {
+        if forced.withLock({ $0.toSpeaker }) { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker) }
+    }
+
+    /// 已经是消着回声开着的，现在也还要消：接着用就行。
+    static func isReadyForEcho(sharesSpeaker: Bool) -> Bool {
         let session = AVAudioSession.sharedInstance()
-        return session.category == .playAndRecord && session.mode == .voiceChat && !usesHeadphones && (try? session.setActive(true)) != nil
+        return session.category == .playAndRecord && session.mode == .voiceChat && needsEchoCancelling(sharesSpeaker: sharesSpeaker) && (try? session.setActive(true)) != nil
     }
 
     /// 话筒关了就换回平时的模式，不然之后放出来的声音会偏小。
@@ -700,6 +1036,7 @@ enum AudioSessionSetup {
         guard session.category == .playAndRecord, session.mode == .voiceChat else { return }
         try? session.setPreferredInput(nil)
         try? session.setMode(.default)
+        keepSpeaker()
     }
 
     static func configure() throws {
@@ -709,6 +1046,7 @@ enum AudioSessionSetup {
         // 不开的话，收音时系统把所有震动都关掉：翻译途中按停止、录音、菜单都没手感，出错也不震。
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
+        keepSpeaker()
     }
 
     /// 回放录音：静音开关开着也出声，耳机、蓝牙照常。收音那边每次开始都会自己再设一遍。
@@ -735,6 +1073,7 @@ enum AudioSessionSetup {
     }
 
     static func deactivateOnQueue() {
+        if forget() { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

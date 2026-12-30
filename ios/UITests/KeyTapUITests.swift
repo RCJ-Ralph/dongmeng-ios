@@ -47,6 +47,44 @@ final class KeyTapUITests: XCTestCase {
         }
     }
 
+    /// 开在面对面，转盘展开着。`isDuo`：先换到短频快。
+    private func openTheDial(isDuo: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "main-f2f", "-LTKeyIdle", "60", "-LTPanelIdle", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let more = app.buttons["f2f.more"], change = app.buttons["f2f.key.switch"]
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 1.5)
+        if isDuo {
+            more.tap()
+            XCTAssertTrue(change.waitForExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1)
+            change.tap()
+            XCTAssertTrue(change.waitForNonExistence(timeout: 5))
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        app.buttons["f2f.near.language"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1.2)
+        return app
+    }
+
+    /// 转盘开着时轻点标志键：转盘收起、小键展开；不进专注，也不开始录音。讨论、短频快都一样。
+    func testTappingFromTheDialOnlyOpensTheKeys() {
+        for isDuo in [false, true] {
+            let app = openTheDial(isDuo: isDuo), name = isDuo ? "短频快" : "讨论"
+            let record = app.buttons[isDuo ? "f2f.key.record" : "f2f.record"]
+            app.buttons["f2f.more"].tap()
+            XCTAssertTrue(app.buttons["f2f.key.switch"].waitForExistence(timeout: 5), "\(name)：小键展开")
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "\(name)：转盘收起了")
+            XCTAssertTrue(app.buttons["f2f.key.switch"].isHittable, "\(name)：展开着，没有又收回去")
+            XCTAssertTrue(app.buttons["f2f.mode.broadcast"].isHittable, "\(name)：没进专注，底栏还在")
+            XCTAssertEqual(record.label, "开始录音", "\(name)：没有自己录起来")
+            app.terminate()
+        }
+    }
+
     /// 转盘开着时按住标志键、手指只挪一点点：没推，讨论里不进专注，短频快里不开始录音。
     func testHoldingFromTheDialPicksNothing() {
         for isDuo in [false, true] {

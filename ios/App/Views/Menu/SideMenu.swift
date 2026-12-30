@@ -67,6 +67,8 @@ struct SideMenuPanel: View {
     let unit: CGFloat
     /// 顶上商标和搜索键的中心，和主屏顶栏同一行。
     let titleY: CGFloat
+    /// 从哪一行点开的页面正盖着：那一行一直亮到返回。
+    var opened: String?
     var onNewTranslation: () -> Void
     /// 回到正在进行的这一段。
     var onOngoing: () -> Void
@@ -79,6 +81,7 @@ struct SideMenuPanel: View {
     var onAccount: () -> Void
 
     @State private var errand = MenuErrand()
+    @State private var opener = RowOpener()
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -97,11 +100,12 @@ struct SideMenuPanel: View {
 
     private var listing: Listing {
         let library = history.library
-        let visible = library.visibleSessions().filter { ongoing?.recordIDs.contains($0.id) != true }
+        let visible = library.recentSessions().filter { ongoing?.recordIDs.contains($0.id) != true }
         let known = Set(library.projects.map(\.id))
         var result = Listing()
         result.projects = library.projects.map { project in
-            (project, Array(visible.filter { $0.projectId == project.id }.prefix(5)))
+            // 项目里的先后不变，还是按开始时间。
+            (project, Array(visible.filter { $0.projectId == project.id }.sorted { $0.createdAt > $1.createdAt }.prefix(5)))
         }
         result.recents = Array(visible.filter { session in session.projectId.map { !known.contains($0) } ?? true }.prefix(30))
         result.latest = visible.first { session in session.projectId.map(known.contains) ?? false }?.projectId
@@ -110,7 +114,7 @@ struct SideMenuPanel: View {
 
     private func record(_ session: HistorySessionRecord) -> MenuList.Record {
         MenuList.Record(id: session.id, name: session.title ?? "", language: HistoryFormat.listTitle(untitled(session)),
-                        sentence: session.turns.first?.sourceText ?? "")
+                        sentence: session.recentSentence ?? "")
     }
 
     private func untitled(_ session: HistorySessionRecord) -> HistorySessionRecord {
@@ -134,7 +138,7 @@ struct SideMenuPanel: View {
             ZStack(alignment: .topLeading) {
                 LT.Color.page
                 // 列表一直到屏幕顶：滑到字标和搜索键后面越来越虚、越来越暗（画板的那层玻璃）。
-                list
+                list(band: titleY + L.key / 2 * u ... max(titleY + L.key / 2 * u, h - (L.keysFromBottom + L.key / 2) * u))
                     .frame(width: L.panelWidth * u, height: h)
                     .mask { ListFade(unit: u) }
                     .environment(\.edgeLine, edge)
@@ -179,13 +183,15 @@ struct SideMenuPanel: View {
     private func moving(_ animation: Animation) -> Animation? { reduceMotion ? nil : animation }
 
     /// 拖过页面、半路按住过页面的那一下，松手时不算点。
-    private func act(_ action: () -> Void) {
-        if !menu.ateTouch { action() }
+    /// 能长按的行给 `within`。
+    private func act(within limit: Double = .infinity, _ action: @escaping () -> Void) {
+        TapGuard.tap(within: limit) { if !menu.ateTouch { action() } }
     }
 
     // MARK: - 列表
 
-    private var list: some View {
+    /// `band`：屏幕上从哪到哪没有被顶上、底下的键盖住。
+    private func list(band: ClosedRange<CGFloat>) -> some View {
         let listing = self.listing, sifted = sift(listing)
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
@@ -196,7 +202,7 @@ struct SideMenuPanel: View {
                     }
                     ForEach(listing.projects, id: \.project.id) { item in
                         if sifted.has(folder: item.project.id) {
-                            folder(item.project, item.sessions, isLatest: listing.latest == item.project.id, sifted)
+                            folder(item.project, item.sessions, isLatest: listing.latest == item.project.id, sifted, band: band)
                                 .transition(.opacity)
                         }
                     }
@@ -257,7 +263,7 @@ struct SideMenuPanel: View {
 
     /// 一个项目：彩色文件夹 + 名字，点它进项目页；右边的小箭头展开、收起里面最近的几条。
     @ViewBuilder private func folder(_ project: HistoryProject, _ sessions: [HistorySessionRecord], isLatest: Bool,
-                                     _ sifted: MenuList.Sifted) -> some View {
+                                     _ sifted: MenuList.Sifted, band: ClosedRange<CGFloat>) -> some View {
         let isOpen = sifted.isAll ? menu.folds[project.id] ?? isLatest : true
         let kids = isOpen ? sessions.filter { sifted.has(record: $0.id) } : []
         VStack(alignment: .leading, spacing: 0) {
@@ -265,7 +271,12 @@ struct SideMenuPanel: View {
                 MenuRow(menu: menu, id: project.id, unit: unit, right: L.foldRight,
                         held: { AnyView(MenuProjectItems(project: project, errand: errand) { onNewInProject(project) }) },
                         asks: errand.asks(project, in: history),
-                        action: { act { onOpenProject(project.id) } }) {
+                        opens: RowOpening(opener: opener, isOpened: opened == project.id, band: band,
+                                          prepare: { history.prepareProject(project.id) }, drop: { history.projectPrep.clear() }),
+                        action: { act(within: TapGuard.hold) {
+                            opener.open()
+                            onOpenProject(project.id)
+                        } }) {
                     MenuFolderIcon(isOpen: !kids.isEmpty, color: project.tint)
                 } name: {
                     text(project.name)
@@ -304,7 +315,7 @@ struct SideMenuPanel: View {
         return MenuRow(menu: menu, id: session.id, unit: unit, left: L.kidLeft, height: L.kidRow, iconSize: L.modeIcon, gap: L.kidGap,
                        held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
                        asks: errand.asks(session, in: history),
-                       action: { act { onOpenSession(session.id) } }) {
+                       action: { act(within: TapGuard.hold) { onOpenSession(session.id) } }) {
             modeIcon(session.kind)
         } name: {
             text(title, size: 15)
@@ -356,10 +367,10 @@ struct SideMenuPanel: View {
                 MenuRow(menu: menu, id: session.id, unit: unit,
                         held: { AnyView(MenuRecordItems(history: history, session: session, errand: errand)) },
                         asks: errand.asks(session, in: history),
-                        action: { act { onOpenSession(session.id) } }) {
+                        action: { act(within: TapGuard.hold) { onOpenSession(session.id) } }) {
                     modeIcon(session.kind).frame(width: L.modeIcon * unit, height: L.modeIcon * unit)
                 } name: {
-                    line(title, session.turns.first?.sourceText ?? "")
+                    line(title, session.recentSentence ?? "")
                 } trailing: {
                     when(session)
                 }
@@ -394,7 +405,7 @@ struct SideMenuPanel: View {
         if kind == .synced { Color.clear } else { ModeIcon(isFaceToFace: kind == .faceToFace) }
     }
 
-    private func time(_ session: HistorySessionRecord) -> String { ArchiveData.recentTime(session.createdAt, now: history.now) }
+    private func time(_ session: HistorySessionRecord) -> String { ArchiveData.recentTime(session.usedAt, now: history.now) }
 
     private func when(_ session: HistorySessionRecord) -> some View {
         ProjectText.mixed(time(session), size: 12 * unit, han: .medium)
@@ -465,6 +476,16 @@ private struct MenuRise: ViewModifier {
     }
 }
 
+/// 点了会开一页的行。
+private struct RowOpening {
+    let opener: RowOpener
+    /// 它开的那一页正盖着。
+    let isOpened: Bool
+    let band: ClosedRange<CGFloat>
+    let prepare: () -> Void
+    let drop: () -> Void
+}
+
 private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
     let menu: MenuStage
     let id: String
@@ -480,6 +501,8 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
     var held: (() -> AnyView)?
     /// 选了删除以后，指着这一行再问一次。
     var asks: MenuAsk?
+    /// 点了会开一页：一碰就亮、就准备。
+    var opens: RowOpening?
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
     @ViewBuilder let name: () -> Name
@@ -514,11 +537,26 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
             .padding(.trailing, (L.glowOut + right - L.rowRight) * unit)
             .frame(width: (L.panelWidth - left - L.rowRight + L.glowOut * 2) * unit, height: height * unit)
         }
-        .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit))
+        .buttonStyle(RowPress(menu: menu, id: id, unit: unit, isLit: isLit, opens: opens))
         .edgeBlurred()
         .modifier(MenuHold(items: held, asks: asks, unit: unit) { lifted })
+        .background { if let opens { sense(opens) } }
         .padding(.leading, (left - L.glowOut) * unit)
         .padding(.trailing, (L.rowRight - L.glowOut) * unit)
+    }
+
+    /// 按键自己要等列表认定不是在滑才亮；这里只看不抢，手指一碰就知道。右边折叠键那一块不算。
+    private func sense(_ opens: RowOpening) -> some View {
+        GeometryReader { proxy in
+            MenuTouch(onDown: { point, time in
+                let size = proxy.size, room = CGRect(x: 0, y: 0, width: size.width - max(0, right - L.rowRight) * unit, height: size.height)
+                guard menu.isOpen, !menu.isDragged, !opens.isOpened, room.contains(point),
+                      opens.band.contains(proxy.frame(in: .global).minY + point.y) else { return false }
+                opens.opener.touch(id, at: point, time: time, prepare: opens.prepare, drop: opens.drop)
+                return true
+            }, onMove: { point, _ in opens.opener.move(to: point) }, onUp: { opens.opener.lift(isCancelled: $0, at: $1) })
+        }
+        .accessibilityHidden(true)
     }
 
     /// 长按浮起来的那一条：比原来那一行靠右 2，右边伸出侧栏 22，图标和字往右让 12、放大一点，字和菜单里的字对齐。
@@ -577,13 +615,14 @@ private struct RowPress: ButtonStyle {
     let id: String
     let unit: CGFloat
     let isLit: Bool
+    var opens: RowOpening?
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
                 ZStack {
                     if isLit { MenuGlow(menu: menu, unit: unit) }
-                    PressGlow(isPressed: configuration.isPressed || menu.hit == id, unit: unit)
+                    PressGlow(isPressed: configuration.isPressed || menu.hit == id || opens.map { $0.isOpened || $0.opener.lit == id } == true, unit: unit)
                 }
                 .padding(.vertical, 2 * unit)
             }
@@ -665,7 +704,7 @@ private struct KidDrop: ViewModifier, Animatable {
     }
 }
 
-/// 一条记录怎么读出来：名字，然后是第一句话、模式和时间。
+/// 一条记录怎么读出来：名字，然后是那句话、模式和时间。
 private struct RecordVoice: ViewModifier {
     let session: HistorySessionRecord
     let title: String
@@ -674,7 +713,7 @@ private struct RecordVoice: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(title)
-            .accessibilityValue([session.turns.first?.sourceText, HistoryFormat.mode(session.kind), when].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"))
+            .accessibilityValue([session.recentSentence, HistoryFormat.mode(session.kind), when].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"))
             .accessibilityIdentifier("menu.recent")
     }
 }

@@ -130,11 +130,11 @@ private final class Phone: HistorySyncHost {
         file.save(library) { XCTFail("写不进去") }
     }
 
-    func say(_ text: String, in session: String, project: String? = nil) {
+    func say(_ text: String, in session: String, project: String? = nil, isAdded: Bool = false, isKept: Bool = false) {
         update { library in
             XCTAssertTrue(library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: text,
                                                            translatedText: "T", completedAt: clock),
-                                         sessionId: session, kind: .solo, startedAt: clock, projectId: project), text)
+                                         sessionId: session, kind: .solo, startedAt: clock, projectId: project, isAdded: isAdded, isKept: isKept), text)
         }
         clock += 1
     }
@@ -491,6 +491,140 @@ final class HistorySyncTests: XCTestCase {
     }
 
     /// 点过「去清理」，重开 App 也不再弹；下一次再满才弹。
+    // MARK: - 接着翻的那条在别的设备上被删了
+
+    /// 旧的一条传上去了；点回来，新说一句。
+    private func continuing(leaves: Bool = false) async throws -> (Phone, FakeCloud) {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100, namesOperation: true)
+        phone.say("旧1", in: "old")
+        phone.say("旧2", in: "old")
+        try await phone.exchange(cloud)
+        phone.update { $0.keepWriting(to: "old") }
+        phone.say("新1", in: "old", isAdded: true)
+        if leaves { phone.update { $0.stopWriting() } }
+        return (phone, cloud)
+    }
+
+    private func texts(_ phone: Phone) -> [[String]] { phone.library.sessions.map { $0.turns.map(\.sourceText) } }
+
+    /// 翻到一半，同步来了删除（推新句子时服务器回 409）：刚说的那句另起一条，再说一句也在，两句都传上去。旧句子不回来。
+    func testNewSentencesOutliveADeletionElsewhere() async throws {
+        let (phone, cloud) = try await continuing()
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        let fresh = phone.library.current("old")
+        XCTAssertNotEqual(fresh, "old")
+        XCTAssertEqual(texts(phone), [["新1"]])
+
+        phone.say("新2", in: phone.library.current("old"), isAdded: true)
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1", "新2"]], "同一条，不散成两条")
+        XCTAssertEqual(phone.library.sessions.first?.id, fresh)
+        XCTAssertEqual(phone.library.unsyncedTurnCount, 0)
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1", "新2"])
+        phone.reopen()
+        XCTAssertEqual(texts(phone), [["新1", "新2"]])
+    }
+
+    /// 这次说的已经传上去、还在屏幕上接着翻：一样留着。
+    func testUploadedSentencesStayWhileStillTalking() async throws {
+        let (phone, cloud) = try await continuing()
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1"])
+    }
+
+    /// 没网时说的，App 关过再开，联网才知道被删了：新句子还在。
+    func testOfflineSentencesOutliveADeletionAfterReopening() async throws {
+        let (phone, cloud) = try await continuing(leaves: true)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        phone.reopen()
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        let online = await cloud.texts()
+        XCTAssertEqual(online, ["新1"])
+    }
+
+    /// 都传上去了、也离开了，后来在别处删掉：是真的不要了，不冒回来。
+    func testFinishedRecordStaysDeleted() async throws {
+        let (phone, cloud) = try await continuing(leaves: true)
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [])
+    }
+
+    /// 在这台手机上自己删的：新句子跟着删，不另起。
+    func testDeletingItHereTakesTheNewSentencesToo() async throws {
+        let (phone, cloud) = try await continuing()
+        phone.update { $0.delete("old") }
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [])
+    }
+
+    /// 同一句后来又存一遍（编号还是原来的），不多出一句；另起的那条又被删，再换一条。
+    func testMovedSentenceIsNotSavedTwice() async throws {
+        let (phone, cloud) = try await continuing()
+        let turn = try XCTUnwrap(phone.library.session("old")?.turns.last)
+        try await cloud.otherDevice([.deleteSession(sessionId: "old")])
+        try await phone.exchange(cloud)
+        let second = phone.library.current("old")
+        phone.update { _ = $0.record(turn, sessionId: second, kind: .solo, startedAt: turn.completedAt, isAdded: true) }
+        XCTAssertEqual(texts(phone), [["新1"]])
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: second)])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [["新1"]])
+        XCTAssertNotEqual(phone.library.current("old"), second)
+        phone.update { _ = $0.record(turn, sessionId: $0.current("old"), kind: .solo, startedAt: turn.completedAt, isAdded: true) }
+        XCTAssertEqual(texts(phone), [["新1"]])
+    }
+
+    /// 一段对话录过音，前面的已经存了、传了，还在屏幕上接着说：那条在别处被删，这一段说的都留着。
+    /// 它不是点回来接着翻的，「最近使用」照旧写第一句。
+    func testRecordedTalkOutlivesADeletionElsewhere() async throws {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100, namesOperation: true)
+        phone.update { $0.keepWriting(to: "talk") }
+        phone.say("一", in: "talk", isKept: true)
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: "talk")])
+        try await phone.exchange(cloud)
+        phone.say("二", in: phone.library.current("talk"), isKept: true)
+        XCTAssertEqual(texts(phone), [["一", "二"]])
+        XCTAssertEqual(phone.library.recentSessions().first?.recentSentence, "一")
+        XCTAssertNil(phone.library.sessions.first?.continuedAt)
+
+        phone.update { $0.stopWriting() }
+        try await phone.exchange(cloud)
+        try await cloud.otherDevice([.deleteSession(sessionId: phone.library.current("talk"))])
+        try await phone.exchange(cloud)
+        XCTAssertEqual(texts(phone), [], "传完、离开了再删，是真的不要了")
+    }
+
+    /// 「最近使用」：接着翻过的提到最前面，写最新的一句和最近的时间；存档里开始的那天不变。
+    func testContinuedRecordComesFirst() {
+        let phone = newPhone()
+        phone.say("甲1", in: "a")
+        phone.say("乙1", in: "b")
+        phone.say("丙1", in: "c")
+        XCTAssertEqual(phone.library.recentSessions().map(\.id), ["c", "b", "a"])
+        let started = phone.library.session("a")?.createdAt
+        phone.clock += 86_400
+        let later = phone.clock
+        phone.say("甲2", in: "a", isAdded: true)
+        phone.reopen()
+        let recents = phone.library.recentSessions()
+        XCTAssertEqual(recents.map(\.id), ["a", "c", "b"])
+        XCTAssertEqual(recents.map(\.recentSentence), ["甲2", "丙1", "乙1"])
+        XCTAssertEqual(recents.first?.usedAt, later)
+        XCTAssertEqual(recents.first?.createdAt, started)
+        XCTAssertEqual(phone.library.visibleSessions().map(\.id), ["c", "b", "a"], "存档的先后不变")
+    }
+
     func testNoticeStaysDismissedUntilTheNextTime() async throws {
         let (phone, cloud) = try await fullPhone()
         phone.say("新", in: "new")
