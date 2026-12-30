@@ -57,4 +57,4 @@ for r in results/*.xcresult; do [ -d "$r" ] || continue
   xcrun xcresulttool export attachments --path "$r" --output-path "results/attachments-$(basename "$r" .xcresult)" > /dev/null 2>&1; rm -rf "$r"; done
 [ -f results/frozen.txt ] && touch lanes/frozen
 mkdir -p "lanes/$P"; mv results screenshots "lanes/$P/"
-echo "== $P 完了，退出 $s，$(date -u +%T)"; exit $s
+echo "== $P 完了，退出 ${s}，$(date -u +%T)"; exit $s
