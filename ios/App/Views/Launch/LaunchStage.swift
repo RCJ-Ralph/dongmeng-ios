@@ -191,7 +191,15 @@ import LiveTransCore
         set(\.isOver, show.isOver)
         set(\.isLanded, show.isOver || (frame.home?.greeting ?? 0) > 0)
         LaunchTrace.note(self)
+        #if DEBUG
+        // 只在这份测量里：把落下那一刻也记进震动记录，量登录成功那段用。
+        if isLanded, !hasMarked, UserDefaults.standard.bool(forKey: "LTMarkLanding") {
+            hasMarked = true
+            HandLog.shared.note("test.landed", "落下")
+        }
+        #endif
     }
+    @ObservationIgnored private var hasMarked = false
 
     // MARK: 手指、登录
 

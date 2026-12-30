@@ -362,8 +362,14 @@ private enum EdgeMotion {
     static let slide = 0.36
     /// 「减弱动态效果」开着时不滑，淡进淡出，和别处的 `LT.Motion.quick` 一样长。
     static let fade = 0.2
-    /// 进来之前最多等画面稳多久。
-    static let patience = 1.0
+    /// 进来之前最多等画面稳多久。界面测试用 `-LTEdgePatience 30`：测试机慢，忙起来自己就超过 1 秒，量不到「忙的时候也滑」。
+    static var patience: Double {
+        #if DEBUG || PREVIEW_BYPASS
+        let seconds = UserDefaults.standard.double(forKey: "LTEdgePatience")
+        if seconds > 0 { return seconds }
+        #endif
+        return 1
+    }
 
     static var isStill: Bool {
         #if DEBUG || PREVIEW_BYPASS

@@ -42,13 +42,14 @@ import LiveTransCore
         self.stillFrames = stillFrames
     }
 
-    /// 两边现在是问候语还是字幕。收起来的问候语又回来时，从头打一遍。
-    func look(_ next: ModeSwitch.Scene) {
+    /// 两边现在是问候语还是字幕。收起来的问候语又回来时，从头打一遍；垫在开屏底下（`isCovered`）时直接是整句。
+    func look(_ next: ModeSwitch.Scene, isCovered: Bool = false) {
         guard next != scene else { return }
         let before = scene
         scene = next
         guard stillFrames == nil else { return freeze() }
         change { stage in
+            if isCovered { return }
             if !before.greetsSolo, next.greetsSolo { stage.type(.solo) }
             if !before.greetsFace, next.greetsFace {
                 stage.type(.near)
@@ -65,8 +66,9 @@ import LiveTransCore
     }
 
     /// 这一处的问候语。换了一句就从头打一遍；截图时、接着开场进来时，第一句直接是整句（`typesFirst`）。
+    /// 垫在开屏底下时（`isCovered`）不管第几句都直接是整句：看不见的字不打，也就不震。
     /// 第一句马上要用，当场排；后面换的都在后台排：换一种文字，第一次要读字体文件和分词数据，当场读画面会停住。
-    func say(_ next: Phrase, at place: ModeSwitch.Place, typesFirst: Bool = true) {
+    func say(_ next: Phrase, at place: ModeSwitch.Place, typesFirst: Bool = true, isCovered: Bool = false) {
         guard asked[place] != next else { return }
         let isFirst = asked[place] == nil, isSameText = asked[place]?.text == next.text
         asked[place] = next
@@ -81,7 +83,7 @@ import LiveTransCore
         }
         guard !isFirst, stillFrames == nil else {
             shown[place] = next
-            change { $0.say(TypingRhythm(next.text), at: place, types: !isFirst || (typesFirst && LaunchScreen.name == nil)) }
+            change { $0.say(TypingRhythm(next.text), at: place, types: !isCovered && (!isFirst || (typesFirst && LaunchScreen.name == nil))) }
             if stillFrames == nil { run() } else { freeze() }
             return
         }
@@ -95,7 +97,7 @@ import LiveTransCore
             guard let self, let ready, !Task.isCancelled, asked[place] == next else { return }
             if let key, let layout = ready.layout { layouts[place] = (key, layout) }
             shown[place] = next
-            change { $0.say(ready.rhythm, at: place, types: true) }
+            change { $0.say(ready.rhythm, at: place, types: !isCovered) }
             run()
         }
     }

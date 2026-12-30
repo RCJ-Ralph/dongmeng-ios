@@ -62,12 +62,26 @@ final class RowOpenUITests: XCTestCase {
         for turn in 1...3 { check(app, "不忙 \(turn)") }
     }
 
-    /// 主线程一直忙着，照样松手就滑，不等它稳下来。
+    /// 主线程一直忙着，照样松手就滑，不等它稳下来。松手超过 1 秒直接显示的那条另外测，这里先放到 30 秒：
+    /// 测试机忙起来，从松手到能滑自己就要 1.2 秒（52713243079），原来那样量到的是另一条规矩。
     func testSlidesWhenThePhoneIsBusy() {
         for load in ["0.06", "0.15"] {
-            let app = open(["-LTHog", load])
+            let app = open(["-LTHog", load, "-LTEdgePatience", "30"])
             for turn in 1...2 { check(app, "每次忙 \(load) 秒 \(turn)") }
         }
+    }
+
+    /// 从松手算起卡了超过 1 秒：不滑了，直接显示，里面的跟着出来。
+    func testShowsAtOnceAfterASecond() {
+        let app = open(["-LTHog", "1.3"])
+        app.buttons["menu.projectHeader"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 20))
+        leave(app)
+        let marks = touches(app).last ?? [:], edge = value(app, "debug.edge").components(separatedBy: " | ").filter { !$0.isEmpty }
+        let late = (edge.first ?? "").split(separator: " ").first { $0.hasPrefix("松") }.flatMap { Double($0.dropFirst()) } ?? 0
+        XCTAssertGreaterThan(late, 1, "这一下要真的卡过 1 秒")
+        XCTAssertEqual(edge.map { String($0.prefix(1)) }, ["直", "出"], "\(edge.first ?? "")")
+        XCTAssertGreaterThanOrEqual(marks["内容"] ?? 0, marks["停"] ?? .infinity, "\(marks)")
     }
 
     /// 半路上：键和标题已经在了，里面的还没有；点开它的那一行还亮着，返回以后才灭。
@@ -107,16 +121,28 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertFalse(app.buttons["project.back"].exists)
     }
 
-    /// 长按是弹菜单，不开那一页。
+    /// 长按是弹菜单，不开那一页。按 3 秒：刚打开的 App 头一次碰会卡住 0.7 秒（52713243079），
+    /// 按 1.4 秒时等 App 醒过来手指已经抬了，菜单没有机会弹。
     func testHoldingOpensTheMenuOnly() {
         let app = open()
-        app.buttons["menu.projectHeader"].firstMatch.press(forDuration: 1.4)
+        app.buttons["menu.projectHeader"].firstMatch.press(forDuration: 3)
         XCTAssertTrue(app.buttons["编辑项目"].waitForExistence(timeout: 10), "长按菜单")
         XCTAssertFalse(app.buttons["project.back"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
         XCTAssertTrue(app.buttons["编辑项目"].waitForNonExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         let marks = touches(app).first ?? [:]
+        XCTAssertNotNil(marks["作废"], "\(marks)")
+        XCTAssertNil(marks["开"], "\(marks)")
+    }
+
+    /// 按了 1.4 秒，但 App 从碰到起就卡住，松手以后才醒：这一下不是点，不能把项目打开。
+    func testALatePressIsNotATap() {
+        let app = open(["-LTHog", "2"])
+        app.buttons["menu.projectHeader"].firstMatch.press(forDuration: 1.4)
+        Thread.sleep(forTimeInterval: 4)
+        let marks = touches(app).first ?? [:]
+        XCTAssertFalse(app.buttons["project.back"].exists, "没开那一页")
         XCTAssertNotNil(marks["作废"], "\(marks)")
         XCTAssertNil(marks["开"], "\(marks)")
     }
@@ -132,7 +158,7 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch.exists, "是先点的那个")
         leaveSlowly(app)
-        XCTAssertEqual(value(app, "debug.edge").components(separatedBy: " | ").map { String($0.prefix(1)) }, ["进", "出"])
+        XCTAssertEqual(value(app, "debug.edge").components(separatedBy: " | ").filter { !$0.isEmpty }.map { String($0.prefix(1)) }, ["进", "出"])
     }
 
     /// 「减弱动态效果」：不滑，淡进来，里面的照样等停稳。

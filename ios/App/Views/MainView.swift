@@ -867,6 +867,9 @@ struct MainView: View {
         target = first.target
     }
 
+    /// 登录着打开，橙点还没落到话筒上：主页垫在开屏底下，看不见。登录成功以后那一段不算。
+    private var isUnderOpening: Bool { launch?.scene == .home && launch?.isLanded == false }
+
     /// 语言、问候语、换模式。
     private func greet(_ content: some View) -> some View {
         content
@@ -885,12 +888,16 @@ struct MainView: View {
             .onChange(of: panelIsOpen) { _, isOpen in
                 if isOpen { GreetingWarm.up(DialLanguage.all.filter { $0.isEnabled(in: languages.enabledCodes) }) }
             }
-            .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene) }
+            .onChange(of: scene, initial: true) { _, scene in modeStage.look(scene, isCovered: isUnderOpening) }
             .onChange(of: phrase(soloGreeting, .near), initial: true) { _, next in
-                modeStage.say(next, at: .solo, typesFirst: launch == nil)
+                modeStage.say(next, at: .solo, typesFirst: launch == nil, isCovered: isUnderOpening)
             }
-            .onChange(of: phrase(greetingText(.near), .near), initial: true) { _, next in modeStage.say(next, at: .near) }
-            .onChange(of: phrase(greetingText(.far), .far), initial: true) { _, next in modeStage.say(next, at: .far) }
+            .onChange(of: phrase(greetingText(.near), .near), initial: true) { _, next in
+                modeStage.say(next, at: .near, isCovered: isUnderOpening)
+            }
+            .onChange(of: phrase(greetingText(.far), .far), initial: true) { _, next in
+                modeStage.say(next, at: .far, isCovered: isUnderOpening)
+            }
             .onChange(of: modeStage.isTurning) { _, isTurning in
                 if !isTurning { dropOldLines() }
             }
@@ -903,6 +910,9 @@ struct MainView: View {
             }
             .onChange(of: source, initial: true) { _, _ in languagesChanged() }
             .onChange(of: target, initial: true) { _, _ in languagesChanged() }
+        #if DEBUG
+            .task { await changeWordsForTest() }
+        #endif
         #if DEBUG || PREVIEW_BYPASS
             // CI 录屏用：`-LTOpenSettings` 启动 2.5 秒后弹出设置，逐帧看弹出动画（正式包里没有）。
             .task {
@@ -914,6 +924,22 @@ struct MainView: View {
             .modifier(StaysAwake(isBusy: translator.isActive && !translator.isPaused, isOpen: inConversation || isRecording,
                                  latest: translator.lines.last?.id))
     }
+
+    #if DEBUG
+    /// 界面测试用：`-LTNewWords opening` 开屏放到一半时换两边的语言，`after` 等落下以后再换。换的那一刻记进震动记录。
+    private func changeWordsForTest() async {
+        guard let when = UserDefaults.standard.string(forKey: "LTNewWords"),
+              let french = DialLanguage.all.first(where: { $0.id == "fr" }) else { return }
+        if when == "after" {
+            while launch?.isLanded == false { try? await Task.sleep(for: .seconds(0.05)) }
+        }
+        try? await Task.sleep(for: .seconds(when == "after" ? 2 : 0.2))
+        HandLog.shared.note("test.words", when)
+        followsDefault = false
+        target = source
+        source = french
+    }
+    #endif
 
     /// 说话、录音、提示、回到前台。
     private func watch(_ content: some View) -> some View {

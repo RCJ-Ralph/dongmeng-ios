@@ -256,4 +256,56 @@ final class HandUITests: XCTestCase {
         print("HAND 开场：\(all)")
         XCTAssertEqual(all, ["launch.land"])
     }
+
+    /// 打开 App，等橙点落下（要等换语言的，等到换完），再等几秒，看这一路每一下：落下以前的，落下以后的。
+    private func opening(_ mode: String, newWords: String? = nil) -> (before: [String], after: [String], wordsFirst: Bool?) {
+        open(["-skipLogin", "-LTOpening", "-LTStartMode", mode] + (newWords.map { ["-LTNewWords", $0] } ?? []))
+        let end = Date().addingTimeInterval(30)
+        while Date() < end {
+            let now = beats().map(\.name)
+            if now.contains("launch.land"), newWords == nil || now.contains("test.words") { break }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        Thread.sleep(forTimeInterval: 5)
+        let all = beats()
+        let first = all.first?.at ?? 0
+        print("HAND 开屏 \(mode) 换语言\(newWords ?? "无")：\(all.map { "\($0.name)@\($0.at - first)" }.joined(separator: " "))")
+        guard let land = all.firstIndex(where: { $0.name == "launch.land" }) else {
+            XCTFail("橙点没落下")
+            return ([], [], nil)
+        }
+        let words = all.firstIndex { $0.name == "test.words" }
+        func names(_ part: ArraySlice<Beat>) -> [String] { part.map(\.name).filter { $0 != "test.words" } }
+        return (names(all[..<land]), names(all[(land + 1)...]), words.map { $0 < land })
+    }
+
+    /// 登录着打开，从头到尾只有橙点落下那一下，打字也算：主页垫在开屏底下，问候语不能在那里打（2026-12-30 Jason：「感觉在乱震」）。
+    func testNothingIsFeltUnderTheOpening() {
+        for mode in ["solo", "face_to_face"] {
+            let felt = opening(mode)
+            XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
+            XCTAssertEqual(felt.after, [], "\(mode)：落下以后，问候语已经是整句")
+        }
+    }
+
+    /// 开屏放到一半换了语言：直接换成整句，当时不震，落下以后也不接着打。
+    func testNewWordsUnderTheOpeningAreNotTyped() {
+        for mode in ["solo", "face_to_face"] {
+            let felt = opening(mode, newWords: "opening")
+            XCTAssertEqual(felt.wordsFirst, true, "\(mode)：要在落下以前换")
+            XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
+            XCTAssertEqual(felt.after, [], "\(mode)：落下以后")
+        }
+    }
+
+    /// 开屏放完以后换语言，问候语照旧一个字一个字打出来，每个字轻轻一下。
+    func testNewWordsAfterTheOpeningAreTyped() {
+        for mode in ["solo", "face_to_face"] {
+            let felt = opening(mode, newWords: "after")
+            XCTAssertEqual(felt.wordsFirst, false, "\(mode)：要在落下以后换")
+            XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
+            XCTAssertGreaterThan(felt.after.count, 2, "\(mode)：落下以后要打字")
+            XCTAssertEqual(Set(felt.after), ["typing"], "\(mode)：只有打字")
+        }
+    }
 }

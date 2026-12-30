@@ -16,8 +16,8 @@ final class EmailArrivalUITests: XCTestCase {
 
     private func trace(_ app: XCUIApplication) -> String { part(app, "debug.arrive").value as? String ?? "" }
 
-    /// 登录过期 → 重新登录 → 邮箱页，填好，按键盘上的「前往」。
-    private func signIn(_ args: [String] = []) -> XCUIApplication {
+    /// 登录过期 → 重新登录 → 登录页。
+    private func loginPage(_ args: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60",
@@ -31,7 +31,13 @@ final class EmailArrivalUITests: XCTestCase {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
         wait("登录页能点") { email.isHittable }
-        email.tap()
+        return app
+    }
+
+    /// 从登录页进邮箱页，填好，按键盘上的「前往」。
+    private func signIn(_ args: [String] = []) -> XCUIApplication {
+        let app = loginPage(args)
+        app.buttons["通过邮箱继续"].tap()
         let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap()
@@ -124,6 +130,37 @@ final class EmailArrivalUITests: XCTestCase {
         XCTAssertTrue(key.isEnabled, "还能再点")
         XCTAssertEqual(key.value as? String ?? "", "")
         XCTAssertFalse(app.buttons["solo.mic"].exists)
+    }
+
+    /// 点返回：键盘马上开始落，和这一页淡出一起走，不等它淡完（2026-12-30 Jason：「键盘会延迟落下」）。
+    /// 量的是键盘开始落的那一刻，看 debug.keyboard；两格各来一次。
+    func testKeyboardDropsAsThePageLeaves() {
+        let app = loginPage(["-LTKeyboardLog", "YES"])
+        continueAfterFailure = true
+        for box in ["邮箱", "密码"] {
+            app.buttons["通过邮箱继续"].tap()
+            let name = app.textFields.firstMatch
+            XCTAssertTrue(name.waitForExistence(timeout: 10))
+            wait("\(box)：键盘弹出来") { app.keyboards.firstMatch.exists }
+            if box == "密码" { app.secureTextFields.firstMatch.tap() }
+            Thread.sleep(forTimeInterval: 1.5)
+            app.buttons["返回"].firstMatch.tap()
+            XCTAssertTrue(name.waitForNonExistence(timeout: 10), "\(box)：回到登录页")
+            wait("\(box)：登录页能点") { app.buttons["通过邮箱继续"].isHittable }
+            Thread.sleep(forTimeInterval: 1.5)
+
+            let all = (part(app, "debug.keyboard").value as? String ?? "").split(separator: " ").map { $0.split(separator: "@").map(String.init) }
+            guard let back = all.lastIndex(where: { $0[0] == "返回" }) else { return XCTFail("\(box)：没记到返回") }
+            let from = Int(all[back][1]) ?? 0, after = all[(back + 1)...]
+            func first(_ what: String) -> Int? { after.first { $0[0] == what }.flatMap { Int($0[1]) }.map { $0 - from } }
+            print("KEYS \(box)：\(all.suffix(10).map { "\($0[0])\((Int($0[1]) ?? 0) - from)" }.joined(separator: " "))")
+            XCTAssertGreaterThan(all[..<back].last { $0[0] == "弹" }.flatMap { Int($0[2]) } ?? 0, 200, "\(box)：点返回时键盘真的在")
+            guard let fall = first("落"), let gone = first("没") else { XCTFail("\(box)：没记到键盘落或这一页拿掉"); continue }
+            XCTAssertGreaterThan(gone, 200, "\(box)：这一页是淡出去的，不是一下没了")
+            XCTAssertLessThan(fall, 100, "\(box)：键盘马上开始落")
+            XCTAssertNil(first("弹"), "\(box)：落了就不再弹")
+            XCTAssertEqual(app.keyboards.count, 0, "\(box)：最后收干净了")
+        }
     }
 
     /// 等服务器的时候：旁白知道正在登录，返回键先不能点。

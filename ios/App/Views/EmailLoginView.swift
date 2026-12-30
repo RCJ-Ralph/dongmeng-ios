@@ -18,7 +18,7 @@ struct EmailLoginView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassCircleButton(action: onBack) { FigmaIcon.chevronLeft() }
+            GlassCircleButton(action: leave) { FigmaIcon.chevronLeft() }
                 // 正在登录时先不能退：请求取消不干净，人退出去了还会登录进来。
                 .disabled(busy)
                 .accessibilityLabel("返回")
@@ -74,11 +74,22 @@ struct EmailLoginView: View {
         .padding(.horizontal, LT.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(LT.Color.page)
+        .watchesKeyboard()
         .onChange(of: identifier) { error = nil }
         .onChange(of: password) { error = nil }
         .onChange(of: isAsking) { _, isAsking in if isAsking { focused = nil } }
         // 截图要看完整的一屏，不弹键盘。
         .onAppear { if LaunchScreen.name == nil { focused = .identifier } }
+    }
+
+    private func leave() {
+        #if DEBUG
+        KeyboardLog.note("返回")
+        #endif
+        // 这一页淡出要半秒多，键盘先收，和它一起走。
+        focused = nil
+        Keyboard.drop()
+        onBack()
     }
 
     private var canSubmit: Bool { !busy && !identifier.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }

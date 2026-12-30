@@ -272,7 +272,7 @@ struct SideMenuPanel: View {
                         asks: errand.asks(project, in: history),
                         opens: RowOpening(opener: opener, isOpened: opened == project.id, band: band,
                                           prepare: { history.prepareProject(project.id) }, drop: { history.projectPrep.clear() }),
-                        action: { act { opener.open(); onOpenProject(project.id) } }) {
+                        action: { act { if opener.open() { onOpenProject(project.id) } } }) {
                     MenuFolderIcon(isOpen: !kids.isEmpty, color: project.tint)
                 } name: {
                     text(project.name)
@@ -544,11 +544,11 @@ private struct MenuRow<Icon: View, Name: View, Trailing: View>: View {
     /// 按键自己要等列表认定不是在滑才亮；这里只看不抢，手指一碰就知道。右边折叠键那一块不算。
     private func sense(_ opens: RowOpening) -> some View {
         GeometryReader { proxy in
-            MenuTouch(onDown: { point, _ in
+            MenuTouch(onDown: { point, time in
                 let size = proxy.size, room = CGRect(x: 0, y: 0, width: size.width - max(0, right - L.rowRight) * unit, height: size.height)
                 guard menu.isOpen, !menu.isDragged, !opens.isOpened, room.contains(point),
                       opens.band.contains(proxy.frame(in: .global).minY + point.y) else { return false }
-                opens.opener.touch(id, at: point, prepare: opens.prepare, drop: opens.drop)
+                opens.opener.touch(id, at: point, time: time, prepare: opens.prepare, drop: opens.drop)
                 return true
             }, onMove: { point, _ in opens.opener.move(to: point) }, onUp: { opens.opener.lift(isCancelled: $0, at: $1) })
         }
