@@ -166,17 +166,21 @@ final class RowTrace: ObservableObject {
     private var hog: Timer?
     /// 从手指碰到起，主线程被占了几轮。
     private var rounds = 0
+    private var workedThen = 0.0
+    private static var worked: Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
 
     static func begin() {
         shared.rounds = 0
+        shared.workedThen = worked
         shared.began = CACurrentMediaTime()
         shared.text = String((shared.text.isEmpty ? "碰" : shared.text + " | 碰").suffix(4_000))
         shared.keepBusy()
     }
 
+    /// 每一刻后面跟一笔「滑算0.212」：从碰到起主线程自己算了多久。测试机忙，排队等着的时间不算在里面。
     static func note(_ name: String) {
         guard let began = shared.began else { return }
-        shared.text += String(format: " %@%.3f", name, CACurrentMediaTime() - began)
+        shared.text += String(format: " %@%.3f %@算%.3f", name, CACurrentMediaTime() - began, name, worked - shared.workedThen)
         if shared.hog != nil { shared.text += " \(name)忙\(shared.rounds)" }
     }
 

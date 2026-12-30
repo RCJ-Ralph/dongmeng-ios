@@ -23,11 +23,11 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  rowcap:
-    name: 只查点开项目和通知中心 ${{ matrix.part }}
+  keys:
+    name: 只查键盘和点开项目 ${{ matrix.part }}
     strategy:
       matrix:
-        part: [rowcap]
+        part: [keys]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -57,7 +57,7 @@ jobs:
         run: scripts/ci-build.sh
 
       - name: 测试
-        run: scripts/ci-rowcap.sh
+        run: scripts/ci-keys.sh
       - name: 加密截图和日志
         if: always()
         run: |

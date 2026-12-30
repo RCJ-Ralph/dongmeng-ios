@@ -40,6 +40,16 @@ final class RowOpenUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
+    /// 测试机忙起来，光排队就能把松手到开始滑拖过 1 秒（52747142688：1.6 秒），App 照规矩直接显示，量不到滑进来这一下。
+    /// 「超过 1 秒直接显示」有另外一条管；要看滑的这几条放到 30 秒，改看主线程自己算了多久：还是不许到 1 秒。
+    private static let patient = ["-LTEdgePatience", "30"]
+
+    private func checkWork(_ marks: [String: Double], _ name: String) {
+        guard let up = marks["抬算"], let go = marks["滑算"] else { return XCTFail("\(name)：没记到算了多久 \(marks)") }
+        print(String(format: "EDGE \(name)：松手到开始滑自己算了 %.3f 秒", go - up))
+        XCTAssertLessThan(go - up, 1, "\(name)：松手到开始滑，App 自己不到 1 秒")
+    }
+
     /// 松手就滑，内容等停稳了才出来。打出松手到开始滑隔了多久。
     private func check(_ app: XCUIApplication, _ name: String) {
         app.buttons["menu.projectHeader"].firstMatch.tap()
@@ -51,6 +61,7 @@ final class RowOpenUITests: XCTestCase {
             return XCTFail("\(name)：少了一步 \(marks)")
         }
         print(String(format: "EDGE \(name)：松手到开始滑 %.3f 秒", go - up))
+        checkWork(marks, name)
         XCTAssertNil(marks["作废"], name)
         XCTAssertGreaterThanOrEqual(still - go, 0.35, "\(name)：滑满才算停")
         XCTAssertGreaterThanOrEqual(content, still, "\(name)：内容等停稳了才出来")
@@ -58,7 +69,7 @@ final class RowOpenUITests: XCTestCase {
     }
 
     func testProjectSlidesInOnRelease() {
-        let app = open()
+        let app = open(Self.patient)
         for turn in 1...3 { check(app, "不忙 \(turn)") }
     }
 
@@ -96,7 +107,7 @@ final class RowOpenUITests: XCTestCase {
     /// 半路上：键和标题已经在了，里面的还没有；点开它的那一行还亮着，返回以后才灭。
     func testTheShellComesFirst() throws {
         // 放慢 50 倍，进来走 18 秒。先等 4 秒，看的一定是半路。
-        let app = open(["-LTEdgeSlow", "50"]), row = app.buttons["menu.projectHeader"].firstMatch
+        let app = open(["-LTEdgeSlow", "50"] + Self.patient), row = app.buttons["menu.projectHeader"].firstMatch
         let title = row.label.replacingOccurrences(of: "项目：", with: ""), spot = CGPoint(x: row.frame.minX + 5, y: row.frame.midY)
         let before = try light(at: spot, app)
         row.tap()
@@ -111,6 +122,7 @@ final class RowOpenUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(try light(at: spot, app), before, accuracy: 3, "返回以后灭了")
         XCTAssertNil(touches(app).last?["内容"], "没进完就退了，里面的不出来")
+        checkWork(touches(app).last ?? [:], "半路")
     }
 
     /// 快速划列表：从项目那一行起手也不亮、不开。
@@ -160,7 +172,7 @@ final class RowOpenUITests: XCTestCase {
 
     /// 进来的途中又点另一行：还是那一页，只进一次。
     func testTwoRowsOpenOnePage() {
-        let app = open(["-LTEdgeSlow", "50"]), rows = app.buttons.matching(identifier: "menu.projectHeader")
+        let app = open(["-LTEdgeSlow", "50"] + Self.patient), rows = app.buttons.matching(identifier: "menu.projectHeader")
         XCTAssertGreaterThan(rows.count, 1)
         let first = rows.element(boundBy: 0), title = first.label.replacingOccurrences(of: "项目：", with: "")
         let second = rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
@@ -169,6 +181,7 @@ final class RowOpenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["project.newTranslation"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch.exists, "是先点的那个")
         leaveSlowly(app)
+        checkWork(touches(app).first ?? [:], "连点两行")
         XCTAssertEqual(value(app, "debug.edge").components(separatedBy: " | ").filter { !$0.isEmpty }.map { String($0.prefix(1)) }, ["进", "出"])
     }
 
