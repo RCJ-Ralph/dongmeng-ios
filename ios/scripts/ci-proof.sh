@@ -8,46 +8,40 @@ b() { xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTran
 # 改的是测试包才有的开关和那条测试，不进提交。好的代码在它上面必须先过，每次都要有「拿起」；过了再写坏。
 patch -p1 > results/patch.log <<'P' || { cat results/patch.log; echo "开关没改成，这一份证明不了什么"; exit 1; }
 diff --git a/App/Views/Custom/CardDeck.swift b/App/Views/Custom/CardDeck.swift
-index ac8a7f0..4eb5349 100644
+index ac8a7f0..92cb506 100644
 --- a/App/Views/Custom/CardDeck.swift
 +++ b/App/Views/Custom/CardDeck.swift
-@@ -620,7 +620,7 @@ final class CardSwipe: UIPanGestureRecognizer {
-             now = down
-             (downAt, leftAfter) = (touch.timestamp, nil)
-             #if DEBUG
--            DeckLog.stall()
-+            DeckLog.stall(hold)
-             #endif
-         }
-         super.touchesBegan(touches, with: event)
-@@ -657,7 +657,7 @@ final class CardSwipe: UIPanGestureRecognizer {
+@@ -459,7 +459,11 @@ private struct DeckTouch: UIViewRepresentable {
+     func makeUIView(context: Context) -> UIView {
+         let view = UIView()
+         let hand = context.coordinator
++        #if DEBUG
++        let press = EarlyHold(target: hand, action: #selector(Coordinator.press))
++        #else
+         let press = UILongPressGestureRecognizer(target: hand, action: #selector(Coordinator.press))
++        #endif
+         press.minimumPressDuration = Self.hold
+         press.allowableMovement = 8
+         let pan = CardSwipe(target: hand, action: #selector(Coordinator.pan))
+@@ -656,8 +660,17 @@ final class CardSwipe: UIPanGestureRecognizer {
+ }
  
  #if DEBUG
++/// 只给界面测试用（`-LTDeckStall 0.5`）：手指一按下就先认成按住，和手机忙的时候计时器先响、滑动后送到是一个次序。
++/// 只让 App 卡住不够：醒来后系统先送触摸、后走计时器，不一定会先当成按住（52814139323 写坏了也照样过，52840017405 五次里第 2 次没有）。
++final class EarlyHold: UILongPressGestureRecognizer {
++    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
++        super.touchesBegan(touches, with: event)
++        if state == .possible, UserDefaults.standard.double(forKey: "LTDeckStall") >= minimumPressDuration { state = .began }
++    }
++}
++
  /// 只给界面测试看（`-LTDeckLog YES`）：卡叠上的手指被认成了什么，读屏元素 debug.deck，像「拿起@120 放下@131 滑@131 滑完-240@140」，毫秒。
 -/// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理。
-+/// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理，而且「按住」的计时器先响，后面的滑动才送到。
++/// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理，而且先当成按住（见 `EarlyHold`）。
  @MainActor final class DeckLog {
      private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
      private var beats: [String] = []
-@@ -674,11 +674,15 @@ final class CardSwipe: UIPanGestureRecognizer {
-         spot.accessibilityValue = beats.suffix(24).joined(separator: " ")
-     }
- 
--    static func stall() {
-+    static func stall(_ hold: UILongPressGestureRecognizer?) {
-         let seconds = UserDefaults.standard.double(forKey: "LTDeckStall")
-         guard seconds > 0 else { return }
--        // 按下这一下先处理完再卡：计时器已经在走了。
--        RunLoop.main.perform(inModes: [.common]) { Thread.sleep(forTimeInterval: seconds) }
-+        // 按下这一下先处理完再卡。只卡住不够：醒来后系统先送触摸、后走计时器，从来不会先当成按住（52814139323 写坏了也照样过）。
-+        // 要防的是触摸来得晚、计时器先响，所以醒来先替它认成按住。
-+        RunLoop.main.perform(inModes: [.common]) {
-+            Thread.sleep(forTimeInterval: seconds)
-+            if let hold, hold.state == .possible, seconds >= hold.minimumPressDuration { hold.state = .began }
-+        }
-     }
- }
- #endif
 diff --git a/UITests/CardTapUITests.swift b/UITests/CardTapUITests.swift
 index 4e75011..1d4e09d 100644
 --- a/UITests/CardTapUITests.swift
@@ -64,11 +58,11 @@ index 4e75011..1d4e09d 100644
 P
 b build-good || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b build-good; } || { grep "error:" results/build-good.log | sort -u | head -40; exit 1; }
 xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
-source scripts/ci-watch.sh; settle; watch_hang results/good.log
+source scripts/ci-watch.sh; settle; watch_hang results/good.log; bad0=0
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build "-only-testing:$T/CardTapUITests/$Q" CODE_SIGNING_ALLOWED=NO > results/good.log 2>&1
 watch_end
 grep -hE "^DECK|Test Case.*(passed|failed)|error: -" results/good.log | cut -c1-600
-grep -qE "Test Case.*$Q\]' passed" results/good.log && grep -q "TEST EXECUTE SUCCEEDED" results/good.log && echo "${Q}：好的代码过了，每次都先当成过按住" || { echo "${Q}：好的代码在改狠的开关上没过，先查这个"; exit 1; }
+grep -qE "Test Case.*$Q\]' passed" results/good.log && grep -q "TEST EXECUTE SUCCEEDED" results/good.log && echo "${Q}：好的代码过了，每次都先当成过按住" || { echo "${Q}：好的代码在改狠的开关上没过，先查这个（后面写坏的照样跑完，但这一份算没过）"; bad0=1; }
 cp $F results/Keyboard.good
 perl -0pi -e 's/        drop\(\)\n        #if DEBUG\n        if isControl \{\n/        #if DEBUG\n        if isControl {\n            drop()\n/' $F
 cmp -s $F results/Keyboard.good && { echo "没写坏成，这一份证明不了什么"; exit 1; }
@@ -95,4 +89,5 @@ grep -qE "Test Case.*$t\]' failed" results/test.log && grep -E "error: .*$t\]" r
 for t in testALatePressOnARecordIsNotATap testALateSwipeOnARowIsNotATap testOnlyARealTapOnTheBinDeletes testALateSwipeOnTheCardsIsNotATap; do
   grep -qE "Test Case.*$t\]' failed" results/test.log && echo "（只记录）${t}：写坏的被拦下了" || echo "（只记录）${t}：写坏的没被拦下，这条测试管不住，还要改"
 done
+[ "${bad0:-0}" = 0 ] || bad=1
 exit $bad

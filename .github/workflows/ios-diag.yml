@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ui-4, ui-1, proof]
+        part: [proof]
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
