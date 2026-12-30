@@ -12,11 +12,15 @@ struct EmailLoginView: View {
     @State private var busy = false
     @State private var error: String?
     @FocusState private var focused: Field?
+    /// 正在问要不要换账户：键盘收着，这一页停在按下「登录」之前的样子（画板）。
+    private var isAsking: Bool { app.switching != nil }
     private enum Field { case identifier, password }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassCircleButton(systemImage: "chevron.left", action: onBack)
+            GlassCircleButton(action: onBack) { FigmaIcon.chevronLeft() }
+                // 正在登录时先不能退：请求取消不干净，人退出去了还会登录进来。
+                .disabled(busy)
                 .accessibilityLabel("返回")
                 .padding(.top, 8)
             Text("用邮箱登录")
@@ -52,16 +56,19 @@ struct EmailLoginView: View {
 
             Button(action: submit) {
                 ZStack {
-                    if busy { ProgressView().tint(LT.Color.page) }
+                    if busy, !isAsking { ProgressView().tint(LT.Color.page) }
                     else { Text("登录").font(.system(size: 17, weight: .medium)) }
                 }
                 .foregroundStyle(LT.Color.page)
                 .frame(maxWidth: .infinity).frame(height: 52)
-                .background(canSubmit ? LT.Color.primaryButton : LT.Color.disabled, in: Capsule())
+                .background(canSubmit || isAsking ? LT.Color.primaryButton : LT.Color.disabled, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!canSubmit)
+            .disabled(!canSubmit && !isAsking)
+            // 转圈时字没了，旁白照样知道这是哪枚键、在做什么。
+            .accessibilityLabel("登录")
+            .accessibilityValue(busy ? "正在登录" : "")
             .padding(.bottom, 12)
         }
         .padding(.horizontal, LT.margin)
@@ -69,6 +76,7 @@ struct EmailLoginView: View {
         .background(LT.Color.page)
         .onChange(of: identifier) { error = nil }
         .onChange(of: password) { error = nil }
+        .onChange(of: isAsking) { _, isAsking in if isAsking { focused = nil } }
         // 截图要看完整的一屏，不弹键盘。
         .onAppear { if LaunchScreen.name == nil { focused = .identifier } }
     }
@@ -92,16 +100,28 @@ struct EmailLoginView: View {
         .frame(height: 52)
         .background(LT.Color.page, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(focused == focus ? LT.Color.accent : LT.Color.divider, lineWidth: 1.1))
+            .stroke(focused == focus || (isAsking && focus == .password) ? LT.Color.accent : LT.Color.divider, lineWidth: 1.1))
     }
 
     private func submit() {
+        guard !busy else { return }
         busy = true
         error = nil
         Task {
-            defer { busy = false }
-            do { try await app.login(identifier: identifier, password: password) }
-            catch { self.error = app.message(for: error) }
+            do {
+                try await app.login(identifier: identifier, password: password)
+                // 成功了：键盘收起，这一页让开（见 `LaunchFlow`）；按钮一直转到看不见，不跳回「登录」。
+                focused = nil
+            } catch is SwitchDeclined {
+                // 点了「取消」：填好的还在，什么都没变。
+                busy = false
+            } catch {
+                busy = false
+                let reason = app.message(for: error)
+                self.error = reason
+                // 红字在输入框下面，旁白的焦点不在那儿，说一声。
+                AccessibilityNotification.Announcement(reason).post()
+            }
         }
     }
 }

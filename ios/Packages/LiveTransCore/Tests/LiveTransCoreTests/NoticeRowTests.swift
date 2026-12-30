@@ -65,6 +65,22 @@ final class NoticeRowTests: XCTestCase {
         }
     }
 
+    /// iPhone SE 这种矮屏：转盘展开时胶囊还在我方这一半，也不压到语言名；别的机型不受影响。
+    func testStaysInTheNearHalf() {
+        for (width, height) in [(375.0, 667.0), (375, 812), (393, 852), (402, 874), (430, 932), (440, 956)] {
+            let unit = CGFloat(width / 393), size = CGSize(width: width, height: height)
+            for progress in stride(from: CGFloat(0), through: 1.06, by: 0.02) {
+                let bend = PanelBend(progress)
+                let row = NoticeRow(bend: bend, ring: 1, size: size, unit: unit, inset: 16 * unit)
+                let top = row.apex.y - NoticeRow.height / 2
+                // 弹簧冲过头的那一下（超过 1）可以多出去一点点。
+                XCTAssertGreaterThanOrEqual(top, size.height / 2 - (progress > 1.001 ? 7 : 0.01), "\(width)×\(height) \(progress)")
+                let ring = size.height - (852 - bend.top) * unit - NoticeRow.ringHeight * progress * unit
+                XCTAssertGreaterThan(ring - top - NoticeRow.height, 1.99, "\(width)×\(height) \(progress) 不压到语言名")
+            }
+        }
+    }
+
     func testStraightRow() {
         let row = NoticeRow(straightAt: 82, width: 393, inset: 16)
         XCTAssertEqual(row.spot(row.key).point, CGPoint(x: 355, y: 82), "缩放键")
