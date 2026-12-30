@@ -173,12 +173,29 @@ struct EchoCheckView: View {
     @State private var record = UserDefaults.standard.string(forKey: "LTEchoCall") == "record" ? RecordCheck() : nil
 
     var body: some View {
-        Text(record?.report ?? through?.report ?? end?.report ?? link?.report ?? call?.report ?? check.report)
+        Text(report)
             .padding()
             .accessibilityIdentifier("debug.echo")
-            .task {
-                if let record { await record.run() } else if let through { await through.run() } else if let end { await end.run() } else if let link { await link.run() } else if let call { await call.run() } else if UserDefaults.standard.bool(forKey: "LTEchoCall") { await check.call() } else { await check.run() }
-            }
+            .task { await run() }
+    }
+
+    private var report: String {
+        if let record { return record.report }
+        if let through { return through.report }
+        if let end { return end.report }
+        if let link { return link.report }
+        if let call { return call.report }
+        return check.report
+    }
+
+    private func run() async {
+        if let record { return await record.run() }
+        if let through { return await through.run() }
+        if let end { return await end.run() }
+        if let link { return await link.run() }
+        if let call { return await call.run() }
+        if UserDefaults.standard.bool(forKey: "LTEchoCall") { return await check.call() }
+        await check.run()
     }
 }
 #endif
