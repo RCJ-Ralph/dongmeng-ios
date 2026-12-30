@@ -91,6 +91,54 @@ final class CardTapUITests: XCTestCase {
         }
     }
 
+    /// 「自定义」里的卡叠。
+    private func openDeck(_ extra: [String]) -> (app: XCUIApplication, cards: XCUIElementQuery) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "7", "-LTDeckLog", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
+        app.launch()
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 30))
+        waitFor("能点") { cards.firstMatch.isHittable }
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(cards.count, 7)
+        return (app, cards)
+    }
+
+    private func deck(_ app: XCUIApplication) -> String { any(app, "debug.deck").value as? String ?? "没有" }
+
+    /// 快甩一张卡，手指刚按下 App 就卡住 0.5 秒：照样是甩掉，不能当成按住（52775633971：甩完卡片一动不动）。
+    func testFastSwipeDeletesWhileThePhoneIsBusy() {
+        let (app, cards) = openDeck(["-LTDeckStall", "0.5"])
+        for turn in 1...5 {
+            let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+            at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
+            let end = Date().addingTimeInterval(20)
+            while cards.count != 7 - turn, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
+            XCTAssertEqual(cards.count, 7 - turn, "第 \(turn) 次甩掉：\(deck(app))")
+            Thread.sleep(forTimeInterval: 1)
+        }
+        print("DECK 卡住时快甩 \(deck(app))")
+    }
+
+    /// 真的按住了再往左拖：是拿起来，不是左滑，拖多远都不删。App 卡不卡都一样。
+    func testHoldingThenDraggingSidewaysKeepsTheCard() {
+        for stall in ["0", "0.5"] {
+            let (app, cards) = openDeck(["-LTDeckStall", stall])
+            let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)), home = cards.element(boundBy: 0).frame
+            for turn in 1...2 {
+                at.press(forDuration: 1.2, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 1200, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 2)
+                let text = deck(app)
+                XCTAssertEqual(cards.count, 7, "卡 \(stall) 秒，第 \(turn) 次：\(text)")
+                XCTAssertTrue(text.contains("拿起") && !text.contains("滑"), "卡 \(stall) 秒，第 \(turn) 次：\(text)")
+                XCTAssertEqual(cards.element(boundBy: 0).frame.minX, home.minX, accuracy: 1, "放回原位")
+            }
+            print("DECK 卡 \(stall) 秒按住再拖 \(deck(app))")
+            app.terminate()
+        }
+    }
+
     /// 胶囊收成圆，按下后 App 卡 0.6 秒才处理到松手：点一下照样展开。
     func testNoticeCircleOpensWhenThePhoneIsBusy() {
         let app = open(["-LTUsagePercent", "85", "-LTNoticeIdle", "4", "-LTNoticeStall", "0.6", "-LTNoticeLog", "YES"])
