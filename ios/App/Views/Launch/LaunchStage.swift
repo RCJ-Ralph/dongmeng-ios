@@ -36,6 +36,8 @@ import LiveTransCore
     private(set) var isLeaving = false
     /// 用邮箱登录成功后接上来的，见 `arrive()`。
     @ObservationIgnored private(set) var isArriving = false
+    /// 字标「i」上的橙点在邮箱页的跳鼠那里，先不画；它回来了再画。
+    var isBallAway = false
     private(set) var isOver = false
     /// 橙点落到话筒上了：问候语、顶上的键、翻译卡胶囊从这一刻一起出来，一起停。
     private(set) var isLanded = false
@@ -82,6 +84,19 @@ import LiveTransCore
         if isStill { for index in texts.indices { measure(index) } }
         still?(&show)
         publish()
+    }
+
+    /// 橙点还在从跳鼠的尾巴尖飞过来。
+    var isApproaching: Bool { show.isApproaching }
+
+    var hasGathered: Bool { show.hasGathered }
+
+    /// 字标「i」上的橙点在屏幕哪里、多大，单位是屏幕上的点。
+    var logoBall: LoginShow.Ball? {
+        guard let word, let ball = word.balls.first else { return nil }
+        let unit = Double(self.unit), middle = Double(size.height) / 2 / unit, center = LoginShow.Word.center
+        let x = center + (ball.x - center) * word.scale, y = word.y + (ball.y - middle) * word.scale
+        return LoginShow.Ball(x: x * unit, y: y * unit, radius: ball.radiusX * word.scale * unit)
     }
 
     /// 这一句在屏幕上怎么排。
@@ -235,12 +250,14 @@ import LiveTransCore
         change { $0.succeed() }
     }
     func fail() { change { $0.fail() } }
-    /// 邮箱登录成功：这一层刚换上来，从橙点弹出来开始放。
-    func arrive() {
+    /// 邮箱登录成功：这一层刚换上来，从橙点弹出来开始放。`ball` 是跳鼠尾巴尖上的橙点（屏幕上的点），从那里飞过来再弹开。
+    func arrive(from ball: LoginShow.Ball? = nil) {
         feel.prepare()
         isArriving = true
         LaunchTrace.start()
-        change { $0.arrive() }
+        let unit = Double(self.unit)
+        let origin = ball.map { LoginShow.Ball(x: $0.x / unit, y: $0.y / unit, radius: $0.radiusX / unit) }
+        change { $0.arrive(from: origin) }
         publish()
     }
     /// 登录成功的动画还没放完，App 就到后台了：直接停在主页。
@@ -397,7 +414,6 @@ final class LaunchTrace {
     static func start() {
         shared.began = CACurrentMediaTime()
         shared.seen = []
-        mark("弹出")
     }
 
     static func mark(_ name: String) {
@@ -408,7 +424,10 @@ final class LaunchTrace {
 
     static func note(_ stage: LaunchStage) {
         guard stage.isArriving else { return }
-        if stage.flight.hop != nil { mark("成一点") }
+        // 从跳鼠的尾巴尖飞过来的，先离开、再弹出；没有跳鼠的直接弹出。
+        if stage.isApproaching { return mark("离开") }
+        mark("弹出")
+        if stage.hasGathered { mark("成一点") }
         if stage.home != nil { mark("主页") }
         if stage.isLanded { mark("落下") }
         if stage.isOver { mark("完") }

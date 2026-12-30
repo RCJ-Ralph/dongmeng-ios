@@ -38,12 +38,12 @@ jobs:
       - name: 单元测试
         run: swift test --package-path Packages/LiveTransCore
 
-  n14:
-    name: 下一批 ${{ matrix.part }}
+  pet:
+    name: 跳鼠 ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [login, extras]
+        part: [login, pet, look]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -75,7 +75,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-n14.sh
+        run: scripts/ci-pet.sh
       - name: 加密截图和日志
         if: always()
         run: |

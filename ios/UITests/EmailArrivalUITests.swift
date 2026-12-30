@@ -213,13 +213,13 @@ final class EmailArrivalUITests: XCTestCase {
         text.split(separator: " ").map { String($0.prefix { !$0.isASCII }) }
     }
 
-    /// 从头放到尾：弹出、收成一点、主页垫上、落下，一步不少；到主页话筒能点，菜单打得开。
+    /// 从头放到尾：橙点离开跳鼠的尾巴、弹出、收成一点、主页垫上、落下，一步不少；到主页话筒能点，菜单打得开。
     func testLandsOnTheMicrophone() {
         let app = signIn()
         checkHome(app)
         wait("放完") { self.trace(app).contains("完") }
         print("ARRIVE \(trace(app))")
-        XCTAssertEqual(order(trace(app)), ["弹出", "成一点", "主页", "落下", "完"])
+        XCTAssertEqual(order(trace(app)), ["离开", "弹出", "成一点", "主页", "落下", "完"])
         app.buttons["solo.menu"].tap()
         XCTAssertTrue(part(app, "menu.panel").waitForExistence(timeout: 10), "菜单打得开")
         part(app, "menu.close").tap()

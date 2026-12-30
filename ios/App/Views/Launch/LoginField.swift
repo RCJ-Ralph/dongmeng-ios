@@ -1,0 +1,191 @@
+import SwiftUI
+import UIKit
+import LiveTransCore
+
+/// 登录页的一格。用系统的 UITextField：切换看不看密码时光标、键盘、字都不丢，还读得到光标在哪（跳鼠要看）。
+struct LoginField: UIViewRepresentable {
+    let field: JerboaScene.Field
+    let placeholder: String
+    @Binding var text: String
+    @Binding var focused: JerboaScene.Field?
+    /// 密码显示着。
+    var isShown = false
+    /// 右边留多少给看密码的键。
+    var trailing: CGFloat = 18
+    var onReturn: () -> Void
+    /// 光标在屏幕哪里。
+    var onCaret: (CGPoint) -> Void
+    /// 切走 App，已经自动盖回去了。
+    var onCover: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> LoginTextField {
+        let view = LoginTextField()
+        let isPassword = field == .password
+        view.isSecureTextEntry = isPassword
+        view.textContentType = isPassword ? .password : .username
+        view.keyboardType = isPassword ? .default : .emailAddress
+        view.returnKeyType = isPassword ? .go : .next
+        view.autocapitalizationType = .none
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        // 密码显示着的时候也不许系统替他改字。
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.font = .systemFont(ofSize: 17)
+        view.textColor = UIColor(LT.Color.text)
+        view.tintColor = UIColor(LT.Color.accent)
+        view.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor(LT.Color.placeholder)])
+        // 打了字以后提示就没了，旁白还要知道这是哪一格。
+        view.accessibilityLabel = placeholder
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.delegate = context.coordinator
+        view.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        view.onCover = { [weak coordinator = context.coordinator] in coordinator?.parent.onCover() }
+        return view
+    }
+
+    func updateUIView(_ view: LoginTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        view.trailing = trailing
+        if view.text ?? "" != text { view.text = text }
+        let isCovered = field == .password && view.cover(!isShown)
+        let wants = focused == field
+        guard wants != coordinator.wants else { return }
+        coordinator.wants = wants
+        view.focusesOnArrival = false
+        if !wants {
+            if focused == nil, view.isFirstResponder { view.resignFirstResponder() }
+        } else if view.window == nil {
+            view.focusesOnArrival = true
+        } else if !view.isFirstResponder, view.becomeFirstResponder(), isCovered {
+            view.keepText()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LoginTextField, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 200, height: 52))
+    }
+
+    @MainActor final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: LoginField
+        var wants = false
+
+        init(_ parent: LoginField) { self.parent = parent }
+
+        @objc func changed(_ view: UITextField) {
+            let now = view.text ?? ""
+            if parent.text != now { parent.text = now }
+            report(view)
+        }
+
+        func textFieldDidBeginEditing(_ view: UITextField) {
+            if parent.focused != parent.field { parent.focused = parent.field }
+            report(view)
+        }
+
+        func textFieldDidEndEditing(_ view: UITextField) {
+            if parent.focused == parent.field { parent.focused = nil }
+        }
+
+        func textFieldDidChangeSelection(_ view: UITextField) { report(view) }
+
+        func textFieldShouldReturn(_ view: UITextField) -> Bool {
+            parent.onReturn()
+            return false
+        }
+
+        /// 字刚变时框里还没往左挪，等这一轮排完再量。
+        private func report(_ view: UITextField) {
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, view.window != nil, view.isFirstResponder, let end = view.selectedTextRange?.end else { return }
+                let caret = view.caretRect(for: end), x = min(max(caret.midX, 0), view.bounds.maxX)
+                guard x.isFinite else { return }
+                self.parent.onCaret(view.convert(CGPoint(x: x, y: view.bounds.midY), to: nil))
+            }
+        }
+    }
+}
+
+final class LoginTextField: UITextField {
+    var trailing: CGFloat = 18 { didSet { if trailing != oldValue { setNeedsLayout() } } }
+    /// 刚放上屏幕就要打字。
+    var focusesOnArrival = false
+    var onCover: () -> Void = {}
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(leavesApp), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, focusesOnArrival else { return }
+        focusesOnArrival = false
+        becomeFirstResponder()
+    }
+
+    private func inner(_ bounds: CGRect) -> CGRect { bounds.inset(by: UIEdgeInsets(top: 0, left: 18, bottom: 0, right: trailing)) }
+    override func textRect(forBounds bounds: CGRect) -> CGRect { inner(bounds) }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect { inner(bounds) }
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect { inner(bounds) }
+
+    /// 切走 App：马上盖回去，多任务里的那张图也看不到密码（2026-12-30 Jason 定）。
+    @objc private func leavesApp() {
+        guard textContentType == .password, !isSecureTextEntry else { return }
+        cover(true)
+        onCover()
+    }
+
+    /// 盖住或者显示密码；真的换了回 true。
+    @discardableResult func cover(_ covers: Bool) -> Bool {
+        guard isSecureTextEntry != covers else { return false }
+        let place = selectedTextRange.map { offset(from: beginningOfDocument, to: $0.end) }
+        isSecureTextEntry = covers
+        if covers, isFirstResponder { keepText() }
+        // 换了以后光标还在原来那个字后面。
+        if let place, let spot = position(from: beginningOfDocument, offset: place) { selectedTextRange = textRange(from: spot, to: spot) }
+        return true
+    }
+
+    /// 系统会在盖回去以后第一次打字时把整格清空：重新放一遍，就不清了。
+    func keepText() {
+        guard isSecureTextEntry, let kept = text, !kept.isEmpty else { return }
+        text = nil
+        insertText(kept)
+    }
+}
+
+/// 看密码的小眼睛：显示着是睁开的，盖着是闭着的（小样，24 的格子画成 23）。
+struct EyeShape: Shape {
+    let isOpen: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        if isOpen {
+            path.move(to: at(3, 12))
+            path.addCurve(to: at(12, 6), control1: at(3, 12), control2: at(6.4, 6))
+            path.addCurve(to: at(21, 12), control1: at(17.6, 6), control2: at(21, 12))
+            path.addCurve(to: at(12, 18), control1: at(21, 12), control2: at(17.6, 18))
+            path.addCurve(to: at(3, 12), control1: at(6.4, 18), control2: at(3, 12))
+            path.closeSubpath()
+            path.addEllipse(in: CGRect(x: 9.4, y: 9.4, width: 5.2, height: 5.2))
+        } else {
+            path.move(to: at(3, 10))
+            path.addCurve(to: at(12, 15), control1: at(5, 13.2), control2: at(8, 15))
+            path.addCurve(to: at(21, 10), control1: at(16, 15), control2: at(19, 13.2))
+            for (from, to) in [(at(6.6, 13.6), at(5, 16.2)), (at(12, 15), at(12, 18.2)), (at(17.4, 13.6), at(19, 16.2))] {
+                path.move(to: from)
+                path.addLine(to: to)
+            }
+        }
+        return path.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
+    }
+}
