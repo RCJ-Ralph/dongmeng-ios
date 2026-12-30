@@ -99,9 +99,6 @@ struct SettingsHomeView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("settings.logout")
                         }
-                        #if PERF_PANEL
-                        if PerfPanel.isOffered { PerfSection() }
-                        #endif
                         Color.clear.frame(height: 32 * u)
                     }
                     .frame(width: proxy.size.width, alignment: .leading)

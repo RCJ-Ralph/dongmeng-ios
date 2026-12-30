@@ -57,7 +57,7 @@ final class EdgeDoorUITests: XCTestCase {
 
     /// 点「‹」：整页往右走，菜单还开着，滚到的地方不变。
     func testBackKeyLeavesToTheRight() {
-        let app = open(), width = Int(app.frame.width)
+        let app = open(Self.patient), width = Int(app.frame.width)
         let rows = [(app.buttons.matching(identifier: "menu.recent").firstMatch, "archive.record.back", "记录"),
                     (app.buttons["menu.projectHeader"].firstMatch, "project.back", "项目")]
         for (index, (row, id, name)) in rows.enumerated() {
@@ -76,6 +76,20 @@ final class EdgeDoorUITests: XCTestCase {
             XCTAssertEqual(row.frame.minY, place.minY, accuracy: 1, "\(name)：滚到的地方不变")
             XCTAssertEqual(row.frame.minX, place.minX, accuracy: 1, name)
         }
+        checkWork(app)
+    }
+
+    /// 测试机忙起来，光排队就能拖过 1 秒，App 照规矩直接显示，量不到滑进来（52775633971：1.008 秒）。看怎么退出去的这两条放到 30 秒，
+    /// 改看主线程自己算了多久，还是不许到 1 秒，和 `RowOpenUITests` 一样。真的等了多久，另外几条照旧按 1 秒看。
+    private static let patient = ["-LTEdgePatience", "30"]
+
+    /// 点开项目那一次，松手到开始滑，App 自己算了多久。
+    private func checkWork(_ app: XCUIApplication) {
+        let all = part(app, "debug.row").value as? String ?? "", text = all.components(separatedBy: " | ").last { $0.contains("滑算") } ?? all
+        func mark(_ name: String) -> Double? { text.split(separator: " ").first { $0.hasPrefix(name) }.flatMap { Double($0.dropFirst(name.count)) } }
+        guard let up = mark("抬算"), let go = mark("滑算") else { return XCTFail("没记到算了多久：\(text)") }
+        print(String(format: "EDGE 点开项目，松手到开始滑自己算了 %.3f 秒", go - up))
+        XCTAssertLessThan(go - up, 1, "松手到开始滑，App 自己不到 1 秒")
     }
 
     /// 右滑关掉也只走这一次，不再往下收一遍。
@@ -226,7 +240,7 @@ final class EdgeDoorUITests: XCTestCase {
 
     /// 「在此项目新建翻译」也从这扇门出去，再回到主屏。
     func testNewTranslationLeavesTheSameWay() {
-        let app = open(), start = app.buttons["project.newTranslation"]
+        let app = open(Self.patient), start = app.buttons["project.newTranslation"]
         app.buttons["menu.projectHeader"].firstMatch.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         settle()
@@ -235,6 +249,7 @@ final class EdgeDoorUITests: XCTestCase {
         settle()
         let all = moves(app)
         XCTAssertEqual(all.map(\.name), ["进", "出"])
+        checkWork(app)
         checkOut(all[1].shots, width: Int(app.frame.width), "新建翻译")
         XCTAssertFalse(part(app, "menu.close").exists && part(app, "menu.close").isHittable, "菜单收起来了")
     }

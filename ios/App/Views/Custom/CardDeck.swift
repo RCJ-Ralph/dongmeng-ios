@@ -308,6 +308,8 @@ struct CardDeck: View {
     private func swipe(from point: CGPoint) {
         guard let key = key(at: point) else { return }
         pressed = nil
+        // 手机忙的时候先当成按住拿起来了，才看到手指早就划走：放下，照滑动算。
+        if lifted != nil { (lifted, draft) = (nil, nil) }
         if open != key { open = nil }
         let start = drawn.x[key] ?? (open == key ? -64 : 0)
         swipe = Swipe(key: key, start: start, x: start)
@@ -456,6 +458,7 @@ private struct DeckTouch: UIViewRepresentable {
         let pan = CardSwipe(target: hand, action: #selector(Coordinator.pan))
         pan.maximumNumberOfTouches = 1
         pan.delegate = hand
+        pan.hold = press
         view.addGestureRecognizer(UITapGestureRecognizer(target: hand, action: #selector(Coordinator.tap)))
         view.addGestureRecognizer(press)
         view.addGestureRecognizer(pan)
@@ -476,16 +479,29 @@ private struct DeckTouch: UIViewRepresentable {
         var touch: DeckTouch
         private var start = CGPoint.zero
         weak var down: UIGestureRecognizer?
+        #if DEBUG
+        private lazy var log = DeckLog()
+        #endif
         private var downAt = CGPoint.zero
         private var isSwiping = false
 
         init(_ touch: DeckTouch) { self.touch = touch }
 
-        @objc func tap(_ gesture: UITapGestureRecognizer) { touch.onTap(gesture.location(in: gesture.view)) }
+        @objc func tap(_ gesture: UITapGestureRecognizer) {
+            note("点", gesture)
+            touch.onTap(gesture.location(in: gesture.view))
+        }
+
+        private func note(_ name: String, _ gesture: UIGestureRecognizer) {
+            #if DEBUG
+            log.note(name, gesture)
+            #endif
+        }
 
         @objc func press(_ gesture: UILongPressGestureRecognizer) {
             // 卡片会动，位置从窗口量。
             let point = gesture.location(in: nil)
+            if gesture.state != .changed { note(gesture.state == .began ? "拿起" : "放下", gesture) }
             switch gesture.state {
             case .began:
                 start = point
@@ -511,10 +527,11 @@ private struct DeckTouch: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            gesture === down
+            gesture === down || (gesture as? CardSwipe)?.hold === other
         }
 
         @objc func pan(_ gesture: CardSwipe) {
+            if gesture.state != .changed { note(gesture.state == .began ? "滑" : "滑完\(Int(gesture.pull))", gesture) }
             switch gesture.state {
             case .began: begin(gesture)
             case .changed: touch.onSwipeMove(gesture.pull)
@@ -542,7 +559,7 @@ private struct DeckTouch: UIViewRepresentable {
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let swipe = gesture as? CardSwipe else { return true }
-            return swipe.isSideways && touch.canSwipe(swipe.start)
+            return swipe.isSideways && !swipe.isHeld && touch.canSwipe(swipe.start)
         }
     }
 }
@@ -565,6 +582,18 @@ final class CardSwipe: UIPanGestureRecognizer {
 
     var isSideways: Bool { abs(way.x) > abs(way.y) }
 
+    /// 同一根手指「按住」归谁认。按住只看计时器：手机一忙，时间到了还没看到手指早就划走，会先当成按住。
+    weak var hold: UILongPressGestureRecognizer?
+    /// 离开按下的地方是按下以后多久，照触摸自己记的时间。
+    private var downAt: TimeInterval = 0
+    private var leftAfter: TimeInterval?
+
+    /// 真的按住了才动的，不算滑。
+    var isHeld: Bool {
+        guard let hold, [.began, .changed, .ended].contains(hold.state) else { return false }
+        return (leftAfter ?? .infinity) >= hold.minimumPressDuration
+    }
+
     /// 横着滑了多远。
     var pull: CGFloat {
         let slack = slack ?? max(-Self.slop, min(Self.slop, way.x))
@@ -578,19 +607,23 @@ final class CardSwipe: UIPanGestureRecognizer {
             start = touch.location(in: view)
             down = touch.location(in: nil)
             now = down
+            (downAt, leftAfter) = (touch.timestamp, nil)
+            #if DEBUG
+            DeckLog.stall()
+            #endif
         }
         super.touchesBegan(touches, with: event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        follow(touches)
+        follow(touches, event)
         super.touchesMoved(touches, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        follow(touches)
+        follow(touches, event)
         // 手机忙的时候整个滑动一次送到，到松手系统还没认出来：滑过的距离够了就照样算。
-        if state == .possible, let finger, touches.contains(finger), abs(way.x) > Self.slop, isSideways { state = .began }
+        if state == .possible, let finger, touches.contains(finger), abs(way.x) > Self.slop, isSideways, !isHeld { state = .began }
         super.touchesEnded(touches, with: event)
     }
 
@@ -600,7 +633,41 @@ final class CardSwipe: UIPanGestureRecognizer {
         slack = nil
     }
 
-    private func follow(_ touches: Set<UITouch>) {
-        if let finger, touches.contains(finger) { now = finger.location(in: nil) }
+    private func follow(_ touches: Set<UITouch>, _ event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        now = finger.location(in: nil)
+        guard leftAfter == nil else { return }
+        // 几段并成一次送来时，里面每一段的时间都还在。
+        let steps = event.coalescedTouches(for: finger) ?? [finger]
+        let left = steps.first { hypot($0.location(in: nil).x - down.x, $0.location(in: nil).y - down.y) > Self.slop }
+        leftAfter = left.map { $0.timestamp - downAt }
     }
 }
+
+#if DEBUG
+/// 只给界面测试看（`-LTDeckLog YES`）：卡叠上的手指被认成了什么，读屏元素 debug.deck，像「拿起@120 放下@131 滑@131 滑完-240@140」，毫秒。
+/// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理。
+@MainActor final class DeckLog {
+    private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    private var beats: [String] = []
+
+    func note(_ name: String, _ gesture: UIGestureRecognizer) {
+        guard UserDefaults.standard.bool(forKey: "LTDeckLog"), let window = gesture.view?.window else { return }
+        if spot.superview == nil {
+            spot.isAccessibilityElement = true
+            spot.accessibilityIdentifier = "debug.deck"
+            spot.isUserInteractionEnabled = false
+            window.addSubview(spot)
+        }
+        beats.append("\(name)@\(Int(CACurrentMediaTime() * 1000) % 1_000_000)")
+        spot.accessibilityValue = beats.suffix(24).joined(separator: " ")
+    }
+
+    static func stall() {
+        let seconds = UserDefaults.standard.double(forKey: "LTDeckStall")
+        guard seconds > 0 else { return }
+        // 按下这一下先处理完再卡：计时器已经在走了。
+        RunLoop.main.perform(inModes: [.common]) { Thread.sleep(forTimeInterval: seconds) }
+    }
+}
+#endif

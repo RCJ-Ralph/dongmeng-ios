@@ -98,17 +98,17 @@ private struct WordArt: View {
     let stage: LaunchStage
 
     var body: some View {
-        let unit = stage.unit, middle = stage.size.height / 2 / unit, showsBalls = !stage.isBallAway
+        let unit = stage.unit, middle = stage.size.height / 2 / unit
         if let word = stage.word {
             Canvas { context, _ in
                 var context = context
                 context.scaleBy(x: unit, y: unit)
-                draw(word, middle: middle, showsBalls: showsBalls, in: context)
+                draw(word, middle: middle, in: context)
             }
         }
     }
 
-    private func draw(_ word: LoginShow.Word, middle: Double, showsBalls: Bool, in context: GraphicsContext) {
+    private func draw(_ word: LoginShow.Word, middle: Double, in context: GraphicsContext) {
         guard word.opacity > 0.001 else { return }
         var layer = context
         layer.opacity = word.opacity
@@ -131,7 +131,7 @@ private struct WordArt: View {
                 layer.fill(letter.applying(place), with: shading)
             }
         }
-        if showsBalls { for ball in word.balls { layer.fill(ball) } }
+        for ball in word.balls { layer.fill(ball) }
     }
 }
 

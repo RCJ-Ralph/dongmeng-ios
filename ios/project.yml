@@ -67,10 +67,7 @@ targets:
       configs:
         # 只给 Debug（模拟器和 CI）打开预览跳过登录。Release 归档不设这项，正式包里没有这段代码。
         Debug:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG PREVIEW_BYPASS PERF_PANEL
-        # 性能小窗只进测试包：打测试包时加 LT_EXTRA_CONDITIONS=PERF_PANEL，不加就没有那段代码。
-        Release:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(LT_EXTRA_CONDITIONS)
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG PREVIEW_BYPASS
     scheme:
       testTargets:
         - LiveTransUITests

@@ -138,6 +138,36 @@ final class HeadphoneCapsuleTests: XCTestCase {
         XCTAssertEqual(shown(capsule, open(grey)), open(grey))
     }
 
+    /// 耳机展开着的时候来了灰的：一收成圆就轮到它，有人在说、手指按着时再等等。
+    func testGreyIsNextOnceFolded() {
+        var capsule = connected()
+        XCTAssertFalse(capsule.isNext(isBusy: false, isHeld: false), "没有灰的在等")
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertFalse(capsule.isNext(isBusy: false, isHeld: false), "还展开着")
+        capsule.fold()
+        XCTAssertTrue(capsule.isNext(isBusy: false, isHeld: false))
+        XCTAssertFalse(capsule.isNext(isBusy: true, isHeld: false))
+        XCTAssertFalse(capsule.isNext(isBusy: false, isHeld: true))
+        XCTAssertEqual(shown(capsule, open(grey))?.isCircle, true, "隔一下，先看到小圆")
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertEqual(shown(capsule, open(grey)), open(grey))
+        XCTAssertFalse(capsule.isNext(isBusy: false, isHeld: false), "已经在说了")
+        capsule.update(front: nil, isHeld: false, isBusy: false)
+        XCTAssertFalse(capsule.isNext(isBusy: false, isHeld: false))
+        XCTAssertEqual(shown(capsule)?.isCircle, true, "说完还是小圆")
+
+        var gone = connected()
+        gone.update(front: open(grey), isHeld: false, isBusy: false)
+        gone.update(front: nil, isHeld: false, isBusy: false)
+        gone.fold()
+        XCTAssertFalse(gone.isNext(isBusy: false, isHeld: false), "等的时候自己没了，就不说了")
+
+        var saved = connected()
+        saved.update(front: open(.saved), isHeld: false, isBusy: false)
+        saved.fold()
+        XCTAssertFalse(saved.isNext(isBusy: false, isHeld: false), "绿的跳过，不补")
+    }
+
     func testSavedIsSkippedWhileOpen() {
         var capsule = connected()
         capsule.update(front: open(.saved), isHeld: false, isBusy: false)

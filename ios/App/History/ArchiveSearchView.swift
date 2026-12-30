@@ -127,7 +127,11 @@ struct ArchiveSearchView: View {
             .contentShape(Capsule(style: .circular))
             .onTapGesture { focused = true }
 
-            Button(action: onClose) {
+            Button {
+                // 键盘和这一页一起走，不等这一页淡完才落。
+                focused = false
+                Keyboard.leave(onClose)
+            } label: {
                 FigmaIcon.close()
                     .frame(width: 26 * u, height: 26 * u)
                     .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)

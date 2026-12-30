@@ -35,15 +35,8 @@ public enum HandFeel: String, CaseIterable, Sendable {
     case fade
     /// 现在用不了：没有麦克风权限，红的、黄的提示冒出来。
     case no
-    /// 登录这一路（2026-12-30 Jason 定）：成功、橙点碰到话筒、没登录成。落下的最重，成功的最轻。
-    case signedIn, land, refused
     /// 下面几种不在方案的 12 种里，照原来的震：存好了、删掉了、拿起一张卡、左滑过了删除线。
     case saved, deleted, lifted, past
-
-    /// 登录着打开，橙点落下只要这么重。
-    public static let softLanding = 0.75
-    /// 不是账户、密码不对的（没网、超时、服务忙、点得太频繁）只要这么重。
-    public static let softRefusal = 0.6
 
     /// 一小段震动。时间是毫秒，力度、锐度 0…1。
     public enum Piece: Equatable, Sendable {
@@ -80,9 +73,6 @@ public enum HandFeel: String, CaseIterable, Sendable {
         case .push: [.tap(0, 0.9, 0.3)]
         case .fade: [.hum(0, 260, 0.45, 0, 0.1)]
         case .no: [.tap(0, 0.65, 0.08), .tap(110, 0.65, 0.08)]
-        case .signedIn: [.tap(0, 0.35, 0.85)]
-        case .land: [.tap(0, 0.65, 0.35), .hum(12, 140, 0.28, 0, 0.1)]
-        case .refused: [.tap(0, 0.55, 0.08)]
         case .saved, .deleted, .lifted, .past: []
         }
     }
@@ -103,10 +93,6 @@ public enum HandFeel: String, CaseIterable, Sendable {
         case .letter: .rigid(0.8)
         case .middle, .home: .rigid(0.5)
         case .no: .warning
-        // 系统的「成功」「警告」都是两下，这三种只许一下；轻重次序和上面一样。
-        case .signedIn: .medium(0.7)
-        case .refused: .heavy(0.85)
-        case .land: .heavy(1)
         case .saved: .success
         }
     }

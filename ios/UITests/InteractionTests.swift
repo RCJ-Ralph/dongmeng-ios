@@ -3366,7 +3366,7 @@ final class InteractionTests: XCTestCase {
     /// 快甩一下也算滑过线：最后一段和松手并成一次送来时，按松手的位置算（2026-12-28 录像里卡片停在半路）。
     func testFastSwipeDeletesCard() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "4", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "custom", "-LTCards", "4", "-LTDeckLog", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'custom.card.'"))
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
@@ -3374,7 +3374,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(cards.count, 4)
         let at = cards.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
         at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -250, dy: 0)), withVelocity: 2500, thenHoldForDuration: 0)
-        waitFor("甩过线就删掉", timeout: 20) { cards.count == 3 }
+        let end = Date().addingTimeInterval(20)
+        while cards.count != 3, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
+        // 没删掉时要看得出手指被认成了什么（52775633971 那次没留下）。
+        XCTAssertEqual(cards.count, 3, "甩过线就删掉：\(app.descendants(matching: .any)["debug.deck"].firstMatch.value as? String ?? "没有")")
     }
 
     /// 甩得一样快，但没到删除线：不删，停在露出垃圾桶。
