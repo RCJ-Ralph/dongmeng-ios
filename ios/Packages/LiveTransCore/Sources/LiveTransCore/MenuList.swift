@@ -19,7 +19,7 @@ public struct MenuList: Equatable, Sendable {
         }
 
         fileprivate func matches(_ needle: String) -> Bool {
-            [name, language, sentence].contains { $0.localizedCaseInsensitiveContains(needle) }
+            [name, language, sentence].contains { SearchText.contains($0, needle) }
         }
     }
 
@@ -64,7 +64,7 @@ public struct MenuList: Equatable, Sendable {
         guard !needle.isEmpty else { return Sifted(isAll: true, folders: [], records: [], hasRecents: !recents.isEmpty) }
         var kept: Set<String> = [], records: Set<String> = []
         for folder in folders {
-            let isWhole = folder.name.localizedCaseInsensitiveContains(needle)
+            let isWhole = SearchText.contains(folder.name, needle)
             let hits = folder.records.filter { isWhole || $0.matches(needle) }
             if isWhole || !hits.isEmpty { kept.insert(folder.id) }
             records.formUnion(hits.map(\.id))
