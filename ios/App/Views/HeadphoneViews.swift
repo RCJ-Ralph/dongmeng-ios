@@ -102,6 +102,7 @@ struct HeadphoneFeed: ViewModifier {
 
     func body(content: Content) -> some View {
         let isDue = capsule.isDue(front: front, isBusy: isBusy, isHeld: isHeld)
+        let isNext = capsule.isNext(isBusy: isBusy, isHeld: isHeld)
         content
             .task { phones.begin() }
             .onChange(of: place, initial: true) { old, new in
@@ -118,6 +119,11 @@ struct HeadphoneFeed: ViewModifier {
             .task(id: isDue) {
                 guard isDue, (try? await Task.sleep(for: .seconds(HeadphoneCapsule.pause))) != nil, !Task.isCancelled else { return }
                 capsule.ask()
+            }
+            // 收成圆这件事只有耳机这团自己知道：不来看一次，等着的灰的就一直不出来（2026-12-31 测试查出）。
+            .task(id: isNext) {
+                guard isNext, (try? await Task.sleep(for: .seconds(HeadphoneCapsule.pause))) != nil, !Task.isCancelled else { return }
+                capsule.update(front: front, isHeld: isHeld, isBusy: isBusy)
             }
     }
 }

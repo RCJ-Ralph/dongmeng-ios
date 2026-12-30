@@ -133,33 +133,33 @@ final class EmailArrivalUITests: XCTestCase {
     }
 
     /// 点返回：键盘马上开始落，和这一页淡出一起走，不等它淡完（2026-12-30 Jason：「键盘会延迟落下」）。
-    /// 量的是键盘开始落的那一刻，看 debug.keyboard；两格各来一次。
+    /// 每一次都要键盘先开始落、这一页才开始走。落得多快和同一台机器上「只收键盘、页面不走」比，最多慢 100 毫秒：
+    /// 测试机收一次键盘自己就要 112 到 308 毫秒（52762464610），和 App 怎么写没关系。两格各来三对，轮着比，看中间那个数。
     func testKeyboardDropsAsThePageLeaves() {
-        let app = loginPage(["-LTKeyboardLog", "YES"])
+        let app = loginPage(["-LTKeyboardLog", "YES", "-LTKeyboardCompare", "YES"])
         continueAfterFailure = true
         for box in ["邮箱", "密码"] {
-            app.buttons["通过邮箱继续"].tap()
-            let name = app.textFields.firstMatch
-            XCTAssertTrue(name.waitForExistence(timeout: 10))
-            wait("\(box)：键盘弹出来") { app.keyboards.firstMatch.exists }
-            if box == "密码" { app.secureTextFields.firstMatch.tap() }
-            Thread.sleep(forTimeInterval: 1.5)
-            app.buttons["返回"].firstMatch.tap()
-            XCTAssertTrue(name.waitForNonExistence(timeout: 10), "\(box)：回到登录页")
-            wait("\(box)：登录页能点") { app.buttons["通过邮箱继续"].isHittable }
-            Thread.sleep(forTimeInterval: 1.5)
+            var falls: [String: [Int]] = [:]
+            for turn in 1...6 {
+                app.buttons["通过邮箱继续"].tap()
+                let name = app.textFields.firstMatch
+                XCTAssertTrue(name.waitForExistence(timeout: 10))
+                wait("\(box) \(turn)：键盘弹出来") { app.keyboards.firstMatch.exists }
+                if box == "密码" { app.secureTextFields.firstMatch.tap() }
+                Thread.sleep(forTimeInterval: 1.5)
+                app.buttons["返回"].firstMatch.tap()
+                XCTAssertTrue(name.waitForNonExistence(timeout: 10), "\(box) \(turn)：回到登录页")
+                wait("\(box) \(turn)：登录页能点") { app.buttons["通过邮箱继续"].isHittable }
+                Thread.sleep(forTimeInterval: 1.5)
 
-            let all = (part(app, "debug.keyboard").value as? String ?? "").split(separator: " ").map { $0.split(separator: "@").map(String.init) }
-            guard let back = all.lastIndex(where: { $0[0] == "返回" }) else { return XCTFail("\(box)：没记到返回") }
-            let from = Int(all[back][1]) ?? 0, after = all[(back + 1)...]
-            func first(_ what: String) -> Int? { after.first { $0[0] == what }.flatMap { Int($0[1]) }.map { $0 - from } }
-            print("KEYS \(box)：\(all.suffix(10).map { "\($0[0])\((Int($0[1]) ?? 0) - from)" }.joined(separator: " "))")
-            XCTAssertGreaterThan(all[..<back].last { $0[0] == "弹" }.flatMap { Int($0[2]) } ?? 0, 200, "\(box)：点返回时键盘真的在")
-            guard let fall = first("落"), let gone = first("没") else { XCTFail("\(box)：没记到键盘落或这一页拿掉"); continue }
-            XCTAssertGreaterThan(gone, 200, "\(box)：这一页是淡出去的，不是一下没了")
-            XCTAssertLessThan(fall, 100, "\(box)：键盘马上开始落")
-            XCTAssertNil(first("弹"), "\(box)：落了就不再弹")
-            XCTAssertEqual(app.keyboards.count, 0, "\(box)：最后收干净了")
+                guard let leave = KeyboardLeave.last(app) else { return XCTFail("\(box) \(turn)：没记到返回") }
+                leave.check("\(box) \(turn)")
+                XCTAssertEqual(app.keyboards.count, 0, "\(box) \(turn)：最后收干净了")
+                if let fall = leave.fall { falls[leave.kind, default: []].append(fall) }
+                guard let gone = leave.first("没") else { XCTFail("\(box) \(turn)：没记到这一页拿掉"); continue }
+                XCTAssertGreaterThan(gone, 200, "\(box) \(turn)：这一页是淡出去的，不是一下没了")
+            }
+            KeyboardLeave.compare(falls, count: 3, box)
         }
     }
 

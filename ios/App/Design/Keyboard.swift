@@ -8,10 +8,27 @@ import UIKit.UIGestureRecognizerSubclass
     static func drop() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
+
+    /// 关掉带输入框的一页：键盘先开始落，页面紧跟着走，两样一起。
+    static func leave(_ go: @escaping () -> Void) {
+        #if DEBUG
+        let isControl = KeyboardLog.leaves()
+        #endif
+        drop()
+        #if DEBUG
+        if isControl {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { go() }
+            return
+        }
+        KeyboardLog.note("走")
+        #endif
+        go()
+    }
 }
 
 #if DEBUG
-/// 只给界面测试看（`-LTKeyboardLog YES`）：手指抬起、点了返回、键盘开始弹、开始落、那一页真的拿掉，各在第几毫秒。读屏元素 debug.keyboard。
+/// 只给界面测试看（`-LTKeyboardLog YES`）：手指抬起、点了返回、键盘开始弹、开始落、页面开始走、那一页真的拿掉，各在第几毫秒。读屏元素 debug.keyboard。
+/// `-LTKeyboardCompare YES`：隔一次来一次对照，只收键盘、1.5 秒后那一页才走，记成「只收」。测试机收一次键盘自己就要一两百毫秒，要在同一台上比。
 @MainActor final class KeyboardLog: NSObject {
     static let shared = KeyboardLog()
     static let isOn = UserDefaults.standard.bool(forKey: "LTKeyboardLog")
@@ -19,6 +36,15 @@ import UIKit.UIGestureRecognizerSubclass
     /// 直接放在窗口上：登录页、存档、弹卡都读得到。
     private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     private var beats: [String] = []
+    private var count = 0
+
+    /// 这一次是不是对照。
+    static func leaves() -> Bool {
+        shared.count += 1
+        let isControl = shared.count % 2 == 0 && UserDefaults.standard.bool(forKey: "LTKeyboardCompare")
+        note(isControl ? "只收" : "返回")
+        return isControl
+    }
 
     static func note(_ name: String, at time: TimeInterval = CACurrentMediaTime(), _ more: Int = 0) {
         guard isOn else { return }

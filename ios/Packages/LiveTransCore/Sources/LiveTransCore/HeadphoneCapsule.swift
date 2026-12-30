@@ -171,6 +171,11 @@ public struct HeadphoneCapsule: Equatable, Sendable {
         isOn && isPending && !isCovered && !isBusy && !isHeld && front?.notice.tone != .danger
     }
 
+    /// 灰的在等，耳机这团已经收成圆：隔 `pause` 秒再看一次，还是就叫 `update`，轮到它说。
+    public func isNext(isBusy: Bool, isHeld: Bool) -> Bool {
+        isOn && isWaiting && phase == .round && !isPending && !isBusy && !isHeld
+    }
+
     /// 展开：刚连上、点了小圆、按住小圆往旁边滑。
     public mutating func ask() {
         guard isOn, !isCovered else { return }

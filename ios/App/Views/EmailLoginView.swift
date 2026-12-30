@@ -83,13 +83,9 @@ struct EmailLoginView: View {
     }
 
     private func leave() {
-        #if DEBUG
-        KeyboardLog.note("返回")
-        #endif
         // 这一页淡出要半秒多，键盘先收，和它一起走。
         focused = nil
-        Keyboard.drop()
-        onBack()
+        Keyboard.leave(onBack)
     }
 
     private var canSubmit: Bool { !busy && !identifier.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty }
