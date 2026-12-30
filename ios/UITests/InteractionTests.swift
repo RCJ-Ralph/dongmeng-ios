@@ -1640,7 +1640,10 @@ final class InteractionTests: XCTestCase {
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.9)))
         // App 自己报真的被盖住了，不然这条测试等于没测。
-        XCTAssertTrue(waitForValue(away, "盖住 1 切走 0 不在", timeout: 20), "通知中心拉下来了")
+        let covered = waitForValue(away, "盖住 1 切走 0 不在", timeout: 20)
+        save(app, "away-covered.png")
+        print("AWAY 盖住后「\(away.value as? String ?? "没有")」\(away.label)")
+        XCTAssertTrue(covered, "通知中心拉下来了：读到「\(away.value as? String ?? "没有")」，先后「\(away.label)」")
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(near.value as? String, "已锁定，正在说", "盖住时还在收")
         let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
@@ -1655,6 +1658,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(meets(NSPredicate(format: "value CONTAINS %@ AND value ENDSWITH %@", "切走 1", " 在"), away, timeout: 20))
         XCTAssertTrue(waitForValue(near, "按住说话"), "真的切走就结束")
         XCTAssertTrue(app.buttons["f2f.lock.near"].waitForNonExistence(timeout: 4))
+        print("AWAY 全程「\(away.value as? String ?? "没有")」\(away.label)")
     }
 
     /// 锁住以后一直没人说话：蓝边慢慢收短，收完自己结束。
