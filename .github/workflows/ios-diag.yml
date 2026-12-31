@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        part: [busy, old, slide, fresh-far, midline]
+        part: [busy]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:

@@ -387,6 +387,7 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         #if DEBUG
         RollTrace.shared.press(roll?.scrollView)
         if let time = touches.map(\.timestamp).max() { SlideFarTrace.shared.press(roll, at: time) }
+        if let touch = touches.first, SlideFarTrace.shared.roll !== roll { SlideTrace.shared.press(roll?.scrollView, at: touch.location(in: nil).y) }
         #endif
         roll?.touch = TouchRest()
         if let touch = touches.first { roll?.late.press(at: touch.location(in: nil), fingers: down(event).union(touches).count) }
@@ -400,7 +401,10 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         #if DEBUG
-        if let touch = touches.first { SlideFarTrace.shared.move(roll, touch, event.coalescedTouches(for: touch) ?? []) }
+        if let touch = touches.first {
+            SlideFarTrace.shared.move(roll, touch, event.coalescedTouches(for: touch) ?? [])
+            if SlideFarTrace.shared.roll !== roll { SlideTrace.shared.move(to: touch.location(in: nil).y) }
+        }
         #endif
         moved(touches, event)
     }

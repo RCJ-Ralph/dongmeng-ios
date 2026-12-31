@@ -56,6 +56,19 @@ enum SlideTrial: String {
     @ObservationIgnored private var aims: (() -> [SplitRoll.Aim])?
     @ObservationIgnored private var observer: CFRunLoopObserver?
     @ObservationIgnored private var end: Task<Void, Never>?
+    /// 按下那一刻手指和字幕各在哪，手指现在在哪：都是手指真的位置，不是系统算的位移。
+    @ObservationIgnored private var origin: (finger: CGFloat, text: CGFloat)?
+    @ObservationIgnored private var live: CGFloat = 0
+    /// 认出在滑以后每一帧，字幕走的减去手指走的，都从按下算。App 忙时补没补对，只有这样量得到：补的那一下在 `start` 前面。
+    @ObservationIgnored private var drifts: [CGFloat] = []
+
+    func press(_ view: UIScrollView?, at finger: CGFloat) {
+        guard let view else { return }
+        origin = (finger: finger, text: view.convert(CGPoint.zero, to: nil).y)
+        live = finger
+    }
+
+    func move(to finger: CGFloat) { live = finger }
 
     /// `lines`：每句在滚动内容里的位置；`reading`：停下来看的是哪句；`aims`：系统每次问停在哪。
     func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat), lines: @escaping () -> [UUID: CGFloat],
@@ -68,11 +81,15 @@ enum SlideTrial: String {
         self.aims = aims
         spots = []
         glides = []
+        drifts = []
         lifted = nil
         text = ""
         // 排在 SwiftUI 排版和系统提交画面（2000000）后面，看到的就是这一帧真的画出来的。
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.note() }
+            MainActor.assumeIsolated {
+                self?.note()
+                self?.measure()
+            }
         }
         self.observer = observer
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -119,6 +136,12 @@ enum SlideTrial: String {
         // 按着的时候不量每一句，免得量法自己拖慢画面。
         let spot = Spot(finger: finger, text: text, sink: sink, focus: focus, time: CACurrentMediaTime(), lines: lifted == nil ? [:] : placed(at: text))
         if spots.last.map({ $0.isSamePlace(as: spot) }) != true { spots.append(spot) }
+    }
+
+    /// 只在手指按着时量。
+    private func measure() {
+        guard let view, let origin, lifted == nil else { return }
+        drifts.append((view.convert(CGPoint.zero, to: nil).y - origin.text) - (live - origin.finger))
     }
 
     private func finish() {
@@ -168,7 +191,10 @@ enum SlideTrial: String {
             let time = Int((aim.time - first.time) * 1000)
             return "\(time),\(aim.index),\(String(format: "%.2f", Double(aim.speed)))"
         }
-        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)\n问停在哪：\(answers.joined(separator: " "))"
+        // 「几帧,最小,最大」。
+        let low: String = String(format: "%.1f", Double(drifts.min() ?? 0)), high: String = String(format: "%.1f", Double(drifts.max() ?? 0))
+        let drift: String = "从按下算：\(drifts.count),\(low),\(high)"
+        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)\n问停在哪：\(answers.joined(separator: " "))\n\(drift)"
     }
 }
 
