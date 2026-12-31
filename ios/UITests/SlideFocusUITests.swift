@@ -24,6 +24,20 @@ final class SlideFocusUITests: XCTestCase {
         app.descendants(matching: .any)["debug.slide"].firstMatch.value as? String ?? ""
     }
 
+    /// App 抬手 1.5 秒以后才写好对方那半的记录，忙的时候更晚，所以等到有字再读，最多 10 秒。
+    /// 和 `old` 一样就是上一下留下的：这一下 App 连手指按下都没收到。
+    private func farRecord(_ app: XCUIApplication, after old: String) -> String {
+        let element = app.descendants(matching: .any)["debug.slide.far"].firstMatch
+        let end = Date().addingTimeInterval(10)
+        var text = ""
+        while Date() < end {
+            text = element.value as? String ?? ""
+            if !text.isEmpty, text != old { return text }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return ""
+    }
+
     /// 在 `from`（屏高的几分之几）按下，拖 `dy`，停 `hold` 秒再抬手。
     private func drag(_ app: XCUIApplication, from: CGFloat, by dy: CGFloat, speed: CGFloat, hold: TimeInterval, _ name: String) -> Trace {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: from))
@@ -127,6 +141,17 @@ final class SlideFocusUITests: XCTestCase {
             add(picture)
             Thread.sleep(forTimeInterval: 5)
             print("SLIDEFAR 再等 5 秒：\(far.value as? String ?? "")")
+        }
+        // 上面判完了才印，翻没翻都印。印完才拖下一下：再按下时 App 会把上一下的记录清掉。
+        var record = farRecord(app, after: "")
+        print("SLIDEFAR 第一下（每秒 300 点）：\(place ?? "") \(record.isEmpty ? "没有记录" : record)")
+        // 再拖两下，只印出来好比：一样快的、慢五倍的。上面那一下没翻照样算没过。
+        for speed: CGFloat in [300, 60] {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: 0.2)
+            let next = farRecord(app, after: record)
+            let now = far.value as? String ?? ""
+            print("SLIDEFAR 再拖一下（每秒 \(Int(speed)) 点）：\(now) \(next.isEmpty ? "没有记录" : next)")
+            if !next.isEmpty { record = next }
         }
         XCTAssertEqual(value(app), "", "我这半没人碰")
         XCTAssertTrue(app.buttons["f2f.mic.near"].isHittable)

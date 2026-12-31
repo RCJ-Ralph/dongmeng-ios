@@ -209,12 +209,23 @@ private struct SplitHalf: View {
         }
         #if DEBUG
         .overlay(alignment: .topLeading) { if side == .near { RollTraceElement() } }
-        .overlay(alignment: .topTrailing) { if side == .near, SlideTrial.current != nil { SlideTraceElement() } }
+        .overlay(alignment: .topTrailing) {
+            if SlideTrial.current != nil {
+                if side == .near { SlideTraceElement() } else { SlideFarElement() }
+            }
+        }
         #endif
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
         .feel(.dial, trigger: scrubTicks)
         .onAppear { seenID = texts.first?.id }
         .onAppear { if side == .near, SlideTrial.current != nil { followFinger() } }
+        #if DEBUG
+        .onAppear {
+            guard side == .far, SlideTrial.current != nil else { return }
+            SlideFarTrace.shared.roll = roll
+            roll.onPan = { SlideFarTrace.shared.note($0) }
+        }
+        #endif
         #if DEBUG || PREVIEW_BYPASS
         .task {
             // 截图入口 `f2f-lines-24-at11`：往回看到第几句（0 是最新）。

@@ -18,6 +18,21 @@ run() { # 名字 手机 哪几条
 want=0
 case "$PART" in
 slide) want=5; run slide "$U" SlideFocusUITests;;
+why) want=2
+  # 另一台机器，只查慢在哪：每次手指一动，记 15 秒 App 主线程停在哪一行。取样自己会拖慢画面，所以这台的帧数不拿来比。
+  ( n=0; seen=0
+    while [ ! -f results/watch-stop ] && [ $n -lt 8 ]; do
+      now=$(grep -c "Synthesize event" results/test.log 2>/dev/null || true)
+      if [ "${now:-0}" -gt "$seen" ]; then
+        seen=$now; n=$((n + 1)); p=$(pgrep -x LiveTrans | tail -1 || true)
+        { date -u +%T; grep -oE "Test Case.*started" results/test.log | tail -1; } > "results/why-$n.txt"
+        [ -n "$p" ] && sample "$p" 15 10 -mayDie >> "results/why-$n.txt" 2>&1 || true
+      fi
+      sleep 0.3
+    done ) & whyer=$!
+  run why "$U" SlideFocusUITests/testPlainScrollForComparison SlideFocusUITests/testTextStaysUnderTheFinger
+  touch results/watch-stop; wait "$whyer" || true
+  grep -c "Call graph" results/why-*.txt | sed 's/^/== 取样 /';;
 midline) want=11; run midline "$U" MidlineUITests;;
 old) want=5
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"

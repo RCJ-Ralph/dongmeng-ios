@@ -146,6 +146,56 @@ enum SlideTrial: String {
     }
 }
 
+/// 对方那半有时拖了没翻（52975335637、52997615117），第一次又翻了。记下 App 收到的每一步：手指到没到、走了多少、字动没动。
+/// 「按下」「抬起」后面是第几毫秒、App 比手指晚了几毫秒；中间每一步是「状态,第几毫秒,手指走了几点,滚动位置,速度」；最后「停」是抬手 1.5 秒以后。只记，不碰滚动。
+@MainActor @Observable final class SlideFarTrace {
+    static let shared = SlideFarTrace()
+
+    private(set) var text = ""
+    @ObservationIgnored weak var roll: SplitRoll?
+    @ObservationIgnored private var start: CFTimeInterval = 0
+    @ObservationIgnored private var steps: [String] = []
+
+    private var now: Int { Int((CACurrentMediaTime() - start) * 1000) }
+
+    func press(_ touched: SplitRoll?, at time: TimeInterval) {
+        guard let roll, touched === roll else { return }
+        start = CACurrentMediaTime()
+        steps = ["按下,0,晚\(Int((start - time) * 1000))"]
+        text = ""
+    }
+
+    func lift(_ touched: SplitRoll?, at time: TimeInterval) {
+        guard let roll, touched === roll else { return }
+        let late = Int((CACurrentMediaTime() - time) * 1000)
+        steps.append("抬起,\(now),晚\(late),\(roll.touch.wasStill ? "停住了" : "没停住")")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, let view = self.roll?.scrollView else { return }
+            self.steps.append("停,\(self.now),\(Int(view.contentOffset.y.rounded()))")
+            self.text = self.steps.joined(separator: " ")
+        }
+    }
+
+    func note(_ pan: UIPanGestureRecognizer) {
+        guard let view = roll?.scrollView else { return }
+        let finger = Int(pan.translation(in: nil).y.rounded()), speed = Int(pan.velocity(in: nil).y.rounded())
+        let place = Int(view.contentOffset.y.rounded())
+        steps.append("\(pan.state.rawValue),\(now),\(finger),\(place),\(speed)")
+    }
+}
+
+/// 眼睛看不到的 1×1 元素 debug.slide.far。
+struct SlideFarElement: View {
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel("对方滑动记录")
+            .accessibilityValue(SlideFarTrace.shared.text)
+            .accessibilityIdentifier("debug.slide.far")
+    }
+}
+
 /// 眼睛看不到的 1×1 元素 debug.slide。
 struct SlideTraceElement: View {
     var body: some View {
