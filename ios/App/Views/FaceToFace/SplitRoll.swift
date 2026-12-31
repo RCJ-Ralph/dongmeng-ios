@@ -32,6 +32,10 @@ import LiveTransCore
     @ObservationIgnored weak var scrollView: UIScrollView?
     /// 手指最后一次动和抬起的时间。
     @ObservationIgnored var touch = TouchRest()
+    /// App 忙时系统漏算的那段，见 `SlideCatchUp`。
+    @ObservationIgnored var late = SlideCatchUp()
+    /// 这一下补回了多少，屏幕上往下是正；没漏是 0。
+    @ObservationIgnored private(set) var missed: CGFloat = 0
     @ObservationIgnored var proxy: ScrollViewProxy?
     /// 上次排版时的文字，见 `stamp`。变了就是前面插进了新句子，或者前面那句变长了。
     @ObservationIgnored private var seenStamp: Int?
@@ -72,6 +76,25 @@ import LiveTransCore
         owed += distance
         scrollView.contentOffset.y = before + owed
         owed -= scrollView.contentOffset.y - before
+    }
+
+    /// 刚认出在滑：前面漏掉的一次补上，字回到手指底下。
+    @MainActor func catchUp(_ pan: UIPanGestureRecognizer) {
+        missed = 0
+        #if DEBUG
+        guard SlideTrial.catchesUp else { return }
+        #endif
+        // 忙的时候手指可能已经抬了，那时是 0 根；两根手指不管。
+        guard let scrollView, pan.numberOfTouches <= 1 else { return }
+        let gap = CGFloat(late.missed(counted: Double(pan.translation(in: nil).y)))
+        guard gap != 0 else { return }
+        missed = gap
+        // 对方那半是倒着的，换成滚动区自己的上下。
+        let from = scrollView.convert(CGPoint.zero, from: nil), to = scrollView.convert(CGPoint(x: 0, y: gap), from: nil)
+        let now = scrollView.contentOffset.y
+        let top = -scrollView.adjustedContentInset.top
+        let bottom = max(top, scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
+        scrollView.contentOffset.y = min(max(now - (to.y - from.y), min(top, now)), max(bottom, now))
     }
 
     /// 再往旧的走 `ahead`，停下来的是不是最新一句。
@@ -342,7 +365,10 @@ struct ScrollViewFinder: UIViewRepresentable {
 
     init(roll: SplitRoll) { self.roll = roll }
 
-    @objc func panned(_ pan: UIPanGestureRecognizer) { roll?.onPan?(pan) }
+    @objc func panned(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began { roll?.catchUp(pan) }
+        roll?.onPan?(pan)
+    }
 }
 
 /// 只看手指什么时候动、什么时候抬，不认任何手势，也不挡别的手势。
@@ -362,14 +388,21 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         RollTrace.shared.press(roll?.scrollView)
         if let time = touches.map(\.timestamp).max() { SlideFarTrace.shared.press(roll, at: time) }
         #endif
-        moved(touches)
+        roll?.touch = TouchRest()
+        if let touch = touches.first { roll?.late.press(at: touch.location(in: nil), fingers: down(event).union(touches).count) }
+        moved(touches, event)
+        #if DEBUG
+        // 测试用：按下以后 App 卡这么久，手指后面的动作攒在一起才到。
+        let stall = UserDefaults.standard.double(forKey: "LTSlideStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         #if DEBUG
         if let touch = touches.first { SlideFarTrace.shared.move(roll, touch, event.coalescedTouches(for: touch) ?? []) }
         #endif
-        moved(touches)
+        moved(touches, event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -389,6 +422,7 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         #if DEBUG
         SlideFarTrace.shared.cancel(roll)
         #endif
+        roll?.late.forget()
         finish(event)
     }
 
@@ -398,14 +432,25 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
-    private func moved(_ touches: Set<UITouch>) {
-        if let time = touches.map(\.timestamp).max() { roll?.touch.move(at: time) }
+    /// 连系统并在这一步里的采样一起交过去，见 `TouchRest`。
+    private func moved(_ touches: Set<UITouch>, _ event: UIEvent) {
+        let all: [UITouch] = touches.flatMap { (touch: UITouch) -> [UITouch] in event.coalescedTouches(for: touch) ?? [touch] }
+        let samples: [TouchRest.Sample] = all.map { (touch: UITouch) -> TouchRest.Sample in
+            TouchRest.Sample(time: touch.timestamp, place: touch.location(in: nil))
+        }
+        let ordered = samples.sorted { $0.time < $1.time }
+        roll?.touch.move(ordered)
+        roll?.late.move(ordered)
     }
 
     /// 手指全抬起了才收工，等下一次。
     private func finish(_ event: UIEvent) {
-        let down = event.touches(for: self)?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
-        if !down { state = .failed }
+        if down(event).isEmpty { state = .failed }
+    }
+
+    /// 这一半现在按着的手指。
+    private func down(_ event: UIEvent) -> Set<UITouch> {
+        (event.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
     }
 }
 

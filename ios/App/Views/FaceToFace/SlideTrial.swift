@@ -17,6 +17,11 @@ enum SlideTrial: String {
         return nil
         #endif
     }()
+
+    #if DEBUG
+    /// 测试用：`-LTSlideCatch NO` 不补 App 忙时漏掉的那段（见 `SlideCatchUp`），拿来对照。
+    static let catchesUp = UserDefaults.standard.object(forKey: "LTSlideCatch") == nil || UserDefaults.standard.bool(forKey: "LTSlideCatch")
+    #endif
 }
 
 #if DEBUG
@@ -171,7 +176,7 @@ enum SlideTrial: String {
 /// 「按下」「抬起」后面是第几毫秒、App 比手指晚了几毫秒；中间每一步是「状态,第几毫秒,手指走了几点,滚动位置,速度」；最后「停」是抬手 1.5 秒以后。
 /// 后面再接两段：App 自己叫它滑到第几句（第几毫秒,第几句,要滑几秒），系统问停在哪、App 答第几句（第几毫秒,第几句,速度）。
 /// 最后「手指」一段是每一步带的时间：「收到,时间戳,位置[合并在里面的每个采样 时间戳:位置]」，都从 App 收到按下那一刻算，位置乘 10。
-/// 53026794416 里 80 次有 10 次，手指停了 0.2 秒才抬，App 却当成没停住：抬手的时间戳是对的，最后一步的时间戳比手指真停下晚了 70 毫秒以上，原因要靠这一段看。
+/// 53026794416 里 80 次有 10 次，手指停了 0.2 秒才抬，App 却当成没停住：53037974075 看清了，系统把停着的那段并进最后一步，盖上最后的时间，已改成看位置（`TouchRest`）。
 /// 只记，不碰滚动。
 @MainActor @Observable final class SlideFarTrace {
     static let shared = SlideFarTrace()
@@ -242,6 +247,7 @@ enum SlideTrial: String {
         let finger = Int(pan.translation(in: nil).y.rounded()), speed = Int(pan.velocity(in: nil).y.rounded())
         let place = Int(view.contentOffset.y.rounded())
         steps.append("\(pan.state.rawValue),\(now),\(finger),\(place),\(speed)")
+        if pan.state == .began, let missed = roll?.missed, missed != 0 { steps.append("补了\(Int(missed.rounded()))点") }
     }
 }
 

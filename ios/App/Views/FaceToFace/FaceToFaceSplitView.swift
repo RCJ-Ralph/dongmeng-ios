@@ -334,7 +334,8 @@ private struct SplitHalf: View {
         }
         roll.onPan = { [weak roll = self.roll, keys] pan in
             guard let roll, let scrollView = roll.scrollView else { return }
-            let place = Double(-pan.translation(in: nil).y / sy)
+            // App 忙时系统漏算的那段，字补了，底栏也照着补。
+            let place = Double(-(pan.translation(in: nil).y + roll.missed) / sy)
             switch pan.state {
             case .began:
                 #if DEBUG

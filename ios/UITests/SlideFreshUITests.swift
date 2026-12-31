@@ -42,7 +42,7 @@ final class SlideFreshUITests: XCTestCase {
     /// 打开，只拖一下对方那半，位置、距离、速度、等多久都和 `testFarSideDoesNotMoveTheBar` 第一下一样。80 次。
     func testFarSideTurnsOnTheFirstDrag() {
         continueAfterFailure = true
-        // 手指停了 0.2 秒才抬，App 要认得出「停住了」。原因还没查清，先只数出来，不判。
+        // 手指停了 0.2 秒才抬，App 要认得出「停住了」。53037974075 查清了：系统把停着的那段并进最后一步。改好以后一次都不许认错。
         var still: [String] = [], missed: [String] = [], unsure: [String] = []
         let end = Date().addingTimeInterval(Self.limit)
         for turn in 1...80 {
@@ -73,6 +73,7 @@ final class SlideFreshUITests: XCTestCase {
         }
         print("SLIDEFRESH 对方 一共 80 次：没翻 \(still.count)，没记到 \(missed.count)：\(missed.joined(separator: "、"))；没认出停住 \(unsure.count)：\(unsure.joined(separator: "、"))")
         XCTAssertEqual(still, [], "对方拖一下就翻")
+        XCTAssertEqual(unsure, [], "停住再抬手，都认得出")
         XCTAssertEqual(missed, [], "每一下都要记到")
     }
 

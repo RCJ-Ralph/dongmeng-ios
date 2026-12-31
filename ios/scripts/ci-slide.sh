@@ -47,6 +47,7 @@ why) want=2
 flick) want=1; run flick "$U" SlideFlickUITests;;
 fresh-far) want=1; run fresh-far "$U" SlideFreshUITests/testFarSideTurnsOnTheFirstDrag;;
 fresh-flick) want=1; run fresh-flick "$U" SlideFreshUITests/testFirstFlicksStopWhereTheyWereGoing;;
+busy) want=2; run busy "$U" SlideBusyUITests;;
 midline) want=11; run midline "$U" MidlineUITests;;
 old) want=5
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"
