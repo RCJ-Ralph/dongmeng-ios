@@ -46,10 +46,29 @@ final class PageProbe: UIView {
             if hits.last?.hasSuffix(" " + name) != true { hits.append("\(Int(point.y)) \(name)") }
         }
         parts.append("按下去 " + hits.joined(separator: "，"))
+        parts.append("旁白摸到 " + touched(in: window).joined(separator: "，"))
         var found: [String] = []
         list(window, in: window, into: &found)
         parts.append("还在的 \(found.count) 个 " + found.prefix(60).joined(separator: "，"))
         return parts.joined(separator: "；")
+    }
+
+    /// 旁白的手指摸下去碰到谁。按下去没人挡着、测试工具还说点不到时，看是不是这里挡着（52920594901）。只有种类和位置，没有字。
+    private func touched(in window: UIWindow) -> [String] {
+        guard #available(iOS 18.0, *) else { return ["系统太旧"] }
+        var found: [String] = []
+        for share in stride(from: 0.5, through: 0.98, by: 0.04) {
+            let point = CGPoint(x: window.bounds.midX, y: window.bounds.height * share)
+            var name = "没有"
+            if let hit = window.accessibilityHitTest(point, event: nil) as? NSObject {
+                let frame = hit.accessibilityFrame
+                let isSane = [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { $0.isFinite && abs($0) < 100_000 }
+                name = String(String(describing: type(of: hit)).prefix(48))
+                    + (isSane ? "(\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height)))" : "")
+            }
+            if found.last?.hasSuffix(" " + name) != true { found.append("\(Int(point.y)) \(name)") }
+        }
+        return found
     }
 
     /// 自己写的视图、系统的控件和滚动的，按从下到上的次序。

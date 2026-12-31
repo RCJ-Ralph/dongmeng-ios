@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        part: [signup, solo, late, login, pet, se, max, signshots, shots, extras]
+        part: [signup, solo, voice, cards, late, login, pet, se, max, signshots, shots, extras]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -76,7 +76,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/${{ matrix.part == 'extras' && 'ci-n14.sh' || matrix.part == 'words' && 'ci-words.sh' || 'ci-pet.sh' }}
+        run: scripts/${{ matrix.part == 'extras' && 'ci-n14.sh' || matrix.part == 'cards' && 'ci-cards.sh' || matrix.part == 'words' && 'ci-words.sh' || 'ci-pet.sh' }}
       - name: 加密截图和日志
         if: always()
         run: |

@@ -2,7 +2,7 @@ import XCTest
 
 /// 回到登录页以后，等「通过邮箱继续」能点。平常 0.2 秒；偶尔十几秒都点不到（52840656791 一次，52886402065 三次，和电脑忙不忙对不上），
 /// 52904887878 抓到一次：按下去碰到的是 `HomeShade`，手指真点进得去。
-/// 是不是它让测试工具判断点不到，还没证实；它已经不接手指了，接着看。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
+/// 它不接手指以后又出过一次（52920594901，8.5 秒自己好了）：按下去已经碰不到它，所以不是它，原因还没查到；接着记旁白摸下去碰到谁。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
 /// App 要带 `-LTPageProbe YES`。
 extension XCTestCase {
     /// 点不到时的现场。
@@ -13,7 +13,7 @@ extension XCTestCase {
             邮箱键 \(email.exists ? "\(email.frame) 能用 \(email.isEnabled)" : "没了")，\
             Apple 键 \(apple.exists ? "\(apple.frame) 能用 \(apple.isEnabled) 点得到 \(apple.isHittable)" : "没了")，\
             窗口 \(app.windows.count)，App 里的弹窗 \(app.alerts.count)，系统弹窗 \(board.alerts.count)，\
-            主页的键还在 \(app.buttons["capsule.notice.action"].exists) 话筒还在 \(app.buttons["solo.mic"].exists)；\
+            跳过键点得到 \(app.buttons["跳过登录（预览）"].isHittable)，主页的键还在 \(app.buttons["capsule.notice.action"].exists) 话筒还在 \(app.buttons["solo.mic"].exists)；\
             \(probe.exists ? probe.value as? String ?? "" : "没有 debug.page")
             """
     }

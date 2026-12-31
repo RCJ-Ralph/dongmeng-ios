@@ -55,7 +55,18 @@ case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
 pet) want=12; run pet "$U" JerboaUITests;;
 signup) want=14; run signup "$U" SignUpUITests;;
-solo) want=10; run solo "$U" ContinueRecordUITests InteractionTests/testNoticeCapsule;;
+solo) want=10
+  # InteractionTests 拍图靠脚本在旁边代拍，和 ci-uitest.sh 的 watch_shots 一样；52920594901 漏了这个，第一张就等满 120 秒。
+  q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"
+  ( while [ ! -f "$q/stop" ]; do for req in "$q"/*.req; do [ -e "$req" ] || continue; name=$(basename "$req" .req)
+      xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$name" >/dev/null 2>&1 && { rm -f "$req"; touch "$q/${name}.done"; }
+    done; sleep 0.15; done ) & shooter=$!
+  run solo "$U" ContinueRecordUITests InteractionTests/testNoticeCapsule
+  touch "$q/stop"; wait "$shooter" || true; rm -rf "$q";;
+voice) want=7  # 面对面按着不说话、来回滑、滑过去什么时候连（2026-12-31 真机），加上同一段代码里原来的四条；其余的整轮里跑
+  xcrun simctl privacy "$U" grant microphone com.livetrans.ios || echo "话筒权限没先给上，测试里会点允许"
+  E=EchoCheckUITests; run voice "$U" $E/testSilentTalksLeaveNoDots $E/testSlidingBackAndForthInSilence $E/testSlidingLinksOnlyForSpeech $E/testPressingWithEchoCancelling $E/testSpeechWaitsWithoutEchoCancelling \
+    $E/testWhatWasSaidBeforeACallIsKept $E/testLateSpeechAfterACallIsDropped;;
 late) want=1; run late "$U" LoginPageProbeUITests;;
 se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
@@ -65,7 +76,7 @@ se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 1
     JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole;;
 esac
 # 先打印结果，再打印现场：52886402065 里 pet、signup、max 的日志在现场那一段就断了，后面的结果一行都没有。另存一份跟着截图走。
-{ grep -hE "^== |^PET|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
+{ grep -hE "^== |^ECHO|^PET|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
   n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; } > results/summary.txt
 cat results/summary.txt
 [ "$(grep -cE "Test Case.*passed" results/test.log)" = "$want" ] || bad=1

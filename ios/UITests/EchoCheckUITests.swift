@@ -99,6 +99,52 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
+    /// 按着话筒没说话：松手三个点就收掉，声音照样送去翻，晚到的字还会出来，也不挡后面那句念；有声音的照旧占着等
+    /// （2026-12-31 真机：连按几次，好几句一直停在三个点）。
+    func testSilentTalksLeaveNoDots() {
+        let text = check(["-LTEchoCall", "quiet"], within: 240)
+        print("ECHO 按着不说话 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        XCTAssertFalse(text.contains(" 错"), text)
+        for name in ["按着时先占一句", "没声音：松手就收掉", "没声音：照样送去翻", "晚到的字按先后显示", "没声音的不挡后面", "晚到的等念完再念",
+                     "有声音：照旧占着", "滑过去：只收没声音的", "滑过去：后一轮照旧占着", "滑过去没说：只留前一轮"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
+    /// 短频快按着不放、一句话不说，在两个说话键之间来回滑 10 次（2026-12-31 Ralph 真机上的操作）：滑走的三个点马上收掉，
+    /// 松手一句不留，之后马上说的一句照常出字、照常念。
+    func testSlidingBackAndForthInSilence() {
+        let text = check(["-LTEchoCall", "slide"], within: 240)
+        print("ECHO 来回滑不说话 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        XCTAssertFalse(text.contains(" 错"), text)
+        XCTAssertEqual(text.components(separatedBy: "滑走的马上收掉 对").count - 1, 10, text)
+        for name in ["最多只有按着的这一方", "松手一句不留", "滑过去的直接结束", "按下的那轮照样送", "滑了十次一条没连", "说的这句连上了",
+                     "说的这句占着等", "说的这句出字", "说的这句马上念",
+                     "念的时候空的还没收完", "最后只有说的这句"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
+    /// 短频快滑过去：听到有人说话、或者录满 0.8 秒才去连翻译服务，开头的声音不丢；授权照旧提前申请（2026-12-31）。
+    func testSlidingLinksOnlyForSpeech() {
+        let text = check(["-LTEchoCall", "links"], within: 240)
+        print("ECHO 滑过去什么时候连 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        XCTAssertFalse(text.contains(" 错"), text)
+        for name in ["按下的第一句马上连", "滑过去那一下还没连", "马上说：只连一条", "马上说：半秒内就连", "马上说：开头不丢", "马上说：照样送去翻"] {
+            XCTAssertEqual(text.components(separatedBy: "\(name) 对").count - 1, 3, "\(name)。实际：\(text)")
+        }
+        for name in ["停半秒才说：开口以前没连", "停半秒才说：只连一条", "停半秒才说：开头不丢", "停半秒才说：照样出字",
+                     "停 0.8 秒才说：只连一条", "停 0.8 秒才说：开头不丢", "停 0.8 秒才说：照样出字", "刚开口就滑走：照样连",
+                     "录满：照样连", "录满：照样送", "录满：声音都在", "录满：出了字再显示", "有授权时没报正在连",
+                     "途中回来：按下就申请", "途中回来：第一句连上", "途中回来：没开口的不连", "途中回来：开了口的连", "途中回来：只申请一次",
+                     "快到期：滑过去就申请", "快到期：没开口不连", "快到期：没说就结束", "申请不到：没开口不提示", "申请不到：开了口才提示"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
     /// 自己说到一半来电话：已经说的照样翻、照样存，只出字不念；一点声音都没收到才请人再说一次（2026-12-30 Ralph 定）。
     func testWhatWasSaidBeforeACallIsKept() {
         let face = check(["-LTEchoCall", "talk"], within: 240)

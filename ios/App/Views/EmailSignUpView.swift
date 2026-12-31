@@ -122,7 +122,7 @@ struct EmailSignUpView: View {
         .overlay(alignment: .bottomLeading) {
             ZStack(alignment: .leading) {
                 ForEach(EmailSignUp.Step.allCases, id: \.self) { step in
-                    Text(Self.title(of: step)).modifier(Shown(isOn: stage.flow.step == step))
+                    Text(Self.title(of: step)).modifier(Here(isOn: stage.flow.step == step))
                 }
             }
             .font(.system(size: 34, weight: .semibold))
@@ -239,14 +239,14 @@ struct EmailSignUpView: View {
     private func message(in step: EmailSignUp.Step) -> String? { stage.flow.step == step ? stage.message : nil }
 
     @ViewBuilder private var notes: some View {
-        emailNotes.modifier(Shown(isOn: stage.flow.step == .email))
-        codeNotes.modifier(Shown(isOn: stage.flow.step == .code))
+        emailNotes.modifier(Here(isOn: stage.flow.step == .email))
+        codeNotes.modifier(Here(isOn: stage.flow.step == .code))
         Tip(lines: ["这个邮箱以前用密码注册过。", "输入一次密码，以后只用验证码。"], error: message(in: .proof))
             .padding(.top, 64)
-            .modifier(Shown(isOn: stage.flow.step == .proof))
+            .modifier(Here(isOn: stage.flow.step == .proof))
         Tip(lines: [], error: message(in: .password))
             .padding(.top, 126)
-            .modifier(Shown(isOn: stage.flow.step == .password))
+            .modifier(Here(isOn: stage.flow.step == .password))
     }
 
     private var emailNotes: some View {
@@ -316,15 +316,15 @@ struct EmailSignUpView: View {
         let flow = stage.flow, step = flow.step, turns = flow.isBusy && !isAsking
         return ZStack {
             BigKey(title: "发送验证码", doing: "正在发送", isLit: !flow.address.isEmpty, isBusy: turns && step == .email) { stage.send(app: app) }
-                .modifier(Shown(isOn: step == .email))
+                .modifier(Here(isOn: step == .email))
             if flow.canRetry {
                 BigKey(title: "重试", doing: "", isLit: true, isBusy: false) { stage.submit(app: app) }
             }
             BigKey(title: "继续", doing: "正在登录", isLit: !stage.password.isEmpty, isBusy: turns && step == .proof) { stage.submit(app: app) }
-                .modifier(Shown(isOn: step == .proof))
+                .modifier(Here(isOn: step == .proof))
             BigKey(title: "登录", doing: "正在登录", isLit: !flow.address.isEmpty && !stage.password.isEmpty, isBusy: turns && step == .password,
                    isFelt: true) { stage.signIn(app: app) }
-                .modifier(Shown(isOn: step == .password))
+                .modifier(Here(isOn: step == .password))
         }
         .frame(height: 52)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { key = $0 }
@@ -366,6 +366,15 @@ private struct Aside: ViewModifier {
 
     func body(content: Content) -> some View {
         content.animation(isAway && wait > 0 ? .linear(duration: 0.001).delay(wait) : nil) { $0.offset(x: isAway ? 3000 : 0) }
+    }
+}
+
+/// 标题、说明、大白键：几屏的叠在同一处，不在这一屏的淡完就挪走，不然最上面那枚「登录」压着底下的「发送验证码」「重试」「继续」（52920594901）。
+private struct Here: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content.modifier(Shown(isOn: isOn)).modifier(Aside(isAway: !isOn, wait: 0.3))
     }
 }
 

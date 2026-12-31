@@ -30,6 +30,32 @@ final class TalkTurnTests: XCTestCase {
         }
     }
 
+    /// 短频快滑过去：听到人说话就去连，没听到的录满 0.8 秒才连。来回滑时每边停 0.3 到 0.6 秒，一条都不连。
+    func testSlidingLinksForSpeechOrAFullTurn() {
+        func samples(_ seconds: Double) -> Int { Int(seconds * Double(AudioFormat.sampleRate)) }
+        for stay in [0.3, 0.4, 0.5, 0.6] { XCTAssertFalse(TalkTurn.isWorthLinking(heard: false, samples: samples(stay))) }
+        XCTAssertFalse(TalkTurn.isWorthLinking(heard: false, samples: samples(0.8) - 1))
+        XCTAssertTrue(TalkTurn.isWorthLinking(heard: false, samples: samples(0.8)))
+        XCTAssertTrue(TalkTurn.isWorthLinking(heard: true, samples: samples(0.1)))
+    }
+
+    /// 刚滑过去就说一个很短、不算响的字（0.2 秒，响度 300）：0.1 秒内就听得出来，不会当成没说。
+    func testAShortSoftWordIsHeardAtOnce() {
+        for start in [0, 0.1, 0.3, 0.5] {
+            pace = TalkPace()
+            _ = pace.feed(tone(start, level: 0), timeLeft: nil)
+            XCTAssertFalse(pace.hasSpeech)
+            _ = pace.feed(tone(0.1, level: 300 * 2.0.squareRoot()), timeLeft: nil)
+            XCTAssertTrue(pace.hasSpeech, "停了 \(start) 秒")
+        }
+    }
+
+    /// 周围有点吵（响度 160 往上）：偏向算成有人说话，也就是偏向去连。
+    func testANoisyRoomLeansTowardsLinking() {
+        _ = pace.feed(tone(0.1, level: 170 * 2.0.squareRoot()), timeLeft: nil)
+        XCTAssertTrue(pace.hasSpeech)
+    }
+
     func testHoldingHasNoTimeLimit() {
         talk(120)
         XCTAssertFalse(pace.isEnding)

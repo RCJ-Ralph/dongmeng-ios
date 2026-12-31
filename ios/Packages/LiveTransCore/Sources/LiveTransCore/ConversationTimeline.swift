@@ -19,6 +19,13 @@ public struct ConversationTimeline: Sendable {
         var finished = false
         /// 按住够久，不是误碰，先占一句的位置。
         var revealed = false
+        /// 说完了，没听到有人说话，见 `unheard(_:)`。
+        var unheard = false
+        /// 出过字。
+        var worded = false
+
+        /// 没听到人说话，也还没等来字和声音：不占位置，也不挡后面的。
+        var isBlank: Bool { unheard && !worded && !spoken && audio.isEmpty }
 
         init(id: UUID, side: SubtitleTranscript.Side) {
             self.id = id
@@ -59,7 +66,7 @@ public struct ConversationTimeline: Sendable {
         history + turns.flatMap { turn -> [SubtitleTranscript.Line] in
             var lines = turn.lines
             guard !turn.finished else { return lines }
-            if lines.isEmpty, turn.revealed { lines = [SubtitleTranscript.Line(id: turn.id, side: turn.side)] }
+            if lines.isEmpty, turn.revealed, !turn.unheard || turn.worded { lines = [SubtitleTranscript.Line(id: turn.id, side: turn.side)] }
             for index in lines.indices { lines[index].isOpen = true }
             return lines
         }
@@ -68,6 +75,14 @@ public struct ConversationTimeline: Sendable {
     public mutating func reveal(_ id: UUID) {
         guard let index = activeIndex(id) else { return }
         turns[index].revealed = true
+    }
+
+    /// 说完了，没听到有人说话：占的位置先收掉，后面几轮的声音也不等它。说得很轻的可能没听出来，所以这一轮照样等结果：
+    /// 出了字，按开口的先后回到原来的位置；声音等正在念的那一轮念完再念。返回因此轮到了的。
+    public mutating func unheard(_ id: UUID) -> [Playback] {
+        guard let index = activeIndex(id) else { return [] }
+        turns[index].unheard = true
+        return ready()
     }
 
     public mutating func begin(_ id: UUID, side: SubtitleTranscript.Side) {
@@ -90,7 +105,9 @@ public struct ConversationTimeline: Sendable {
     public mutating func apply(_ id: UUID, kind: SubtitleKind, text: String, segmentId: Int64?) -> SubtitleTranscript.Update? {
         guard let index = activeIndex(id) else { return nil }
         let side = turns[index].side
-        return turns[index].transcript.apply(kind: kind, text: text, segmentId: segmentId, side: side)
+        let update = turns[index].transcript.apply(kind: kind, text: text, segmentId: segmentId, side: side)
+        if !turns[index].lines.isEmpty { turns[index].worded = true }
+        return update
     }
 
     public mutating func audio(_ id: UUID, data: Data) -> [Playback] {
@@ -102,7 +119,12 @@ public struct ConversationTimeline: Sendable {
 
     /// 轮到这一轮念了：排在它前面的都收完了；已经念开头的接着念完。
     private func isUp(_ index: Int) -> Bool {
-        turns[index].spoken || turns[..<index].allSatisfy { $0.finished || (isSplit && $0.side != turns[index].side) }
+        if turns[index].spoken { return true }
+        let side = turns[index].side
+        func isApart(_ other: Turn) -> Bool { isSplit && other.side != side }
+        guard turns[..<index].allSatisfy({ $0.finished || $0.isBlank || isApart($0) }) else { return false }
+        // 没听到人说话的那一轮，声音晚到时后面的可能已经念开头了：等它念完，两句不穿插。
+        return !turns[index].unheard || !turns[(index + 1)...].contains { $0.spoken && !$0.finished && !isApart($0) }
     }
 
     private mutating func take(_ index: Int) -> [Playback] {
@@ -131,7 +153,8 @@ public struct ConversationTimeline: Sendable {
         guard let index = activeIndex(id) else { return [] }
         turns[index].finished = true
         let ready = self.ready()
-        while turns.first?.finished == true { history.append(contentsOf: turns.removeFirst().lines) }
+        // 收完了、声音还在等后面那一轮念完的，先留着。
+        while let first = turns.first, first.finished, first.audio.isEmpty { history.append(contentsOf: turns.removeFirst().lines) }
         return ready
     }
 
@@ -139,8 +162,9 @@ public struct ConversationTimeline: Sendable {
     /// `playing`：喇叭里正念着哪一轮。声音比念得快，那一轮可能早就收完了，排在最前面的是下一句，不能算在它头上。
     public mutating func silence(_ playing: UUID? = nil) {
         if let playing { return cutSpeech(turns: [playing]) }
-        guard turns.first?.spoken == true else { return }
-        turns[0].cutSpeech()
+        // 没听到人说话的那一轮不挡后面的，正在念的可能排在它后面。
+        guard let index = turns.firstIndex(where: { !$0.finished && ($0.spoken || !$0.unheard) }), turns[index].spoken else { return }
+        turns[index].cutSpeech()
     }
 
     /// 这几轮念到一半断了，文字照常。

@@ -166,16 +166,24 @@ final class CardTapUITests: XCTestCase {
         print("DECK 垃圾桶 \(deck(app))")
     }
 
-    /// App 卡住时划胶囊那一行：是划，不是点，语言不能换。
+    /// App 卡住时划胶囊那一行，整个滑动只在松手里才有：是划，不是点，语言不能换。同一处、同样卡着，真的点一下照样换。
     func testALateSwipeOnTheCardsIsNotATap() {
-        let app = open(["-LTHoldStall", "1.5"])
-        let first = any(app, "capsule.zh-en"), target = any(app, "f2f.targetCode")
-        XCTAssertTrue(first.waitForExistence(timeout: 30))
-        waitFor("卡停稳") { first.isHittable }
-        let at = second(app, first.frame), before = target.label
-        at.press(forDuration: 0, thenDragTo: at.withOffset(CGVector(dx: -40, dy: 0)), withVelocity: 1_500, thenHoldForDuration: 0)
-        Thread.sleep(forTimeInterval: 4)
-        XCTAssertEqual(target.label, before)
+        for swipes in [false, true] {
+            let app = open(["-LTHoldStall", "1.5", "-LTLateMoves", "YES"])
+            let first = any(app, "capsule.zh-en"), target = any(app, "f2f.targetCode")
+            XCTAssertTrue(first.waitForExistence(timeout: 30))
+            waitFor("卡停稳") { first.isHittable }
+            let at = second(app, first.frame), before = target.label
+            if swipes {
+                at.press(forDuration: 0, thenDragTo: at.withOffset(CGVector(dx: -40, dy: 0)), withVelocity: 1_500, thenHoldForDuration: 0)
+                Thread.sleep(forTimeInterval: 4)
+                XCTAssertEqual(target.label, before, "划一下，语言不能换")
+            } else {
+                at.tap()
+                waitFor("真的点一下就换") { target.label != before }
+            }
+            app.terminate()
+        }
     }
 
     /// 胶囊收成圆，按下后 App 卡 0.6 秒才处理到松手：点一下照样展开。
