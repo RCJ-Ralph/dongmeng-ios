@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import LiveTransCore
 
 // 设置首页（SettingsHomeView）的二级页。2026-12-16 从系统列表改成设置首页同款卡片（SettingsKit），
@@ -7,33 +8,44 @@ import LiveTransCore
 // MARK: - 用量（累计热力图 + 详细统计入口）
 
 /// 「最近使用」的会话明细 2026-12-16 拿掉了：对话记录在存档里看，这页只讲用了多少（Ralph）。
-/// 「当前方案」也拿掉了（Ralph 2026-12-16）：剩余天数在设置首页，这页只放用量和使用时间。
+/// 「当前方案」也拿掉了（Ralph 2026-12-16）：剩余天数在设置首页，这页只放用量。
+/// 2026-12-28 Ralph：单位从小时、分钟改成 Credits，下面那张卡从「套餐过了几天」改成真的用了多少。
 /// 样式照画布「C · 用量页」：17 号分组标题、26pt 连续圆角卡片，底部「查看详细统计 ›」进统计页。
 struct AccountUsagePage: View {
     @ObservedObject var model: AccountCenterModel
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.creditRate) private var rate
+    @State private var showPlans = false
+    /// 这次打开以后取过了。账户那一份从菜单打开时一直留着，不能记在它上面，不然统计一整天不更新。
+    @State private var hasLoaded = false
 
     /// 两样一起取：前一个慢或者断了，不耽误后一个。
-    private func load() async {
+    private func load(isRefresh: Bool = false) async {
         async let home: Void = model.refresh()
-        async let usage: Void = model.loadUsage()
+        let isFresh = isRefresh || !hasLoaded
+        hasLoaded = true
+        async let usage: Void = model.loadUsage(isRefresh: isFresh)
         _ = await (home, usage)
     }
 
     var body: some View {
         StatsPage(title: "用量") {
             VStack(alignment: .leading, spacing: 0) {
-                StatsHeader(title: "使用时间", top: 20)
+                StatsHeader(title: "使用记录", top: 20)
                 StatsCard {
-                    switch model.usage {
-                    case .loaded(let items):
-                        UsageHeatmap(items: items, now: model.today)
-                    case .failed(let message):
-                        Text(message)
-                            .font(LTFont.hanFixed(15))
-                            .foregroundStyle(LT.Color.secondary)
-                            .padding(.bottom, 15)
-                    case .idle, .loading:
-                        ProgressView().tint(LT.Color.secondary).frame(maxWidth: .infinity).padding(.bottom, 19)
+                    // 画布「用量页打开时不再往下跳」：没取到之前先画空的热力图，取不到也占同样高，「查看详细统计」不动。
+                    if case .failed(let message) = model.usage {
+                        UsageHeatmap(items: nil, now: model.today)
+                            .hidden()
+                            .accessibilityHidden(true)
+                            .overlay(alignment: .topLeading) {
+                                Text(message)
+                                    .font(LTFont.hanFixed(15))
+                                    .foregroundStyle(LT.Color.secondary)
+                                    .accessibilityIdentifier("usage.failed")
+                            }
+                    } else {
+                        UsageHeatmap(items: model.usage.value, now: model.today)
                     }
                     StatsGap(height: 14)
                     LT.Color.divider.frame(height: 0.5)
@@ -45,83 +57,170 @@ struct AccountUsagePage: View {
                     .buttonStyle(StatsPressStyle())
                     .accessibilityIdentifier("usage.details")
                 }
-                // 用量：方案期限的进度条（同 Claude 的用量页）。LiveTrans 没有分钟额度，按当前这一期的起止时间算用了多少（Ralph 2026-12-16 选的）。
-                // 自动续费的订阅从最近一次续费算起（后端 period_starts_at）。
-                if case .loaded(let overview) = model.overview,
-                   let starts = overview.entitlement.periodStartsAt ?? overview.entitlement.startsAt,
-                   let expires = overview.entitlement.expiresAt {
-                    StatsHeader(title: "用量")
+                // 用量还在取的时候先不出这张卡，免得先写到期日、又变成进度条。
+                if case .loaded(let overview) = model.overview, let expires = overview.entitlement.expiresAt, model.quota != .loading, model.quota != .idle {
+                    StatsHeader(title: "本期用量")
                     StatsCard(top: 20, bottom: 18) {
-                        PlanUsageRow(name: AccountFormat.kind(overview.entitlement), starts: starts, expires: expires,
-                                     active: overview.entitlement.active, now: model.today)
+                        PlanUsageRow(name: planName(overview.entitlement), expires: expires, active: overview.entitlement.active,
+                                     usage: overview.entitlement.active ? model.quota.value??.usage(at: rate) : nil) { showPlans = true }
                     }
                 }
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .task { await app.refreshPlanTable() }
+        .refreshable { await load(isRefresh: true) }
+        .fullScreenCover(isPresented: $showPlans) {
+            PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
+        }
+        // 买完回来，本期用量跟着换。
+        .onChange(of: app.planChanges) { Task { await model.refresh() } }
+    }
+
+    /// 「Pro」「Max」；试用这些照设置里的叫法。
+    private func planName(_ entitlement: AccountOverview.Entitlement) -> String {
+        let quota: AccountQuota? = model.quota.value ?? nil
+        let plan = CloudSubscription.Plan.shown(quota: quota, atLogin: app.subscriptions.status.plan, isTrial: entitlement.kind == "trial")
+        if let plan { return plan.displayName }
+        if case .unlimited = quota?.usage(at: rate) { return "不限量账户" }
+        return AccountFormat.kind(entitlement)
     }
 }
 
-/// 方案名 + 「已用 31%」，下面一条进度条和到期时间。过期了写「已过期」，进度条满格。
+/// 方案名 + 「已用 42%」，下面进度条，再下面左边「126 / 300 Credits」、右边哪天到期。80% 起黄、90% 起红，和提示胶囊一样；
+/// 90% 起多一颗「看套餐」。没有上限的不画进度条；取不到用量的只写哪天到期；过期了写「已过期」，进度条满格。
 /// 进页面时进度条从 0 长到当前值，百分比跟着滚上去（同柱子的曲线）；减少动态效果时直接显示。
 private struct PlanUsageRow: View {
     var name: String
-    var starts: Date
     var expires: Date
     var active: Bool
-    var now: Date
+    /// 取不到是 nil。
+    var usage: PlanUsage?
+    var onPlans: () -> Void
     @Environment(\.settingsUnit) private var u
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
-    private var fraction: Double {
-        guard active else { return 1 }
-        let total = expires.timeIntervalSince(starts)
-        return total > 0 ? min(1, max(0, now.timeIntervalSince(starts) / total)) : 1
+    private var percent: Int? {
+        if case .limited(_, _, let percent) = usage { return percent }
+        return nil
+    }
+
+    /// 进度条的长度；不画是 nil。
+    private var fraction: Double? {
+        active ? percent.map { Double($0) / 100 } : 1
+    }
+
+    private var tint: Color? {
+        switch usage?.tone {
+        case .danger: LT.Color.danger
+        case .warning: LT.Color.warning
+        default: nil
+        }
     }
 
     private var endText: String {
-        let calendar = Calendar.heatmap
-        let time = StatsFormat.md(expires, calendar) + " " + StatsFormat.hm(expires, calendar)
-        return active ? time + " 到期" : time + " 已到期"
+        let calendar = Calendar.heatmap, day = StatsFormat.md(expires, calendar)
+        return active ? day + " 到期" : day + " " + StatsFormat.hm(expires, calendar) + " 已到期"
+    }
+
+    private func status(_ percent: Int?) -> String {
+        guard active else { return "已过期" }
+        guard let usage else { return endText }
+        guard let percent else { return "不限量" }
+        return usage.isUsedUp ? "已用完" : "已用 \(percent)%"
+    }
+
+    private var spoken: String {
+        var parts = [name, status(percent)]
+        if active, let usage { parts.append(usage.spoken) }
+        if !active || usage != nil { parts.append(endText) }
+        return parts.joined(separator: "，")
     }
 
     var body: some View {
-        let percent = Int((fraction * 100).rounded())
         let visible = shown || reduceMotion
+        let isCritical = active && usage?.tone == .danger
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(name).font(LTFont.hanFixed(17 * u)).foregroundStyle(LT.Color.text)
-                Spacer(minLength: 8 * u)
-                Text(active ? "已用 \(visible ? percent : 0)%" : "已过期")
-                    .font(LTFont.hanFixed(17 * u))
-                    .foregroundStyle(LT.Color.secondary)
-                    .contentTransition(.numericText(value: Double(visible ? percent : 0)))
-            }
-            .frame(height: 22 * u)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(StatsColor.gray)
-                    Capsule().fill(active ? StatsColor.blue : StatsColor.other)
-                        .frame(width: proxy.size.width * (visible ? fraction : 0))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(name).font(LTFont.hanFixed(17 * u)).foregroundStyle(LT.Color.text)
+                    Spacer(minLength: 8 * u)
+                    Text(status(percent.map { visible ? $0 : 0 }))
+                        .font(LTFont.hanFixed(17 * u))
+                        .foregroundStyle(active ? tint ?? LT.Color.secondary : LT.Color.secondary)
+                        .contentTransition(.numericText(value: Double(visible ? percent ?? 0 : 0)))
+                }
+                .frame(height: 22 * u)
+                if let fraction {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(StatsColor.gray)
+                            Capsule().fill(active ? tint ?? StatsColor.blue : StatsColor.other)
+                                .frame(width: proxy.size.width * (visible ? fraction : 0))
+                        }
+                    }
+                    .frame(height: 8 * u)
+                    .padding(.top, 12 * u)
+                }
+                if !active {
+                    endLabel.padding(.top, 10 * u)
+                } else if let usage {
+                    // 一行放不下时，到期日换到下一行，不截断。
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            usedLabel(usage)
+                            Spacer(minLength: 12 * u)
+                            endLabel
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            usedLabel(usage)
+                            endLabel.frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                    .padding(.top, 10 * u)
                 }
             }
-            .frame(height: 8 * u)
-            .padding(.top, 12 * u)
-            Text(endText)
-                .font(LTFont.hanFixed(15 * u))
-                .foregroundStyle(LT.Color.secondary)
-                .frame(height: 20 * u)
-                .padding(.top, 10 * u)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityIdentifier("usage.plan")
+            if isCritical {
+                Button(action: onPlans) {
+                    Text("看套餐")
+                        .font(LTFont.hanFixed(15 * u, .bold))
+                        .foregroundStyle(LT.Color.onLight)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44 * u)
+                        .background(Capsule().fill(LT.Color.primaryButton))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(StatsPressStyle())
+                .padding(.top, 14 * u)
+                .accessibilityIdentifier("usage.plans")
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name + "，" + (active ? "已用 \(percent)%" : "已过期") + "，" + endText)
-        .accessibilityIdentifier("usage.plan")
         .onAppear {
             guard !shown, !reduceMotion else { return }
             withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.6).delay(0.15)) { shown = true }
         }
+    }
+
+    private func usedLabel(_ usage: PlanUsage) -> some View {
+        Text(usage.text)
+            .font(LTFont.hanFixed(15 * u))
+            .foregroundStyle(LT.Color.icon)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(height: 22 * u)
+    }
+
+    private var endLabel: some View {
+        Text(endText)
+            .font(LTFont.hanFixed(15 * u))
+            .foregroundStyle(LT.Color.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(height: 22 * u)
     }
 }
 
@@ -153,6 +252,32 @@ struct AccountSettingsPage: View {
     @State private var confirming = false
     @State private var typed = ""
     @State private var error: String?
+    /// 删了账户，Apple 那边的订阅还在扣钱：先说清楚，再给一条路去取消。
+    @State private var caution = DeletionCaution.none
+    @State private var isManaging = false
+
+    private var footer: String {
+        let lost = "删除后会退出登录，账户数据也会删除，无法恢复。"
+        switch caution {
+        case .none: return lost
+        case .renews: return "删除账户不会取消 Apple 订阅，Apple 会继续扣款，请先取消订阅。" + lost
+        case .maybe: return "删除账户不会取消 Apple 订阅。如果你订阅过，请先取消，否则 Apple 会继续扣款。" + lost
+        }
+    }
+
+    private var question: String {
+        let ask = "此操作不可恢复。请输入用户名“\(model.confirmationUsername ?? "")”以确认。"
+        switch caution {
+        case .none: return ask
+        case .renews: return "Apple 订阅不会跟着取消，会继续扣款。" + ask
+        case .maybe: return "如果你有 Apple 订阅，它不会跟着取消。" + ask
+        }
+    }
+
+    private func checkSubscription() async {
+        guard !app.usesPreviewData else { return }
+        caution = await app.subscriptions.deletionCaution()
+    }
 
     var body: some View {
         SettingsPage(title: "个人资料") {
@@ -172,10 +297,16 @@ struct AccountSettingsPage: View {
             }
             // 管理员看不到删除。
             if model.user.value?.isAdmin != true {
-                SettingsSection(footer: error ?? "删除后会退出登录，账户数据也会删除，无法恢复。") {
+                SettingsSection(footer: error ?? footer) {
                     if let reason = model.deletionBlockedReason {
                         SettingsNote(text: reason)
                     } else {
+                        if caution != .none {
+                            Button { isManaging = true } label: { SettingsRow(title: "管理 Apple 订阅", chevron: false) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("account.subscription")
+                            SettingsDivider(leading: SettingsMetrics.iconX)
+                        }
                         Button {
                             typed = ""
                             confirming = true
@@ -190,6 +321,12 @@ struct AccountSettingsPage: View {
             }
         }
         .task { await model.loadIdentity() }
+        .task { await checkSubscription() }
+        .manageSubscriptionsSheet(isPresented: $isManaging)
+        // 在那边取消了，回来就不再提。
+        .onChange(of: isManaging) { _, isShown in
+            if !isShown { Task { await checkSubscription() } }
+        }
         .alert("确认删除账户", isPresented: $confirming) {
             TextField("用户名", text: $typed)
                 .textInputAutocapitalization(.never)
@@ -198,7 +335,7 @@ struct AccountSettingsPage: View {
                 .disabled(typed != model.confirmationUsername)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("此操作不可恢复。请输入用户名“\(model.confirmationUsername ?? "")”以确认。")
+            Text(question)
         }
     }
 
@@ -251,7 +388,7 @@ struct AccountDevicesPage: View {
     @State private var working = false
 
     var body: some View {
-        SettingsPage(title: "登录设备") {
+        SettingsPage(title: "登录设备", tuck: 9.4) {
             switch model.devices {
             case .loaded(let devices) where devices.isEmpty:
                 SettingsSection { SettingsNote(text: "还没有设备记录。登录后，设备会出现在这里。") }
@@ -263,6 +400,15 @@ struct AccountDevicesPage: View {
                         if index > 0 { SettingsDivider(leading: DeviceRow.dividerX) }
                         DeviceRow(device: device, isCurrent: device.installId == model.installId, now: model.today,
                                   working: working) { pendingDevice = device }
+                            // 挂在这台设备的行上，iOS 26 的气泡才指着它。
+                            .confirmationDialog("退出\u{201C}\(DeviceRow.title(for: device))\u{201D}？",
+                                                isPresented: Binding(get: { pendingDevice?.id == device.id }, set: { if !$0 { pendingDevice = nil } }),
+                                                titleVisibility: .visible) {
+                                Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
+                                Button("取消", role: .cancel) {}
+                            } message: {
+                                Text("该设备会退出登录，需要重新登录后才能继续使用")
+                            }
                     }
                 }
                 if others {
@@ -282,22 +428,14 @@ struct AccountDevicesPage: View {
                         }
                     }
                 }
-            case .failed:
-                SettingsSection { SettingsNote(text: "设备列表暂时无法更新，下拉可重试。") }
+            case .failed(let message):
+                SettingsSection { SettingsNote(text: "\(message)\n下拉可重试。") }
             case .idle, .loading:
                 SettingsSection { SettingsNote(text: nil) }
             }
         }
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
-        .confirmationDialog(pendingDevice.map { "退出\u{201C}\(DeviceRow.title(for: $0))\u{201D}？" } ?? "",
-                            isPresented: Binding(get: { pendingDevice != nil }, set: { if !$0 { pendingDevice = nil } }),
-                            titleVisibility: .visible, presenting: pendingDevice) { device in
-            Button("退出", role: .destructive) { run { await model.signOutDevice(device) } }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("该设备会退出登录，需要重新登录后才能继续使用")
-        }
         .alert("没能退出", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好", role: .cancel) {}
         } message: {

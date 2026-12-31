@@ -40,6 +40,34 @@ final class ModeSwitchTests: XCTestCase {
         }
     }
 
+    /// 垫在开屏底下的问候语先不分词、后换上真正的节奏：露出来的字数一个不差，换完以后每一步都和一开始就分好的一样。
+    func testSplittingLaterChangesNothingOnScreen() {
+        let words = ["早上好，今天想说点什么？", "Good morning. Ready to talk?", "おはようございます", "สวัสดีตอนเช้า"]
+        for text in words {
+            let split = TypingRhythm(text), rough = TypingRhythm(unsplit: text)
+            XCTAssertEqual(rough.count, split.count, text)
+            XCTAssertEqual(rough.quiet, split.quiet, text)
+        }
+        for isFace in [false, true] {
+            var late = ModeSwitch(isFace: isFace), early = ModeSwitch(isFace: isFace)
+            for (place, text) in zip(Place.allCases, words) {
+                late.say(TypingRhythm(unsplit: text), at: place, types: false)
+                early.say(TypingRhythm(text), at: place, types: false)
+            }
+            XCTAssertEqual(Place.allCases.map { late.letters($0, in: scene) }, Place.allCases.map { early.letters($0, in: scene) })
+            for (place, text) in zip(Place.allCases, words) { late.say(TypingRhythm(text), at: place, types: false) }
+            for value in [!isFace, isFace] {
+                late.turn(toFace: value, in: scene)
+                early.turn(toFace: value, in: scene)
+                for step in 0..<180 {
+                    _ = late.step(1.0 / 60, in: scene)
+                    _ = early.step(1.0 / 60, in: scene)
+                    XCTAssertEqual(late, early, "切到 \(value ? "面对面" : "单向")，第 \(step) 帧")
+                }
+            }
+        }
+    }
+
     func testDeletingFollowsTheBoard() {
         let expected: [(TypingRhythm, [Double])] = [
             (Self.chinese, [0, 0.07406, 0.12983, 0.1876, 0.24773, 0.31075, 0.37743, 0.449, 0.52774, 0.619, 0.76, 0.98, 1]),
@@ -111,30 +139,34 @@ final class ModeSwitchTests: XCTestCase {
         var value = makeSwitch()
         value.turn(toFace: true, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.373, 0.48851, 5.7254, 0.61832, 0, 0], [9, 0, 0], "100"),
-            Row(18, [0.89006, 1.00028, 0.4101, 0, 0, 0], [0, 0, 0], "100"),
-            Row(30, [0.98477, 1.00427, -0.056, 0, 0.38462, 0], [0, 0, 0], "000"),
-            Row(42, [0.99801, 0.99991, -0.0023, 0, 0.76923, 0], [0, 0, 0], "000"),
-            Row(54, [0.99974, 0.99997, 0.0005, 0, 1, 0.08333], [0, 1, 0], "011"),
-            Row(66, [0.99997, 1, 0, 0, 1, 0.28333], [0, 4, 5], "011"),
-            Row(78, [1, 1, 0, 0, 1, 0.48333], [0, 6, 13], "011"),
-            Row(90, [1, 1, 0, 0, 1, 0.68333], [0, 9, 18], "011"),
-            Row(102, [1, 1, 0, 0, 1, 0.88333], [0, 11, 24], "011"),
-            Row(114, [1, 1, 0, 0, 1, 1], [0, 12, 28], "001"),
+            Row(6, [0.21442, 0.48851, 5.7254, 0.33333, 0, 0], [6, 0, 0], "100"),
+            Row(12, [0.50798, 0.88489, 2.3119, 0, 0.09804, 0], [0, 0, 0], "000"),
+            Row(18, [0.72001, 1.00028, 0.4101, 0, 0.39216, 0], [0, 0, 0], "000"),
+            Row(24, [0.84863, 1.01064, -0.0458, 0, 0.68627, 0], [0, 0, 0], "000"),
+            Row(30, [0.92063, 1.00427, -0.056, 0, 0.98039, 0], [0, 0, 0], "000"),
+            Row(36, [0.9592, 1.00075, -0.0184, 0, 1, 0.192], [0, 2, 5], "011"),
+            Row(42, [0.97929, 0.99991, -0.0023, 0, 1, 0.392], [0, 4, 13], "011"),
+            Row(48, [0.98959, 0.9999, 0.0007, 0, 1, 0.592], [0, 7, 14], "011"),
+            Row(54, [0.9948, 0.99997, 0.0005, 0, 1, 0.792], [0, 9, 23], "011"),
+            Row(60, [0.99741, 1, 0.0001, 0, 1, 0.992], [0, 11, 27], "011"),
+            Row(66, [0.99872, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
+            Row(72, [0.99936, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
+            Row(78, [1, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
         ])
         XCTAssertFalse(value.isTurning)
         value.turn(toFace: false, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.627, 0.51149, -5.7254, 0, 1, 0.61538], [0, 9, 24], "011"),
-            Row(18, [0.10994, -0.00028, -0.4101, 0, 0.9125, 0], [0, 0, 0], "000"),
-            Row(30, [0.01523, -0.00427, 0.056, 0, 0.49583, 0], [0, 0, 0], "000"),
-            Row(42, [0.00199, 0.00009, 0.0023, 0, 0.07917, 0], [0, 0, 0], "000"),
-            Row(54, [0.00026, 0.00003, -0.0005, 0.18074, 0, 0], [2, 0, 0], "100"),
-            Row(66, [0.00003, 0, 0, 0.40296, 0, 0], [4, 0, 0], "100"),
-            Row(78, [0, 0, 0, 0.62519, 0, 0], [8, 0, 0], "100"),
-            Row(90, [0, 0, 0, 0.84741, 0, 0], [9, 0, 0], "100"),
-            Row(102, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
-            Row(114, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
+            Row(6, [0.78558, 0.51149, -5.7254, 0, 1, 0.375], [0, 6, 16], "011"),
+            Row(12, [0.49202, 0.11511, -2.3119, 0, 0.87647, 0], [0, 0, 0], "000"),
+            Row(18, [0.27999, -0.00028, -0.4101, 0, 0.58235, 0], [0, 0, 0], "000"),
+            Row(24, [0.15137, -0.01064, 0.0458, 0, 0.28824, 0], [0, 0, 0], "000"),
+            Row(30, [0.07937, -0.00427, 0.056, 0.00933, 0, 0], [0, 0, 0], "100"),
+            Row(36, [0.0408, -0.00075, 0.0184, 0.20933, 0, 0], [2, 0, 0], "100"),
+            Row(42, [0.02071, 0.00009, 0.0023, 0.40933, 0, 0], [4, 0, 0], "100"),
+            Row(48, [0.01041, 0.0001, -0.0007, 0.60933, 0, 0], [7, 0, 0], "100"),
+            Row(54, [0.0052, 0.00003, -0.0005, 0.80933, 0, 0], [9, 0, 0], "100"),
+            Row(60, [0.00259, 0, -0.0001, 1, 0, 0], [12, 0, 0], "100"),
+            Row(66, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
         ])
         XCTAssertFalse(value.isTurning)
     }
@@ -143,15 +175,13 @@ final class ModeSwitchTests: XCTestCase {
     func testTurningBackWhileDeleting() {
         var value = makeSwitch()
         value.turn(toFace: true, in: scene)
-        for _ in 0..<20 { _ = value.step(1.0 / 60, in: scene) }
+        for _ in 0..<5 { _ = value.step(1.0 / 60, in: scene) }
         value.turn(toFace: false, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.59726, 0.5201, -5.7934, 0.07926, 0, 0], [1, 0, 0], "100"),
-            Row(18, [0.106, 0.00001, -0.4208, 0.30148, 0, 0], [4, 0, 0], "100"),
-            Row(30, [0.01472, -0.00435, 0.0567, 0.5237, 0, 0], [6, 0, 0], "100"),
-            Row(42, [0.00193, 0.00009, 0.0024, 0.74593, 0, 0], [9, 0, 0], "100"),
-            Row(54, [0.00025, 0.00003, -0.0005, 0.96815, 0, 0], [11, 0, 0], "100"),
-            Row(66, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
+            Row(6, [0.24912, 0.35456, -2.8882, 0.77178, 0, 0], [9, 0, 0], "100"),
+            Row(12, [0.18311, 0.10745, -1.719, 0.97178, 0, 0], [11, 0, 0], "100"),
+            Row(18, [0.11185, 0.01097, -0.4301, 1, 0, 0], [12, 0, 0], "100"),
+            Row(24, [0.06285, -0.00539, -0.0165, 1, 0, 0], [12, 0, 0], "100"),
         ])
     }
 
@@ -159,18 +189,22 @@ final class ModeSwitchTests: XCTestCase {
     func testTurningBackWhileTyping() {
         var value = makeSwitch()
         value.turn(toFace: true, in: scene)
-        for _ in 0..<66 { _ = value.step(1.0 / 60, in: scene) }
-        XCTAssertEqual(value.letters(.near, in: scene), 4)
-        XCTAssertEqual(value.letters(.far, in: scene), 5)
+        for _ in 0..<46 { _ = value.step(1.0 / 60, in: scene) }
+        XCTAssertEqual(value.letters(.near, in: scene), 6)
+        XCTAssertEqual(value.letters(.far, in: scene), 14)
         value.turn(toFace: false, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.62699, 0.51149, -5.7254, 0, 0.92083, 0], [0, 0, 0], "000"),
-            Row(18, [0.10994, -0.00028, -0.4101, 0, 0.50417, 0], [0, 0, 0], "000"),
-            Row(30, [0.01523, -0.00427, 0.056, 0, 0.0875, 0], [0, 0, 0], "000"),
-            Row(42, [0.00199, 0.00009, 0.0023, 0.1763, 0, 0], [2, 0, 0], "100"),
-            Row(54, [0.00026, 0.00003, -0.0005, 0.39852, 0, 0], [4, 0, 0], "100"),
-            Row(66, [0.00003, 0, 0, 0.62074, 0, 0], [8, 0, 0], "100"),
-            Row(78, [0, 0, 0, 0.84296, 0, 0], [9, 0, 0], "100"),
+            Row(6, [0.77902, 0.51144, -5.7247, 0, 0.87647, 0], [0, 0, 0], "000"),
+            Row(12, [0.48875, 0.1151, -2.3116, 0, 0.58235, 0], [0, 0, 0], "000"),
+            Row(18, [0.27837, -0.00028, -0.4101, 0, 0.28824, 0], [0, 0, 0], "000"),
+            Row(24, [0.15057, -0.01064, 0.0458, 0.00933, 0, 0], [0, 0, 0], "100"),
+            Row(30, [0.07897, -0.00427, 0.056, 0.20933, 0, 0], [2, 0, 0], "100"),
+            Row(36, [0.04061, -0.00075, 0.0184, 0.40933, 0, 0], [4, 0, 0], "100"),
+            Row(42, [0.02061, 0.00009, 0.0023, 0.60933, 0, 0], [7, 0, 0], "100"),
+            Row(48, [0.01037, 0.0001, -0.0007, 0.80933, 0, 0], [9, 0, 0], "100"),
+            Row(54, [0.00518, 0.00003, -0.0005, 1, 0, 0], [12, 0, 0], "100"),
+            Row(60, [0.00258, 0, -0.0001, 1, 0, 0], [12, 0, 0], "100"),
+            Row(66, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
         ])
     }
 
@@ -180,14 +214,19 @@ final class ModeSwitchTests: XCTestCase {
         var value = makeSwitch()
         value.turn(toFace: true, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.373, 0.48851, 5.7254, 0, 0, 0], [0, 0, 0], "000"),
-            Row(18, [0.89006, 1.00028, 0.4101, 0, 0.32051, 0], [0, 0, 0], "000"),
-            Row(30, [0.98477, 1.00427, -0.056, 0, 0.70513, 0], [0, 0, 0], "000"),
-            Row(42, [0.99801, 0.99991, -0.0023, 0, 1, 0.05], [0, 1, 0], "011"),
-            Row(54, [0.99974, 0.99997, 0.0005, 0, 1, 0.25], [0, 4, 5], "011"),
-            Row(66, [0.99997, 1, 0, 0, 1, 0.45], [0, 6, 13], "011"),
-            Row(78, [1, 1, 0, 0, 1, 0.65], [0, 8, 15], "011"),
-            Row(90, [1, 1, 0, 0, 1, 0.85], [0, 11, 23], "011"),
+            Row(6, [0.21442, 0.48851, 5.7254, 0, 0, 0], [0, 0, 0], "000"),
+            Row(12, [0.50798, 0.88489, 2.3119, 0, 0.2451, 0], [0, 0, 0], "000"),
+            Row(18, [0.72001, 1.00028, 0.4101, 0, 0.53922, 0], [0, 0, 0], "000"),
+            Row(24, [0.84863, 1.01064, -0.0458, 0, 0.83333, 0], [0, 0, 0], "000"),
+            Row(30, [0.92063, 1.00427, -0.056, 0, 1, 0.092], [0, 1, 4], "011"),
+            Row(36, [0.9592, 1.00075, -0.0184, 0, 1, 0.292], [0, 4, 10], "011"),
+            Row(42, [0.97929, 0.99991, -0.0023, 0, 1, 0.492], [0, 6, 14], "011"),
+            Row(48, [0.98959, 0.9999, 0.0007, 0, 1, 0.692], [0, 8, 20], "011"),
+            Row(54, [0.9948, 0.99997, 0.0005, 0, 1, 0.892], [0, 10, 25], "011"),
+            Row(60, [0.99741, 1, 0.0001, 0, 1, 1], [0, 12, 28], "011"),
+            Row(66, [0.99872, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
+            Row(72, [0.99936, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
+            Row(78, [1, 1, 0, 0, 1, 1], [0, 12, 28], "011"),
         ])
     }
 
@@ -197,14 +236,17 @@ final class ModeSwitchTests: XCTestCase {
         var value = makeSwitch(isFace: true)
         value.turn(toFace: false, in: scene)
         check(&value, in: scene, [
-            Row(6, [0.627, 0.51149, -5.7254, 0, 1, 0], [0, 0, 0], "000"),
-            Row(18, [0.10994, -0.00028, -0.4101, 0, 0.65278, 0], [0, 0, 0], "000"),
-            Row(30, [0.01523, -0.00427, 0.056, 0, 0.23611, 0], [0, 0, 0], "000"),
-            Row(42, [0.00199, 0.00009, 0.0023, 0.09778, 0, 0], [2, 0, 0], "100"),
-            Row(54, [0.00026, 0.00003, -0.0005, 0.32, 0, 0], [4, 0, 0], "100"),
-            Row(66, [0.00003, 0, 0, 0.54222, 0, 0], [6, 0, 0], "100"),
-            Row(78, [0, 0, 0, 0.76444, 0, 0], [9, 0, 0], "100"),
-            Row(90, [0, 0, 0, 0.98667, 0, 0], [11, 0, 0], "100"),
+            Row(6, [0.78558, 0.51149, -5.7254, 0, 1, 0], [0, 0, 0], "000"),
+            Row(12, [0.49202, 0.11511, -2.3119, 0, 0.7549, 0], [0, 0, 0], "000"),
+            Row(18, [0.27999, -0.00028, -0.4101, 0, 0.46078, 0], [0, 0, 0], "000"),
+            Row(24, [0.15137, -0.01064, 0.0458, 0, 0.16667, 0], [0, 0, 0], "000"),
+            Row(30, [0.07937, -0.00427, 0.056, 0.092, 0, 0], [1, 0, 0], "100"),
+            Row(36, [0.0408, -0.00075, 0.0184, 0.292, 0, 0], [4, 0, 0], "100"),
+            Row(42, [0.02071, 0.00009, 0.0023, 0.492, 0, 0], [6, 0, 0], "100"),
+            Row(48, [0.01041, 0.0001, -0.0007, 0.692, 0, 0], [8, 0, 0], "100"),
+            Row(54, [0.0052, 0.00003, -0.0005, 0.892, 0, 0], [10, 0, 0], "100"),
+            Row(60, [0.00259, 0, -0.0001, 1, 0, 0], [12, 0, 0], "100"),
+            Row(66, [0, 0, 0, 1, 0, 0], [12, 0, 0], "100"),
         ])
     }
 
@@ -253,6 +295,43 @@ final class ModeSwitchTests: XCTestCase {
         }
     }
 
+    /// 换了语言：旧的一句先淡掉，新的再从头打，光标一直在。
+    func testNewSentenceWaitsForTheOldOneToFade() {
+        var value = makeSwitch()
+        value.say(Self.english, at: .solo, types: true)
+        var frames = 0
+        while value.letters(.solo, in: scene) == 0, frames < 100 {
+            XCTAssertEqual(value.caret(.solo, in: scene), 1)
+            _ = value.step(1.0 / 60, in: scene)
+            frames += 1
+        }
+        XCTAssertGreaterThanOrEqual(Double(frames) / 60, ModeSwitch.changeTime - 0.01)
+        XCTAssertLessThan(Double(frames) / 60, ModeSwitch.changeTime + 0.1)
+        while value.step(1.0 / 60, in: scene), frames < 600 { frames += 1 }
+        XCTAssertEqual(value.letters(.solo, in: scene), Self.english.count)
+    }
+
+    /// 打完以后只有光标还在变：别的都读不带闪烁的那一份，一帧也不用重画（2026-12-28）。
+    func testOnlyTheCaretChangesWhileBlinking() {
+        var value = makeSwitch()
+        value.type(.solo)
+        while value.caret(.solo, in: scene) == 1, value.blink(.solo) == 0 { _ = value.step(1.0 / 60, in: scene) }
+        let still = value.withoutBlink
+        XCTAssertEqual(still.caret(.solo, in: scene), 0)
+        XCTAssertEqual(still.letters(.solo, in: scene), Self.chinese.count)
+        var lights = 0, light = value.blink(.solo), frames = 0
+        while value.step(1.0 / 60, in: scene), frames < 200 {
+            frames += 1
+            XCTAssertEqual(value.withoutBlink, still, "第 \(frames) 帧")
+            XCTAssertEqual(value.blink(.solo), value.caret(.solo, in: scene))
+            if value.blink(.solo) != light { lights += 1 }
+            light = value.blink(.solo)
+        }
+        XCTAssertGreaterThan(frames, 80)
+        // 亮着、灭着的时候光标也不用画。
+        XCTAssertLessThan(lights, 32)
+    }
+
     func testCaretBlinksOnceThenRests() {
         var value = makeSwitch()
         value.type(.solo)
@@ -287,10 +366,10 @@ final class ModeSwitchTests: XCTestCase {
         var value = makeSwitch()
         XCTAssertEqual(value.keyOpacity(isCalm: false), 0)
         value.turn(toFace: true, in: scene)
-        check(&value, [(6, 0.16247, 0.4066, 0.66997), (12, 0.41508, 1, 0.96413), (18, 0.62461, 1, 1), (36, 0.92075, 1, 1)])
+        check(&value, [(6, 0.16247, 0.03577, 0.60694), (12, 0.41508, 0.60854, 0.73727), (18, 0.62461, 0.9938, 0.89043), (36, 0.92075, 1, 1.0)])
         value.settle()
         value.turn(toFace: false, in: scene)
-        check(&value, [(6, 0.66957, 1, 1), (12, 0.32651, 1, 0.87222), (18, 0.14259, 0.30435, 0.65081), (24, 0.05915, 0.01339, 0.60202)])
+        check(&value, [(6, 0.66957, 1, 0.91956), (12, 0.32651, 0.36913, 0.67804), (18, 0.14259, 0.01706, 0.60328), (24, 0.05915, 0, 0.6)])
         value.settle()
         XCTAssertEqual(value.keyBloom(isCalm: false), 0)
         XCTAssertEqual(value.zoomOpacity, 1)

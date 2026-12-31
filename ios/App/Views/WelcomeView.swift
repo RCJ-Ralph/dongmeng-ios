@@ -14,6 +14,7 @@ struct WelcomeView: View {
     @State private var isAsking = false
     /// 手指从哪开始的。
     @State private var touch: Touch?
+    @GestureState private var isTouching = false
 
     private enum Touch { case mark, line, none }
 
@@ -35,7 +36,7 @@ struct WelcomeView: View {
                 .modifier(Rising(stage: stage, row: 0))
                 .padding(.horizontal, L.margin * u)
                 .offset(y: size.height - L.apple * u)
-            LoginButton(title: "通过邮箱继续", logo: nil, fill: LT.Color.pressed, action: onEmail)
+            LoginButton(title: "通过邮箱继续", logo: nil, fill: LT.Color.pressed) { if !isAsking { onEmail() } }
                 .modifier(Rising(stage: stage, row: 1))
                 .padding(.horizontal, L.margin * u)
                 .offset(y: size.height - L.email * u)
@@ -78,10 +79,12 @@ struct WelcomeView: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isTouching) { _, touching, _ in touching = true }
                     .onChanged { value in
                         let distance = hypot(value.translation.width, value.translation.height)
                         if touch == nil {
-                            guard stage.isOpen else {
+                            // 登录成功以后点哪都快进到主页，用 Apple、用邮箱一样。
+                            guard stage.isOpen, !stage.isLeaving else {
                                 stage.skip()
                                 touch = Touch.none
                                 return
@@ -102,6 +105,17 @@ struct WelcomeView: View {
                         touch = nil
                     }
             )
+            .onChange(of: isTouching) { _, isTouching in
+                guard !isTouching else { return }
+                Task {
+                    // 来电、系统手势打断了，没有「松手」：晚一点补上，画面不停在按着的样子。
+                    try? await Task.sleep(for: .seconds(0.08))
+                    guard !self.isTouching, let left = touch else { return }
+                    if left == .mark { stage.lift() }
+                    if left == .line { stage.swipe(0) }
+                    touch = nil
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -114,15 +128,13 @@ struct WelcomeView: View {
         defer { isAsking = false }
         let nonce = AppleNonce.random()
         do {
-            let authorization = try await appleCoordinator.signIn(hashedNonce: nonce.hashed)
-            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-                  let data = credential.identityToken,
-                  let token = String(data: data, encoding: .utf8) else {
-                notice = "Apple 登录没有返回身份信息，请重试"
-                return
+            guard let token = try await askApple(nonce) else {
+                return refuse("Apple 登录没有返回身份信息，请重试")
             }
             // 标志转起来，等服务器；成功以后由 `LaunchFlow` 接着走。
             stage.beginSignIn()
+            // 转圈看得见、读不到，旁白说一声。
+            AccessibilityNotification.Announcement("正在登录").post()
             do {
                 try await app.signInWithApple(identityToken: token, nonce: nonce)
             } catch {
@@ -131,11 +143,31 @@ struct WelcomeView: View {
             }
         } catch let error as ASAuthorizationError where error.code == .canceled {
             return
+        } catch is SwitchDeclined {
+            // 换账户的提示上点了「取消」：标志转回来，停在登录页。
+            return
         } catch is ASAuthorizationError {
-            notice = "Apple 登录没有完成，请重试"
+            refuse("Apple 登录没有完成，请重试")
         } catch {
-            notice = app.message(for: error)
+            refuse(app.loginMessage(for: error), isSoft: CloudAPIError.isBusyOrOffline(error))
         }
+    }
+
+    /// 没登录成：说原因，同时震一下，和邮箱那边密码不对是同一种；没网、超时、服务忙轻一点（2026-12-31 Jason 定）。
+    /// 自己点了取消不走这里。在后台等到的不震，回来也不补。
+    private func refuse(_ reason: String, isSoft: Bool = false) {
+        notice = reason
+        if UIApplication.shared.applicationState != .background { Hand.play(.refused, share: isSoft ? HandFeel.softRefusal : 1) }
+    }
+
+    /// 弹 Apple 的登录框，拿回身份令牌；没给是 nil。
+    private func askApple(_ nonce: AppleNonce) async throws -> String? {
+        #if DEBUG || PREVIEW_BYPASS
+        // 模拟器里登录不了 Apple 账户：连着假服务器时跳过那个框，后面走的都是真的。
+        if TestServer.isOn { return try TestServer.appleToken() }
+        #endif
+        let authorization = try await appleCoordinator.signIn(hashedNonce: nonce.hashed)
+        return (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken.flatMap { String(data: $0, encoding: .utf8) }
     }
 
     private var terms: AttributedString {

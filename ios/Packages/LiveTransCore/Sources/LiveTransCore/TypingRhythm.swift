@@ -11,10 +11,17 @@ public struct TypingRhythm: Equatable, Sendable {
     public let duration: Double
     /// 每个字什么时候出来，0 是开始，1 是打完。
     public let moments: [Double]
+    /// 第几个字是空格、标点或者看不见的：打到它们手上没感觉。
+    let quiet: Set<Int>
 
     public init(_ text: String) {
         let characters = Array(text)
         self.init(characters, wordStarts: Self.wordStarts(text))
+    }
+
+    /// 不分词的节奏：字数一样，只是词和词之间不停。分词第一次要从闪存里读词典，整句直接露出来时用不着等它。
+    public init(unsplit text: String) {
+        self.init(Array(text), wordStarts: [])
     }
 
     /// `wordStarts`：哪几个字是一个词的开头。
@@ -53,6 +60,7 @@ public struct TypingRhythm: Equatable, Sendable {
             ends.append(sum)
         }
         count = characters.count
+        quiet = Set(characters.indices.filter { Self.isMark(characters[$0]) || characters[$0].isWhitespace || characters[$0] == "\u{200B}" })
         duration = max(0.12, min(0.9, sum))
         moments = ends.map { $0 / (sum > 0 ? sum : 1) }
     }
@@ -60,6 +68,7 @@ public struct TypingRhythm: Equatable, Sendable {
     /// 单元测试用画板量出来的节奏。
     init(count: Int, duration: Double, moments: [Double]) {
         self.count = count
+        quiet = []
         self.duration = duration
         self.moments = moments
     }

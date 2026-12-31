@@ -1,4 +1,5 @@
 import SwiftUI
+import LiveTransCore
 
 // 用量统计几个页面共用的部件。尺寸都是画布 393 宽上的数，乘 settingsUnit。
 // 画布：「C · 详细统计 · 周 / 日」「C · 语言对详情 · 周 / 日」「C · 用量页」。
@@ -18,39 +19,16 @@ enum StatsColor {
     static let green = LT.Color.success
 }
 
-/// 分钟、时长的写法（同中文版屏幕使用时间：数字和单位同样大，写成 1小时 23分钟）。
+/// 用量和日期的写法。换算在 `Credits`。
 enum StatsFormat {
-    static func minutes(_ seconds: Int) -> Int { Int((Double(max(seconds, 0)) / 60).rounded()) }
-
-    static func short(_ minutes: Int) -> String {
-        minutes >= 60 ? "\(minutes / 60)小时" + (minutes % 60 > 0 ? " \(minutes % 60)分钟" : "") : "\(minutes)分钟"
-    }
-
     /// 旁白读的一天 24 小时：只读用过的钟点。
-    static func spokenHours(_ minutes: [Int]) -> String {
-        let used = minutes.indices.filter { minutes[$0] > 0 }
-        return used.isEmpty ? "没有使用" : used.map { "\($0)点 \(short(minutes[$0]))" }.joined(separator: "，")
+    static func spokenHours(_ credits: [Int]) -> String {
+        let used = credits.indices.filter { credits[$0] > 0 }
+        return used.isEmpty ? "没有使用" : used.map { "\($0)点 \(Credits.text(credits[$0]))" }.joined(separator: "，")
     }
 
-    static func parts(_ minutes: Int) -> [(num: String, unit: String)] {
-        var result: [(num: String, unit: String)] = []
-        if minutes >= 60 {
-            result.append((num: "\(minutes / 60)", unit: "小时"))
-            if minutes % 60 > 0 { result.append((num: "\(minutes % 60)", unit: "分钟")) }
-        } else {
-            result.append((num: "\(minutes)", unit: "分钟"))
-        }
-        return result
-    }
-
-    static func axis(_ minutes: Int) -> String {
-        minutes == 0 ? "0" : minutes % 60 == 0 ? "\(minutes / 60)小时" : "\(minutes)分"
-    }
-
-    /// 柱状图顶端刻度：一个半小时以上按整小时，否则按 30 分，最少 30 分。
-    static func weekTop(_ maxMinutes: Int) -> Int {
-        maxMinutes > 90 ? Int((Double(maxMinutes) / 60).rounded(.up)) * 60 : max(30, Int((Double(maxMinutes) / 30).rounded(.up)) * 30)
-    }
+    /// 刻度旁边放不下单位，只写数字。
+    static func axis(_ credits: Int) -> String { Credits.number(credits) }
 
     static func md(_ date: Date, _ calendar: Calendar) -> String {
         "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
@@ -85,6 +63,7 @@ struct StatsHeader: View {
             .padding(.bottom, 8 * u)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+            .edgeBlurred()
     }
 }
 
@@ -114,13 +93,18 @@ struct StatsCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: CardRadius.settings(u), style: .continuous).fill(LT.Color.card))
             .padding(.horizontal, 16 * u)
+            .edgeBlurred()
     }
 }
 
-/// 卡片头：灰色小标题 + 大号时长（Sora 34 数字 + 34 汉字单位）。
+/// 卡片头：灰色小标题 + 大号数字。
 struct StatsHeadline<Trailing: View>: View {
     var label: String
-    var minutes: Int?
+    var credits: Int?
+    /// 还没取到：`credits` 是留着的上一份，或者没有。旁白读「正在加载」，不读旧数字。
+    var isLoading = false
+    /// 等久了：旧数字变淡。
+    var isFaint = false
     @ViewBuilder var trailing: Trailing
     @Environment(\.settingsUnit) private var u
 
@@ -131,41 +115,45 @@ struct StatsHeadline<Trailing: View>: View {
                 .foregroundStyle(LT.Color.secondary)
                 .frame(height: 22 * u)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                StatsBigDuration(minutes: minutes)
+                StatsAmount(credits: credits)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(isLoading ? "正在加载" : credits.map(Credits.text) ?? "—")
                 Spacer(minLength: 8 * u)
                 trailing
+                    .accessibilityHidden(isLoading)
             }
+            .opacity(isFaint ? StatsMotion.faint : 1)
             .frame(height: 41 * u)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("stats.headline")
     }
 }
 
 extension StatsHeadline where Trailing == EmptyView {
-    init(label: String, minutes: Int?) {
-        self.init(label: label, minutes: minutes) { EmptyView() }
+    init(label: String, credits: Int?, isLoading: Bool = false, isFaint: Bool = false) {
+        self.init(label: label, credits: credits, isLoading: isLoading, isFaint: isFaint) { EmptyView() }
     }
 }
 
-struct StatsBigDuration: View {
-    var minutes: Int?
+/// 「2,138 Credits」：数字 Sora 34，单位 21。换周 / 换天时数字逐位滚到新值（同系统的数字滚动）。
+struct StatsAmount: View {
+    /// 还没有是 nil，写「—」。
+    var credits: Int?
+    /// 用量页的总数是淡进来的，不滚。
+    var rolls = true
     @Environment(\.settingsUnit) private var u
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if let minutes {
-                let parts = StatsFormat.parts(minutes)
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    // 换周 / 换天时数字逐位滚到新值（同系统的数字滚动）。
-                    Text(part.num)
-                        .font(LTFont.soraFixed(34 * u, .semibold))
-                        .tracking(-0.3 * u)
-                        .contentTransition(.numericText(value: Double(part.num) ?? 0))
-                    Text(part.unit)
-                        .font(LTFont.hanFixed(34 * u))
-                        .padding(.trailing, index < parts.count - 1 ? 6 * u : 0)
-                }
+        HStack(alignment: .firstTextBaseline, spacing: 7.5 * u) {
+            if let credits {
+                Text(Credits.number(credits))
+                    .font(LTFont.soraFixed(34 * u, .semibold))
+                    .tracking(-0.3 * u)
+                    .contentTransition(.numericText(value: Double(credits)))
+                Text(Credits.unit(credits))
+                    .font(LTFont.hanFixed(21 * u))
             } else {
                 Text("—").font(LTFont.soraFixed(34 * u, .semibold))
             }
@@ -173,14 +161,17 @@ struct StatsBigDuration: View {
         .foregroundStyle(LT.Color.text)
         .lineLimit(1)
         .fixedSize()
-        .animation(reduceMotion ? nil : StatsMotion.settle, value: minutes)
+        .animation(reduceMotion || !rolls ? nil : StatsMotion.settle, value: credits)
     }
 }
 
 /// 用量页的几条动画曲线。
 enum StatsMotion {
+    /// 翻到没取过的一周：旧数字等 `faintAfter` 秒还没换就淡到 `faint`。
+    static let faint = 0.32
+    static let faintAfter = 0.15
     /// 柱子长出来、进度条：快起慢停。
-    static let grow = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.42)
+    static let grow = LT.Motion.stage
     /// 数字滚动、分段滑块、松手回位：不回弹的弹簧，接得上手指的速度。
     static let settle = Animation.spring(duration: 0.35, bounce: 0)
     /// 拖动时跟手。
@@ -190,15 +181,15 @@ enum StatsMotion {
 /// 柱子里的一段。
 struct StatsSegment {
     var color: Color
-    var minutes: Double
+    var credits: Double
 }
 
-/// 把一天（或一个钟点）按语言对的分钟叠成一根柱子：顺序是从下往上。
+/// 把一天（或一个钟点）按语言对的用量叠成一根柱子：顺序是从下往上。
 enum StatsStack {
     static func segments(_ parts: [StatsSegment], height: CGFloat) -> [(color: Color, height: CGFloat)] {
-        let total = parts.reduce(0) { $0 + $1.minutes }
+        let total = parts.reduce(0) { $0 + $1.credits }
         guard total > 0 else { return [] }
-        return parts.filter { $0.minutes > 0 }.map { ($0.color, height * CGFloat($0.minutes / total)) }
+        return parts.filter { $0.credits > 0 }.map { ($0.color, height * CGFloat($0.credits / total)) }
     }
 }
 
@@ -261,7 +252,7 @@ struct StatsWeekChart: View {
     var days: [[StatsSegment]]
     var future: [Bool]
     var top: Int
-    /// 日均（分钟）；0 不画线。
+    /// 日均；0 不画线。
     var average: Int
     var averageColor: Color
     /// 选中的那天（「日」里那一列有浅色底，日期变白）。
@@ -272,28 +263,41 @@ struct StatsWeekChart: View {
     var grow = true
     var onTap: (Int) -> Void
     @Environment(\.settingsUnit) private var u
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let plot: CGFloat = 98
     private let column: CGFloat = 40
+
+    private var highlightBox: some View {
+        RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .frame(width: column * u, height: 122 * u)
+    }
 
     var body: some View {
         let averageY = plot - plot * CGFloat(average) / CGFloat(max(top, 1))
         ZStack(alignment: .topLeading) {
             StatsGrid(columns: (0...7).map { CGFloat($0) * column })
-            if let highlight {
-                RoundedRectangle(cornerRadius: 8 * u, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: column * u, height: 122 * u)
+            if reduceMotion, highlight != nil {
+                // 不滑过去：原来的淡掉，新的淡出来。
+                ForEach(0..<7, id: \.self) { index in
+                    highlightBox
+                        .offset(x: CGFloat(index) * column * u)
+                        .opacity(index == highlight ? 1 : 0)
+                        .animation(LT.Motion.quick, value: highlight)
+                }
+            } else if let highlight {
+                highlightBox
                     .offset(x: CGFloat(highlight) * column * u)
-                    .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32), value: highlight)
+                    .animation(LT.Motion.shift, value: highlight)
             }
             axisLabel(StatsFormat.axis(top), y: -10)
                 .opacity(average == 0 || averageY > 18 ? 1 : 0)
             axisLabel("0", y: plot - 10)
                 .opacity(average == 0 || averageY < plot - 18 ? 1 : 0)
             ForEach(0..<7, id: \.self) { index in
-                let minutes = days[index].reduce(0) { $0 + $1.minutes }
-                let height = minutes > 0 ? max(3, plot * CGFloat(minutes) / CGFloat(max(top, 1))) : 0
+                let credits = days[index].reduce(0) { $0 + $1.credits }
+                let height = credits > 0 ? max(3, plot * CGFloat(credits) / CGFloat(max(top, 1))) : 0
                 StatsBar(segments: StatsStack.segments(days[index], height: height * u), width: 20 * u, radius: 3 * u,
                          delay: Double(index) * 0.03, grow: grow)
                     .id("\(growKey)-\(index)")
@@ -304,7 +308,7 @@ struct StatsWeekChart: View {
                     .foregroundStyle(highlight == index ? LT.Color.text : LT.Color.secondary)
                     .frame(height: 20 * u)
                     .offset(x: (CGFloat(index) * column + 5) * u, y: 101 * u)
-                Button { onTap(index) } label: {
+                Button { TapGuard.tap { onTap(index) } } label: {
                     Color.clear.frame(width: column * u, height: 120 * u).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -375,8 +379,8 @@ struct StatsHourChart: View {
                     .offset(x: 286 * u, y: ([-10, plot / 2 - 10, plot - 10][min(index, 2)]) * u)
             }
             ForEach(0..<24, id: \.self) { hour in
-                let minutes = hours[hour].reduce(0) { $0 + $1.minutes }
-                let height = minutes > 0 ? max(2, plot * CGFloat(minutes) / CGFloat(max(top, 1))) : 0
+                let credits = hours[hour].reduce(0) { $0 + $1.credits }
+                let height = credits > 0 ? max(2, plot * CGFloat(credits) / CGFloat(max(top, 1))) : 0
                 StatsBar(segments: StatsStack.segments(hours[hour], height: height * u), width: barWidth * u, radius: 2 * u,
                          delay: Double(hour) * 0.012, grow: grow)
                     .id("\(growKey)-\(hour)")
@@ -569,6 +573,8 @@ struct StatsSwipe {
 /// 页面外壳：系统导航栏，内容按 393 宽缩放。
 struct StatsPage<Content: View>: View {
     var title: String
+    /// 有一行会钉在导航栏底下（用量统计的日期）：导航栏照旧铺底，不然滑过去的内容会从那一行上面又露出来。
+    var hasPinnedRow = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -579,11 +585,10 @@ struct StatsPage<Content: View>: View {
                     .padding(.bottom, 40)
             }
             .environment(\.settingsUnit, proxy.size.width / 393)
+            .modifier(EdgeBar(unit: proxy.size.width / 393, isOn: !hasPinnedRow))
         }
         .background(LT.Color.page.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(LT.Color.page, for: .navigationBar)
+        .settingsTitle(title, weight: .medium)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .settingsBackButton()
     }

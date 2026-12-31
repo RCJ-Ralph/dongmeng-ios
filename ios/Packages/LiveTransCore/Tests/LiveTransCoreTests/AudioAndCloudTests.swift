@@ -158,9 +158,67 @@ final class CloudAPIClientTests: XCTestCase {
         let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
         try await client.login(identifier: "jason", password: "pw")
         XCTAssertEqual(store.read(), AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        XCTAssertEqual(transport.requests.first?.timeoutInterval, 20, "登录页不让人等一分钟")
         XCTAssertEqual(transport.requests.first?.url?.path, "/api/v1/auth/login")
         let body = try XCTUnwrap(transport.requests.first?.httpBody)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["identifier": "jason", "password": "pw"])
+    }
+
+    /// 换账户登录要先问：问的时候令牌不能已经存下，不然 App 一关，再打开就当成同意了。
+    func testFreshTokensAreNotKeptUntilAskedTo() async throws {
+        let old = AuthTokens(accessToken: "old", refreshToken: "old-r"), store = InMemoryTokenStore(old)
+        let transport = FakeTransport([(200, #"{"access_token":"a1","refresh_token":"r1"}"#),
+                                       (200, #"{"access_token":"a2","refresh_token":"r2","created":true}"#),
+                                       (200, #"{"id":"u2","username":"second"}"#), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let email = try await client.freshTokens(identifier: "second", password: "pw")
+        XCTAssertEqual(email, AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        let apple = try await client.freshAppleTokens(identityToken: "jwt", rawNonce: "raw")
+        XCTAssertEqual(apple.tokens, AuthTokens(accessToken: "a2", refreshToken: "r2"))
+        XCTAssertTrue(apple.created)
+        let user = try await client.me(as: apple.tokens)
+        XCTAssertEqual(user.id, "u2")
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2", "问的是新的那个人")
+        await client.revoke(apple.tokens)
+        XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/auth/logout")
+        XCTAssertEqual(store.read(), old, "本机存着的一直没动")
+        await client.keep(email)
+        XCTAssertEqual(store.read(), email)
+    }
+
+    /// 用邮箱验证码登录的两个接口（后端交接 A9）：发到哪、带什么；令牌先不存；不够的、不对的照服务器说的抛出来。
+    func testEmailCodes() async throws {
+        let store = InMemoryTokenStore(nil)
+        let transport = FakeTransport([(202, #"{"expires_in":600,"resend_after":60}"#), (409, #"{"error":"password_required"}"#),
+                                       (200, #"{"access_token":"a1","refresh_token":"r1","created":true}"#), (400, #"{"error":"invalid_email_code"}"#)])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        func sent(_ index: Int) throws -> [String: String]? {
+            try JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests[index].httpBody)) as? [String: String]
+        }
+        let ticket = try await client.requestEmailCode(to: "anna@example.com")
+        XCTAssertEqual(ticket, EmailCodeTicket(expiresIn: 600, resendAfter: 60))
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/auth/email-codes")
+        XCTAssertEqual(try sent(0), ["email": "anna@example.com"])
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "123456")
+            XCTFail("要补密码")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "password_required") }
+        XCTAssertEqual(transport.requests[1].url?.path, "/api/v1/auth/email-codes/confirm")
+        XCTAssertEqual(try sent(1), ["email": "anna@example.com", "code": "123456"], "没有密码就不带这一项")
+        let fresh = try await client.freshTokens(email: "anna@example.com", code: "123456", password: "pw")
+        XCTAssertEqual(try sent(2), ["email": "anna@example.com", "code": "123456", "password": "pw"])
+        XCTAssertEqual(fresh.tokens, AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        XCTAssertTrue(fresh.created)
+        XCTAssertNil(store.read(), "换账户要先问，先不存")
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "000000")
+            XCTFail("不对")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "invalid_email_code") }
+        for request in transport.requests {
+            XCTAssertEqual(request.timeoutInterval, 20)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.url?.query, "邮箱、验证码不进网址")
+        }
     }
 
     func testCreatesSessionAndDecodesGrant() async throws {
@@ -198,6 +256,27 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.compactMap { $0.url?.lastPathComponent }, ["logout", "refresh", "logout"])
         XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2")
         XCTAssertEqual(store.read()?.refreshToken, "rb")
+    }
+
+    /// 退出时还在翻译：先用旧令牌结掉会话，再让它作废。过期了只换一次，换来的不写回本机。
+    func testLogoutSettlesOpenSessionsWithTheOldTokenFirst() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([(401, "{}"), (200, #"{"access_token":"a2","refresh_token":"r2"}"#), (204, ""), (204, ""),
+                                       (404, "{}"), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let forgotten = await client.forgetTokens()
+        let old = try XCTUnwrap(forgotten)
+        // 第二个没翻译过，只结束；它已经结过了，也不影响退出。
+        await client.revoke(old, settling: [SessionSettlement(sessionId: "s", audioSeconds: 60, characters: 5),
+                                            SessionSettlement(sessionId: "t")])
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.path.replacingOccurrences(of: "/api/v1/", with: "") },
+                       ["usage-records", "auth/refresh", "usage-records", "translation-sessions/s/end",
+                        "translation-sessions/t/end", "auth/logout"])
+        XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer a")
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer a2")
+        let body = try XCTUnwrap(transport.requests.last?.httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["refresh_token": "r2"])
+        XCTAssertNil(store.read(), "旧令牌不能回来")
     }
 
     func testClosingAnUnusedSessionReportsNoUsage() async throws {
@@ -340,6 +419,8 @@ final class CloudAPIClientTests: XCTestCase {
         let transport = FakeTransport([
             (404, "404 page not found"),
             (200, #"{"plan":"pro","period_end":"2027-01-01T00:00:00Z","credits_total":300,"credits_used":270}"#),
+            (200, #"{"plan":"pro","seconds_total":18000,"seconds_used":7560,"credits_total":18000,"credits_used":7560}"#),
+            (200, #"{"plan":"max","seconds_used":24759,"credits_used":24759}"#),
         ])
         let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
         let missing = try await client.accountQuota()
@@ -348,6 +429,10 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(quota?.usedPercent, 90)
         XCTAssertNotNil(quota?.periodEnd)
         XCTAssertEqual(transport.requests.last?.url?.path, "/api/v1/account/quota")
+        let seconds = try await client.accountQuota()
+        XCTAssertEqual(seconds?.usage(at: PlanTable.builtIn.rate), .limited(used: 126, total: 300, percent: 42))
+        let unlimited = try await client.accountQuota()
+        XCTAssertEqual(unlimited?.usage(at: PlanTable.builtIn.rate), .unlimited(used: 412))
     }
 
     func testClearsTokensWhenRefreshFails() async {

@@ -32,8 +32,15 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         return ReservedProject(id: pendingProject)
     }
 
+    /// 手指碰着菜单里的一个项目时，先备好它里面的记录。
+    let projectPrep = PagePrep<[ArchiveEntry]>()
     @Published private(set) var library: HistoryLibrary {
-        didSet { if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice } }
+        didSet {
+            projectPrep.clear()
+            cachedArchive = nil
+            cachedText = nil
+            if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice }
+        }
     }
     /// 翻译界面要不要提示「云端历史已满」。
     @Published private(set) var showsCloudFull = false
@@ -44,15 +51,48 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
+    /// 存档几页共用的一份：记录变了才重排，左右滑的每一帧不再从头算。
+    var archive: ArchiveIndex {
+        if let cachedArchive { return cachedArchive }
+        let index = ArchiveIndex(ArchiveData.entries(library))
+        cachedArchive = index
+        return index
+    }
+    private var cachedArchive: ArchiveIndex?
+    private var cachedText: String?
+
+    /// 「分享全部历史」的文字，同样记录变了才重拼。刚移除、还能撤销的那一条不算。
+    var sharedText: String {
+        if let cachedText { return cachedText }
+        let text = HistoryExport.text(library.visibleSessions().filter { $0.id != pendingDeletion?.id })
+        cachedText = text
+        return text
+    }
+
+    /// 本机一条都没有、云端也还没拉下来：空的那一页要说清楚，不能说成「没有记录」。
+    var cloudNote: String? {
+        guard library.sessions.isEmpty, library.projects.isEmpty else { return nil }
+        switch syncState {
+        case .syncing: return "正在取回云端的记录…"
+        case .failed(let message): return "还没取回云端的记录。\(message)"
+        case .idle, .synced, .unavailable, .full: return nil
+        }
+    }
+
     /// 存档里的「今天」。示例数据固定在 2026-12-05，和示例记录同一天。
     var now: Date { previewNow ?? Date() }
     private var previewNow: Date?
 
     /// 录音文件，只在这台手机上；文件夹建不出来时是 nil。
     let recordings: RecordingFiles?
-    /// 正在压缩的录音（会话编号），压好才能播。
+    /// 正在压缩的录音（文件名），压好才能播。
     @Published private(set) var processing: Set<String> = []
+    /// 正在把几段拼成一整段的记录（会话编号）。
+    @Published private(set) var joining: Set<String> = []
     private let encoder = DispatchQueue(label: "com.livetrans.ios.recording-encoder", qos: .utility)
+
+    /// 屏幕上还没存的，`TranslationController` 随时给最新的一份。App 被关掉的话，下次打开存进存档，见 `UnsavedTalk`。
+    private var live: [UnsavedTalk] = []
 
     private let api: CloudAPIClient?
     private let file: HistoryFile?
@@ -83,7 +123,20 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             library = HistoryLibrary()
             isLocked = true
         }
+        if !isLocked, let file {
+            if let saved = file.loadUnsaved() { saveEarlier(saved) } else { isLocked = true }
+        }
         showsCloudFull = library.showsFullNotice
+        // 过了零点、换了时区：「今天」「昨天」和每条归在哪天都要重算。
+        for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.cachedArchive = nil
+                    self?.cachedText = nil
+                    self?.objectWillChange.send()
+                }
+            }
+        }
         guard file != nil else {
             recoverRecordings()
             return
@@ -118,12 +171,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
 
     private func unlock() {
         guard isLocked, let file else { return }
-        switch file.load() {
-        case .locked: return
-        case .library(let saved): library = saved
-        case .empty: break
-        }
+        let contents = file.load()
+        guard contents != .locked, let talks = file.loadUnsaved() else { return }
+        if case .library(let saved) = contents { library = saved }
         isLocked = false
+        saveEarlier(talks)
         recoverRecordings()
     }
 
@@ -137,11 +189,17 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         let day = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 5)) ?? Date(timeIntervalSince1970: 1_796_428_800)
         func at(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600 + minute * 60)) }
         store.previewNow = at(22, 0)
+        var isOld = false
+        #if DEBUG || PREVIEW_BYPASS
+        // 界面测试用 `-LTOldRecords YES`：都当作以前同步来的，不知道是哪种主屏，从菜单点开还是进详情。
+        isOld = UserDefaults.standard.bool(forKey: "LTOldRecords")
+        #endif
         func add(_ id: String, _ kind: HistorySessionRecord.Kind, start: Date, _ turns: [(String, String, String, String, Date)], title: String?) {
+            let place: HistorySessionRecord.Kind = isOld ? .synced : kind
             for turn in turns {
                 store.library.record(HistoryTurnRecord(sourceLanguage: turn.0, targetLanguage: turn.1, sourceText: turn.2,
                                                        translatedText: turn.3, completedAt: turn.4),
-                                     sessionId: id, kind: kind, startedAt: start)
+                                     sessionId: id, kind: place, startedAt: start)
             }
             if let title { store.library.rename(id, to: title, at: start) }
         }
@@ -150,11 +208,18 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             ("zh", "en", "这批货为什么延迟了？", "Why has this shipment been delayed?", at(8, 12)),
             ("zh", "en", "海关最近查得比较严。", "Customs inspections have been stricter recently.", at(8, 25)),
         ], title: "港口提货")
-        add("preview-port", .solo, start: at(9, 5), [
+        var portTurns = [
             ("zh", "en", "船期确认了吗？", "Has the sailing schedule been confirmed?", at(9, 6)),
             ("en", "zh", "The vessel arrives on Thursday morning.", "船周四上午到港。", at(9, 30)),
             ("zh", "en", "那我们周四下午去提柜。", "Then we will pick up the container on Thursday afternoon.", at(9, 50)),
-        ], title: "港口到货时间确认")
+        ]
+        #if DEBUG || PREVIEW_BYPASS
+        if DemoLibrary.isOn { portTurns = DemoLibrary.port.map { ($0.from, $0.to, $0.source, $0.translation, at(9, 5 + $0.minute)) } }
+        #endif
+        // 界面测试用 `-LTRecordAt 23:59` 换个钟点。
+        let given = (UserDefaults.standard.string(forKey: "LTRecordAt") ?? "").split(separator: ":").compactMap { Int($0) }
+        let time = given.count == 2 ? given : [9, 5]
+        add("preview-port", .solo, start: at(time[0], time[1]), portTurns, title: "港口到货时间确认")
         add("preview-customs", .solo, start: at(10, 40), [
             ("zh", "ja", "报关单还缺一份原产地证明。", "通関書類には原産地証明書がもう一部必要です。", at(11, 0)),
         ], title: "清关文件准备")
@@ -174,6 +239,21 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             for id in ["preview-solo", "preview-port", "preview-customs"] { store.library.move(id, to: port.id) }
             for id in ["preview-sample", "preview-quote"] { store.library.move(id, to: sample.id) }
         }
+        #if DEBUG || PREVIEW_BYPASS
+        if DemoLibrary.isOn {
+            let projects = DemoLibrary.projects.map {
+                store.library.createProject(name: $0.name, color: $0.color, sourceLanguage: "zh", targetLanguage: $0.target)?.id
+            }
+            for (index, talk) in DemoLibrary.talks.enumerated() {
+                guard let start = Calendar.current.date(from: DateComponents(year: 2026, month: talk.month, day: talk.day,
+                                                                             hour: talk.hour, minute: talk.minute)) else { continue }
+                add("demo-\(index)", talk.isFace ? .faceToFace : .solo, start: start, [
+                    ("zh", talk.target, talk.source, talk.translation, start.addingTimeInterval(TimeInterval(talk.length * 60))),
+                ], title: talk.title)
+                if let project = talk.project.flatMap({ projects[$0] }) { store.library.move("demo-\(index)", to: project) }
+            }
+        }
+        #endif
         // 「港口到货时间确认」带一段 12 秒的示例录音。
         let sample = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(9, 5))
         if let files = store.recordings {
@@ -181,6 +261,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             if (try? tone.withUnsafeBytes { Data($0) }.write(to: files.raw(sample))) != nil {
                 store.saveRecording(sample, seconds: 12)
             }
+            #if DEBUG
+            // 界面测试用：`-LTTakes YES` 晚上又接着录了 6 秒，这条就有两段。
+            let later = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(20, 10))
+            if UserDefaults.standard.bool(forKey: "LTTakes"),
+               (try? RecordingFiles.sampleTone(seconds: 6).withUnsafeBytes { Data($0) }.write(to: files.raw(later))) != nil {
+                store.saveRecording(later, seconds: 6)
+            }
+            #endif
         }
         // 示例都当作已经同步过。
         store.library.acknowledge(store.library.outbox)
@@ -190,7 +278,7 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         for index in 0..<max(0, options.integer(forKey: "LTUnsynced")) {
             store.library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: "第 \(index + 1) 句",
                                                    translatedText: "Sentence \(index + 1)", completedAt: at(21, 55)),
-                                 sessionId: "preview-unsynced", kind: .solo, startedAt: at(21, 54))
+                                 sessionId: "preview-unsynced", kind: isOld ? .synced : .solo, startedAt: at(21, 54))
         }
         if options.bool(forKey: "LTCloudFull") {
             store.library.markFull()
@@ -213,17 +301,51 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// `project`：这段对话结束时就定好的项目，迟到的句子用它，不占下一段对话的 `pendingProject`。
     func record(_ turn: HistoryTurnRecord, sessionId: String, kind: HistorySessionRecord.Kind, startedAt: Date,
                 project: ReservedProject? = nil) {
+        let original = sessionId
+        let sessionId = library.current(sessionId)
         let isNew = library.session(sessionId) == nil
         let target = project == nil ? pendingProject : project?.id
+        // 正往里存的那条被删了，另起的这条从这一句算起，不挂在原来那天。
+        let startedAt = isNew && original != sessionId && kept.contains(original) ? turn.spokenAt ?? turn.completedAt : startedAt
+        // 只有删掉的会话会返回 false：是用户自己删的，不提示「未能保存」。
         guard library.record(turn, sessionId: sessionId, kind: kind, startedAt: startedAt,
-                             projectId: isNew ? target : nil) else {
-            saveFailed = true
-            return
-        }
+                             projectId: isNew ? target : nil, isAdded: continued.contains(original), isKept: kept.contains(original)) else { return }
         if isNew, project == nil { pendingProject = nil }
         saveFailed = false
         persist()
         scheduleSync()
+    }
+
+    // MARK: - 没保存的句子
+
+    /// 屏幕上还没存的换成这些。每翻好一句、存了、不要了都来一次，马上写进手机。
+    func keepUnsaved(_ talks: [UnsavedTalk]) {
+        let talks = talks.map { talk in
+            var talk = talk
+            talk.projectId = pendingProject
+            if kept.contains(talk.id) { talk.isWritten = true }
+            return talk
+        }
+        guard talks != live else { return }
+        live = talks
+        persistUnsaved()
+    }
+
+    /// 上次没保存、App 就被关掉的：直接存进存档，不问、不提示。
+    private func saveEarlier(_ talks: [UnsavedTalk]) {
+        guard !talks.isEmpty || !live.isEmpty else { return }
+        // 先写存档，再收留底：中间哪一刻被关掉，下次打开都不会少、也不会存成两份。
+        let isNew = library.recover(talks)
+        if isNew { persist() }
+        persistUnsaved()
+        // 登录着的还是记录的主人才推上去；换了人的由 `AppModel` 先问、再清。
+        guard isNew, let user = api?.signedInUserID, UserDefaults.standard.string(forKey: Self.ownerKey)?.lowercased() == user.lowercased() else { return }
+        scheduleSync()
+    }
+
+    private func persistUnsaved() {
+        guard let file, !isLocked else { return }
+        file.save(unsaved: live)
     }
 
     /// 点过「去清理」：同一次满不再提醒。
@@ -237,20 +359,102 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         var hasRecordings: Bool
     }
 
-    /// 还有文字没同步时，退出登录前要说清楚；都同步了是 nil。
-    var unsynced: Unsynced? {
-        let turns = library.unsyncedTurnCount
+    /// 还有文字没同步时，退出登录前要说清楚；都同步了是 nil。`onScreen`：主屏上翻好了、还没存进来的句数，也会丢。
+    /// 上次没存就关掉的，打开时已经存进来了，不另算。
+    func unsynced(onScreen: Int) -> Unsynced? {
+        let turns = library.unsyncedTurnCount + onScreen
         return turns > 0 ? Unsynced(turns: turns, hasRecordings: library.hasRecordings || liveRecording != nil) : nil
     }
 
+    /// 换一个人登录会清掉的：没同步的句子、录音、改名和项目这些没推上去的改动。
+    /// 存档文件还读不了时当作都有：宁可多问一次。
+    func leftovers(onScreen: Int) -> (turns: Int, hasRecordings: Bool, hasChanges: Bool) {
+        unlock()
+        let hasRecordings = isLocked || library.hasRecordings || liveRecording != nil || recordings?.unfinished().isEmpty == false
+        return (library.unsyncedTurnCount + onScreen, hasRecordings, !library.outbox.isEmpty)
+    }
+
+    #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试看的：留底和存档里各有哪几段，几句、什么时候说的、在哪个项目。
+    var talksForTest: String {
+        func list(_ talks: [(kind: HistorySessionRecord.Kind, count: Int, start: Date, project: String?)]) -> String {
+            talks.map { "\($0.kind.rawValue)\($0.count)句@\(Int($0.start.timeIntervalSince1970.rounded()))#\(library.project($0.project)?.name ?? "无")" }
+                .sorted().joined(separator: ",")
+        }
+        return "留底[\(list(live.map { ($0.kind, $0.turns.count, $0.startedAt, $0.projectId) }))] " +
+            "存档[\(list(library.sessions.map { ($0.kind, $0.turns.count, $0.createdAt, $0.projectId) }))]"
+    }
+
+    /// 界面测试用：先有这么多句没同步，和一条文字同步过、带录音的。
+    func leaveForTest(turns: Int, hasAudio: Bool) {
+        let started = Date().addingTimeInterval(-3600)
+        func add(_ index: Int, to session: String) {
+            library.record(HistoryTurnRecord(sourceLanguage: "zh", targetLanguage: "en", sourceText: "第 \(index) 句",
+                                             translatedText: "Sentence \(index)", completedAt: started),
+                           sessionId: session, kind: .solo, startedAt: started)
+        }
+        if hasAudio, let files = recordings {
+            let name = RecordingName(sessionId: "test-audio", kind: .solo, startedAt: started)
+            add(0, to: name.sessionId)
+            library.acknowledge(library.outbox)
+            if (try? RecordingFiles.sampleTone(seconds: 2).withUnsafeBytes { Data($0) }.write(to: files.raw(name))) != nil {
+                saveRecording(name, seconds: 2)
+            }
+        }
+        for index in 0..<max(0, turns) { add(index + 1, to: "test-unsynced") }
+        persist()
+    }
+    #endif
+
     // MARK: - 录音
 
-    /// 正在录的那一段（会话编号）：声音还在往文件里写，不能拿去压，清空记录时也不删它。
-    var liveRecording: String?
+    /// 正在录的那一段：声音还在往文件里写，不能拿去压，也不能删。
+    @Published var liveTake: RecordingName?
+    /// 它存进哪一条（会话编号）。
+    var liveRecording: String? { liveTake?.sessionId }
+    /// 点回来接着翻过的几条（会话编号）。离开以后也记着：最后一句可能还在翻。
+    private var continued: Set<String> = []
+    /// 上面那几条，加上录过音、前面已经存了的：删掉以后再说的另起一条。
+    private var kept: Set<String> = []
+
+    /// 这一条正在录音，停下以后才能删。
+    func isRecording(_ sessionId: String) -> Bool {
+        guard let liveRecording else { return false }
+        return sessionId == library.current(liveRecording)
+    }
+
+    /// 点回一条旧记录：从现在起，新句子都存进它。
+    func continueWriting(to sessionId: String) {
+        library.keepWriting(to: sessionId)
+        continued.insert(sessionId)
+        kept.insert(sessionId)
+    }
+
+    /// 这一段还没结束就先存了一部分（开始录音）：后面说的都存进同一条。
+    func keepWriting(to sessionId: String) {
+        guard kept.insert(sessionId).inserted else { return }
+        library.keepWriting(to: sessionId)
+    }
+
+    /// 这一段结束了。
+    func stopWriting() { if library.isWriting { library.stopWriting() } }
+
+    /// 正在录的、正往里存的那一条被删了：从那时起另开一条，录音和后面的话都存进新的。
+    private func renewLiveRecording() {
+        for id in kept.union([liveRecording].compactMap { $0 }) where library.tombstones.contains(library.current(id)) {
+            library.renew(id)
+        }
+    }
 
     /// 录音停了：记进存档，再在后台压小。录的时候这一条被删掉了就不存，返回 false。
     @discardableResult
-    func saveRecording(_ name: RecordingName, seconds: Double) -> Bool {
+    func saveRecording(_ recorded: RecordingName, seconds: Double) -> Bool {
+        var name = recorded
+        let current = library.current(recorded.sessionId)
+        if current != recorded.sessionId {
+            name.sessionId = current
+            recordings?.rename(recorded, to: name)
+        }
         let isNew = library.session(name.sessionId) == nil
         guard library.addRecording(sessionId: name.sessionId, kind: name.kind, startedAt: name.startedAt, seconds: seconds,
                                    projectId: isNew ? pendingProject : nil) else {
@@ -264,35 +468,64 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         return true
     }
 
-    /// 能播的声音文件；没有录音、还没压好时是 nil。
-    func audio(_ sessionId: String) -> URL? {
-        guard let recordings, recordings.hasAudio(sessionId) else { return nil }
-        return recordings.audio(sessionId)
+    /// 能播的声音文件（`RecordingTake.fileName`、`RecordingName.joined`）；没有、还没压好时是 nil。
+    func audio(_ fileName: String) -> URL? {
+        guard let recordings, recordings.hasAudio(fileName) else { return nil }
+        return recordings.audio(fileName)
     }
 
-    /// 上次没压成的，打开这条记录时再试一次。
+    /// 上次没压成的，打开这条记录时再试一次。正在录的那一段不碰。
     func prepareAudio(_ sessionId: String) {
-        guard let recordings, sessionId != liveRecording, !recordings.hasAudio(sessionId),
-              let name = recordings.unfinished().first(where: { $0.sessionId == sessionId }) else { return }
-        encode(name)
+        for name in recordings?.unfinished() ?? [] where name.sessionId == sessionId && !isLive(name) { encode(name) }
+    }
+
+    /// 文件名里的时间只到毫秒，按文件名认。
+    private func isLive(_ name: RecordingName) -> Bool { name.text == liveTake?.text }
+
+    /// 把现在有的几段拼成一整段，已经有一整段就换成新的。分段都留着；拼不成，原来的整段也还在。
+    func join(_ sessionId: String) {
+        guard let recordings, let takes = library.session(sessionId)?.recordings, takes.count > 1,
+              joining.insert(sessionId).inserted else { return }
+        let output = RecordingName.joined(sessionId)
+        encoder.async {
+            let seconds = try? recordings.join(takes.map(\.fileName), as: output)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                joining.remove(sessionId)
+                guard let seconds else { return }
+                if library.setJoined(sessionId, count: takes.count, seconds: seconds) {
+                    persist()
+                } else {
+                    // 拼的时候这条被删了。
+                    recordings.removeAudio(output)
+                }
+            }
+        }
+    }
+
+    /// 只删整段，分段留着。
+    func removeJoined(_ sessionId: String) {
+        library.removeJoined(sessionId)
+        recordings?.removeAudio(RecordingName.joined(sessionId))
+        persist()
     }
 
     /// 上次录到一半、压到一半 App 就关了：放回存档，接着压。
     private func recoverRecordings() {
         guard let recordings else { return }
-        for name in recordings.unfinished() {
+        for name in recordings.unfinished() where !isLive(name) {
             let seconds = recordings.seconds(ofRaw: name)
             if seconds < 1 { recordings.discard(name) } else { saveRecording(name, seconds: seconds) }
         }
     }
 
     private func encode(_ name: RecordingName) {
-        guard let recordings, processing.insert(name.sessionId).inserted else { return }
+        guard let recordings, processing.insert(name.take).inserted else { return }
         encoder.async {
             try? recordings.encode(name)
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                processing.remove(name.sessionId)
+                processing.remove(name.take)
                 // 压的时候这条被删了，把刚压好的也清掉。
                 if library.session(name.sessionId) == nil { recordings.delete(name.sessionId) }
             }
@@ -306,10 +539,40 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     func delete(_ sessionId: String) {
+        guard !isRecording(sessionId) else { return }
         library.delete(sessionId)
+        renewLiveRecording()
         recordings?.delete(sessionId)
         persist()
         scheduleSync()
+    }
+
+    /// 刚从「历史」列表里拿掉、还能撤销的那一条。放在这里：这几秒里点开别的记录看，不算放弃撤销。
+    @Published private(set) var pendingDeletion: HistorySessionRecord? { didSet { cachedText = nil } }
+    private var deletionTask: Task<Void, Never>?
+
+    /// 先从列表里拿掉，过几秒真删。再删别的会话时，上一条立刻删掉。
+    func scheduleDeletion(_ session: HistorySessionRecord, after seconds: Int) {
+        commitDeletion()
+        guard !isRecording(session.id) else { return }
+        pendingDeletion = session
+        deletionTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.commitDeletion()
+        }
+    }
+
+    func undoDeletion() {
+        deletionTask?.cancel()
+        deletionTask = nil
+        pendingDeletion = nil
+    }
+
+    func commitDeletion() {
+        guard let session = pendingDeletion else { return }
+        undoDeletion()
+        delete(session.id)
     }
 
     // MARK: - 项目
@@ -343,7 +606,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     func deleteAll() {
-        library.deleteAll()
+        library.deleteAll(except: liveRecording.map(library.current))
+        renewLiveRecording()
         recordings?.delete { $0 != liveRecording }
         persist()
         scheduleSync()
@@ -354,12 +618,16 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         syncTask?.cancel()
         epoch += 1
         needsSync = false
+        undoDeletion()
+        continued = []
+        kept = []
         syncer = HistorySync()
         pendingProject = nil
         library = HistoryLibrary()
         syncState = .idle
         saveFailed = false
         recordings?.deleteAll()
+        live = []
         file?.remove()
         isLocked = false
     }
@@ -397,7 +665,7 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             // 在别的设备上删掉的，这里的录音也删。
             if epoch == self.epoch, !library.tombstones.isEmpty {
                 let deleted = library.tombstones
-                recordings?.delete { deleted.contains($0) }
+                recordings?.delete { deleted.contains($0) && $0 != liveRecording }
             }
         }
         do {
@@ -411,7 +679,12 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     func update(_ change: (inout HistoryLibrary) -> Void) {
-        change(&library)
+        var next = library
+        change(&next)
+        // 没变化就不通知、不写盘；上次没写成的趁这次补上。
+        guard next != library || saveFailed else { return }
+        library = next
+        renewLiveRecording()
         persist()
     }
 
@@ -430,6 +703,7 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
 
     static func syncMessage(_ error: Error) -> String {
         if (error as? URLError) != nil { return "网络不可用，可稍后重试" }
+        if let error = error as? CloudAPIError, error.code == "account_disabled" { return error.userMessage }
         if let error = error as? CloudAPIError, error.requiresLogin { return "登录状态已失效，请重新登录" }
         return "云端服务暂不可用，可稍后重试"
     }
@@ -468,10 +742,22 @@ enum HistoryExport {
     }
 }
 
+extension HistoryStore {
+    func prepareProject(_ id: String) {
+        let library = self.library
+        projectPrep.start(id) { ArchiveData.records(inProject: id, of: library) }
+    }
+}
+
 enum HistoryFormat {
     /// 语言代码 → 当前界面语言下的名字（转盘上的叫法）。认不出就原样显示。
     static func language(_ code: String) -> String {
         DialLanguage.all.first { $0.id == code }?.displayName ?? code
+    }
+
+    /// 删除一条记录前说明会删掉什么。
+    static func deletionNote(_ session: HistorySessionRecord) -> String {
+        session.audioSeconds == nil ? "本机和云端的这条记录都会删除。" : "本机和云端的这条记录都会删除，这台手机上的录音也会删除。"
     }
 
     /// 列表里写的名字：起过名用名字；没起名写对方的语言（「法语」），模式由前面的图标说。

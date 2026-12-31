@@ -4,6 +4,20 @@ import Foundation
 public enum TalkTurn {
     /// 按住不到这么久算误碰，不出句子，也不送去翻译。
     public static let minimum: TimeInterval = 0.2
+    /// 收到的声音够一句，不是误碰。
+    public static func isSaid(samples: Int) -> Bool { samples >= Int(minimum * Double(AudioFormat.sampleRate)) }
+    /// 短频快滑过去、一直没听到人说话：满这么久才去连翻译服务。不到这么久就滑走、松手的，不送去翻。
+    /// 翻译引擎整个账号每分钟只能新开 10 条连接，不说话来回滑会把名额用掉（2026-12-31 Ralph：「要优化」）。
+    /// 比来回滑时每边停的 0.3 到 0.6 秒长一点；再长，说得很轻又很短的「嗯」漏掉的就多。
+    public static let linkAfter: TimeInterval = 0.8
+    /// 滑过去的这一轮该去连了：听到有人说话，或者录满了。
+    public static func isWorthLinking(heard: Bool, samples: Int) -> Bool {
+        heard || samples >= Int(linkAfter * Double(AudioFormat.sampleRate))
+    }
+    /// 点了「结束并保存」，正在翻的最后一句最多等这么久（2026-12-30 Ralph 定，原来 5 秒）。系统先收回后台时间的话，以系统为准。
+    public static let lastWait: TimeInterval = 20
+    /// 单向翻译说到一半停下时补多久安静，让服务器把那半句收尾。
+    public static let hush: TimeInterval = 1.5
     /// 锁住以后，连续这么久没人说话，蓝边开始收短。
     public static let quiet: TimeInterval = 30
     /// 蓝边收短要这么久，收完就结束；途中又有人说话就恢复整圈。
@@ -45,6 +59,9 @@ public struct TalkPace: Sendable {
 
     /// 蓝边正在收短。
     public var isEnding: Bool { isLocked && quiet >= TalkTurn.quiet }
+
+    /// 已经安静了多久。
+    public var quietFor: TimeInterval { quiet }
 
     /// `timeLeft`：这一段用的授权还剩几秒；还没拿到授权时是 nil。
     public mutating func feed(_ samples: [Int16], timeLeft: TimeInterval?) -> Next {
