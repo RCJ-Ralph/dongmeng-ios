@@ -38,6 +38,7 @@ why) want=2
   fi
   touch results/watch-stop; wait "$whyer" || true
   grep -c "Call graph" results/why-*.txt | sed 's/^/== 取样 /';;
+flick) want=1; run flick "$U" SlideFlickUITests;;
 midline) want=11; run midline "$U" MidlineUITests;;
 old) want=5
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"

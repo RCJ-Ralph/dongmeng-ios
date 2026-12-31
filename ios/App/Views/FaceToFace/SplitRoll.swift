@@ -47,6 +47,22 @@ import LiveTransCore
     /// 滚动位置只能停在整像素上，差的那一点攒着，下一帧补上，不然字会一点点漂。
     @ObservationIgnored private var owed: CGFloat = 0
 
+    #if DEBUG
+    /// 系统每次来问「停在哪」：什么时候问的、答的是第几句（从 1 数）、那时的速度。只给测试看。
+    struct Aim {
+        let time: CFTimeInterval
+        let index: Int
+        let speed: CGFloat
+    }
+    @ObservationIgnored private(set) var aims: [Aim] = []
+
+    func aim(at y: CGFloat, speed: CGFloat) {
+        guard let nearest = rows.indices.min(by: { abs(rows[$0].y - y) < abs(rows[$1].y - y) }) else { return }
+        if aims.count > 200 { aims.removeFirst(100) }
+        aims.append(Aim(time: CACurrentMediaTime(), index: nearest + 1, speed: speed))
+    }
+    #endif
+
     func beginHold() { owed = 0 }
 
     /// 手指按着时中线往下挪了 `distance`：滚动位置加上同样多，字还在手指底下。
@@ -269,6 +285,9 @@ struct SplitSnap: ScrollTargetBehavior {
         } else {
             target = aligned
         }
+        #if DEBUG
+        if SlideTrial.current != nil { roll.aim(at: target.rect.minY + shift, speed: context.velocity.dy) }
+        #endif
     }
 }
 

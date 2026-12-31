@@ -48,16 +48,19 @@ enum SlideTrial: String {
     @ObservationIgnored private var state: (() -> (CGFloat, CGFloat))?
     @ObservationIgnored private var lines: (() -> [UUID: CGFloat])?
     @ObservationIgnored private var reading: (() -> UUID?)?
+    @ObservationIgnored private var aims: (() -> [SplitRoll.Aim])?
     @ObservationIgnored private var observer: CFRunLoopObserver?
     @ObservationIgnored private var end: Task<Void, Never>?
 
-    /// `lines`：每句在滚动内容里的位置；`reading`：停下来看的是哪句。
-    func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat), lines: @escaping () -> [UUID: CGFloat], reading: @escaping () -> UUID?) {
+    /// `lines`：每句在滚动内容里的位置；`reading`：停下来看的是哪句；`aims`：系统每次问停在哪。
+    func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat), lines: @escaping () -> [UUID: CGFloat],
+               reading: @escaping () -> UUID?, aims: @escaping () -> [SplitRoll.Aim]) {
         finish()
         self.view = view
         self.state = state
         self.lines = lines
         self.reading = reading
+        self.aims = aims
         spots = []
         glides = []
         lifted = nil
@@ -154,7 +157,13 @@ enum SlideTrial: String {
         let origin: CGFloat = line.first ?? 0
         let moves: [String] = line.map { (y: CGFloat) -> String in String(format: "%.0f", Double(y - origin) * 10) }
         let asked: String = glides.joined(separator: " ")
-        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)"
+        // 「第几毫秒,第几句,速度」。松手那一问带着速度；滚动区变大变小时系统也可能来问，那时速度是 0。
+        let recent: [SplitRoll.Aim] = (aims?() ?? []).filter { $0.time >= first.time }
+        let answers: [String] = recent.map { (aim: SplitRoll.Aim) -> String in
+            let time = Int((aim.time - first.time) * 1000)
+            return "\(time),\(aim.index),\(String(format: "%.2f", Double(aim.speed)))"
+        }
+        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)\n问停在哪：\(answers.joined(separator: " "))"
     }
 }
 

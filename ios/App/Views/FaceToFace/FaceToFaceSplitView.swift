@@ -340,7 +340,7 @@ private struct SplitHalf: View {
                 #if DEBUG
                 SlideTrace.shared.start(scrollView) { (keys.sink, keys.focus) } lines: { [weak roll] in
                     Dictionary(roll?.rows.map { ($0.id, $0.y) } ?? [], uniquingKeysWith: { first, _ in first })
-                } reading: { [weak roll] in roll?.id ?? roll?.rows.first?.id }
+                } reading: { [weak roll] in roll?.id ?? roll?.rows.first?.id } aims: { [weak roll] in roll?.aims ?? [] }
                 #endif
                 guard SlideTrial.current != .plain else { return }
                 roll.beginHold()
