@@ -31,6 +31,11 @@ why) want=2
       sleep 0.3
     done ) & whyer=$!
   run why "$U" SlideFocusUITests/testPlainScrollForComparison SlideFocusUITests/testTextStaysUnderTheFinger
+  # 53008272611：测试工具自己没启动起来（等辅助功能加载超时），两条一条都没开始。只有这种情况、而且只在这台取样的，再开一次；哪条开始过就不再来。
+  if ! grep -q "Test Case.*started" results/test.log && grep -q "failed to initialize for UI testing" results/test.log; then
+    echo "== 测试工具没启动起来，一条都没开始，再开一次"; bad=0
+    run why2 "$U" SlideFocusUITests/testPlainScrollForComparison SlideFocusUITests/testTextStaysUnderTheFinger
+  fi
   touch results/watch-stop; wait "$whyer" || true
   grep -c "Call graph" results/why-*.txt | sed 's/^/== 取样 /';;
 midline) want=11; run midline "$U" MidlineUITests;;

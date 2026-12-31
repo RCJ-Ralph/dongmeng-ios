@@ -42,6 +42,8 @@ enum SlideTrial: String {
     private(set) var text = ""
     @ObservationIgnored private var spots: [Spot] = []
     @ObservationIgnored private var lifted: Int?
+    /// App 自己叫字滑到第几句：「第几毫秒,第几句,要滑几秒,那一刻滚动位置,系统还在滑没有」。
+    @ObservationIgnored private var glides: [String] = []
     @ObservationIgnored private weak var view: UIScrollView?
     @ObservationIgnored private var state: (() -> (CGFloat, CGFloat))?
     @ObservationIgnored private var lines: (() -> [UUID: CGFloat])?
@@ -57,6 +59,7 @@ enum SlideTrial: String {
         self.lines = lines
         self.reading = reading
         spots = []
+        glides = []
         lifted = nil
         text = ""
         // 排在 SwiftUI 排版和系统提交画面（2000000）后面，看到的就是这一帧真的画出来的。
@@ -82,6 +85,14 @@ enum SlideTrial: String {
             }
             self?.finish()
         }
+    }
+
+    /// 52997615117 甩回来停在最新一句，53008272611 快到时一帧里跳回 67 点、停在第 3 句。记下是谁叫它滑的。
+    func mark(to index: Int, duration: Double) {
+        guard observer != nil, let view, let first = spots.first else { return }
+        let time = Int((CACurrentMediaTime() - first.time) * 1000)
+        let place = Int(view.contentOffset.y.rounded())
+        glides.append("\(time),\(index + 1),\(duration),\(place),\(view.isDecelerating ? "还在滑" : "停了")")
     }
 
     private var isSettled: Bool {
@@ -142,7 +153,8 @@ enum SlideTrial: String {
         let each: String = parts.joined(separator: " ")
         let origin: CGFloat = line.first ?? 0
         let moves: [String] = line.map { (y: CGFloat) -> String in String(format: "%.0f", Double(y - origin) * 10) }
-        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))"
+        let asked: String = glides.joined(separator: " ")
+        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)"
     }
 }
 

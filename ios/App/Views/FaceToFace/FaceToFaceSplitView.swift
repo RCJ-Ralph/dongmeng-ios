@@ -590,6 +590,9 @@ private struct SplitHalf: View {
         let id = texts[index].id
         let animation = LT.Motion.settle(reduceMotion, duration)
         let tail = tail ?? (index == 0)
+        #if DEBUG
+        if side == .near { SlideTrace.shared.mark(to: index, duration: duration) }
+        #endif
         roll.atTail = tail
         roll.aimed = roll.overflow(of: id)
         let toTail = tail && roll.rows.contains { $0.id == id } && (roll.aimed > 0 || SubtitleSize.isLong(texts[index].text))
