@@ -591,7 +591,7 @@ private struct SplitHalf: View {
         let animation = LT.Motion.settle(reduceMotion, duration)
         let tail = tail ?? (index == 0)
         #if DEBUG
-        if side == .near { SlideTrace.shared.mark(to: index, duration: duration) }
+        if side == .near { SlideTrace.shared.mark(to: index, duration: duration) } else { SlideFarTrace.shared.mark(to: index, duration: duration) }
         #endif
         roll.atTail = tail
         roll.aimed = roll.overflow(of: id)

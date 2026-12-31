@@ -168,7 +168,8 @@ enum SlideTrial: String {
 }
 
 /// 对方那半有时拖了没翻（52975335637、52997615117），第一次又翻了。记下 App 收到的每一步：手指到没到、走了多少、字动没动。
-/// 「按下」「抬起」后面是第几毫秒、App 比手指晚了几毫秒；中间每一步是「状态,第几毫秒,手指走了几点,滚动位置,速度」；最后「停」是抬手 1.5 秒以后。只记，不碰滚动。
+/// 「按下」「抬起」后面是第几毫秒、App 比手指晚了几毫秒；中间每一步是「状态,第几毫秒,手指走了几点,滚动位置,速度」；最后「停」是抬手 1.5 秒以后。
+/// 后面再接两段：App 自己叫它滑到第几句（第几毫秒,第几句,要滑几秒），系统问停在哪、App 答第几句（第几毫秒,第几句,速度）。只记，不碰滚动。
 @MainActor @Observable final class SlideFarTrace {
     static let shared = SlideFarTrace()
 
@@ -176,6 +177,7 @@ enum SlideTrial: String {
     @ObservationIgnored weak var roll: SplitRoll?
     @ObservationIgnored private var start: CFTimeInterval = 0
     @ObservationIgnored private var steps: [String] = []
+    @ObservationIgnored private var glides: [String] = []
 
     private var now: Int { Int((CACurrentMediaTime() - start) * 1000) }
 
@@ -183,6 +185,7 @@ enum SlideTrial: String {
         guard let roll, touched === roll else { return }
         start = CACurrentMediaTime()
         steps = ["按下,0,晚\(Int((start - time) * 1000))"]
+        glides = []
         text = ""
     }
 
@@ -190,11 +193,31 @@ enum SlideTrial: String {
         guard let roll, touched === roll else { return }
         let late = Int((CACurrentMediaTime() - time) * 1000)
         steps.append("抬起,\(now),晚\(late),\(roll.touch.wasStill ? "停住了" : "没停住")")
+        rest()
+    }
+
+    /// 系统把这一下收走了，没有「抬起」。
+    func cancel(_ touched: SplitRoll?) {
+        guard let roll, touched === roll else { return }
+        steps.append("取消,\(now)")
+        rest()
+    }
+
+    func mark(to index: Int, duration: Double) { glides.append("\(now),\(index + 1),\(duration)") }
+
+    private func rest() {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
-            guard let self, let view = self.roll?.scrollView else { return }
+            guard let self, let roll = self.roll, let view = roll.scrollView else { return }
             self.steps.append("停,\(self.now),\(Int(view.contentOffset.y.rounded()))")
-            self.text = self.steps.joined(separator: " ")
+            let recent: [SplitRoll.Aim] = roll.aims.filter { $0.time >= self.start }
+            let answers: [String] = recent.map { (aim: SplitRoll.Aim) -> String in
+                let time = Int((aim.time - self.start) * 1000)
+                return "\(time),\(aim.index),\(String(format: "%.2f", Double(aim.speed)))"
+            }
+            let walked: String = self.steps.joined(separator: " ")
+            let asked: String = self.glides.joined(separator: " ")
+            self.text = "\(walked) 叫它滑：\(asked) 问停在哪：\(answers.joined(separator: " "))"
         }
     }
 

@@ -380,7 +380,12 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         finish(event)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        SlideFarTrace.shared.cancel(roll)
+        #endif
+        finish(event)
+    }
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
