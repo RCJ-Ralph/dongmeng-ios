@@ -1,7 +1,8 @@
 import XCTest
 
 /// 回到登录页以后，测试工具偶尔说「通过邮箱继续」点不到（见 `LoginPageProbeUITests`）。那条先记几秒现场再点，分不清点的那一刻工具是不是已经改口了。
-/// 这里只开单向：专门查的三轮里，慢的五次都是单向。1 秒还说点不到，就再问一次、马上用手指真的点，中间什么都不记；下一次慢的先记系统那边是什么样，再点。
+/// 这里只开单向：专门查的三轮里，慢的五次都是单向。1 秒还说点不到，就再问一次、马上用手指真的点，中间什么都不记；下一次慢的先把页面上每个东西挨个问一遍点不点得到，再点：
+/// 要是哪块满屏的空元素这时变成点得到，就是工具把它当成最上面的了；要是一个都点不到，更像工具自己那边断了。平常也问两遍，好比。
 /// 不替代原来那条，也不进整轮。工具说过点不到就算没过，手指点得进去也一样；手指点不进去另外写明。
 final class LoginFingerUITests: XCTestCase {
     func testFingerWhileTheToolSaysNo() {
@@ -27,7 +28,10 @@ final class LoginFingerUITests: XCTestCase {
             }
             if isReady {
                 // 平常系统那边是什么样，留两份和慢的时候比。
-                if turn <= 2 { keep(board.debugDescription, "finger-usual-system-tree") }
+                if turn <= 2 {
+                    keep(board.debugDescription, "finger-usual-system-tree")
+                    print("FINGER 第 \(turn) 次 平常挨个问：\(askAll(app, "finger-usual-ask"))")
+                }
                 print("FINGER 第 \(turn) 次 马上能点")
                 app.terminate()
                 continue
@@ -35,8 +39,8 @@ final class LoginFingerUITests: XCTestCase {
 
             var story = "第 \(turn) 次 \(String(format: "%.1f", Date().timeIntervalSince(start))) 秒还说点不到"
             if slow.count % 2 == 1 {
-                let others = ["通过 Apple 继续", "跳过登录（预览）"].map { "\($0) \(app.buttons[$0].isHittable)" }.joined(separator: "，")
-                story += "；别的键：\(others)；系统弹窗 \(board.alerts.count)，系统的窗口 \(board.windows.count)"
+                // 挨个问要几秒，问完键可能已经好了：最后再问一次键，看问的这一阵它是不是一直点不到。
+                story += "；挨个问：\(askAll(app, "finger-slow-ask"))；问完键点得到 \(email.isHittable)；系统弹窗 \(board.alerts.count)，系统的窗口 \(board.windows.count)"
                 keep(board.debugDescription, "finger-slow-system-tree")
             }
             // 点之前再问一次，紧接着就点。
@@ -56,6 +60,26 @@ final class LoginFingerUITests: XCTestCase {
         print("FINGER 一共 40 次，工具说点不到 \(slow.count) 次，手指点不动或没走到 \(dead.count) 次")
         XCTAssertEqual(dead, [], "手指应该点得动")
         XCTAssertEqual(slow, [], "回到登录页应该马上能点")
+    }
+
+    /// 页面上每个东西：种类、位置、标识、点不点得到，按画面树的次序全留在附件里；返回点得到的有哪些。
+    private func askAll(_ app: XCUIApplication, _ name: String) -> String {
+        let start = Date(), all = app.descendants(matching: .any)
+        var lines: [String] = [], reached: [String] = []
+        let count = all.count
+        for index in 0..<count {
+            let each = all.element(boundBy: index)
+            // 标语一直在换，数目会变；没了就跳过，别让测试在这里停下。
+            guard let shot = try? each.snapshot() else { lines.append("\(index) 没了"); continue }
+            let canTap = each.exists && each.isHittable, box = shot.frame
+            let line = "\(index) 种类 \(shot.elementType.rawValue) (\(Int(box.minX)) \(Int(box.minY)) \(Int(box.width)) \(Int(box.height)))"
+                + " 标识「\(shot.identifier)」 名字「\(shot.label.prefix(16))」"
+            lines.append(line + " 点得到 \(canTap)")
+            if canTap { reached.append(line) }
+        }
+        let time = String(format: "%.1f", Date().timeIntervalSince(start))
+        keep("用了 \(time) 秒，开头 \(count) 个，结尾 \(all.count) 个\n" + lines.joined(separator: "\n"), name)
+        return "\(count) 个里点得到 \(reached.count) 个，用了 \(time) 秒 [" + reached.joined(separator: " | ") + "]"
     }
 
     private func keep(_ text: String, _ name: String) {
