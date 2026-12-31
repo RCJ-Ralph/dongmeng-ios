@@ -17,7 +17,7 @@ run() { # 名字 手机 哪几条
 : > results/test.log; watch_hang results/test.log
 want=0
 case "$PART" in
-slide) want=4; run slide "$U" SlideFocusUITests;;
+slide) want=5; run slide "$U" SlideFocusUITests;;
 midline) want=11; run midline "$U" MidlineUITests;;
 old) want=5
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"

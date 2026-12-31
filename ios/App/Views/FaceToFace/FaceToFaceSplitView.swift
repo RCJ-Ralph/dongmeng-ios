@@ -326,12 +326,13 @@ private struct SplitHalf: View {
             let place = Double(-pan.translation(in: nil).y / sy)
             switch pan.state {
             case .began:
-                roll.beginHold()
-                keys.slideBegan()
-                keys.slide(to: place)
                 #if DEBUG
                 SlideTrace.shared.start(scrollView) { (keys.sink, keys.focus) }
                 #endif
+                guard SlideTrial.current != .plain else { return }
+                roll.beginHold()
+                keys.slideBegan()
+                keys.slide(to: place)
             case .changed:
                 keys.slide(to: place)
             case .ended, .cancelled, .failed:

@@ -4,10 +4,11 @@ import XCTest
 /// App 自己在每次画面排好以后记一笔（debug.slide），不靠截图、不靠测试这边的钟。
 final class SlideFocusUITests: XCTestCase {
     /// `worst`：按着的时候字幕和手指最多差多少；`jump`：相邻两次之间一下跳了多少。
-    /// `held…`：抬手那一刻；`last…`：抬手 1.2 秒以后。1 是收完、中线到底。
+    /// `held…`：抬手那一刻；`last…`：抬手以后全停稳。1 是收完、中线到底。
+    /// `turned`：抬手以后字来回走了多少；`pace`：按着时相邻两帧隔几毫秒。这两个只印出来，不判。
     private struct Trace {
         var count = 0.0, worst = 0.0, jump = 0.0, finger = 0.0, text = 0.0
-        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0
+        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0, turned = 0.0, pace = 0.0
     }
 
     private func open(_ mode: String) -> XCUIApplication {
@@ -28,26 +29,33 @@ final class SlideFocusUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: from))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
                     withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
-        Thread.sleep(forTimeInterval: 2)
-        let text = value(app)
+        // 停稳了 App 才交出记录，按下时先清空，所以读到的一定是这一下的。
+        let end = Date().addingTimeInterval(20)
+        var text = value(app)
+        while text.isEmpty, Date() < end {
+            Thread.sleep(forTimeInterval: 0.3)
+            text = value(app)
+        }
         print("SLIDE \(name)：\(text)")
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = "slide-\(name)"
         picture.lifetime = .keepAlways
         add(picture)
         let parts = (text.split(separator: "\n").first ?? "").split(separator: " ").compactMap { Double($0) }
-        guard parts.count == 9 else {
+        guard parts.count == 11 else {
             XCTFail("\(name)：App 没记到这一下拖动：\(text.prefix(80))")
             return Trace()
         }
         return Trace(count: parts[0], worst: parts[1], jump: parts[2], finger: parts[3], text: parts[4],
-                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8])
+                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8], turned: parts[9], pace: parts[10])
     }
 
     /// 慢慢推上去再停住抬手，然后慢慢拉回来。
+    /// 租来的机器一秒只画几帧（52966111188：0.7 秒的一推只记到 4 到 6 次），所以推得慢、停得久，让每一下都有二十帧以上可看。
+    /// 每秒 40 点、一秒 5 帧，一帧走 8 点，和真机一秒 60 帧时每秒 480 点一样大步。
     private func pushAndPull(_ mode: String) {
         let app = open(mode)
-        let up = drag(app, from: 0.76, by: -170, speed: 160, hold: 0.8, "\(mode)-推")
+        let up = drag(app, from: 0.76, by: -170, speed: 40, hold: 4, "\(mode)-推")
         XCTAssertGreaterThan(up.count, 20, "按着的时候一直有在记")
         XCTAssertLessThan(up.finger, -130, "真的推了")
         XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
@@ -58,7 +66,7 @@ final class SlideFocusUITests: XCTestCase {
         XCTAssertEqual(up.lastFocus, 1, accuracy: 0.01, "松手以后收着")
 
         // 只往回拉一百来点，不拉到头，免得碰到回弹。
-        let down = drag(app, from: 0.56, by: 130, speed: 160, hold: 0.8, "\(mode)-拉")
+        let down = drag(app, from: 0.56, by: 130, speed: 40, hold: 4, "\(mode)-拉")
         XCTAssertGreaterThan(down.finger, 90, "真的拉了")
         XCTAssertLessThanOrEqual(down.worst, 1, "字一直在手指底下")
         XCTAssertLessThanOrEqual(down.jump, 1, "没有哪一下跳开")
@@ -70,6 +78,17 @@ final class SlideFocusUITests: XCTestCase {
     func testTextStaysUnderTheFinger() { pushAndPull("fall") }
 
     func testTextStaysUnderTheFingerWhenTheLineWaits() { pushAndPull("wait") }
+
+    /// 对照：同一台机器上只滑字幕，底栏、中线都不带。看一秒画几帧、松手以后字怎么停，才分得清是机器慢还是新加的东西重。
+    func testPlainScrollForComparison() {
+        let app = open("plain")
+        let up = drag(app, from: 0.76, by: -170, speed: 40, hold: 4, "对照-推")
+        XCTAssertGreaterThan(up.count, 20, "按着的时候一直有在记")
+        XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
+        XCTAssertEqual(up.lastSink, 0, accuracy: 0.01, "底栏不动")
+        _ = drag(app, from: 0.56, by: 130, speed: 40, hold: 4, "对照-拉")
+        _ = drag(app, from: 0.72, by: -90, speed: 900, hold: 0, "对照-甩上去")
+    }
 
     /// 快快一甩：没推满也收；往回一甩就回来。
     func testFlick() {

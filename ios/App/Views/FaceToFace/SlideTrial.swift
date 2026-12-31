@@ -6,8 +6,9 @@ import Observation
 /// 只有测试包带 `-LTSlide` 才开；不带时和原来完全一样。第 2 步换成正式的，这个文件里的开关就拿掉。
 /// - `fall`：照画板，推过一半中线就往下走，同时补滚动位置。
 /// - `wait`：退路，手指按着时中线不动，松手才走。
+/// - `plain`：对照，底栏、中线都不带，只记滑字幕这一件事：同一台机器一秒画几帧、松手以后字怎么停。
 enum SlideTrial: String {
-    case fall, wait
+    case fall, wait, plain
 
     static let current: SlideTrial? = {
         #if DEBUG
@@ -19,7 +20,7 @@ enum SlideTrial: String {
 }
 
 #if DEBUG
-/// 只给界面测试看：从按下到松手后 1.2 秒，每次画面排好以后，手指和字幕各在哪、底栏和中线走到几分。
+/// 只给界面测试看：从按下到松手后全停稳（最多 10 秒），每次画面排好以后，手指和字幕各在哪、底栏和中线走到几分。
 @MainActor @Observable final class SlideTrace {
     static let shared = SlideTrace()
 
@@ -28,9 +29,14 @@ enum SlideTrial: String {
         var text: CGFloat
         var sink: CGFloat
         var focus: CGFloat
+        var time: CFTimeInterval
+
+        func isSamePlace(as other: Spot) -> Bool {
+            finger == other.finger && text == other.text && sink == other.sink && focus == other.focus
+        }
     }
 
-    /// 第一行是总结，第二行是每一次的「手指,字幕,底栏,中线」，都乘了 10（后两个乘 100）。
+    /// 第一行是总结，第二行是每一次的「第几毫秒,手指,字幕,底栏,中线」：手指、字幕乘了 10，后两个乘 100。
     private(set) var text = ""
     @ObservationIgnored private var spots: [Spot] = []
     @ObservationIgnored private var lifted: Int?
@@ -52,23 +58,36 @@ enum SlideTrial: String {
         }
         self.observer = observer
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // 起点马上记，不等下一帧：慢的机器上等到第一帧，手指已经走掉一大截。
+        note()
     }
 
     func lift() {
         guard observer != nil, lifted == nil else { return }
         lifted = spots.count
         end = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(1.2))) != nil, !Task.isCancelled else { return }
+            // 底栏、中线都到头，字也不滑了，再没有新的一帧，才算停稳。
+            let limit = CACurrentMediaTime() + 10
+            while CACurrentMediaTime() < limit {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, !Task.isCancelled, let self else { return }
+                if isSettled { break }
+            }
             self?.finish()
         }
+    }
+
+    private var isSettled: Bool {
+        guard let view, let last = spots.last else { return true }
+        let atEnds = [last.sink, last.focus].allSatisfy { $0 < 0.002 || $0 > 0.998 }
+        return atEnds && !view.isDecelerating && CACurrentMediaTime() - last.time > 0.8
     }
 
     private func note() {
         guard let view, let state else { return }
         let (sink, focus) = state()
         let finger = lifted == nil ? view.panGestureRecognizer.translation(in: nil).y : spots.last?.finger ?? 0
-        let spot = Spot(finger: finger, text: view.convert(CGPoint.zero, to: nil).y, sink: sink, focus: focus)
-        if spots.last != spot { spots.append(spot) }
+        let spot = Spot(finger: finger, text: view.convert(CGPoint.zero, to: nil).y, sink: sink, focus: focus, time: CACurrentMediaTime())
+        if spots.last.map({ $0.isSamePlace(as: spot) }) != true { spots.append(spot) }
     }
 
     private func finish() {
@@ -84,13 +103,20 @@ enum SlideTrial: String {
         let worst = gaps.map(abs).max() ?? 0
         let jump = zip(gaps.dropFirst(), gaps).map { abs($0 - $1) }.max() ?? 0
         let last = held.last ?? first, still = spots.last ?? first
+        // 松手以后字来回走了多少：走过的路减去首尾的距离，一路往一边走就是 0。
+        let after = spots.suffix(from: max(0, held.count - 1))
+        let path = zip(after.dropFirst(), after).map { abs($0.text - $1.text) }.reduce(0, +)
+        let turned = path - abs(still.text - last.text)
+        // 按着的时候相邻两帧隔多久，取中间那个。
+        let waits = zip(held.dropFirst(), held).map { $0.time - $1.time }.sorted()
+        let pace = waits.isEmpty ? 0 : waits[waits.count / 2] * 1000
         var parts: [String] = []
         for (index, spot) in spots.enumerated() {
             if index == lifted { parts.append("|") }
-            parts.append(String(format: "%.0f,%.0f,%.0f,%.0f", (spot.finger - first.finger) * 10, (spot.text - first.text) * 10,
+            parts.append(String(format: "%.0f,%.0f,%.0f,%.0f,%.0f", (spot.time - first.time) * 1000, (spot.finger - first.finger) * 10, (spot.text - first.text) * 10,
                                 spot.sink * 100, spot.focus * 100))
         }
-        let sums = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus]
+        let sums = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, pace]
         text = "\(held.count) " + sums.map { String(format: "%.3f", $0) }.joined(separator: " ") + "\n" + parts.joined(separator: " ")
     }
 }
