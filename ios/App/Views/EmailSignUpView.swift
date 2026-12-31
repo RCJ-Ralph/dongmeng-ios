@@ -166,6 +166,7 @@ struct EmailSignUpView: View {
         passwordBox(.proof)
             .modifier(Dent(pet: pet))
             .modifier(Shown(isOn: stage.box == .password, isPlain: !stage.isCalm))
+            .modifier(Aside(isAway: stage.flow.step != .proof && stage.box != .password, wait: stage.isCalm ? 0.3 : 0))
         ZStack(alignment: .topLeading) {
             CodeBoxes(stage: stage, pet: pet, width: spot.width, isAsking: isAsking)
                 .allowsHitTesting(false)
@@ -177,6 +178,7 @@ struct EmailSignUpView: View {
             .frame(height: CodeCells.height)
             // 看不见，点得到：系统填进来时会把框涂成黄的，那也不该看见。
             .opacity(0.02)
+            .modifier(Aside(isAway: stage.flow.step != .code))
         }
         .modifier(Shown(isOn: stage.box == .cells, isPlain: !stage.isCalm))
         // 格子还没并回去时已经是别的屏了，旁白和手指都不该再碰到它。
@@ -349,6 +351,18 @@ private struct Shown: ViewModifier {
             .animation(fade) { $0.opacity(isOn ? 1 : 0) }
             .allowsHitTesting(isOn)
             .accessibilityHidden(!isOn)
+    }
+}
+
+/// 不在用的输入框挪到屏幕外面。几格叠在同一处，光是看不见、点不到、不给旁白读还不够：
+/// 上面那格是系统的输入框，旁白的手指摸下去还是摸到它，底下正在用的那格就摸不到了（52886402065）。
+/// `wait`：还要淡出的，等淡完再挪；回来时马上回来。
+private struct Aside: ViewModifier {
+    let isAway: Bool
+    var wait = 0.0
+
+    func body(content: Content) -> some View {
+        content.animation(isAway && wait > 0 ? .linear(duration: 0.001).delay(wait) : nil) { $0.offset(x: isAway ? 3000 : 0) }
     }
 }
 

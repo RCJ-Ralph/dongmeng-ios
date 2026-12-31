@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
+# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；late：回到登录页打开 40 次，查偶尔点不到；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
 # dim：「登录」键为什么比小样暗。每条只跑一次。
 # 52860728584 的 look 和 dim 两台测试机跑到一半失联，日志一起没了：look 拆成三份，每台少做一点；都等电脑稳了再开模拟器。
 set -uo pipefail
@@ -17,7 +17,7 @@ fi
 b || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b; } || { grep "error:" results/build.log | sed "s#$PWD/##" | sort -u | head -60; exit 1; }
 echo "== 编译过了"; grep "warning:" results/build.log | grep -E "Jerboa|LoginField|EmailLogin|EmailSignUp|LaunchFlow|LaunchStage" | sed "s#$PWD/##" | sort -u | head -20
 source scripts/ci-watch.sh; settle
-case "$PART" in se|max) ;; *) xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null;; esac
+case "$PART" in se|max) ;; *) xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null; quiet;; esac
 if [ "$PART" = dim ]; then
   APP=build/Build/Products/Debug-iphonesimulator/LiveTrans.app; xcrun simctl install "$U" "$APP"
   for k in new old free; do
@@ -55,15 +55,20 @@ case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
 pet) want=12; run pet "$U" JerboaUITests;;
 signup) want=14; run signup "$U" SignUpUITests;;
+late) want=1; run late "$U" LoginPageProbeUITests;;
 se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
   v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
-  xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null
+  xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null; quiet
   run "$PART" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText \
     JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole;;
 esac
+# 先打印结果，再打印现场：52886402065 里 pet、signup、max 的日志在现场那一段就断了，后面的结果一行都没有。另存一份跟着截图走。
+{ grep -hE "^== |^PET|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
+  n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; } > results/summary.txt
+cat results/summary.txt
+[ "$(grep -cE "Test Case.*passed" results/test.log)" = "$want" ] || bad=1
 watch_end
-grep -hE "^== |^PET|^SIGNUP|^FELT|^ARRIVE|^KEYS|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-900
-n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; [ "$n" = "$want" ] || bad=1
+sleep 5
 rm -rf results/*.xcresult
 exit $bad

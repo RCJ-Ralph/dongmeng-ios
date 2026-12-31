@@ -20,7 +20,7 @@ final class EmailArrivalUITests: XCTestCase {
     private func loginPage(_ args: [String] = [], mode: String = "solo") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", mode, "-LTNoticeIdle", "60", "-LTKeyIdle", "60",
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", mode, "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES",
                                "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + args
         app.launch()
         let action = app.buttons["capsule.notice.action"]
@@ -30,29 +30,8 @@ final class EmailArrivalUITests: XCTestCase {
         action.tap()
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        waitReady(app, email)
+        waitForLoginPage(app, email, limit: 30)
         return app
-    }
-
-    /// 等登录页能点，最多 30 秒，和原来一样。点不到时把当时的样子留下来：52840656791 有一次 30 秒都点不到，没有截图，查不出是什么挡着。
-    private func waitReady(_ app: XCUIApplication, _ email: XCUIElement) {
-        let end = Date().addingTimeInterval(30)
-        while Date() < end {
-            if email.isHittable { return }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()), tree = XCTAttachment(string: app.debugDescription)
-        (picture.name, tree.name) = ("login-stuck", "login-stuck-tree")
-        for each in [picture, tree] {
-            each.lifetime = .keepAlways
-            add(each)
-        }
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard"), apple = app.buttons["通过 Apple 继续"]
-        XCTFail("""
-            等不到：登录页能点。邮箱键 \(email.exists ? "\(email.frame) 能用 \(email.isEnabled)" : "没了")，\
-            Apple 键 \(apple.exists ? "\(apple.frame) 能用 \(apple.isEnabled) 点得到 \(apple.isHittable)" : "没了")，\
-            窗口 \(app.windows.count)，App 里的弹窗 \(app.alerts.count)，系统弹窗 \(board.alerts.count)，主页的键还在 \(app.buttons["capsule.notice.action"].exists)
-            """)
     }
 
     /// 点「重新登录」回到登录页，每一次都要点得到。两种模式各 5 次。

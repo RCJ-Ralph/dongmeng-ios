@@ -131,6 +131,9 @@ import LiveTransCore
     @ObservationIgnored private var layers = 0
 
     func start() {
+        #if DEBUG
+        PageProbe.shared.follow(self)
+        #endif
         layers += 1
         run()
     }
@@ -155,6 +158,9 @@ import LiveTransCore
 
     private func tick(_ dt: Double) -> Bool {
         guard ticker != nil else { return false }
+        #if DEBUG
+        PageProbe.shared.ticks += 1
+        #endif
         if let lean { show.lean(x: lean.x, y: lean.y) }
         // 掉帧时拆成小步走，和画板一样每步最多 1/60 秒。
         var rest = dt / LaunchTrace.slow(isArriving)

@@ -25,7 +25,7 @@ else
   T=(EmailArrivalUITests)
 fi
 xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
-source scripts/ci-watch.sh; settle
+source scripts/ci-watch.sh; settle; quiet
 O=(); for t in "${T[@]}"; do O+=("-only-testing:LiveTransUITests/$t"); done
 watch_hang results/test.log
 xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build -resultBundlePath results/t.xcresult "${O[@]}" CODE_SIGNING_ALLOWED=NO > results/test.log 2>&1 || bad=1

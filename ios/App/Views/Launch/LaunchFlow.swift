@@ -180,6 +180,9 @@ private struct HomeShade: UIViewRepresentable {
             #if DEBUG || PREVIEW_BYPASS
             if let window { LaunchTrace.shared.show(in: window) }
             #endif
+            #if DEBUG
+            if let window, PageProbe.isOn { PageProbe.shared.show(in: window) }
+            #endif
         }
 
         private func apply() {

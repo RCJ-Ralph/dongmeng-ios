@@ -31,7 +31,7 @@ final class JerboaUITests: XCTestCase {
     private func emailPage(_ args: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPetLog", "YES",
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTPetLog", "YES",
                                "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + args
         app.launch()
         let action = app.buttons["capsule.notice.action"]
@@ -46,7 +46,7 @@ final class JerboaUITests: XCTestCase {
     private func open(_ app: XCUIApplication) {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        wait("登录页能点") { email.isHittable }
+        waitForLoginPage(app, email, limit: 20)
         email.tap()
         XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 10))
         wait("键盘弹出来") { app.keyboards.firstMatch.exists }

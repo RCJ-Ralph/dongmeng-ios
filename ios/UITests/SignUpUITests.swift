@@ -39,7 +39,7 @@ final class SignUpUITests: XCTestCase {
     private func open(_ args: [String] = [], isOn: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPetLog", "YES", "-LTHandLog", "YES",
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTPetLog", "YES", "-LTHandLog", "YES",
                                "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + (isOn ? ["-LTSignUp", "YES"] : []) + args
         app.launch()
         let action = app.buttons["capsule.notice.action"]
@@ -49,7 +49,7 @@ final class SignUpUITests: XCTestCase {
         action.tap()
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        wait("登录页能点") { email.isHittable }
+        waitForLoginPage(app, email, limit: 20)
         email.tap()
         XCTAssertTrue(app.textFields[isOn ? "邮箱" : "邮箱或用户名"].waitForExistence(timeout: 10))
         wait("键盘弹出来") { app.keyboards.firstMatch.exists }
@@ -324,6 +324,11 @@ final class SignUpUITests: XCTestCase {
         let account = app.textFields["邮箱或用户名"], password = app.secureTextFields["密码"]
         XCTAssertTrue(account.waitForExistence(timeout: 5))
         wait("能填") { account.isHittable && password.isHittable }
+        // 手指真的点两格，各点一下：焦点真的过去（跳鼠看着哪格就是哪格），不是只有测试工具说点得到。
+        password.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        wait("点到密码框") { self.mood(app) == "捂眼" }
+        account.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        wait("点到邮箱框") { self.mood(app) == "看着" }
         account.typeText("tester")
         password.tap()
         password.typeText("not-a-real-one")

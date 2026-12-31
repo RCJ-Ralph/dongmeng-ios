@@ -28,6 +28,20 @@ settle() {
   echo "等电脑稳下来用了 $((SECONDS - t0)) 秒，$(sysctl -n vm.loadavg)"
 }
 
+# 模拟器刚开起来那几分钟，后台一堆活挤在一起。52886402065 里开完马上就测的几份，开测时 1 分钟负载 247 到 408，
+# login 17 条一条都没连上，pet、signup 的头一两条 60 秒没连上；同一轮 extras 开完等稳了才测，开测时 61，12 条全过。
+# 所以开完模拟器再等到负载连着 30 秒低于 80，最多 10 分钟。只是晚一点开始，测试里的等待时间和判断一个没动。
+quiet() {
+  local t0=$SECONDS calm=0 now
+  while [ $((SECONDS - t0)) -lt 600 ]; do
+    now=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+    if [ "${now:-999}" -lt 80 ]; then calm=$((calm + 1)); else calm=0; fi
+    [ $calm -ge 6 ] && break
+    sleep 5
+  done
+  echo "开完模拟器又等了 $((SECONDS - t0)) 秒，$(sysctl -n vm.loadavg)"
+}
+
 watch_hang() {
   ( n=0; seen=0
     while [ ! -f results/watch-stop ] && [ $n -lt 4 ]; do
