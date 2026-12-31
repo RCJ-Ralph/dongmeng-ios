@@ -276,7 +276,7 @@ final class HandUITests: XCTestCase {
             return ([], [], nil)
         }
         let words = all.firstIndex { $0.name == "test.words" }
-        func names(_ part: ArraySlice<Beat>) -> [String] { part.map(\.name).filter { $0 != "test.words" } }
+        func names(_ part: ArraySlice<Beat>) -> [String] { part.map(\.name).filter { !$0.hasPrefix("test.") } }
         return (names(all[..<land]), names(all[(land + 1)...]), words.map { $0 < land })
     }
 
@@ -317,8 +317,15 @@ final class HandUITests: XCTestCase {
             let felt = opening(mode, newWords: "after")
             XCTAssertEqual(felt.wordsFirst, false, "\(mode)：要在落下以后换")
             XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
+            let isTyped = felt.after.count > 2
             XCTAssertGreaterThan(felt.after.count, 2, "\(mode)：落下以后要打字")
             XCTAssertEqual(Set(felt.after), ["typing"], "\(mode)：只有打字")
+            // 上面已经算没过了。再多看 20 秒，只为写明那几个字是晚到还是没到（52860728584 的 extras）。
+            if !isTyped {
+                Thread.sleep(forTimeInterval: 20)
+                let all = beats(), first = all.first?.at ?? 0
+                XCTFail("\(mode) 又看了 20 秒，从 \(first) 起：\(all.map { "\($0.name)@\($0.at - first)@\($0.how)" }.joined(separator: " "))")
+            }
         }
     }
 }

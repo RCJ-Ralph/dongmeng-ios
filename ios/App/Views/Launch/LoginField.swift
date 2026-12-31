@@ -12,6 +12,11 @@ struct LoginField: UIViewRepresentable {
     var isShown = false
     /// 右边留多少给看密码的键。
     var trailing: CGFloat = 18
+    /// 键盘右下角那枚键、系统按什么来填；nil 照这一格原来的。
+    var returnKey: UIReturnKeyType?
+    var content: UITextContentType?
+    /// 正在等服务器：先不能改字。
+    var isLocked = false
     var onReturn: () -> Void
     /// 光标在屏幕哪里。
     var onCaret: (CGPoint) -> Void
@@ -52,6 +57,7 @@ struct LoginField: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.trailing = trailing
+        adapt(view)
         if view.text ?? "" != text { view.text = text }
         let isCovered = field == .password && view.cover(!isShown)
         let wants = focused == field
@@ -65,6 +71,24 @@ struct LoginField: UIViewRepresentable {
         } else if !view.isFirstResponder, view.becomeFirstResponder(), isCovered {
             view.keepText()
         }
+    }
+
+    /// 注册页的邮箱框换屏时留着不动，只换提示和键盘。
+    private func adapt(_ view: LoginTextField) {
+        if view.accessibilityLabel != placeholder {
+            view.accessibilityLabel = placeholder
+            view.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor(LT.Color.placeholder)])
+        }
+        var isNew = false
+        if let returnKey, view.returnKeyType != returnKey {
+            view.returnKeyType = returnKey
+            isNew = true
+        }
+        if let content, view.textContentType != content {
+            view.textContentType = content
+            isNew = true
+        }
+        if isNew, view.isFirstResponder { view.reloadInputViews() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LoginTextField, context: Context) -> CGSize? {
@@ -94,6 +118,10 @@ struct LoginField: UIViewRepresentable {
 
         func textFieldDidChangeSelection(_ view: UITextField) { report(view) }
 
+        func textField(_ view: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            !parent.isLocked || (view as? LoginTextField)?.isKeeping == true
+        }
+
         func textFieldShouldReturn(_ view: UITextField) -> Bool {
             parent.onReturn()
             return false
@@ -116,6 +144,8 @@ final class LoginTextField: UITextField {
     /// 刚放上屏幕就要打字。
     var focusesOnArrival = false
     var onCover: () -> Void = {}
+    /// 正在把原来的字重新放一遍，不是在打字。
+    private(set) var isKeeping = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -157,8 +187,88 @@ final class LoginTextField: UITextField {
     /// 系统会在盖回去以后第一次打字时把整格清空：重新放一遍，就不清了。
     func keepText() {
         guard isSecureTextEntry, let kept = text, !kept.isEmpty else { return }
+        isKeeping = true
+        defer { isKeeping = false }
         text = nil
         insertText(kept)
+    }
+}
+
+/// 填验证码：盖在六格上面，自己不显示字和光标，格子另外画。系统从邮件里认出来的 6 位会出现在键盘上面，点一下就填进来。
+struct CodeField: UIViewRepresentable {
+    /// 现在认的是哪几位。
+    let code: String
+    @Binding var focused: JerboaScene.Field?
+    /// 框里的字变了；回来的是认下的那几位。
+    var onEnter: (String) -> String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> CodeTextField {
+        let view = CodeTextField()
+        view.textContentType = .oneTimeCode
+        view.keyboardType = .numberPad
+        view.autocorrectionType = .no
+        view.textColor = .clear
+        view.tintColor = .clear
+        view.accessibilityLabel = "\(EmailSignUp.length) 位验证码"
+        view.accessibilityIdentifier = "signup.code"
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.delegate = context.coordinator
+        view.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        return view
+    }
+
+    func updateUIView(_ view: CodeTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        if view.text ?? "" != code { view.text = code }
+        let wants = focused == .code
+        guard wants != coordinator.wants else { return }
+        coordinator.wants = wants
+        if wants { view.becomeFirstResponder() } else if focused == nil, view.isFirstResponder { view.resignFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CodeTextField, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 200, height: 60))
+    }
+
+    @MainActor final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: CodeField
+        var wants = false
+
+        init(_ parent: CodeField) { self.parent = parent }
+
+        @objc func changed(_ view: UITextField) {
+            let kept = parent.onEnter(view.text ?? "")
+            if view.text ?? "" != kept { view.text = kept }
+        }
+
+        func textFieldDidBeginEditing(_ view: UITextField) {
+            if parent.focused != .code { parent.focused = .code }
+        }
+
+        func textFieldDidEndEditing(_ view: UITextField) {
+            if parent.focused == .code { parent.focused = nil }
+        }
+    }
+}
+
+final class CodeTextField: UITextField {
+    /// 旁白只说填了几位，不念出来。
+    override var accessibilityValue: String? {
+        get { "已填 \(text?.count ?? 0) 位" }
+        set {}
+    }
+
+    // 光标总在最后一位后面，点哪格都一样。
+    override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
+    override func caretRect(for position: UITextPosition) -> CGRect { .zero }
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        action == #selector(UIResponderStandardEditActions.paste(_:)) && super.canPerformAction(action, withSender: sender)
     }
 }
 

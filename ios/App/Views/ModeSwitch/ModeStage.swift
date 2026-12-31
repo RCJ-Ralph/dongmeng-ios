@@ -103,6 +103,12 @@ import LiveTransCore
         key?.language = next.language
         waits[place] = Task { @MainActor [weak self] in
             let ready = await Self.prepare(next, key)
+            #if DEBUG
+            // 界面测试用：新的一句在后台几时开始排、几时排好。没打字时，分得清是来晚了还是没来。
+            if let ready, UserDefaults.standard.string(forKey: "LTNewWords") != nil {
+                HandLog.shared.note("test.ready", "\(place)-began-\(Int(ready.began * 1000))")
+            }
+            #endif
             // 正在切换模式：旧的那句删到一半，等停稳了再换。
             while self?.isTurning == true, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
             guard let self, let ready, !Task.isCancelled, asked[place] == next else { return }
@@ -129,10 +135,11 @@ import LiveTransCore
     private nonisolated static func split(_ text: String) async -> TypingRhythm { TypingRhythm(text) }
 
     /// 不在主线程上做。排到之前又换了别的，就不排了。
-    private nonisolated static func prepare(_ greeting: Phrase, _ key: GreetingLayout.Key?) async -> (rhythm: TypingRhythm, layout: GreetingLayout?)? {
+    private nonisolated static func prepare(_ greeting: Phrase, _ key: GreetingLayout.Key?) async -> (rhythm: TypingRhythm, layout: GreetingLayout?, began: Double)? {
         guard !Task.isCancelled else { return nil }
+        let began = CACurrentMediaTime()
         if let language = DialLanguage.all.first(where: { $0.id == greeting.language }) { GreetingWarm.readName(of: language) }
-        return (TypingRhythm(greeting.text), key.map { GreetingLayout($0) })
+        return (TypingRhythm(greeting.text), key.map { GreetingLayout($0) }, began)
     }
 
     func turn(toFace isFace: Bool) {

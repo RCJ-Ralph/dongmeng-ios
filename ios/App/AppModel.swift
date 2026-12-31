@@ -211,6 +211,15 @@ final class AppModel: ObservableObject {
         try await finishLogin(fresh.tokens)
     }
 
+    /// 把 6 位验证码发到这个邮箱。
+    func sendEmailCode(to email: String) async throws -> EmailCodeTicket { try await api.requestEmailCode(to: email) }
+
+    /// 用邮箱验证码登录，没有账户的自动创建。`password`：以前用密码注册过、邮箱没验证过的，补一次。
+    func signIn(email: String, code: String, password: String?) async throws {
+        let fresh = try await api.freshTokens(email: email, code: code, password: password)
+        try await finishLogin(fresh.tokens)
+    }
+
     /// 本机的记录是谁的。
     private static let ownerKey = HistoryStore.ownerKey
 

@@ -368,7 +368,8 @@ final class EmailArrivalUITests: XCTestCase {
         continueAfterFailure = true
         for box in ["邮箱", "密码"] {
             var falls: [String: [Int]] = [:]
-            for turn in 1...6 {
+            // 键盘开始落以前，「返回」和「只收」走的是同一段代码，差多少都是测试机的抖动；各 3 次压不住（52860728584：234 比 128），和搜索那条一样各 5 次。
+            for turn in 1...10 {
                 app.buttons["通过邮箱继续"].tap()
                 let name = app.textFields.firstMatch
                 XCTAssertTrue(name.waitForExistence(timeout: 10))
@@ -387,7 +388,7 @@ final class EmailArrivalUITests: XCTestCase {
                 guard let gone = leave.first("没") else { XCTFail("\(box) \(turn)：没记到这一页拿掉"); continue }
                 XCTAssertGreaterThan(gone, 200, "\(box) \(turn)：这一页是淡出去的，不是一下没了")
             }
-            KeyboardLeave.compare(falls, count: 3, box)
+            KeyboardLeave.compare(falls, count: 5, box)
         }
     }
 

@@ -186,6 +186,41 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(store.read(), email)
     }
 
+    /// 用邮箱验证码登录的两个接口（后端交接 A9）：发到哪、带什么；令牌先不存；不够的、不对的照服务器说的抛出来。
+    func testEmailCodes() async throws {
+        let store = InMemoryTokenStore(nil)
+        let transport = FakeTransport([(202, #"{"expires_in":600,"resend_after":60}"#), (409, #"{"error":"password_required"}"#),
+                                       (200, #"{"access_token":"a1","refresh_token":"r1","created":true}"#), (400, #"{"error":"invalid_email_code"}"#)])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        func sent(_ index: Int) throws -> [String: String]? {
+            try JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests[index].httpBody)) as? [String: String]
+        }
+        let ticket = try await client.requestEmailCode(to: "anna@example.com")
+        XCTAssertEqual(ticket, EmailCodeTicket(expiresIn: 600, resendAfter: 60))
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/auth/email-codes")
+        XCTAssertEqual(try sent(0), ["email": "anna@example.com"])
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "123456")
+            XCTFail("要补密码")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "password_required") }
+        XCTAssertEqual(transport.requests[1].url?.path, "/api/v1/auth/email-codes/confirm")
+        XCTAssertEqual(try sent(1), ["email": "anna@example.com", "code": "123456"], "没有密码就不带这一项")
+        let fresh = try await client.freshTokens(email: "anna@example.com", code: "123456", password: "pw")
+        XCTAssertEqual(try sent(2), ["email": "anna@example.com", "code": "123456", "password": "pw"])
+        XCTAssertEqual(fresh.tokens, AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        XCTAssertTrue(fresh.created)
+        XCTAssertNil(store.read(), "换账户要先问，先不存")
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "000000")
+            XCTFail("不对")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "invalid_email_code") }
+        for request in transport.requests {
+            XCTAssertEqual(request.timeoutInterval, 20)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.url?.query, "邮箱、验证码不进网址")
+        }
+    }
+
     func testCreatesSessionAndDecodesGrant() async throws {
         let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
         let transport = FakeTransport([(201, #"{"session_id":"s","user_id":"u","install_id":"i","token":"t","expires_at":"x"}"#)])

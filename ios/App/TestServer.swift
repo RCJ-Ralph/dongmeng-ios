@@ -10,6 +10,9 @@ import LiveTransCore
 /// `-LTFailure <那句话>`：停在这种失败上。
 /// `-LTLogin fail|slow`：密码不对；过 4 秒才回（`-LTSlow 25` 改成 25 秒）。`timeout`、`offline`：服务器一直不回、没网（邮箱和 Apple 都是）。`other`：登录进来的是另一个人；`opaque`：也是另一个人，但令牌里读不出是谁。
 /// `busy`：服务器忙（邮箱和 Apple 都是）；`fail` 用 Apple 时是验证没通过。
+/// `-LTSignUp YES`：打开注册页甲（`EmailSignUpSwitch`）。发验证码：`-LTLogin` 照上面的，`-LTSend busy|limited|offline|slow` 只管发这一步；`-LTAgain 3` 过几秒能重新发送，不写是 60。
+/// 对的验证码是 `481926`，别的都不对；错满 5 次、用过一次就没了。`-LTOldAccount YES`：这个邮箱以前用密码注册过，要补密码 `hello777`。
+/// `-LTDrops 2`：交验证码时头两次断网。`-LTConfirm slow`：过 `-LTSlow` 秒才回。
 /// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
@@ -26,6 +29,9 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var bought: CloudSubscription.Plan?
+    /// 还能用的验证码试了几次；nil 是没发过、用掉了、试满了。
+    private var tries: Int?
+    private var drops = 0
 
     static func argument(_ name: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
@@ -108,14 +114,49 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
             if Self.argument("-LTLogin") == "timeout" { throw URLError(.timedOut) }
             if Self.argument("-LTLogin") == "offline" { throw URLError(.notConnectedToInternet) }
         }
+        if url.path.hasSuffix("auth/email-codes") {
+            if Self.argument("-LTSend") == "slow" { try await Task.sleep(for: .seconds(3)) }
+            if Self.argument("-LTSend") == "offline" { throw URLError(.notConnectedToInternet) }
+        }
+        if url.path.hasSuffix("auth/email-codes/confirm") {
+            if Self.argument("-LTConfirm") == "slow" {
+                try await Task.sleep(for: .seconds(Self.argument("-LTSlow").flatMap(Double.init) ?? 4))
+            }
+            let isDropped = lock.withLock {
+                drops += 1
+                return drops <= Self.argument("-LTDrops").flatMap(Int.init) ?? 0
+            }
+            if isDropped { throw URLError(.networkConnectionLost) }
+        }
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
         let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
-        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther)
+        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther, sent: request.httpBody)
         return (try JSONSerialization.data(withJSONObject: body),
                 HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
-    private func answer(_ path: String, isOther: Bool) -> (Int, [String: Any]) {
+    /// 验证码那一步，和后端的次序一样：先记一次，再比；要补密码的那次还回来，密码不对的算。
+    private func confirm(_ sent: Data?) -> (Int, [String: Any]) {
+        let fields = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        return lock.withLock {
+            guard let used = tries, used < EmailSignUp.limit else { return (400, ["error": "invalid_email_code"]) }
+            guard fields["code"] as? String == "481926" else {
+                tries = used + 1
+                return (400, ["error": "invalid_email_code"])
+            }
+            if UserDefaults.standard.bool(forKey: "LTOldAccount") {
+                guard let password = fields["password"] as? String else { return (409, ["error": "password_required"]) }
+                guard password == "hello777" else {
+                    tries = used + 1
+                    return (401, ["error": "invalid_credentials"])
+                }
+            }
+            tries = nil
+            return (200, ["access_token": Self.signedIn.accessToken, "refresh_token": Self.signedIn.refreshToken, "created": true])
+        }
+    }
+
+    private func answer(_ path: String, isOther: Bool, sent: Data?) -> (Int, [String: Any]) {
         let plan = lock.withLock { bought }
         func date(_ hours: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(hours * 3600)) }
         switch path {
@@ -125,6 +166,17 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
             return (401, ["error": "invalid_apple_token"])
         case "auth/login" where Self.argument("-LTLogin") == "busy", "auth/apple" where Self.argument("-LTLogin") == "busy":
             return (503, ["error": "service_unavailable"])
+        case "auth/email-codes" where Self.argument("-LTSend") == "busy":
+            return (503, ["error": "email_delivery_failed"])
+        case "auth/email-codes" where Self.argument("-LTSend") == "limited":
+            return (429, ["error": "rate_limited"])
+        case "auth/email-codes":
+            lock.withLock { tries = 0 }
+            return (202, ["expires_in": 600, "resend_after": Self.argument("-LTAgain").flatMap(Int.init) ?? 60])
+        case "auth/email-codes/confirm" where Self.argument("-LTLogin") == "busy":
+            return (503, ["error": "service_unavailable"])
+        case "auth/email-codes/confirm":
+            return confirm(sent)
         case "auth/login", "auth/apple":
             return (200, ["access_token": Self.signedIn.accessToken, "refresh_token": Self.signedIn.refreshToken])
         case "auth/refresh":

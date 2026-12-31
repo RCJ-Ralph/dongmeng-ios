@@ -42,7 +42,14 @@ struct LaunchFlow: View {
                     .transition(.asymmetric(insertion: stage == nil ? .opacity : .identity, removal: .opacity))
             }
             // 登录成功的那一下它还在：下面换好了接着放的那一层，两样一起换。
-            if showEmail {
+            if showEmail, EmailSignUpSwitch.isOn {
+                EmailSignUpView(pet: pet, onBack: {
+                    showEmail = false
+                    pet?.leave()
+                })
+                    .accessibilityHidden(app.switching != nil)
+                    .transition(.opacity)
+            } else if showEmail {
                 EmailLoginView(pet: pet, onBack: {
                     showEmail = false
                     pet?.leave()

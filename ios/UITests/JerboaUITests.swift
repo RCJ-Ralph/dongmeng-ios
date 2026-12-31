@@ -99,6 +99,32 @@ final class JerboaUITests: XCTestCase {
         shot(app, "pet-wrong")
     }
 
+    /// 报错那行字：离密码框 12；下面的空不够时（iPhone SE）在框和「登录」键之间上下居中。框和键都不动。三种大小的手机都跑（2026-12-31 Jason 定）。
+    func testErrorKeepsItsDistance() {
+        let app = emailPage(["-LTLogin", "fail"]), key = app.buttons["登录"], password = app.secureTextFields["密码"]
+        fill(app)
+        Thread.sleep(forTimeInterval: 0.5)
+        let before = [password.frame, key.frame]
+        key.tap()
+        let error = app.staticTexts["账户或密码不对"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1)
+        let space = key.frame.minY - password.frame.maxY, above = error.frame.minY - password.frame.maxY, below = key.frame.minY - error.frame.maxY
+        print("PET 红字：空 \(space) 字高 \(error.frame.height) 上 \(above) 下 \(below)")
+        shot(app, "pet-error-gap")
+        XCTAssertGreaterThan(error.frame.height, 10, "量到的是那行字")
+        if space >= error.frame.height + 24 {
+            XCTAssertEqual(above, 12, accuracy: 0.6, "够高：离框 12，和原来一样")
+        } else {
+            XCTAssertEqual(above, below, accuracy: 1, "不够高：上下一样")
+            XCTAssertGreaterThan(below, 5, "没有贴着「登录」")
+        }
+        for (now, old) in zip([password.frame, key.frame], before) {
+            XCTAssertEqual(now.minY, old.minY, accuracy: 0.5, "报错出来，框和键不动")
+            XCTAssertEqual(now.height, old.height, accuracy: 0.5)
+        }
+    }
+
     /// 屏幕上这一块的颜色：最多的那种是底，离底最远的是字。0 到 255，按 sRGB。
     private func colors(_ app: XCUIApplication, _ frame: CGRect) -> (ground: [Int], ink: [Int]) {
         let image = app.screenshot().image, scale = image.scale

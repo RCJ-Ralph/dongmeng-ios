@@ -124,6 +124,65 @@ final class JerboaSceneTests: XCTestCase {
         frame.pet?.parts.contains { if case .oval(_, _, 10, 10, .orange, _) = $0 { true } else { false } } ?? false
     }
 
+    // MARK: 注册页
+
+    /// 换到填验证码：原地一跳，站到第 5 格上，不捂眼，看着光标；换回来站回原处。
+    func testTurnsToTheCode() {
+        var all = ready()
+        all.typedEmail(isEmpty: false)
+        run(&all, 1)
+        all.wait()
+        run(&all, 1)
+        all.turn(to: .code, standingAt: 295.74, isNameEmpty: false)
+        all.moveCaret(x: 43.1, y: 266)
+        var highest = 0.0, last = 0.0
+        run(&all, 1) { now in
+            highest = min(highest, now.frame.pet?.hop ?? 0)
+            XCTAssertLessThan(abs(now.frame.shift - last), 1.2, "滑过去，不跳过去")
+            last = now.frame.shift
+        }
+        XCTAssertLessThan(highest, -8, "跳了一下")
+        XCTAssertEqual(all.frame.shift, 5.74, accuracy: 0.05)
+        XCTAssertEqual(all.pet.mood, .type, "填验证码不捂眼")
+        XCTAssertNil(all.frame.bubble, "填着邮箱，不打招呼")
+        all.fail(isWrong: true)
+        run(&all, 1)
+        XCTAssertEqual(all.pet.mood, .wrong)
+        all.typedCode()
+        run(&all, 1)
+        XCTAssertEqual(all.pet.mood, .type, "一改动耳朵就起来")
+        all.turn(to: .password, isNameEmpty: false)
+        run(&all, 1)
+        XCTAssertEqual(all.pet.mood, .cover, "补密码照样捂眼")
+        XCTAssertEqual(all.frame.shift, 0, accuracy: 0.05)
+        all.turn(to: .code, standingAt: 295.74, isNameEmpty: false, isWrong: true)
+        run(&all, 1)
+        XCTAssertEqual(all.pet.mood, .wrong, "错满 5 次退回来，耳朵还掉着")
+    }
+
+    /// 橙点是从现在站的地方飞走的，不是从原来的地方。
+    func testFliesFromWhereItStands() {
+        var all = ready()
+        all.turn(to: .code, standingAt: 295.74, isNameEmpty: false)
+        run(&all, 2)
+        XCTAssertTrue(all.win())
+        for _ in 0..<60 {
+            let tip = all.pet.tip.x
+            all.step(1.0 / 60)
+            guard let flown = all.takeFlight() else { continue }
+            return XCTAssertEqual(flown.x, 295.74 + tip, accuracy: 0.05)
+        }
+        XCTFail("橙点没飞出去")
+    }
+
+    /// 减弱动态效果：直接在那里。
+    func testCalmTurnDoesNotSlide() {
+        var all = ready(isCalm: true)
+        all.turn(to: .code, standingAt: 295.74, isNameEmpty: false)
+        all.step(1.0 / 60)
+        XCTAssertEqual(all.frame.shift, 5.74, accuracy: 0.001)
+    }
+
     /// 橙点一路连着：从字标出发，在框沿上弹一下，落到尾巴尖；它冒出来以前框后面什么都没有。
     func testBallComesFromTheLogo() {
         var all = scene(), last = SIMD2(153, 85.2), low = 0.0, hasLanded = false

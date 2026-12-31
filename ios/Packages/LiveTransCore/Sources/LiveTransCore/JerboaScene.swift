@@ -35,7 +35,7 @@ public struct JerboaScene: Sendable {
         }
     }
 
-    public enum Field: Sendable { case name, password }
+    public enum Field: Sendable { case name, code, password }
 
     public struct Bubble: Equatable, Sendable {
         public var text: String
@@ -53,8 +53,10 @@ public struct JerboaScene: Sendable {
         /// 正在飞的橙点。
         public var ball: LoginShow.Ball?
         public var bubble: Bubble?
-        /// 第一格被踩得往下沉多少。
+        /// 脚下那一格被踩得往下沉多少。
         public var dent = 0.0
+        /// 往右挪了多少：填验证码时站到第 5 格上。
+        public var shift = 0.0
 
         public init() {}
     }
@@ -79,6 +81,9 @@ public struct JerboaScene: Sendable {
     private var flight: Flight?
     private var cues: [(at: Double, cue: Cue)] = []
     private var rise = Jerboa.Spring(0, 1.9, 0.62), dent = Jerboa.Spring(0, 6, 0.3), bubble = Jerboa.Spring(0, 5, 0.6)
+    private var slide = Jerboa.Spring(0, 3, 1)
+    /// 要站到哪；nil 是原来的地方。
+    private var perch: Double?
     private var isOut = false
     private var words = "", bubbleEnd = 0.0, hello = 0
     private var actedAt = 0.0
@@ -121,6 +126,8 @@ public struct JerboaScene: Sendable {
         wasReady = false
         hasTakenOff = false
         field = .name
+        perch = nil
+        slide = Jerboa.Spring(0, 3, 1)
         actedAt = now
         if dot == .logo { ball = layout.logo }
         fly(.edge, 0.52, arc: 40)
@@ -172,6 +179,55 @@ public struct JerboaScene: Sendable {
     }
 
     // MARK: 页面上的事
+
+    /// 换了一屏（注册页）：原地轻轻一跳，两只耳朵弹一下。`x`：站到哪，nil 是原来的地方。`isWrong`：带着报错过来的。
+    public mutating func turn(to field: Field, standingAt x: Double? = nil, isNameEmpty: Bool, isWrong: Bool = false) {
+        isBusy = false
+        isShown = false
+        self.isWrong = isWrong
+        self.isNameEmpty = isNameEmpty
+        isPasswordEmpty = true
+        wasReady = false
+        self.field = field
+        perch = x
+        glanceEnd = 0
+        checkEnd = 0
+        bubble.goal = 0
+        actedAt = now
+        pet.jump(250)
+        pet.flick(0, 0.5)
+        pet.flick(1, 0.5)
+    }
+
+    /// 只有邮箱一格的那一屏打了字。第一个字：看一眼「发送验证码」。
+    public mutating func typedEmail(isEmpty: Bool) {
+        let isFresh = now - actedAt > 1.4
+        stir()
+        isWrong = false
+        bubble.goal = 0
+        if isFresh { pet.flick(1, 0.5) }
+        if isNameEmpty, !isEmpty { look(at: layout.key, 0.5) }
+        isNameEmpty = isEmpty
+    }
+
+    /// 点了「是不是…？」，域名改好了。
+    public mutating func corrected() {
+        actedAt = now
+        pet.flick(1, 0.6)
+    }
+
+    /// 填了一位、删了一位验证码。
+    public mutating func typedCode() {
+        stir()
+        isWrong = false
+        bubble.goal = 0
+    }
+
+    /// 邮箱没写全：看一眼那行字，不掉耳朵。
+    public mutating func check() {
+        actedAt = now
+        look(at: layout.error, 1.2)
+    }
 
     /// 点进一格。
     public mutating func focus(_ field: Field) {
@@ -226,7 +282,7 @@ public struct JerboaScene: Sendable {
     }
 
     /// 没登录成。账户或密码不对才掉耳朵；没网、服务忙这些只看一眼报错（2026-12-30 Jason 定）。
-    public mutating func fail(isWrong: Bool) {
+    public mutating func fail(isWrong: Bool, looking time: Double = 1.4) {
         isBusy = false
         actedAt = now
         if isWrong {
@@ -234,8 +290,8 @@ public struct JerboaScene: Sendable {
             isShown = false
             pet.squeeze(9)
         } else {
-            look(at: layout.error, 1.4)
-            checkEnd = now + 1.4
+            look(at: layout.error, time)
+            checkEnd = now + time
         }
     }
 
@@ -289,16 +345,19 @@ public struct JerboaScene: Sendable {
 
     // MARK: 橙点
 
+    /// 脚下正中现在在哪。
+    private var x: Double { layout.x + slide.x }
+
     private var tail: LoginShow.Ball {
         let tip = pet.tip
-        return LoginShow.Ball(x: layout.x + tip.x, y: layout.y + tip.y, radiusX: tip.radius, radiusY: tip.radius)
+        return LoginShow.Ball(x: x + tip.x, y: layout.y + tip.y, radiusX: tip.radius, radiusY: tip.radius)
     }
 
     private func place(_ stop: Stop) -> LoginShow.Ball {
         switch stop {
         case .edge:
             let unit = layout.unit
-            return LoginShow.Ball(x: layout.x - 46 * unit, y: layout.y - 6 * unit, radiusX: 5.4 * unit, radiusY: 5.4 * unit)
+            return LoginShow.Ball(x: x - 46 * unit, y: layout.y - 6 * unit, radiusX: 5.4 * unit, radiusY: 5.4 * unit)
         case .tail: return tail
         case .logo: return layout.logo
         }
@@ -387,6 +446,8 @@ public struct JerboaScene: Sendable {
         rise.step(dt, isCalm: isCalm)
         dent.step(dt, isCalm: isCalm)
         bubble.step(dt, isCalm: isCalm)
+        slide.goal = (perch ?? layout.x) - layout.x
+        slide.step(dt, isCalm: isCalm)
 
         let mood = currentMood, idle = now - actedAt
         pet.isQuiet = idle < 1.5
@@ -401,7 +462,7 @@ public struct JerboaScene: Sendable {
             hasSaid = true
             greet()
         }
-        pet.step(dt, mood, look: spot.map { SIMD2($0.x - layout.x, $0.y - layout.y) })
+        pet.step(dt, mood, look: spot.map { SIMD2($0.x - x, $0.y - layout.y) })
         dent.speed += pet.takeLanding() * 0.1
         if isOut, rise.goal == 0, rise.x < 0.02, dot != .tail { isOut = false }
         stepFlight(dt)
@@ -417,7 +478,7 @@ public struct JerboaScene: Sendable {
             let end = tail
             return SIMD2(end.x, end.y)
         }
-        let isEmpty = field == .name ? isNameEmpty : isPasswordEmpty
+        let isEmpty = field == .password ? isPasswordEmpty : isNameEmpty
         return !looksUp && (!isEmpty || now > bubbleEnd) ? caret : nil
     }
 
@@ -431,6 +492,7 @@ public struct JerboaScene: Sendable {
         if dot == .flying { next.ball = ball }
         if bubble.x > 0.01 || bubble.goal > 0 { next.bubble = Bubble(text: words, open: bubble.x) }
         next.dent = abs(dent.x) < 0.01 ? 0 : dent.x
+        next.shift = slide.x
         frame = next
     }
 }

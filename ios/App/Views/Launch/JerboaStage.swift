@@ -8,10 +8,13 @@ import LiveTransCore
     private(set) var frame = JerboaScene.Frame()
     /// 第一格被踩得往下沉多少。
     private(set) var dent = 0.0
+    /// 往右挪了多少：填验证码时站到第 5 格上。
+    private(set) var shift = 0.0
     /// 站在哪；nil 是还不知道，或者这部手机放不下。
     private(set) var layout: JerboaScene.Layout?
 
     @ObservationIgnored private var scene: JerboaScene?
+    @ObservationIgnored private var width = 0.0
     @ObservationIgnored private var ticker: FrameTicker?
     /// 第几次走起来：停了马上又走时，上一次的刷新不再算数。
     @ObservationIgnored private var round = 0
@@ -50,6 +53,7 @@ import LiveTransCore
     /// 页面排好了、键盘起落以后都会来一次。`top` 是安全区的上沿，`box` 是第一格。
     func place(width: CGFloat, top: CGFloat, titleEnd: CGFloat, box: CGPoint, error: CGPoint, key: CGPoint) {
         guard !isLeaving, scene?.isGone != true else { return }
+        self.width = Double(width)
         guard let spot = JerboaScene.Layout.fit(width: width, titleEnd: titleEnd, top: top, box: box.y) else {
             // 键盘起来以后放不下了：先藏起来，橙点放回字标。
             if scene != nil { drop() }
@@ -78,6 +82,7 @@ import LiveTransCore
         ticker = nil
         frame = JerboaScene.Frame()
         dent = 0
+        shift = 0
         welcome?.isBallAway = false
         PetTrace.note("放不下")
     }
@@ -98,7 +103,19 @@ import LiveTransCore
     func cover() { change { $0.cover() } }
     func wait() { change { $0.wait() } }
     func resume() { change { $0.resume() } }
-    func fail(isWrong: Bool) { change { $0.fail(isWrong: isWrong) } }
+    func fail(isWrong: Bool, looking time: Double = 1.4) { change { $0.fail(isWrong: isWrong, looking: time) } }
+    /// 注册页换了一屏。`x`：站到屏幕的哪里，nil 是原来的地方；窄的手机上不让尾巴出屏。
+    func turn(to field: JerboaScene.Field, standingAt x: CGFloat? = nil, isNameEmpty: Bool, isWrong: Bool = false) {
+        let width = width
+        change { scene in
+            let far = width - 6 - 108 * scene.layout.scale
+            scene.turn(to: field, standingAt: x.map { min(Double($0), far) }, isNameEmpty: isNameEmpty, isWrong: isWrong)
+        }
+    }
+    func typedEmail(isEmpty: Bool) { change { $0.typedEmail(isEmpty: isEmpty) } }
+    func corrected() { change { $0.corrected() } }
+    func typedCode() { change { $0.typedCode() } }
+    func check() { change { $0.check() } }
     func poke() { change { $0.poke() } }
     func glance(_ point: CGPoint) { change { $0.glance(x: point.x, y: point.y) } }
 
@@ -184,6 +201,7 @@ import LiveTransCore
         guard let scene else { return }
         if frame != scene.frame { frame = scene.frame }
         if dent != scene.frame.dent { dent = scene.frame.dent }
+        if shift != scene.frame.shift { shift = scene.frame.shift }
         if let welcome, welcome.isBallAway != scene.isBallAway { welcome.isBallAway = scene.isBallAway }
         PetTrace.show(scene, isRunning: ticker != nil)
     }
@@ -214,7 +232,7 @@ private struct JerboaArt: View {
         let frame = stage.frame
         Canvas { context, size in
             if let pet = frame.pet { draw(pet, frame, width: size.width, in: context) }
-            if let bubble = frame.bubble { draw(bubble, in: context) }
+            if let bubble = frame.bubble { draw(bubble, x: layout.x + frame.shift, in: context) }
             if let ball = frame.ball {
                 let box = CGRect(x: ball.x - ball.radiusX, y: ball.y - ball.radiusY, width: ball.radiusX * 2, height: ball.radiusY * 2)
                 context.fill(Path(ellipseIn: box), with: .color(LT.Color.accent))
@@ -244,7 +262,7 @@ private struct JerboaArt: View {
         var layer = context
         // 从框后面冒出来：框的上沿以下不画。
         if frame.isBehind { layer.clip(to: Path(CGRect(x: 0, y: 0, width: width, height: layout.y))) }
-        layer.translateBy(x: layout.x, y: layout.y + frame.drop + pet.hop)
+        layer.translateBy(x: layout.x + frame.shift, y: layout.y + frame.drop + pet.hop)
         layer.concatenate(CGAffineTransform(a: pet.scaleX, b: 0, c: pet.scaleX * pet.slant, d: pet.scaleY, tx: 0, ty: 0))
         for part in pet.parts {
             switch part {
@@ -261,14 +279,14 @@ private struct JerboaArt: View {
         }
     }
 
-    private func draw(_ bubble: JerboaScene.Bubble, in context: GraphicsContext) {
+    private func draw(_ bubble: JerboaScene.Bubble, x: Double, in context: GraphicsContext) {
         let opacity = max(0, min(1, bubble.open * 1.6 - 0.3))
         guard opacity > 0 else { return }
         let unit = layout.scale / 0.9
         let words = context.resolve(Text(verbatim: bubble.text).font(.system(size: 16, weight: .medium)).foregroundStyle(LT.Color.primaryButton))
         let wide = words.measure(in: CGSize(width: 300, height: 40)).width + 26
         // 右下角的小尾巴冲着它。
-        let right = CGFloat(layout.x - 66 * unit), y = CGFloat(layout.y - 130 * unit), size = CGFloat(0.6 + 0.4 * bubble.open)
+        let right = CGFloat(x - 66 * unit), y = CGFloat(layout.y - 130 * unit), size = CGFloat(0.6 + 0.4 * bubble.open)
         let left = right - wide
         var layer = context
         layer.opacity = opacity
@@ -306,18 +324,19 @@ struct JerboaTouch: View {
                 Color.clear.contentShape(Rectangle())
                     .frame(width: 150 * unit, height: 140 * unit)
                     .onTapGesture { stage.poke() }
-                    .offset(x: layout.x - 62 * unit - page.minX, y: layout.y - 140 * unit - page.minY)
+                    .offset(x: layout.x + stage.shift - 62 * unit - page.minX, y: layout.y - 140 * unit - page.minY)
             }
         }
         .accessibilityHidden(true)
     }
 }
 
-/// 第一格跟着跳鼠落脚往下沉一点。单独一层，页面不用每帧重算。
+/// 第一格跟着跳鼠落脚往下沉一点。单独一层，页面不用每帧重算。`share`：沉几成。
 struct JerboaDent: ViewModifier {
     let stage: JerboaStage
+    var share = 1.0
 
-    func body(content: Content) -> some View { content.offset(y: stage.dent) }
+    func body(content: Content) -> some View { content.offset(y: stage.dent * share) }
 }
 
 #if DEBUG

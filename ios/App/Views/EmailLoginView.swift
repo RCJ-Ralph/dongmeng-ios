@@ -124,14 +124,13 @@ struct EmailLoginView: View {
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { fields = $0 }
 
-            if let error {
-                Text(error)
-                    .font(.system(size: 14))
-                    .foregroundStyle(LT.Color.danger)
-                    .padding(.top, 12)
+            ErrorRow {
+                if let error {
+                    Text(error)
+                        .font(.system(size: 14))
+                        .foregroundStyle(LT.Color.danger)
+                }
             }
-
-            Spacer(minLength: 0)
 
             Button {
                 // 旁白激活时没有「按下」。按键盘上的「前往」没碰到这枚键，不震（2026-12-30 Jason 定）。
@@ -251,7 +250,7 @@ struct EmailLoginView: View {
 
 /// 「登录」键：能点时就是系统的 .plain；不能点时不让系统再压淡一层，颜色就是 `LT.Color.disabled`，和小样一样
 /// （2026-12-31 Jason 定。.plain 会把不能点的键画成一半透明，`#4A4946` 成了 `#302F2E`）。旁白照样读得出不能点。
-private struct LoginKeyStyle: PrimitiveButtonStyle {
+struct LoginKeyStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Key(configuration: configuration) }
 
     private struct Key: View {
@@ -269,7 +268,7 @@ private struct LoginKeyStyle: PrimitiveButtonStyle {
 }
 
 /// 把里面那块最多留这么高，不够高就从上面收。
-private struct Squeeze: Layout {
+struct Squeeze: Layout {
     let limit: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -279,6 +278,19 @@ private struct Squeeze: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: .unspecified)
+    }
+}
+
+/// 报错那行字，占满框和「登录」键之间的空：平常离框 12；空不够时（iPhone SE）上下居中，不贴着键（2026-12-31 Jason 定）。
+private struct ErrorRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let row = subviews.first else { return }
+        let space = ProposedViewSize(width: bounds.width, height: nil), height = row.sizeThatFits(space).height
+        row.place(at: CGPoint(x: bounds.minX, y: bounds.minY + min(12, max(0, (bounds.height - height) / 2))), anchor: .topLeading, proposal: space)
     }
 }
 

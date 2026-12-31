@@ -132,6 +132,8 @@ struct RootView: View {
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
             // `email` 刚进来，`email-name|cover|peek|wrong|busy|wait|sleep`：跳鼠的几种样子。
             case let screen? where screen == "email" || EmailScreenshot.moods.contains(screen): EmailScreenshot(screen: screen)
+            // 注册页甲的几种样子，名字见 `EmailSignUpScreenshot`。
+            case let screen? where EmailSignUpScreenshot.handles(screen): EmailSignUpScreenshot(screen: screen)
             case "main": MainView(translator: screenshotTranslator)
             // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
             case "main-cards": MainView(translator: screenshotTranslator)

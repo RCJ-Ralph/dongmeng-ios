@@ -1,44 +1,49 @@
 #!/usr/bin/env bash
-# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；look：小屏、大屏上键盘弹着时框和键完整，再截几种样子。每条只跑一次。
+# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
+# dim：「登录」键为什么比小样暗。每条只跑一次。
+# 52860728584 的 look 和 dim 两台测试机跑到一半失联，日志一起没了：look 拆成三份，每台少做一点；都等电脑稳了再开模拟器。
 set -uo pipefail
 SCHEME=LiveTrans.xcodeproj/xcshareddata/xcschemes/LiveTrans.xcscheme
 grep -q preferredScreenCaptureFormat "$SCHEME" || perl -pi -e 's/<TestAction\b/<TestAction preferredScreenCaptureFormat = "screenshots"/' "$SCHEME"
 U=$(cat .sim-udid); mkdir -p screenshots results; bad=0
 b() { xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1; }
+if [ "$PART" = dim ]; then
+  # 同一个 App 用启动参数换三种写法，同一屏各拍一次，回来量像素。只改这台测试机上的这一份，只编一次。
+  # new 现在的代码；old 不能点时也用系统的 .plain；free 也是 .plain，只是不告诉系统它不能点。old 暗、free 不暗，就是系统压淡的。
+  E=App/Views/EmailLoginView.swift; cp $E results/EmailLogin.new
+  perl -pi -e 's/if isEnabled \{ Button\(configuration\)/if isEnabled || UserDefaults.standard.string(forKey: "LTDim") != nil { Button(configuration)/; s/\.disabled\(!canSubmit && !busy\)/.disabled(!canSubmit && !busy && UserDefaults.standard.string(forKey: "LTDim") != "free")/' $E
+  diff results/EmailLogin.new $E; [ "$(diff results/EmailLogin.new $E | grep -c '^>')" = 2 ] || { echo "没改成两处"; exit 1; }
+fi
 b || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b; } || { grep "error:" results/build.log | sed "s#$PWD/##" | sort -u | head -60; exit 1; }
-echo "== 编译过了"; grep "warning:" results/build.log | grep -E "Jerboa|LoginField|EmailLogin|LaunchFlow|LaunchStage" | sed "s#$PWD/##" | sort -u | head -20
-xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null
-if [ "$PART" = look ]; then
+echo "== 编译过了"; grep "warning:" results/build.log | grep -E "Jerboa|LoginField|EmailLogin|EmailSignUp|LaunchFlow|LaunchStage" | sed "s#$PWD/##" | sort -u | head -20
+source scripts/ci-watch.sh; settle
+case "$PART" in se|max) ;; *) xcrun simctl boot "$U" 2>/dev/null; xcrun simctl bootstatus "$U" -b >/dev/null;; esac
+if [ "$PART" = dim ]; then
+  APP=build/Build/Products/Debug-iphonesimulator/LiveTrans.app; xcrun simctl install "$U" "$APP"
+  for k in new old free; do
+    xcrun simctl terminate "$U" com.livetrans.ios 2>/dev/null
+    d="$(xcrun simctl get_app_container "$U" com.livetrans.ios data)/tmp/drawn"; rm -f "$d"
+    more=(); [ $k = new ] || more=(-LTDim $k)
+    xcrun simctl launch "$U" com.livetrans.ios -LTScreen email -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN -LTDrawn ${more[@]+"${more[@]}"} >/dev/null
+    for _ in $(seq 1 300); do [ -f "$d" ] && break; sleep 0.2; done; [ -f "$d" ] || { echo "$k 没打开"; bad=1; continue; }; sleep 3
+    xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/dim-$k.png" >/dev/null 2>&1 && echo "截图 $k" || { echo "$k 没拍成"; bad=1; }
+  done
+  watch_end; exit $bad
+fi
+if [ "$PART" = shots ] || [ "$PART" = signshots ]; then
   APP=build/Build/Products/Debug-iphonesimulator/LiveTrans.app; xcrun simctl install "$U" "$APP"
   xcrun simctl status_bar "$U" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
-  for s in welcome email email-name email-cover email-peek email-wrong email-busy email-wait email-sleep email-tail-at-100 email-tail-at-300 email-tail-at-450 email-tail-at-600 email-tail-at-900 email-at-180 email-at-480; do
+  list="welcome email email-name email-cover email-peek email-wrong email-busy email-wait email-sleep email-tail-at-100 email-tail-at-300 email-tail-at-450 email-tail-at-600 email-tail-at-900 email-at-180 email-at-480"
+  [ "$PART" = shots ] || list="signup signup-email signup-typo signup-unfinished signup-unsent signup-code signup-wait signup-offline signup-wrong signup-spent signup-proof signup-proof-wrong signup-password signup-password-wrong signup-split-100 signup-split-200 signup-split-280 signup-split-450"
+  for s in $list; do
     xcrun simctl terminate "$U" com.livetrans.ios 2>/dev/null
     d="$(xcrun simctl get_app_container "$U" com.livetrans.ios data)/tmp/drawn"; rm -f "$d"
     xcrun simctl launch "$U" com.livetrans.ios -LTScreen "$s" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN -LTDrawn >/dev/null
     for _ in $(seq 1 200); do [ -f "$d" ] && break; sleep 0.2; done; sleep 3
-    xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$s.png" >/dev/null 2>&1 && echo "截图 $s"
+    xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$s.png" >/dev/null 2>&1 && echo "截图 $s" || { echo "$s 没拍成"; bad=1; }
   done
+  watch_end; exit $bad
 fi
-if [ "$PART" = dim ]; then
-  # 证实「登录」键为什么比小样暗：只在这台测试机上改这一个文件，同一屏拍三次，回来量像素。
-  # new 现在的代码；old 换回系统的 .plain；free 还是 .plain，只是不再告诉系统它不能点。old 暗、free 不暗，就是系统压淡的。
-  APP=build/Build/Products/Debug-iphonesimulator/LiveTrans.app; E=App/Views/EmailLoginView.swift; cp $E results/EmailLogin.new
-  snap() {
-    xcrun simctl terminate "$U" com.livetrans.ios 2>/dev/null; xcrun simctl install "$U" "$APP" || return 1
-    local d; d="$(xcrun simctl get_app_container "$U" com.livetrans.ios data)/tmp/drawn"; rm -f "$d"
-    xcrun simctl launch "$U" com.livetrans.ios -LTScreen email -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN -LTDrawn >/dev/null
-    for _ in $(seq 1 300); do [ -f "$d" ] && break; sleep 0.2; done; [ -f "$d" ] || return 1; sleep 3
-    xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/dim-$1.png" >/dev/null 2>&1 && echo "截图 $1"
-  }
-  turn() { b || { grep "error:" results/build.log | sort -u | head -20; exit 1; }; snap "$1" || { echo "$1 没拍成"; exit 1; }; }
-  snap new || { echo "new 没拍成"; exit 1; }
-  perl -pi -e 's/\.buttonStyle\(LoginKeyStyle\(\)\)/.buttonStyle(.plain)/' $E; cmp -s $E results/EmailLogin.new && { echo "old 没改成"; exit 1; }
-  diff results/EmailLogin.new $E; cp $E results/EmailLogin.old; turn old
-  perl -pi -e 's/^ +\.disabled\(!canSubmit && !busy\)\n//' $E; cmp -s $E results/EmailLogin.old && { echo "free 没改成"; exit 1; }
-  diff results/EmailLogin.old $E; turn free
-  echo "== 三张都拍了"; exit 0
-fi
-source scripts/ci-watch.sh; settle
 run() { # 名字 手机 哪几条
   local name=$1 u=$2 o=() t; shift 2; for t in "$@"; do o+=("-only-testing:LiveTransUITests/$t"); done
   xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$u" -derivedDataPath build -resultBundlePath "results/$name.xcresult" "${o[@]}" CODE_SIGNING_ALLOWED=NO >> results/test.log 2>&1 || bad=1
@@ -48,20 +53,17 @@ run() { # 名字 手机 哪几条
 want=0
 case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
-pet) want=11; run pet "$U" JerboaUITests;;
-look) want=4
+pet) want=12; run pet "$U" JerboaUITests;;
+signup) want=14; run signup "$U" SignUpUITests;;
+se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
-  xcrun simctl shutdown "$U"
-  for k in "se:iPhone SE (3rd generation)" "max:iPhone 16 Pro Max"; do
-    v=$(xcrun simctl create "pet-${k%%:*}" "${k#*:}" "$RT") || { bad=1; echo "没有 $k"; continue; }
-    xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null
-    echo "== $k" | tee -a results/test.log
-    run "${k%%:*}" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText
-    xcrun simctl shutdown "$v"
-  done;;
+  v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
+  xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null
+  run "$PART" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText \
+    JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole;;
 esac
 watch_end
-grep -hE "^== |^PET|^FELT|^ARRIVE|^KEYS|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-900
+grep -hE "^== |^PET|^SIGNUP|^FELT|^ARRIVE|^KEYS|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-900
 n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; [ "$n" = "$want" ] || bad=1
 rm -rf results/*.xcresult
 exit $bad
