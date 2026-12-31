@@ -19,6 +19,11 @@ public struct TypingRhythm: Equatable, Sendable {
         self.init(characters, wordStarts: Self.wordStarts(text))
     }
 
+    /// 不分词的节奏：字数一样，只是词和词之间不停。分词第一次要从闪存里读词典，整句直接露出来时用不着等它。
+    public init(unsplit text: String) {
+        self.init(Array(text), wordStarts: [])
+    }
+
     /// `wordStarts`：哪几个字是一个词的开头。
     init(_ characters: [Character], wordStarts: Set<Int>) {
         var sum = 0.0, run = 0

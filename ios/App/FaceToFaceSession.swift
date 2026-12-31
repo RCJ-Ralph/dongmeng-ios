@@ -45,6 +45,12 @@ final class FaceToFaceSession {
         var samples = 0
         /// 锁住以后一直没人说话，自己结束的：这一段不用翻。
         var isIdle = false
+        /// 说完那一刻听到了什么：最后一小段声音到了，再定这一轮有没有人说话。每一轮各记各的。
+        var ear: TalkPace?
+        /// 短频快滑过去的：还没听到人说话，先不去连，声音照样录着。见 `TalkTurn.linkAfter`。
+        var waitsForSpeech = false
+        /// 该去连、还没连上。先不去连的不算。
+        var needsLink: Bool { authorization == nil && !waitsForSpeech }
         /// 接着前一段说的：前面已经收到过声音。
         var isRest = false
         /// 什么时候说完的。
@@ -235,11 +241,13 @@ final class FaceToFaceSession {
     private func startInput() {
         microphone.start(onAudio: { [weak self] id, samples, isLast in
             guard let self, let turn = turns[id], !turn.sealed else { return }
-            if !samples.isEmpty {
-                turn.samples += samples.count
-                turn.socket.append(samples)
-                follow(turn, samples)
-            }
+            #if DEBUG || PREVIEW_BYPASS
+            let sound = soundForTest?(samples) ?? samples
+            if countsLinks { soundsForTest[id, default: []] += sound }
+            take(sound, for: turn)
+            #else
+            take(samples, for: turn)
+            #endif
             if isLast { seal(turn) }
         }, onFailure: { [weak self] error in
             guard let self, !stopped else { return }
@@ -256,6 +264,22 @@ final class FaceToFaceSession {
             stop()
             onError?(AppModel.describe(error))
         })
+    }
+
+    private func take(_ samples: [Int16], for turn: Turn) {
+        guard !samples.isEmpty else { return }
+        turn.samples += samples.count
+        turn.socket.append(samples)
+        follow(turn, samples)
+        linkIfDue(turn)
+    }
+
+    /// 滑过去的这一轮听到人说话了，或者录满了：去连，声音从头发。
+    private func linkIfDue(_ turn: Turn) {
+        guard turn.waitsForSpeech, turns[turn.id] === turn,
+              TalkTurn.isWorthLinking(heard: (turn.ear ?? pace).hasSpeech, samples: turn.samples) else { return }
+        turn.waitsForSpeech = false
+        link(turn)
     }
 
     /// 说到一半来电话：已经说的照样翻、照样存，只出文字不念（2026-12-30 Ralph 定）。
@@ -428,11 +452,13 @@ final class FaceToFaceSession {
         let next = makeTurn(side, source: side == .near ? source : target, target: side == .near ? target : source)
         microphone.hand(turn.id, to: next.id)
         recording = next
+        let heard = pace
         pace = TalkPace()
         onCapture?(side)
         yieldIfNeeded()
         revealSoon(next.id)
-        finishInput(turn)
+        finishInput(turn, heard: heard)
+        next.waitsForSpeech = true
         link(next)
     }
 
@@ -447,14 +473,22 @@ final class FaceToFaceSession {
 
     #if DEBUG || PREVIEW_BYPASS
     private var isUnlinked = false
+    /// 界面测试用：把话筒收到的换成定好的声音，模拟器的话筒听到什么说不准。
+    var soundForTest: (([Int16]) -> [Int16])?
+    /// 界面测试用：授权照样申请，连接只记下来，不真的连。
+    private var countsLinks = false
+    private(set) var linksForTest: [(id: UUID, at: Date)] = []
+    /// 每一轮收到了哪些声音。
+    private(set) var soundsForTest: [UUID: [Int16]] = [:]
     #endif
 
     private func link(_ turn: Turn) {
         #if DEBUG || PREVIEW_BYPASS
-        if isUnlinked { return }
+        if isUnlinked, !countsLinks { return }
         #endif
         if let authorization = usableAuthorization {
-            connect(turn, using: authorization)
+            // 还没听到人说话的先不连。授权不够用的照旧马上申请，不等开口。
+            if !turn.waitsForSpeech { connect(turn, using: authorization) }
         } else {
             requestAuthorization()
         }
@@ -463,7 +497,10 @@ final class FaceToFaceSession {
 
     /// 按住、锁住都不限时（2026-12-26 Ralph 定）。说得很久就在停顿的地方换一条连接；锁住以后太久没人说话就结束。
     private func follow(_ turn: Turn, _ samples: [Int16]) {
-        guard recording === turn else { return }
+        guard recording === turn else {
+            _ = turn.ear?.feed(samples, timeLeft: nil)
+            return
+        }
         let left = turn.authorization?.grant.expiresAt?.timeIntervalSinceNow
         let next = pace.feed(samples, timeLeft: left)
         reportEnding(pace.isEnding || lockEnd.isOn)
@@ -493,8 +530,9 @@ final class FaceToFaceSession {
         next.isRest = true
         microphone.hand(turn.id, to: next.id)
         recording = next
+        let heard = pace
         pace.beginSegment()
-        finishInput(turn)
+        finishInput(turn, heard: heard)
         link(next)
     }
 
@@ -536,7 +574,7 @@ final class FaceToFaceSession {
     }
 
     private func reportWaiting() {
-        guard !stopped, turns.values.contains(where: { $0.authorization == nil }) else {
+        guard !stopped, turns.values.contains(where: \.needsLink) else {
             waiting?.cancel()
             waiting = nil
             onWaiting?(false)
@@ -558,13 +596,15 @@ final class FaceToFaceSession {
             return reportEnding(false)
         }
         microphone.end(turn.id)
+        let heard = pace
         clearRecording()
-        finishInput(turn)
+        finishInput(turn, heard: heard)
     }
 
     /// 等最后一帧到了再收尾。
-    private func finishInput(_ turn: Turn) {
+    private func finishInput(_ turn: Turn, heard: TalkPace) {
         turn.waitingForTail = true
+        turn.ear = heard
         turn.endedAt = Date()
         // 切后台或系统音频中断时可能不再收到下一帧。只给这一轮兜底，不阻塞下一次按下。
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak self, weak turn] in
@@ -578,9 +618,21 @@ final class FaceToFaceSession {
         guard turn.waitingForTail, turns[turn.id] === turn else { return }
         turn.waitingForTail = false
         turn.sealed = true
-        // 误碰：收到的声音太短，不送去翻译。
-        if turn.isIdle || !turn.isSaid { complete(turn.id) }
-        else { turn.socket.seal() }
+        // 误碰：收到的声音太短，不送去翻译。短频快滑过去又没说话、还没去连的也一样。
+        if turn.isIdle || !turn.isSaid || turn.waitsForSpeech {
+            complete(turn.id)
+            return returnSpare()
+        }
+        if turn.ear?.hasSpeech == false { giveUpPlace(turn.id) }
+        turn.socket.seal()
+    }
+
+    /// 没听到有人说话：三个点马上收掉，也不挡后面几句念出来。声音照样送去翻，说得很轻的，出了字再显示。
+    private func giveUpPlace(_ id: UUID) {
+        for item in timeline.unheard(id) where !stopped && !isMuted {
+            player.enqueue(item.data, speaker: item.side, line: item.line, turn: item.turn)
+        }
+        onLines?(timeline.shown)
     }
 
     private func clearRecording() {
@@ -609,7 +661,7 @@ final class FaceToFaceSession {
                 let current = Authorization(grant, languages: languages)
                 authorization = current
                 if let previous { retireIfUnused(previous) }
-                for turn in turns.values where turn.authorization == nil {
+                for turn in turns.values where turn.needsLink {
                     connect(turn, using: current)
                 }
                 reportWaiting()
@@ -619,7 +671,7 @@ final class FaceToFaceSession {
                 opening = nil
                 // 服务正在重启：等着的句子声音都还在，隔几秒再申请，和连不上时一样最多等 20 秒。等够了的那句才提示。
                 var delay: TimeInterval?, hasLost = false
-                for turn in turns.values where turn.authorization == nil {
+                for turn in turns.values where turn.needsLink {
                     if TurnRetry.isComingBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
                         delay = min(next, delay ?? next)
                     } else {
@@ -627,7 +679,9 @@ final class FaceToFaceSession {
                         hasLost = true
                     }
                 }
-                if hasLost || delay == nil { onError?(AppModel.describe(error)) }
+                // 只有还没去连的：先不提示，听到人说话会再申请，还不行那时才说。
+                let isEarly = delay == nil && turns.values.contains(where: \.waitsForSpeech)
+                if hasLost || (delay == nil && !isEarly) { onError?(AppModel.describe(error)) }
                 if let delay { requestAuthorization(after: delay) }
             }
         }
@@ -638,13 +692,16 @@ final class FaceToFaceSession {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             // 这一会儿里可能已经申请到了，或者等着的句子都没了。
-            guard let self, !stopped, usableAuthorization == nil, turns.values.contains(where: { $0.authorization == nil }) else { return }
+            guard let self, !stopped, usableAuthorization == nil, turns.values.contains(where: \.needsLink) else { return }
             requestAuthorization()
         }
     }
 
     private func connect(_ turn: Turn, using authorization: Authorization) {
         turn.authorization = authorization
+        #if DEBUG || PREVIEW_BYPASS
+        if countsLinks { return linksForTest.append((id: turn.id, at: Date())) }
+        #endif
         let grant = authorization.grant
         let start = StartMessage(sessionId: grant.sessionId, sourceLanguage: turn.source, targetLanguage: turn.target,
                                  userId: grant.userId, installId: grant.installId)
@@ -758,20 +815,23 @@ final class FaceToFaceSession {
         closedAt = Date()
         closed = done
         guard hasPending else { return finishClosing() }
-        // 备着没用上的授权先还回去，把名额让给下一段。
-        if !turns.values.contains(where: { $0.authorization == nil }) {
-            opening?.cancel()
-            opening = nil
-            if let current = authorization, !turns.values.contains(where: { $0.authorization === current }) {
-                authorization = nil
-                retireIfUnused(current)
-            }
-        }
+        returnSpare()
         hold = BackgroundHold { [weak self] in self?.finishClosing() }
         Task {
             try? await Task.sleep(for: .seconds(TalkTurn.lastWait))
             finishClosing()
         }
+    }
+
+    /// 收尾时，备着没用上的授权先还回去，把名额让给下一段。
+    /// 滑过去还没去连的，最后一小段声音里可能才听到人说话：等它定了去不去连再还，最多 0.35 秒。
+    private func returnSpare() {
+        guard isClosing, !stopped, !turns.values.contains(where: { $0.authorization == nil }) else { return }
+        opening?.cancel()
+        opening = nil
+        guard let current = authorization, !turns.values.contains(where: { $0.authorization === current }) else { return }
+        authorization = nil
+        retireIfUnused(current)
     }
 
     /// 等到了、等够了，或者要给别的让出名额：不再等，断开。
@@ -815,8 +875,9 @@ final class FaceToFaceSession {
     }
 
     /// 测试来电话用（见 `CallCheck`）：开话筒、来文字和译音、说完一轮，走的都是真的那条路，只是不连服务器。
-    func openForTest() {
+    func openForTest(countsLinks: Bool = false) {
         enabled = true
+        self.countsLinks = countsLinks
         isUnlinked = true
         startInput()
     }
@@ -827,6 +888,14 @@ final class FaceToFaceSession {
     }
     var recordingForTest: UUID? { recording?.id }
     func isSealedForTest(_ id: UUID) -> Bool { turns[id]?.sealed == true }
+    func isGoneForTest(_ id: UUID) -> Bool { turns[id] == nil }
+    /// 这一轮连上以后会从头发出去的声音。
+    func packetsForTest(_ id: UUID) -> Data {
+        guard var buffer = turns[id]?.socket.recording() else { return Data() }
+        var data = Data()
+        while let packet = buffer.nextPacket() { data += packet }
+        return data
+    }
     func takeMicrophoneForTest() { reportTaken() }
     func voiceForTest(_ data: Data, id: UUID) { audio(data, id: id) }
     func completeForTest(_ id: UUID) { complete(id) }

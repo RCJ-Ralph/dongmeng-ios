@@ -187,8 +187,6 @@ struct NoticeMoving<Content: View>: View {
 /// 单向的菜单键不给：那边胶囊是从右上角缩放键里出来的，和它不相干。
 struct MenuKeyFace: View {
     var stage: NoticeStage?
-    /// 单向：正和详情键连着，由那一团来画，见 `DetailKey`。
-    var isHidden = false
 
     var body: some View {
         ZStack {
@@ -199,7 +197,7 @@ struct MenuKeyFace: View {
             // 色标挪到 `LT.glassEdgeStops`（数值没变），状态胶囊也用同一套。
             Capsule(style: .circular).strokeBorder(LT.glassEdge, lineWidth: 0.75)
         }
-        .opacity(isHidden || stage?.isJoined == true ? 0 : 1)
+        .opacity(stage?.isJoined == true ? 0 : 1)
         .transaction { $0.animation = nil }
     }
 }
@@ -303,11 +301,6 @@ struct NoticeCapsule: View {
     private struct NudgeKey: Equatable {
         var turn: Int?
         var isOn: Bool
-    }
-
-    /// 拉满了多长：主屏要先知道它会不会碰到详情键。
-    static func fullLength(_ notice: CapsuleNotice, scale: CGFloat, maxLength: CGFloat) -> CGFloat {
-        NoticeFace(notice, scale: scale, maxLength: maxLength).length
     }
 
     private func layout(_ notice: CapsuleNotice) -> NoticeFace {

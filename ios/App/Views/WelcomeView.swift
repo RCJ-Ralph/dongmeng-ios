@@ -129,8 +129,7 @@ struct WelcomeView: View {
         let nonce = AppleNonce.random()
         do {
             guard let token = try await askApple(nonce) else {
-                notice = "Apple 登录没有返回身份信息，请重试"
-                return
+                return refuse("Apple 登录没有返回身份信息，请重试")
             }
             // 标志转起来，等服务器；成功以后由 `LaunchFlow` 接着走。
             stage.beginSignIn()
@@ -148,17 +147,24 @@ struct WelcomeView: View {
             // 换账户的提示上点了「取消」：标志转回来，停在登录页。
             return
         } catch is ASAuthorizationError {
-            notice = "Apple 登录没有完成，请重试"
+            refuse("Apple 登录没有完成，请重试")
         } catch {
-            notice = app.loginMessage(for: error)
+            refuse(app.loginMessage(for: error), isSoft: CloudAPIError.isBusyOrOffline(error))
         }
+    }
+
+    /// 没登录成：说原因，同时震一下，和邮箱那边密码不对是同一种；没网、超时、服务忙轻一点（2026-12-31 Jason 定）。
+    /// 自己点了取消不走这里。在后台等到的不震，回来也不补。
+    private func refuse(_ reason: String, isSoft: Bool = false) {
+        notice = reason
+        if UIApplication.shared.applicationState != .background { Hand.play(.refused, share: isSoft ? HandFeel.softRefusal : 1) }
     }
 
     /// 弹 Apple 的登录框，拿回身份令牌；没给是 nil。
     private func askApple(_ nonce: AppleNonce) async throws -> String? {
         #if DEBUG || PREVIEW_BYPASS
         // 模拟器里登录不了 Apple 账户：连着假服务器时跳过那个框，后面走的都是真的。
-        if TestServer.isOn { return "test-apple" }
+        if TestServer.isOn { return try TestServer.appleToken() }
         #endif
         let authorization = try await appleCoordinator.signIn(hashedNonce: nonce.hashed)
         return (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken.flatMap { String(data: $0, encoding: .utf8) }

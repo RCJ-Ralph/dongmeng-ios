@@ -33,6 +33,8 @@ final class SubscriptionStore: ObservableObject {
 
     @Published private(set) var products: [String: Product] = [:]
     @Published private(set) var status: CloudSubscription = .free
+    /// 查到过没有。没查到时 `status` 只是占着位置，不能当成免费版：付过钱的人会以为没买，再买一次。
+    @Published private(set) var isKnown: Bool
     @Published private(set) var busy = false
     @Published var message: String?
 
@@ -52,6 +54,8 @@ final class SubscriptionStore: ObservableObject {
 
     init(api: CloudAPIClient?) {
         self.api = api
+        // 预览没有服务器可问，给什么就是什么。
+        isKnown = api == nil
     }
 
     /// 截图和预览用：不连 App Store 和后端。
@@ -86,6 +90,7 @@ final class SubscriptionStore: ObservableObject {
         guard let current = try? await api.currentSubscription(), epoch == self.epoch, ticket > shownTicket else { return }
         shownTicket = ticket
         if status != current { status = current }
+        if !isKnown { isKnown = true }
     }
 
     /// 刚交上去的购买带回来的方案：比之前发出去还没回来的查询都新。
@@ -93,7 +98,48 @@ final class SubscriptionStore: ObservableObject {
         statusTicket += 1
         shownTicket = statusTicket
         status = subscription
+        isKnown = true
         onChange?()
+    }
+
+    /// 没查到方案时，免费版那张卡上的键：再查一次。
+    func checkPlan() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        let epoch = self.epoch
+        await refreshStatus()
+        if !isKnown, epoch == self.epoch { message = "暂时查不到你的当前方案，请稍后再试" }
+    }
+
+    /// 付款前：还没查到方案的先查一次。查不到就不付；查出来已经买过的也先停，看清楚了再点。
+    private func canBuy() async -> Bool {
+        guard !isKnown else { return true }
+        let epoch = self.epoch
+        await refreshStatus()
+        guard epoch == self.epoch else { return false }
+        guard isKnown else {
+            message = "暂时查不到你的当前方案。为免重复付费，这次没有购买，请稍后再试"
+            return false
+        }
+        guard status.plan == .free else {
+            message = "你现在已经是 \(status.plan.displayName) 方案。要换方案，请再点一次"
+            return false
+        }
+        return true
+    }
+
+    /// 删除账户前看一眼：Apple 那边还会不会接着扣钱。
+    func deletionCaution() async -> DeletionCaution {
+        if !isKnown { await refreshStatus() }
+        var renews: [Bool?] = []
+        for await entitlement in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = entitlement, transaction.productType == .autoRenewable else { continue }
+            var isRenewing: Bool?
+            if let status = await transaction.subscriptionStatus, case .verified(let info) = status.renewalInfo { isRenewing = info.willAutoRenew }
+            renews.append(isRenewing)
+        }
+        return DeletionCaution(renews: renews, plan: isKnown ? status.plan : nil)
     }
 
     /// 付了钱但没报上去的，再报一次。系统只在打开 App 时重发，打开方案页时也补一次。
@@ -112,6 +158,7 @@ final class SubscriptionStore: ObservableObject {
         submitting = [:]
         userID = nil
         status = .free
+        isKnown = api == nil
         message = nil
     }
 
@@ -133,12 +180,13 @@ final class SubscriptionStore: ObservableObject {
     /// 点了还没有价格的方案：再取一次，还是没有就说明原因。
     func retryProduct(plan: CloudSubscription.Plan, period: Period) async {
         guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        guard await canBuy() else { return }
         #if DEBUG || PREVIEW_BYPASS
         // 模拟器里没有商品：界面测试点一下就当作付完款、后端认了。
         if TestServer.isOn { return show(TestServer.shared.buy(plan)) }
         #endif
-        busy = true
-        defer { busy = false }
         await loadProducts()
         if product(plan: plan, period: period) == nil { message = "暂时拿不到 App Store 的价格，请稍后再试" }
     }
@@ -152,6 +200,7 @@ final class SubscriptionStore: ObservableObject {
         busy = true
         defer { busy = false }
         let epoch = self.epoch
+        guard await canBuy() else { return }
         do {
             // 登录后没取到编号的，付款前先从本机的令牌里读，读不到再问一次；都不行就不付，免得钱付了记不到人。
             if userID == nil, let id = api?.signedInUserID { userID = UUID(uuidString: id) }

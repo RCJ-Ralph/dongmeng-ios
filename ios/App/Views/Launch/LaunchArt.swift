@@ -39,6 +39,8 @@ final class MarkDots: UIView {
     init() {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
+        // 盖满整个登录页，旁白的手指要摸得到底下的键。
+        accessibilityElementsHidden = true
         backgroundColor = .clear
     }
 
@@ -98,17 +100,17 @@ private struct WordArt: View {
     let stage: LaunchStage
 
     var body: some View {
-        let unit = stage.unit, middle = stage.size.height / 2 / unit
+        let unit = stage.unit, middle = stage.size.height / 2 / unit, showsBalls = !stage.isBallAway
         if let word = stage.word {
             Canvas { context, _ in
                 var context = context
                 context.scaleBy(x: unit, y: unit)
-                draw(word, middle: middle, in: context)
+                draw(word, middle: middle, showsBalls: showsBalls, in: context)
             }
         }
     }
 
-    private func draw(_ word: LoginShow.Word, middle: Double, in context: GraphicsContext) {
+    private func draw(_ word: LoginShow.Word, middle: Double, showsBalls: Bool, in context: GraphicsContext) {
         guard word.opacity > 0.001 else { return }
         var layer = context
         layer.opacity = word.opacity
@@ -131,7 +133,7 @@ private struct WordArt: View {
                 layer.fill(letter.applying(place), with: shading)
             }
         }
-        for ball in word.balls { layer.fill(ball) }
+        if showsBalls { for ball in word.balls { layer.fill(ball) } }
     }
 }
 

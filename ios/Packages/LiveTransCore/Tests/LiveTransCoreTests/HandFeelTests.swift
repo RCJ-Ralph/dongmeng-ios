@@ -65,6 +65,23 @@ final class HandFeelTests: XCTestCase {
         XCTAssertLessThan(hardest(.letter) * 0.35, hardest(.dial))
     }
 
+    /// 登录这一路（2026-12-30 Jason 定的数）：每种只有一下短促的，落下最重。退回系统震动时也只有一下，次序一样。
+    func testSignInFeels() {
+        XCTAssertEqual(HandFeel.signedIn.middle, [.tap(0, 0.35, 0.85)])
+        XCTAssertEqual(HandFeel.land.middle, [.tap(0, 0.65, 0.35), .hum(12, 140, 0.28, 0, 0.1)])
+        XCTAssertEqual(HandFeel.refused.middle, [.tap(0, 0.55, 0.08)])
+        XCTAssertEqual([HandFeel.softLanding, HandFeel.softRefusal], [0.75, 0.6])
+        XCTAssertEqual([taps(.signedIn), taps(.key), taps(.refused), taps(.land)], [[0.455], [0.585], [0.715], [0.845]], "从轻到重")
+        let plain = [HandFeel.signedIn, .refused, .land].compactMap { feel -> Double? in
+            switch feel.plain {
+            case .soft(let value), .medium(let value), .heavy(let value), .rigid(let value): value
+            case .success, .warning: nil
+            }
+        }
+        XCTAssertEqual(plain.count, 3, "系统的「成功」「警告」是两下，不能用")
+        XCTAssertEqual(plain, plain.sorted())
+    }
+
     /// 只看短促的那几下多重，四舍五入到千分位。
     private func taps(_ feel: HandFeel) -> [Double] {
         feel.pieces.compactMap { if case let .tap(_, strength, _) = $0 { (strength * 1000).rounded() / 1000 } else { nil } }

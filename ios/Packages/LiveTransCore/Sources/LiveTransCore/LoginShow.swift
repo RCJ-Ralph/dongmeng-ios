@@ -125,7 +125,7 @@ public struct LoginShow: Sendable {
             case press = "按下登录", success = "登录成功", land = "落到话筒"
         }
         public let kind: Kind
-        /// 0 到 1，越大越重。
+        /// 0 到 1，越大越重。登录成功、落到话筒的乘在 `HandFeel` 的力度上。
         public let strength: Double
         let time: Double
     }
@@ -139,6 +139,8 @@ public struct LoginShow: Sendable {
         var hasSucceeded = false
         /// 邮箱登录：成功了才来到这一层，不转圈，37 个点直接弹成橙色的六边形。
         var isDirect = false
+        /// 橙点从跳鼠的尾巴尖飞过来：从哪里起飞。飞到了才算 `start`，后面的时刻都不变。
+        var origin: Ball?
         var collapse: Double?
         var failed: Double?
     }
@@ -160,6 +162,8 @@ public struct LoginShow: Sendable {
     private static let celebrate = 0.8
     /// 邮箱登录的没有「对齐、变橙」那一下，停得短一点。
     private static let directCelebrate = 0.5
+    /// 橙点从跳鼠的尾巴尖飞到正中要多久（小样，2026-12-30）。
+    static let approach = 0.42
 
     // MARK: 字标
 
@@ -235,6 +239,10 @@ public struct LoginShow: Sendable {
     public var isLeaving: Bool { signIn?.hasSucceeded == true }
     /// 是邮箱登录成功后接上来的。
     public var isArriving: Bool { signIn?.isDirect == true }
+    /// 登录成功后，标志已经收成一点。
+    public var hasGathered: Bool { signIn != nil && frame.hop != nil && sinceCollapse >= 0 }
+    /// 橙点从跳鼠的尾巴尖飞过来，还没弹开。
+    public var isApproaching: Bool { signIn.map { $0.origin != nil && clock < $0.start } ?? false }
     /// 主页已经完全接上，这一层可以拿掉。
     public var isOver: Bool {
         if isCalm { return scene == .home || signIn?.hasSucceeded == true }
@@ -329,10 +337,11 @@ public struct LoginShow: Sendable {
     }
 
     /// 用邮箱登录成功了：不转圈，橙点直接弹出来，收拢以后和用 Apple 登录是同一段（画板 EmailNew，2026-12-29）。
-    public mutating func arrive() {
+    /// `origin` 是跳鼠的尾巴尖（画板坐标）：橙点先从那里飞到正中，再弹开（2026-12-30 小样）。
+    public mutating func arrive(from origin: Ball? = nil) {
         guard scene != .home, signIn == nil else { return }
         time = max(time, 1.98)
-        signIn = SignIn(start: clock, done: 0, isDirect: true)
+        signIn = SignIn(start: clock + (origin == nil ? 0 : Self.approach), done: 0, isDirect: true, origin: origin)
         draw()
     }
 
@@ -359,7 +368,7 @@ public struct LoginShow: Sendable {
             stepCalm(dt)
             return
         }
-        let gone = rushed(dt)
+        let gone = rushed(dt), hadRing = frame.ring != nil
         clock += gone
         let q = max(0, time - Self.start), z = q.truncatingRemainder(dividingBy: Self.period)
         stepSignIn()
@@ -379,6 +388,9 @@ public struct LoginShow: Sendable {
         tilt += (tiltGoal - tilt) * (1 - exp(-dt / 0.13))
         if let pulled { pull = pulled } else { pull *= exp(-dt / 0.09) }
         draw()
+        // 登录成功以后橙点碰到话筒：就在画面上开始荡开那一圈的那一帧。快进也会走过这一帧；
+        // `settle()` 把时间直接拨到后面，圈不出来，也就不补。登录着打开的在 `openingTouches`。
+        if signIn != nil, !hadRing, frame.ring != nil { touch(.land, 1) }
     }
 
     /// 快进是走快一点，不是跳过去；到落下那一刻恢复平常的速度。
@@ -410,11 +422,12 @@ public struct LoginShow: Sendable {
             return
         }
         guard let done = now.done else { return }
-        if !now.hasSucceeded, u > done {
+        // 从尾巴尖飞过来的，离开尾巴那一帧就是成功的那一下。
+        if !now.hasSucceeded, u > done || now.origin != nil {
             signIn?.hasSucceeded = true
             if !now.isDirect { ripples.append(Ripple(x: Layout.center, y: layout.mark, time: clock)) }
-            touch(.success, 0.7)
-            touches.append(Touch(kind: .success, strength: 1, time: clock + 0.12))
+            // 橙点放出来的那一帧，只一下（2026-12-30 Jason 定，原来是系统的「成功」两下）。
+            touch(.success, 1)
         }
         if isCalm { return }
         if now.collapse == nil, u - (now.isDirect ? Self.directCelebrate : Self.celebrate) > done { signIn?.collapse = clock }
@@ -426,7 +439,7 @@ public struct LoginShow: Sendable {
     private mutating func openingTouches(from: Double, to: Double) {
         func crosses(_ moment: Double) -> Bool { from < moment && to >= moment }
         if scene == .home {
-            if crosses(2) { touch(.land, 0.55) }
+            if crosses(2) { touch(.land, HandFeel.softLanding) }
         } else if crosses(0.4) {
             touch(.hit, 0.8)
         }
@@ -474,6 +487,7 @@ public struct LoginShow: Sendable {
             if time < 1.6 { next.word = opening(time) }
         } else {
             drawPage(&next)
+            drawApproach(&next)
         }
         let g = sinceCollapse
         if g > 0 { drawHop(g, &next) }
@@ -797,6 +811,22 @@ public struct LoginShow: Sendable {
         }
     }
 
+    /// 橙点从跳鼠的尾巴尖拱着飞到正中，边飞边长大；弹开以后，里圈那一颗长到一样大了才换成它。
+    private func drawApproach(_ next: inout Frame) {
+        guard let now = signIn, let from = now.origin, now.collapse == nil else { return }
+        let u = clock - now.start, full = 13.0
+        if u < 0 {
+            let p = MarkShapes.unit(1 + u / Self.approach), radius = from.radiusX + (full - from.radiusX) * p
+            next.hop = Ball(x: from.x + (Layout.center - from.x) * p, y: from.y + (layout.mark - from.y) * p - 60 * 4 * p * (1 - p),
+                            radiusX: radius, radiusY: radius)
+            return
+        }
+        // 和 `signingIn` 里正中那一颗是同一条弹簧，第一次到 1 之前由它盖着。
+        let i = MarkShapes.spring(u - 0.06, 0.42, 0.74), radius = full + (10.7 - full) * MarkShapes.unit(i)
+        guard u < 0.32, i < 1 else { return }
+        next.hop = Ball(x: Layout.center, y: layout.mark, radiusX: radius, radiusY: radius)
+    }
+
     // MARK: 去主页
 
     /// 点先沉一下，抛出去，越落越快；落到话筒上，荡开一圈。
@@ -838,4 +868,9 @@ public struct LoginShow: Sendable {
                     greeting: 1 - pow(1 - MarkShapes.unit(z / 0.46), 3.2),
                     keys: MarkShapes.unit((z - 0.12) / 0.3))
     }
+}
+
+public extension LoginShow.Ball {
+    /// 一颗圆的。
+    init(x: Double, y: Double, radius: Double) { self.init(x: x, y: y, radiusX: radius, radiusY: radius) }
 }

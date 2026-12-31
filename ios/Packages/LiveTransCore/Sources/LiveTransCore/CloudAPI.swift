@@ -127,13 +127,34 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
     public var operationId: String?
     public var description: String { "\(statusCode) \(code)" }
 
+    public init(statusCode: Int, code: String, operationId: String? = nil) {
+        self.statusCode = statusCode
+        self.code = code
+        self.operationId = operationId
+    }
+
     /// 这一条本身有问题，再推多少次都会被拒绝。云端满了、服务器出错不算。
     public var rejectedOperation: String? {
         [400, 404, 409].contains(statusCode) && code != "history_limit_exceeded" ? operationId : nil
     }
 
+    /// 登录时填的账户或密码不对。没网、超时、服务忙、账户停用都不算。
+    public var isWrongPassword: Bool { code == "invalid_credentials" || code == "unauthorized" }
+
+    /// 没网、超时、服务器忙或点得太频繁：不是这次登录本身被拒绝，报错那一下轻一点（见 `HandFeel.softRefusal`）。
+    public static func isBusyOrOffline(_ error: Error) -> Bool {
+        guard let error = error as? CloudAPIError else { return error is URLError }
+        return error.statusCode == 429 || error.statusCode >= 500
+    }
+
     /// 需要重新登录（refresh token 也失效了）。
     public var requiresLogin: Bool { statusCode == 401 }
+}
+
+/// 验证码发出去了：多久失效，多久以后能重新发。单位是秒。
+public struct EmailCodeTicket: Decodable, Equatable, Sendable {
+    public var expiresIn: Int
+    public var resendAfter: Int
 }
 
 /// 令牌保存位置。App 里用钥匙串实现，测试里用内存实现。
@@ -209,6 +230,8 @@ public actor CloudAPIClient {
     private var rejectsLanguages = false
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
     let device: DeviceReport?
+    /// 每个请求都带的 User-Agent，见 `AppAgent`；nil 时用系统自己的。
+    private let userAgent: String?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
@@ -227,11 +250,13 @@ public actor CloudAPIClient {
         return d
     }()
 
-    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport(), device: DeviceReport? = nil) {
+    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport(), device: DeviceReport? = nil,
+                userAgent: String? = nil) {
         self.baseURL = baseURL
         self.tokens = tokens
         self.transport = transport
         self.device = device
+        self.userAgent = userAgent
     }
 
     /// 翻译服务的 WebSocket 地址：同一主机的 `/ws/translate`。
@@ -254,6 +279,7 @@ public actor CloudAPIClient {
         request.setValue(origin?.string, forHTTPHeaderField: "Origin")
         request.setValue(AgentProtocol.subprotocols(token: token).joined(separator: ", "),
                          forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         return request
     }
 
@@ -297,6 +323,22 @@ public actor CloudAPIClient {
         struct Result: Decodable { let accessToken: String; let refreshToken: String; let created: Bool? }
         let result: Result = try await send("auth/apple", method: "POST", body: Body(identityToken: identityToken, nonce: rawNonce), authorized: false,
                                             headers: device?.headers ?? [:], timeout: Self.signInTimeout)
+        return (AuthTokens(accessToken: result.accessToken, refreshToken: result.refreshToken), result.created ?? false)
+    }
+
+    /// 请服务器把 6 位验证码发到这个邮箱。有没有账户回的都一样。
+    public func requestEmailCode(to email: String) async throws -> EmailCodeTicket {
+        struct Body: Encodable { let email: String }
+        return try await send("auth/email-codes", method: "POST", body: Body(email: email), authorized: false,
+                              headers: device?.headers ?? [:], timeout: Self.signInTimeout)
+    }
+
+    /// 用验证码登录，没有账户就建一个。`password`：老账户的邮箱没验证过时才要补。同 `freshTokens(identifier:password:)`：先不算数。
+    public func freshTokens(email: String, code: String, password: String? = nil) async throws -> (tokens: AuthTokens, created: Bool) {
+        struct Body: Encodable { let email: String; let code: String; let password: String? }
+        struct Result: Decodable { let accessToken: String; let refreshToken: String; let created: Bool? }
+        let result: Result = try await send("auth/email-codes/confirm", method: "POST", body: Body(email: email, code: code, password: password),
+                                            authorized: false, headers: device?.headers ?? [:], timeout: Self.signInTimeout)
         return (AuthTokens(accessToken: result.accessToken, refreshToken: result.refreshToken), result.created ?? false)
     }
 
@@ -510,6 +552,7 @@ public actor CloudAPIClient {
         if let timeout { request.timeoutInterval = timeout }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)

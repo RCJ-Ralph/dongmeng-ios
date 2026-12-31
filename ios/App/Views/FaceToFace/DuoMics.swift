@@ -236,13 +236,17 @@ struct VoiceGlow: ViewModifier {
     }
 
     private struct Tint: View {
-        @State private var isLit = false
+        /// 从亮起来那一刻算起。
+        @State private var since = Date.now
 
+        /// 不用 `SystemLoop`：这一行字滑到顶上会过虚化的着色器，系统画的东西在里面只剩一块占位图；
+        /// 挪到外面画，字虚了蓝光却不虚，对不上。所以留在原处，每秒只画 30 次。
         var body: some View {
-            Rectangle().fill(SwiftUI.Color(hex: 0x7AB8FF))
-                .opacity(isLit ? 1 : 0)
-                .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: isLit)
-                .onAppear { isLit = true }
+            TimelineView(.animation(minimumInterval: VoicePulse.step)) { time in
+                Rectangle().fill(SwiftUI.Color(hex: 0x7AB8FF))
+                    // 句子挪动、换字号时有动画，明暗不跟着它走。
+                    .animation(nil) { $0.opacity(VoicePulse.opacity(at: time.date.timeIntervalSince(since))) }
+            }
         }
     }
 }

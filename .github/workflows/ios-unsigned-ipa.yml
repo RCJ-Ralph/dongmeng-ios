@@ -60,7 +60,7 @@ jobs:
           xcodebuild -project LiveTrans.xcodeproj -scheme LiveTrans \
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/LiveTrans.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO LT_COMMIT=ea2ccea archive
 
       - name: Package and verify the unsigned IPA
         shell: bash
@@ -79,6 +79,7 @@ jobs:
           executable="$staged_app/$($plistbuddy -c 'Print :CFBundleExecutable' "$plist")"
           test "$($plistbuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.livetrans.ios
           test "$($plistbuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")" = iPhoneOS
+          test "$($plistbuddy -c 'Print :LTCommit' "$plist")" = ea2ccea
           test "$(xcrun lipo -archs "$executable")" = arm64
           xcrun vtool -show-build "$executable" | awk '$1 == "platform" && $2 == "IOS" { ios = 1 } END { exit !ios }'
 

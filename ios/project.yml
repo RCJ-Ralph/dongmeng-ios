@@ -14,6 +14,8 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    # 从哪个提交打出来的。打包时传 LT_COMMIT=<提交短号>，不传就是空的。
+    LT_COMMIT: ""
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   LiveTrans:
@@ -54,6 +56,7 @@ targets:
           - NotoSerifSC-Greetings.ttf
         # 后端地址。默认是同事 dongmeng 仓库的调试服务器，正式版改成自己的域名。
         LTAPIBaseURL: $(LT_API_BASE_URL)
+        LTCommit: $(LT_COMMIT)
     entitlements:
       path: App/LiveTrans.entitlements
       properties:
@@ -67,7 +70,10 @@ targets:
       configs:
         # 只给 Debug（模拟器和 CI）打开预览跳过登录。Release 归档不设这项，正式包里没有这段代码。
         Debug:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG PREVIEW_BYPASS
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG PREVIEW_BYPASS PERF_PANEL
+        # 性能小窗只进测试包：打测试包时加 LT_EXTRA_CONDITIONS=PERF_PANEL，不加就没有那段代码。
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(LT_EXTRA_CONDITIONS)
     scheme:
       testTargets:
         - LiveTransUITests

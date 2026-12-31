@@ -252,9 +252,10 @@ final class HandUITests: XCTestCase {
     func testOpeningIsFeltOnce() {
         open(["-skipLogin", "-LTOpening"])
         Thread.sleep(forTimeInterval: 5)
-        let all = beats().map(\.name).filter { $0 != "typing" }
+        let felt = beats().filter { $0.name != "typing" }, all = felt.map(\.name)
         print("HAND 开场：\(all)")
-        XCTAssertEqual(all, ["launch.land"])
+        XCTAssertEqual(all, ["land"])
+        XCTAssertEqual(felt.first?.how, "系统×0.75", "登录着打开，落下轻一点")
     }
 
     /// 打开 App，等橙点落下（要等换语言的，等到换完），再等几秒，看这一路每一下：落下以前的，落下以后的。
@@ -263,19 +264,19 @@ final class HandUITests: XCTestCase {
         let end = Date().addingTimeInterval(30)
         while Date() < end {
             let now = beats().map(\.name)
-            if now.contains("launch.land"), newWords == nil || now.contains("test.words") { break }
+            if now.contains("land"), newWords == nil || now.contains("test.words") { break }
             Thread.sleep(forTimeInterval: 0.2)
         }
         Thread.sleep(forTimeInterval: 5)
         let all = beats()
         let first = all.first?.at ?? 0
         print("HAND 开屏 \(mode) 换语言\(newWords ?? "无")：\(all.map { "\($0.name)@\($0.at - first)" }.joined(separator: " "))")
-        guard let land = all.firstIndex(where: { $0.name == "launch.land" }) else {
+        guard let land = all.firstIndex(where: { $0.name == "land" }) else {
             XCTFail("橙点没落下")
             return ([], [], nil)
         }
         let words = all.firstIndex { $0.name == "test.words" }
-        func names(_ part: ArraySlice<Beat>) -> [String] { part.map(\.name).filter { $0 != "test.words" } }
+        func names(_ part: ArraySlice<Beat>) -> [String] { part.map(\.name).filter { !$0.hasPrefix("test.") } }
         return (names(all[..<land]), names(all[(land + 1)...]), words.map { $0 < land })
     }
 
@@ -285,6 +286,18 @@ final class HandUITests: XCTestCase {
             let felt = opening(mode)
             XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
             XCTAssertEqual(felt.after, [], "\(mode)：落下以后，问候语已经是整句")
+        }
+    }
+
+    /// 系统的分词词典读得很慢时，开屏照样放完：垫在底下的问候语不用在主线程上等它（52840656791 停了一分多钟）。
+    /// 开关让主线程每分一次词停 60 秒；`open` 等主页的 30 秒没有改。
+    func testOpeningDoesNotWaitForTheDictionary() {
+        for mode in ["solo", "face_to_face"] {
+            open(["-skipLogin", "-LTOpening", "-LTStartMode", mode, "-LTWordsWait", "60"])
+            let end = Date().addingTimeInterval(30)
+            while Date() < end, !beats().contains(where: { $0.name == "land" }) { Thread.sleep(forTimeInterval: 0.2) }
+            XCTAssertEqual(beats().map(\.name), ["land"], "\(mode)：橙点要落下，别的都不震")
+            app.terminate()
         }
     }
 
@@ -304,8 +317,15 @@ final class HandUITests: XCTestCase {
             let felt = opening(mode, newWords: "after")
             XCTAssertEqual(felt.wordsFirst, false, "\(mode)：要在落下以后换")
             XCTAssertEqual(felt.before, [], "\(mode)：落下以前")
+            let isTyped = felt.after.count > 2
             XCTAssertGreaterThan(felt.after.count, 2, "\(mode)：落下以后要打字")
             XCTAssertEqual(Set(felt.after), ["typing"], "\(mode)：只有打字")
+            // 上面已经算没过了。再多看 20 秒，只为写明那几个字是晚到还是没到（52860728584 的 extras）。
+            if !isTyped {
+                Thread.sleep(forTimeInterval: 20)
+                let all = beats(), first = all.first?.at ?? 0
+                XCTFail("\(mode) 又看了 20 秒，从 \(first) 起：\(all.map { "\($0.name)@\($0.at - first)@\($0.how)" }.joined(separator: " "))")
+            }
         }
     }
 }

@@ -202,55 +202,71 @@ final class ContinueRecordUITests: XCTestCase {
         XCTAssertEqual(rows.count, 2, "看了一眼，没有多出一条")
     }
 
-    /// 单向：存档里有这一条，菜单键右边就有详情键，圆心隔 56；点开是这条记录，返回回到主屏。新的一段还没存，没有它；面对面也没有。
-    func testDetailKeyOpensTheRecord() {
+    /// 单向点回一条旧记录：菜单键右边没有详情键（2026-12-31 Ralph 拿掉），菜单键还在老地方；
+    /// 详情从菜单「翻译存档」走，点开是这一条，一步步返回能回到主屏，还是这一条。
+    func testRecordDetailsOpenFromTheArchive() {
         let app = openMenuScreen()
         app.buttons["展开海防港 · 进口"].tap()
         settle()
         pick(app, "港口提货")
-        let key = app.buttons["solo.detail"], menu = app.buttons["solo.menu"]
-        waitFor("详情键出来") { key.exists && key.isHittable }
+        let menu = app.buttons["solo.menu"], current = part(app, "solo.current")
+        waitFor("主屏停好") { menu.exists && menu.isHittable && current.exists }
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(app.buttons["solo.detail"].exists, "没有详情键")
+        XCTAssertFalse(app.buttons["这条记录的详情和录音"].exists, "没有详情键")
+        // 原来那枚键的地方现在什么都没有：菜单键右边、和它同一行的键只剩右上角的缩放键。
+        let row = app.buttons.allElementsBoundByIndex.filter { $0.isHittable && abs($0.frame.midY - menu.frame.midY) < 10 }
+        XCTAssertFalse(row.contains { $0.frame.midX > menu.frame.midX + 30 && $0.frame.midX < menu.frame.midX + 90 }, "\(row.map(\.label))")
+        shoot("solo-no-detail")
+        openMenu(app, face: false)
+        part(app, "menu.archive").tap()
+        let day = app.buttons["archive.record"].firstMatch, close = app.buttons["archive.close"], back = app.buttons["archive.record.back"]
+        XCTAssertTrue(day.waitForExistence(timeout: 20), "存档打开，今天有记录")
         settle()
-        XCTAssertEqual(key.frame.midX - menu.frame.midX, 56, accuracy: 1)
-        XCTAssertEqual(key.frame.midY, menu.frame.midY, accuracy: 1)
-        shoot("solo-detail")
-        key.tap()
-        let back = app.buttons["archive.record.back"]
+        let talk = app.buttons.matching(identifier: "archive.record").matching(NSPredicate(format: "label == '港口提货'")).firstMatch
+        XCTAssertTrue(talk.exists, "这一条在今天的列表里")
+        talk.tap()
         XCTAssertTrue(back.waitForExistence(timeout: 20), "打开这条记录")
+        XCTAssertTrue(onScreen(app, "海关最近查得比较严").waitForExistence(timeout: 10), "是这一条")
+        shoot("solo-detail-from-archive")
         settle()
         back.tap()
-        waitFor("回到主屏") { !back.exists && key.exists && key.isHittable }
-        XCTAssertFalse(part(app, "menu.panel").exists, "不是回到菜单")
-        openMenu(app, face: false)
-        app.buttons["menu.new"].tap()
-        XCTAssertTrue(part(app, "menu.panel").waitForNonExistence(timeout: 20))
+        waitFor("回到存档") { !back.exists && close.exists && close.isHittable }
         settle()
-        XCTAssertFalse(key.exists && key.isHittable, "新的一段还没有详情")
-        openMenu(app, face: false)
-        pick(app, "法语")
-        XCTAssertTrue(app.buttons["f2f.mic.near"].waitForExistence(timeout: 10))
-        XCTAssertFalse(key.exists && key.isHittable, "面对面从翻译存档进")
+        close.tap()
+        waitFor("回到菜单") { !close.exists && self.part(app, "menu.panel").exists }
+        let shut = part(app, "menu.close")
+        waitFor("菜单能点") { shut.exists && shut.isHittable }
+        shut.tap()
+        XCTAssertTrue(part(app, "menu.panel").waitForNonExistence(timeout: 20), "菜单收起")
+        waitFor("回到主屏") { menu.exists && menu.isHittable }
+        XCTAssertTrue(current.label.contains("海关最近查得比较严"), "还是这一条：\(current.label)")
     }
 
-    /// 长的状态胶囊展开时详情键让开，胶囊收成圆它就回来；再点开圆，又让开。
-    func testDetailKeyMakesRoomForTheCapsule() {
-        // 有没推上去的句子才算满着；停得久一点，不会还没看就自己收成圆。
-        let app = openMenuScreen(["-LTUnsynced", "126", "-LTCloudFull", "YES", "-LTNoticeIdle", "60"])
+    /// 长的状态胶囊直接展开，不用等谁让开；左边离菜单键至少 12，收成圆，再点开还是一样长。
+    func testLongCapsuleOpensStraightAway() {
+        // 有没推上去的句子才算满着。
+        let app = openMenuScreen(["-LTUnsynced", "126", "-LTCloudFull", "YES"])
         app.buttons["展开海防港 · 进口"].tap()
         settle()
         pick(app, "港口提货")
-        let key = app.buttons["solo.detail"], text = part(app, "capsule.notice.text"), circle = part(app, "capsule.notice.circle")
+        let menu = app.buttons["solo.menu"], text = part(app, "capsule.notice.text"), circle = part(app, "capsule.notice.circle")
         XCTAssertTrue(text.waitForExistence(timeout: 20), "云端历史已满")
         settle()
-        XCTAssertFalse(key.exists && key.isHittable, "胶囊展开着，详情键融回菜单键")
-        shoot("solo-detail-away")
+        XCTAssertFalse(app.buttons["solo.detail"].exists, "没有详情键")
+        let long = part(app, "capsule.notice.text").frame
+        XCTAssertGreaterThanOrEqual(long.minX, menu.frame.maxX + 11, "左边离菜单键 12")
+        XCTAssertLessThan(long.minX, menu.frame.midX + 56 + 22 + 8, "长到原来那枚键的地方，才是要看的那种长胶囊")
+        shoot("solo-long-capsule")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         XCTAssertTrue(circle.waitForExistence(timeout: 10), "点别处，胶囊收成圆")
-        waitFor("详情键回来") { key.exists && key.isHittable }
-        shoot("solo-detail-back")
-        circle.tap()
-        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        waitFor("菜单键没跟着变") { menu.exists && menu.isHittable }
+        shoot("solo-long-capsule-shut")
         settle()
-        XCTAssertFalse(key.exists && key.isHittable, "又让开")
+        circle.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "再点开")
+        settle()
+        XCTAssertEqual(text.frame.minX, long.minX, accuracy: 1, "一样长")
+        XCTAssertEqual(text.frame.width, long.width, accuracy: 1, "一样长")
     }
 }

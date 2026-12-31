@@ -107,7 +107,7 @@ final class SwitchAccountUITests: XCTestCase {
         XCTAssertEqual(app.alerts.count, 0, "取消不是出错")
         if byEmail {
             let key = app.buttons["登录"]
-            XCTAssertTrue(key.isEnabled, "填好的还在，能再点")
+            XCTAssertTrue(key.isEnabled && key.value as? String != "正在登录", "填好的还在，能再点")
             key.tap()
         } else {
             let key = app.buttons["通过 Apple 继续"]
@@ -295,7 +295,8 @@ final class SwitchAccountUITests: XCTestCase {
             signIn(byEmail: true)
             XCTAssertTrue(app.staticTexts[right].waitForExistence(timeout: 20), "\(kind)：邮箱登录没成功要说")
             XCTAssertFalse(app.staticTexts[wrong].exists)
-            XCTAssertTrue(app.buttons["登录"].isEnabled, "还能再点")
+            let key = app.buttons["登录"]
+            XCTAssertTrue(key.isEnabled && key.value as? String != "正在登录", "还能再点")
             app.terminate()
         }
     }

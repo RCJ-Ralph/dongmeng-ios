@@ -152,6 +152,38 @@ final class CloudAPIClientTests: XCTestCase {
 
     let base = URL(string: "https://api.example.com")!
 
+    /// 发往 Cloud 的请求（登录、查询、换令牌、换完再试）和连 Agent 的，都说自己是哪个 App、哪个版本。
+    func testEveryRequestSaysWhichAppSentIt() async throws {
+        let agent = AppAgent.value(version: "0.1.0", commit: "ba9a8ec", system: "26.1")
+        XCTAssertEqual(agent, "LiveTrans/0.1.0+ba9a8ec (iOS 26.1)")
+        let tokens = #"{"access_token":"a1","refresh_token":"r1"}"#
+        let transport = FakeTransport([(200, tokens), (401, #"{"error":"unauthorized"}"#), (200, tokens), (200, #"{"devices":[]}"#)])
+        let client = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(), transport: transport,
+                                    device: DeviceReport(installId: "i1", platform: "ios", model: "iPhone 16 Pro"), userAgent: agent)
+        try await client.login(identifier: "jason", password: "pw")
+        _ = try await client.devices()
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.lastPathComponent }, ["login", "devices", "refresh", "devices"])
+        for request in transport.requests + [client.translationSocketRequest(token: "test-token")] {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), agent, request.url?.path ?? "")
+        }
+    }
+
+    /// 后端认的样子：字母、数字和 . + _ -，最长 32 个字符；短号拿不到就只写版本。
+    func testAppAgentKeepsToWhatTheBackendReads() {
+        func name(_ version: String?, _ commit: String?, _ system: String = "26.1") -> String {
+            AppAgent.value(version: version, commit: commit, system: system)
+        }
+        for missing in [nil, "", "$(LT_COMMIT)", "ba9", "ba9a8ec dirty"] as [String?] {
+            XCTAssertEqual(name("0.1.0", missing), "LiveTrans/0.1.0 (iOS 26.1)", missing ?? "nil")
+        }
+        XCTAssertEqual(name("0.1.0", "ba9a8ec", "17.0.1"), "LiveTrans/0.1.0+ba9a8ec (iOS 17.0.1)")
+        XCTAssertEqual(name(nil, "ba9a8ec"), "LiveTrans/0+ba9a8ec (iOS 26.1)")
+        XCTAssertEqual(name("-1.0 测试\n", nil), "LiveTrans/1.0 (iOS 26.1)")
+        XCTAssertEqual(name(String(repeating: "1", count: 40), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 32)) (iOS 26.1)")
+        XCTAssertEqual(name(String(repeating: "1", count: 24), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 24))+ba9a8ec (iOS 26.1)")
+        XCTAssertEqual(name(String(repeating: "1", count: 25), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 25)) (iOS 26.1)")
+    }
+
     func testLoginStoresTokens() async throws {
         let store = InMemoryTokenStore()
         let transport = FakeTransport([(200, #"{"access_token":"a1","refresh_token":"r1"}"#)])
@@ -184,6 +216,41 @@ final class CloudAPIClientTests: XCTestCase {
         XCTAssertEqual(store.read(), old, "本机存着的一直没动")
         await client.keep(email)
         XCTAssertEqual(store.read(), email)
+    }
+
+    /// 用邮箱验证码登录的两个接口（后端交接 A9）：发到哪、带什么；令牌先不存；不够的、不对的照服务器说的抛出来。
+    func testEmailCodes() async throws {
+        let store = InMemoryTokenStore(nil)
+        let transport = FakeTransport([(202, #"{"expires_in":600,"resend_after":60}"#), (409, #"{"error":"password_required"}"#),
+                                       (200, #"{"access_token":"a1","refresh_token":"r1","created":true}"#), (400, #"{"error":"invalid_email_code"}"#)])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        func sent(_ index: Int) throws -> [String: String]? {
+            try JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests[index].httpBody)) as? [String: String]
+        }
+        let ticket = try await client.requestEmailCode(to: "anna@example.com")
+        XCTAssertEqual(ticket, EmailCodeTicket(expiresIn: 600, resendAfter: 60))
+        XCTAssertEqual(transport.requests[0].url?.path, "/api/v1/auth/email-codes")
+        XCTAssertEqual(try sent(0), ["email": "anna@example.com"])
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "123456")
+            XCTFail("要补密码")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "password_required") }
+        XCTAssertEqual(transport.requests[1].url?.path, "/api/v1/auth/email-codes/confirm")
+        XCTAssertEqual(try sent(1), ["email": "anna@example.com", "code": "123456"], "没有密码就不带这一项")
+        let fresh = try await client.freshTokens(email: "anna@example.com", code: "123456", password: "pw")
+        XCTAssertEqual(try sent(2), ["email": "anna@example.com", "code": "123456", "password": "pw"])
+        XCTAssertEqual(fresh.tokens, AuthTokens(accessToken: "a1", refreshToken: "r1"))
+        XCTAssertTrue(fresh.created)
+        XCTAssertNil(store.read(), "换账户要先问，先不存")
+        do {
+            _ = try await client.freshTokens(email: "anna@example.com", code: "000000")
+            XCTFail("不对")
+        } catch let error as CloudAPIError { XCTAssertEqual(error.code, "invalid_email_code") }
+        for request in transport.requests {
+            XCTAssertEqual(request.timeoutInterval, 20)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.url?.query, "邮箱、验证码不进网址")
+        }
     }
 
     func testCreatesSessionAndDecodesGrant() async throws {

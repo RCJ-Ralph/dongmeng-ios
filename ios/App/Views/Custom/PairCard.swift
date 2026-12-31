@@ -31,8 +31,8 @@ struct PairCard: View {
                 .fill(Color(hex: palette.paper))
                 .shadow(color: .black.opacity(depth.near.0), radius: depth.near.1 * u, y: depth.near.2 * u)
                 .shadow(color: .black.opacity(depth.far.0), radius: depth.far.1 * u, y: depth.far.2 * u)
-            // 卡片的厚度：底边一线灰。
-            CardShape().fill(Color(hex: 0x9D988C)).offset(y: 1.3 * u)
+            // 卡片的厚度：底边一线，这张卡自己的颜色压暗一半。
+            CardShape().fill(Color(hex: (palette.paper >> 1) & 0x7F7F7F)).offset(y: 1.3 * u)
             CardShape().fill(Color(hex: palette.paper))
             CardPicture(language: language, isDefault: isDefault, writesIn: writesIn)
             CardNames(pair: pair, isDefault: isDefault)

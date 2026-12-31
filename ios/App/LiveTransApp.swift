@@ -130,7 +130,10 @@ struct RootView: View {
             switch forcedScreen {
             case "welcome": LaunchFlow(isLoggedIn: false)
             case let screen? where LaunchScreenshot.handles(screen): LaunchScreenshot(screen: screen, translator: screenshotTranslator)
-            case "email": EmailLoginView()
+            // `email` 刚进来，`email-name|cover|peek|wrong|busy|wait|sleep`：跳鼠的几种样子。
+            case let screen? where screen == "email" || EmailScreenshot.moods.contains(screen): EmailScreenshot(screen: screen)
+            // 注册页甲的几种样子，名字见 `EmailSignUpScreenshot`。
+            case let screen? where EmailSignUpScreenshot.handles(screen): EmailSignUpScreenshot(screen: screen)
             case "main": MainView(translator: screenshotTranslator)
             // `main-cards`、`main-f2f-cards`：主页带着胶囊，几张用 `-LTCards` 给。
             case "main-cards": MainView(translator: screenshotTranslator)
@@ -233,6 +236,9 @@ struct RootView: View {
         .onAppear {
             LaunchScreen.markDrawn()
             LaunchScreen.scrollIfAsked()
+            #if PERF_PANEL
+            PerfPanel.shared.apply()
+            #endif
         }
         .task { await app.refreshPlanTable() }
         // 登录后取价格和当前订阅，并开始监听续订等外部交易。

@@ -40,6 +40,34 @@ final class ModeSwitchTests: XCTestCase {
         }
     }
 
+    /// 垫在开屏底下的问候语先不分词、后换上真正的节奏：露出来的字数一个不差，换完以后每一步都和一开始就分好的一样。
+    func testSplittingLaterChangesNothingOnScreen() {
+        let words = ["早上好，今天想说点什么？", "Good morning. Ready to talk?", "おはようございます", "สวัสดีตอนเช้า"]
+        for text in words {
+            let split = TypingRhythm(text), rough = TypingRhythm(unsplit: text)
+            XCTAssertEqual(rough.count, split.count, text)
+            XCTAssertEqual(rough.quiet, split.quiet, text)
+        }
+        for isFace in [false, true] {
+            var late = ModeSwitch(isFace: isFace), early = ModeSwitch(isFace: isFace)
+            for (place, text) in zip(Place.allCases, words) {
+                late.say(TypingRhythm(unsplit: text), at: place, types: false)
+                early.say(TypingRhythm(text), at: place, types: false)
+            }
+            XCTAssertEqual(Place.allCases.map { late.letters($0, in: scene) }, Place.allCases.map { early.letters($0, in: scene) })
+            for (place, text) in zip(Place.allCases, words) { late.say(TypingRhythm(text), at: place, types: false) }
+            for value in [!isFace, isFace] {
+                late.turn(toFace: value, in: scene)
+                early.turn(toFace: value, in: scene)
+                for step in 0..<180 {
+                    _ = late.step(1.0 / 60, in: scene)
+                    _ = early.step(1.0 / 60, in: scene)
+                    XCTAssertEqual(late, early, "切到 \(value ? "面对面" : "单向")，第 \(step) 帧")
+                }
+            }
+        }
+    }
+
     func testDeletingFollowsTheBoard() {
         let expected: [(TypingRhythm, [Double])] = [
             (Self.chinese, [0, 0.07406, 0.12983, 0.1876, 0.24773, 0.31075, 0.37743, 0.449, 0.52774, 0.619, 0.76, 0.98, 1]),

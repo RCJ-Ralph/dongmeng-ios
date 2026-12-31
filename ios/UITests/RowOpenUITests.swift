@@ -230,6 +230,41 @@ final class RowOpenUITests: XCTestCase {
         }
     }
 
+    /// 录音详情里的「删除整段，分段留着」：没有再问一次，也撤不回来。App 卡住时从它上面划过去，横着竖着都不能删；真的点一下才删，分段还在。
+    func testALateSwipeDoesNotDeleteTheJoinedRecording() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "archive-record", "-LTTakes", "YES", "-LTHoldStall", "1.5", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let join = app.buttons["archive.takes.join"], remove = app.buttons["archive.takes.remove"], whole = app.buttons["archive.take.all"]
+        func show(_ key: XCUIElement) {
+            for _ in 0..<4 where !key.isHittable {
+                app.swipeUp(velocity: .slow)
+                Thread.sleep(forTimeInterval: 3)
+            }
+            XCTAssertTrue(key.isHittable, "\(key) 点得到")
+        }
+        XCTAssertTrue(join.waitForExistence(timeout: 30), "有两段，能合成")
+        // 两段都压好了才能合成。
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in join.isEnabled }, object: nil)
+        XCTAssertTrue(XCTWaiter().wait(for: [ready], timeout: 60) == .completed || join.isEnabled, "两段都压好了")
+        show(join)
+        join.tap()
+        XCTAssertTrue(whole.waitForExistence(timeout: 60), "拼好了整段")
+        for way in [CGVector(dx: 40, dy: 0), CGVector(dx: 0, dy: -40)] {
+            Thread.sleep(forTimeInterval: 2)
+            show(remove)
+            let from = remove.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            from.press(forDuration: 0, thenDragTo: from.withOffset(way), withVelocity: 1_500, thenHoldForDuration: 0)
+            Thread.sleep(forTimeInterval: 4)
+            XCTAssertTrue(whole.exists && remove.exists, "划 (\(Int(way.dx)), \(Int(way.dy)))：整段还在")
+        }
+        show(remove)
+        remove.tap()
+        XCTAssertTrue(whole.waitForNonExistence(timeout: 20), "真的点一下才删")
+        XCTAssertTrue(app.buttons["archive.take.1"].exists && app.buttons["archive.take.2"].exists, "分段都还在")
+    }
+
     /// 进来的途中又点另一行：还是那一页，只进一次。
     func testTwoRowsOpenOnePage() {
         let app = open(["-LTEdgeSlow", "50"] + Self.patient), rows = app.buttons.matching(identifier: "menu.projectHeader")

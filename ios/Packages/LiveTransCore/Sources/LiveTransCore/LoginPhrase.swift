@@ -37,6 +37,9 @@ public struct LoginPhrase: Equatable, Sendable {
         .init("sv", "Förstå alla"), .init("cs", "Rozumět", "každému"), .init("lo", "ເຂົ້າໃຈທຸກຄົນ"),
     ]
 
+    /// 登录着打开时用的：开场不打字，用不着那 27 句，也就不用给它们分词。
+    public static let unused: [LoginPhrase] = [.init("en", "Understand", "everyone", rhythm: TypingRhythm(unsplit: "Understand everyone"))]
+
     /// 播放顺序：手机的语言、英语、中文，再按人数往下排。`phone` 是系统语言，例如 `pt-BR`。
     public static func order(phone: String) -> [LoginPhrase] { order(phone: phone, in: bySpeakers) }
 

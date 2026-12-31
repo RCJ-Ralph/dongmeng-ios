@@ -411,6 +411,10 @@ final class CapsuleBand: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if DEBUG
+        // 只给界面测试用：手机忙的时候，整个滑动可能只在松手里才有。光让 App 卡住，系统不一定这样送。
+        if UserDefaults.standard.bool(forKey: "LTLateMoves") { return }
+        #endif
         if let touch = touches.first { stage.touchMoved(spot(touch), at: touch.timestamp) }
     }
 

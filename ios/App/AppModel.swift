@@ -122,7 +122,7 @@ final class AppModel: ObservableObject {
         #if DEBUG || PREVIEW_BYPASS
         if TestServer.isOn {
             let store = TestServer.openStore()
-            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared)
+            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared, userAgent: DeviceIdentity.userAgent)
             isLoggedIn = store.read() != nil
             if !TestServer.isReopened {
                 UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
@@ -135,7 +135,8 @@ final class AppModel: ObservableObject {
         }
         #endif
         let store = KeychainTokenStore()
-        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId))
+        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId),
+                             userAgent: DeviceIdentity.userAgent)
         isLoggedIn = store.read() != nil
         #if DEBUG || PREVIEW_BYPASS
         if ProcessInfo.processInfo.arguments.contains("-skipLogin") {
@@ -208,6 +209,15 @@ final class AppModel: ObservableObject {
 
     func signInWithApple(identityToken: String, nonce: AppleNonce) async throws {
         let fresh = try await api.freshAppleTokens(identityToken: identityToken, rawNonce: nonce.raw)
+        try await finishLogin(fresh.tokens)
+    }
+
+    /// 把 6 位验证码发到这个邮箱。
+    func sendEmailCode(to email: String) async throws -> EmailCodeTicket { try await api.requestEmailCode(to: email) }
+
+    /// 用邮箱验证码登录，没有账户的自动创建。`password`：以前用密码注册过、邮箱没验证过的，补一次。
+    func signIn(email: String, code: String, password: String?) async throws {
+        let fresh = try await api.freshTokens(email: email, code: code, password: password)
         try await finishLogin(fresh.tokens)
     }
 

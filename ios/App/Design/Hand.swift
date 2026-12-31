@@ -9,8 +9,8 @@ import LiveTransCore
 /// 手机能放一小段的用 Core Haptics；放不了、引擎还没醒的时候用系统震动顶上，不会一下都没有。
 /// 只在主线程叫。
 enum Hand {
-    /// 震一下。
-    static func play(_ feel: HandFeel) { MainActor.assumeIsolated { HandPlayer.shared.play(feel) } }
+    /// 震一下。`share`：乘在原来的力度上。
+    static func play(_ feel: HandFeel, share: Double = 1) { MainActor.assumeIsolated { HandPlayer.shared.play(feel, share: share) } }
 
     /// 过了一格：转得越快越轻，每秒最多 25 下。
     static func tick(_ feel: HandFeel = .dial) { MainActor.assumeIsolated { HandPlayer.shared.tick(feel) } }
@@ -148,6 +148,8 @@ struct FeltStyle<Base: ButtonStyle>: ButtonStyle {
         }
         state = .on
         for feel in HandFeel.allCases { _ = players(feel) }
+        // 要和画面对上的，轻的那份也先做好。
+        _ = players(.land, share: HandFeel.softLanding)
         rest()
     }
 
@@ -227,14 +229,16 @@ struct FeltStyle<Base: ButtonStyle>: ButtonStyle {
 
     func tick(_ feel: HandFeel) {
         guard let share = pace.pass(at: CACurrentMediaTime()) else { return note("\(feel.rawValue).skip", "-") }
-        play(feel, share: share)
+        play(feel, share: share, isTick: true)
     }
 
-    func play(_ feel: HandFeel, share: Double = 1) {
+    func play(_ feel: HandFeel, share: Double = 1, isTick: Bool = false) {
         wake()
-        if start(feel, share) { return note(feel.rawValue, "引擎") }
+        // 记录里只写定好的轻重，转盘那种越转越轻的不写。
+        let weight = isTick || share == 1 ? "" : "×\(share)"
+        if start(feel, share) { return note(feel.rawValue, "引擎" + weight) }
         strike(feel.plain, share: share)
-        note(feel.rawValue, "系统")
+        note(feel.rawValue, "系统" + weight)
     }
 
     func strike(_ plain: HandFeel.Plain, as name: String) {
