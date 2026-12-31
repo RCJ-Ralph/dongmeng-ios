@@ -265,7 +265,16 @@ final class SignUpUITests: XCTestCase {
         shot(app, "signup-proof-wrong")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         password.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertFalse(app.staticTexts["密码不对"].exists, "一改就收")
+        // 当场没收就记下来：之后几秒有没有自己收、框里的字变没变。记完照样算没过。
+        let isStillWrong = app.staticTexts["密码不对"].exists
+        if isStillWrong {
+            let since = Date()
+            print("SIGNUP 没有马上收：框里 \((password.value as? String)?.count ?? -1) 个字，小眼睛 \(app.buttons["显示密码"].exists)")
+            shot(app, "signup-proof-stuck")
+            let isGone = app.staticTexts["密码不对"].waitForNonExistence(timeout: 5)
+            print("SIGNUP 后来\(isGone ? "收了" : "一直没收")：\(Int(Date().timeIntervalSince(since) * 1000)) 毫秒，框里 \((password.value as? String)?.count ?? -1) 个字")
+        }
+        XCTAssertFalse(isStillWrong, "一改就收")
         password.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "hello777")
         next.tap()
         isHome(app)

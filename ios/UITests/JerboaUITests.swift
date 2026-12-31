@@ -49,9 +49,21 @@ final class JerboaUITests: XCTestCase {
         waitForLoginPage(app, email, limit: 20)
         email.tap()
         XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 10))
-        wait("键盘弹出来") { app.keyboards.firstMatch.exists }
+        waitForKeyboard(app)
         wait("橙点落到尾巴上") { self.pet(app).ball == "尾巴" }
         XCTAssertEqual(pet(app).mood, "看着")
+    }
+
+    /// 等键盘弹出来，和 `wait` 一样最多 20 秒。等不到时把画面、光标在不在框里记下来（52942966435 出过一次），照样算没过。
+    private func waitForKeyboard(_ app: XCUIApplication) {
+        let end = Date().addingTimeInterval(20)
+        while Date() < end {
+            if app.keyboards.firstMatch.exists { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        shot(app, "pet-no-keyboard")
+        let field = app.textFields["邮箱或用户名"]
+        XCTFail("等不到：键盘弹出来。框还在 \(field.exists)；\(part(app, "debug.page").value as? String ?? "没有 debug.page")")
     }
 
     private func fill(_ app: XCUIApplication) {
