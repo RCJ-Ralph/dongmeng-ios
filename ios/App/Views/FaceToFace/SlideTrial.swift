@@ -136,9 +136,13 @@ enum SlideTrial: String {
             parts.append(String(format: "%.0f,%.0f,%.0f,%.0f,%.0f", (spot.time - first.time) * 1000, (spot.finger - first.finger) * 10, (spot.text - first.text) * 10,
                                 spot.sink * 100, spot.focus * 100))
         }
-        let sums = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, pace, lineTurned]
-        text = "\(held.count) " + sums.map { String(format: "%.3f", $0) }.joined(separator: " ") + "\n" + parts.joined(separator: " ")
-            + "\n看的那句：" + line.map { String(format: "%.0f", Double($0 - line[0]) * 10) }.joined(separator: " ")
+        let sums: [CGFloat] = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, CGFloat(pace), lineTurned]
+        // 分开写：连成一句，编译器推不出来（52996257156）。
+        let total: String = sums.map { String(format: "%.3f", Double($0)) }.joined(separator: " ")
+        let each: String = parts.joined(separator: " ")
+        let origin: CGFloat = line.first ?? 0
+        let moves: [String] = line.map { (y: CGFloat) -> String in String(format: "%.0f", Double(y - origin) * 10) }
+        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))"
     }
 }
 
