@@ -68,6 +68,7 @@ voice) want=7  # 面对面按着不说话、来回滑、滑过去什么时候连
   E=EchoCheckUITests; run voice "$U" $E/testSilentTalksLeaveNoDots $E/testSlidingBackAndForthInSilence $E/testSlidingLinksOnlyForSpeech $E/testPressingWithEchoCancelling $E/testSpeechWaitsWithoutEchoCancelling \
     $E/testWhatWasSaidBeforeACallIsKept $E/testLateSpeechAfterACallIsDropped;;
 late) want=1; run late "$U" LoginPageProbeUITests;;
+finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那一刻，手指点不点得动；只查原因，不进 13 份
 se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
   v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
