@@ -30,9 +30,11 @@ enum SlideTrial: String {
         var sink: CGFloat
         var focus: CGFloat
         var time: CFTimeInterval
+        /// 松手以后每句的顶上在屏幕哪里。换大字时上面的句子变矮，整块字幕跟着挪，正在看的那句其实没动，只看 `text` 会当成来回。
+        var lines: [UUID: CGFloat] = [:]
 
         func isSamePlace(as other: Spot) -> Bool {
-            finger == other.finger && text == other.text && sink == other.sink && focus == other.focus
+            finger == other.finger && text == other.text && sink == other.sink && focus == other.focus && lines == other.lines
         }
     }
 
@@ -42,13 +44,18 @@ enum SlideTrial: String {
     @ObservationIgnored private var lifted: Int?
     @ObservationIgnored private weak var view: UIScrollView?
     @ObservationIgnored private var state: (() -> (CGFloat, CGFloat))?
+    @ObservationIgnored private var lines: (() -> [UUID: CGFloat])?
+    @ObservationIgnored private var reading: (() -> UUID?)?
     @ObservationIgnored private var observer: CFRunLoopObserver?
     @ObservationIgnored private var end: Task<Void, Never>?
 
-    func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat)) {
+    /// `lines`：每句在滚动内容里的位置；`reading`：停下来看的是哪句。
+    func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat), lines: @escaping () -> [UUID: CGFloat], reading: @escaping () -> UUID?) {
         finish()
         self.view = view
         self.state = state
+        self.lines = lines
+        self.reading = reading
         spots = []
         lifted = nil
         text = ""
@@ -65,6 +72,7 @@ enum SlideTrial: String {
     func lift() {
         guard observer != nil, lifted == nil else { return }
         lifted = spots.count
+        if !spots.isEmpty { spots[spots.count - 1].lines = placed(at: spots[spots.count - 1].text) }
         end = Task { @MainActor [weak self] in
             // 底栏、中线都到头，字也不滑了，再没有新的一帧，才算停稳。
             let limit = CACurrentMediaTime() + 10
@@ -82,11 +90,15 @@ enum SlideTrial: String {
         return atEnds && !view.isDecelerating && CACurrentMediaTime() - last.time > 0.8
     }
 
+    private func placed(at text: CGFloat) -> [UUID: CGFloat] { (lines?() ?? [:]).mapValues { $0 + text } }
+
     private func note() {
         guard let view, let state else { return }
         let (sink, focus) = state()
         let finger = lifted == nil ? view.panGestureRecognizer.translation(in: nil).y : spots.last?.finger ?? 0
-        let spot = Spot(finger: finger, text: view.convert(CGPoint.zero, to: nil).y, sink: sink, focus: focus, time: CACurrentMediaTime())
+        let text = view.convert(CGPoint.zero, to: nil).y
+        // 按着的时候不量每一句，免得量法自己拖慢画面。
+        let spot = Spot(finger: finger, text: text, sink: sink, focus: focus, time: CACurrentMediaTime(), lines: lifted == nil ? [:] : placed(at: text))
         if spots.last.map({ $0.isSamePlace(as: spot) }) != true { spots.append(spot) }
     }
 
@@ -107,6 +119,14 @@ enum SlideTrial: String {
         let after = spots.suffix(from: max(0, held.count - 1))
         let path = zip(after.dropFirst(), after).map { abs($0.text - $1.text) }.reduce(0, +)
         let turned = path - abs(still.text - last.text)
+        // 停下来看的那一句，在屏幕上来回走了多少；人眼看到的是这个。
+        let id = reading?()
+        let line: [CGFloat] = after.compactMap { spot in id.flatMap { spot.lines[$0] } }
+        var lineTurned: CGFloat = -1
+        if let from = line.first, let to = line.last, line.count > 1 {
+            let walked: CGFloat = zip(line.dropFirst(), line).map { abs($0 - $1) }.reduce(0, +)
+            lineTurned = walked - abs(to - from)
+        }
         // 按着的时候相邻两帧隔多久，取中间那个。
         let waits = zip(held.dropFirst(), held).map { $0.time - $1.time }.sorted()
         let pace = waits.isEmpty ? 0 : waits[waits.count / 2] * 1000
@@ -116,8 +136,9 @@ enum SlideTrial: String {
             parts.append(String(format: "%.0f,%.0f,%.0f,%.0f,%.0f", (spot.time - first.time) * 1000, (spot.finger - first.finger) * 10, (spot.text - first.text) * 10,
                                 spot.sink * 100, spot.focus * 100))
         }
-        let sums = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, pace]
+        let sums = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, pace, lineTurned]
         text = "\(held.count) " + sums.map { String(format: "%.3f", $0) }.joined(separator: " ") + "\n" + parts.joined(separator: " ")
+            + "\n看的那句：" + line.map { String(format: "%.0f", Double($0 - line[0]) * 10) }.joined(separator: " ")
     }
 }
 

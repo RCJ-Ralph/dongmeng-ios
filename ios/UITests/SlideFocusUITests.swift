@@ -5,10 +5,10 @@ import XCTest
 final class SlideFocusUITests: XCTestCase {
     /// `worst`：按着的时候字幕和手指最多差多少；`jump`：相邻两次之间一下跳了多少。
     /// `held…`：抬手那一刻；`last…`：抬手以后全停稳。1 是收完、中线到底。
-    /// `turned`：抬手以后字来回走了多少；`pace`：按着时相邻两帧隔几毫秒。这两个只印出来，不判。
+    /// `turned`：抬手以后整块字来回走了多少；`lineTurned`：停下来看的那一句来回走了多少，-1 是没量到；`pace`：按着时相邻两帧隔几毫秒。这三个只印出来，不判。
     private struct Trace {
         var count = 0.0, worst = 0.0, jump = 0.0, finger = 0.0, text = 0.0
-        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0, turned = 0.0, pace = 0.0
+        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0, turned = 0.0, pace = 0.0, lineTurned = 0.0
     }
 
     private func open(_ mode: String) -> XCUIApplication {
@@ -42,20 +42,21 @@ final class SlideFocusUITests: XCTestCase {
         picture.lifetime = .keepAlways
         add(picture)
         let parts = (text.split(separator: "\n").first ?? "").split(separator: " ").compactMap { Double($0) }
-        guard parts.count == 11 else {
+        guard parts.count == 12 else {
             XCTFail("\(name)：App 没记到这一下拖动：\(text.prefix(80))")
             return Trace()
         }
         return Trace(count: parts[0], worst: parts[1], jump: parts[2], finger: parts[3], text: parts[4],
-                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8], turned: parts[9], pace: parts[10])
+                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8], turned: parts[9], pace: parts[10], lineTurned: parts[11])
     }
 
     /// 慢慢推上去再停住抬手，然后慢慢拉回来。
     /// 租来的机器一秒只画几帧（52966111188：0.7 秒的一推只记到 4 到 6 次），所以推得慢、停得久，让每一下都有二十帧以上可看。
-    /// 每秒 40 点、一秒 5 帧，一帧走 8 点，和真机一秒 60 帧时每秒 480 点一样大步。
+    /// 每秒 40 点还是不够：52975335637 里什么都不带的对照，手指动着时也平均 456 毫秒才一帧，4 秒多只有 10 帧。
+    /// 所以数帧数的那一下改成每秒 8 点，二十帧的线不动；每秒 40 点的照样推一遍，一帧跨得大，字也不许离开手指。
     private func pushAndPull(_ mode: String) {
         let app = open(mode)
-        let up = drag(app, from: 0.76, by: -170, speed: 40, hold: 4, "\(mode)-推")
+        let up = drag(app, from: 0.76, by: -170, speed: 8, hold: 4, "\(mode)-推")
         XCTAssertGreaterThan(up.count, 20, "按着的时候一直有在记")
         XCTAssertLessThan(up.finger, -130, "真的推了")
         XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
@@ -66,13 +67,22 @@ final class SlideFocusUITests: XCTestCase {
         XCTAssertEqual(up.lastFocus, 1, accuracy: 0.01, "松手以后收着")
 
         // 只往回拉一百来点，不拉到头，免得碰到回弹。
-        let down = drag(app, from: 0.56, by: 130, speed: 40, hold: 4, "\(mode)-拉")
+        let down = drag(app, from: 0.56, by: 130, speed: 8, hold: 4, "\(mode)-拉")
         XCTAssertGreaterThan(down.finger, 90, "真的拉了")
         XCTAssertLessThanOrEqual(down.worst, 1, "字一直在手指底下")
         XCTAssertLessThanOrEqual(down.jump, 1, "没有哪一下跳开")
         XCTAssertLessThan(down.heldSink, 0.5, "底栏跟着回来")
         XCTAssertEqual(down.lastSink, 0, accuracy: 0.01)
         XCTAssertEqual(down.lastFocus, 0, accuracy: 0.01, "松手以后底栏在")
+
+        // 五倍快再推一遍：帧数少，每一帧跨得大。
+        let fast = drag(app, from: 0.76, by: -170, speed: 40, hold: 4, "\(mode)-快推")
+        XCTAssertLessThan(fast.finger, -130, "真的推了")
+        XCTAssertLessThanOrEqual(fast.worst, 1, "字一直在手指底下")
+        XCTAssertLessThanOrEqual(fast.jump, 1, "没有哪一下跳开")
+        XCTAssertEqual(fast.heldSink, 1, accuracy: 0.01, "推满 110，底栏收完")
+        XCTAssertEqual(fast.heldFocus, mode == "fall" ? 1 : 0, accuracy: 0.02)
+        XCTAssertEqual(fast.lastFocus, 1, accuracy: 0.01, "松手以后收着")
     }
 
     func testTextStaysUnderTheFinger() { pushAndPull("fall") }
@@ -82,11 +92,11 @@ final class SlideFocusUITests: XCTestCase {
     /// 对照：同一台机器上只滑字幕，底栏、中线都不带。看一秒画几帧、松手以后字怎么停，才分得清是机器慢还是新加的东西重。
     func testPlainScrollForComparison() {
         let app = open("plain")
-        let up = drag(app, from: 0.76, by: -170, speed: 40, hold: 4, "对照-推")
+        let up = drag(app, from: 0.76, by: -170, speed: 8, hold: 4, "对照-推")
         XCTAssertGreaterThan(up.count, 20, "按着的时候一直有在记")
         XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
         XCTAssertEqual(up.lastSink, 0, accuracy: 0.01, "底栏不动")
-        _ = drag(app, from: 0.56, by: 130, speed: 40, hold: 4, "对照-拉")
+        _ = drag(app, from: 0.56, by: 130, speed: 8, hold: 4, "对照-拉")
         _ = drag(app, from: 0.72, by: -90, speed: 900, hold: 0, "对照-甩上去")
     }
 
@@ -108,7 +118,16 @@ final class SlideFocusUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.2)
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertNotEqual(app.descendants(matching: .any)["f2f.far.bar"].firstMatch.value as? String, "从新到旧第 1 句，共 24 句", "对方真的翻了")
+        let far = app.descendants(matching: .any)["f2f.far.bar"].firstMatch, place = far.value as? String
+        XCTAssertNotEqual(place, "从新到旧第 1 句，共 24 句", "对方真的翻了")
+        if place == "从新到旧第 1 句，共 24 句" {
+            // 52975335637 没翻动，第一次又翻动了。记下是晚到还是没到；上面已经算没过，这里不改。
+            let picture = XCTAttachment(screenshot: app.screenshot())
+            (picture.name, picture.lifetime) = ("slide-对方没翻", .keepAlways)
+            add(picture)
+            Thread.sleep(forTimeInterval: 5)
+            print("SLIDEFAR 再等 5 秒：\(far.value as? String ?? "")")
+        }
         XCTAssertEqual(value(app), "", "我这半没人碰")
         XCTAssertTrue(app.buttons["f2f.mic.near"].isHittable)
         XCTAssertEqual(app.descendants(matching: .any)["f2f.near.bar"].firstMatch.value as? String, "从新到旧第 1 句，共 24 句")
