@@ -365,7 +365,12 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         moved(touches)
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { moved(touches) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        if let touch = touches.first { SlideFarTrace.shared.move(roll, touch, event.coalescedTouches(for: touch) ?? []) }
+        #endif
+        moved(touches)
+    }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         #if DEBUG
@@ -404,6 +409,20 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 }
 
+/// 一句的字，连着旁白读的那一份。只看字、字号、语言，滑动时这些都不变，就不重做。
+/// 53026794416 取样：滑动时每行每帧都重做一遍带语言的旁白文字，再和上一帧的逐个比，占主线程约 9%。颜色跟着滑动变，留在外面。
+private struct SplitLineText: View, Equatable {
+    let text: String
+    let isLarge: Bool
+    let language: DialLanguage
+
+    var body: some View {
+        Text(text)
+            .modifier(SubtitleStyle(text: text, isLarge: isLarge, language: language))
+            .spoken(text, in: language.id)
+    }
+}
+
 /// 半页里的一句。大字 22（很长时 18），其余 15；正在看的一句是白色，相邻两句按滑过去的比例交接。
 /// 自己说的一句前面有个圆圈，对方说的没有（2026-12-25 Ralph 定）。
 struct SplitRow: View {
@@ -438,9 +457,8 @@ struct SplitRow: View {
             if line.text.isEmpty {
                 WaitingDots(unit: sx).frame(height: style.lineHeight)
             } else {
-                Text(line.text)
-                    .modifier(style)
-                    .spoken(line.text, in: language.id)
+                SplitLineText(text: line.text, isLarge: isLarge, language: language)
+                    .equatable()
                     .modifier(RightAligned(isOn: language.isRightToLeft))
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。

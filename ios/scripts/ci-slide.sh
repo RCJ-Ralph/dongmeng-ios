@@ -20,14 +20,13 @@ case "$PART" in
 slide) want=5; run slide "$U" SlideFocusUITests;;
 why) want=2
   # 只查慢在哪：每条测试第一次手指动（慢推）时，记 15 秒 App 主线程停在哪一行。取样自己会拖慢画面，所以这台的帧数不拿来比。
-  # 53017250634 里 sample 写出来的是空的，还整理了四分多钟，后面几下全错过；原因没查清。所以改用管理员权限取，再让 spindump 同时取一份；两条分开跑，等上一条整理完再跑下一条。
+  # 53017250634 里 sample 写出来的是空的，还整理了四分多钟，后面几下全错过；原因没查清。
+  # 53026794416 换管理员权限的 spindump 取到了 1408 次；同时开的 sample 只取到 13 次。那条测试帧数不够没过，是不是两个一起取样拖慢的，没单独验过。所以只留 spindump；两条分开跑，等上一条整理完再跑下一条。
   take() { # 名字 从第几次手指动开始数
     local k=0 p
     while [ "$(grep -c "Synthesize event" results/test.log 2>/dev/null || true)" -le "$2" ]; do [ -f "results/why-stop-$1" ] && return; [ $((k += 1)) -gt 3000 ] && return; sleep 0.2; done
-    p=$(pgrep -x LiveTrans | tail -1 || true); [ -n "$p" ] || { echo "== 取样 $1：找不到 App"; return; }
-    sudo -n sample "$p" 15 10 -file "$PWD/results/why-$1-sample.txt" > "results/why-$1-sample.log" 2>&1 & local a=$!
-    sudo -n spindump "$p" 15 10 -onlyTarget -o "$PWD/results/why-$1-spindump.txt" > "results/why-$1-spindump.log" 2>&1 & local c=$!
-    wait $a $c || true
+    p=$(pgrep -x LiveTrans | tail -1 || true); [ -n "$p" ] || { echo "== 取样 ${1}：找不到 App"; return; }
+    sudo -n spindump "$p" 15 10 -onlyTarget -o "$PWD/results/why-$1-spindump.txt" > "results/why-$1-spindump.log" 2>&1 || true
   }
   for each in fall:testTextStaysUnderTheFinger plain:testPlainScrollForComparison; do
     n=${each%%:*}; seen=$(grep -c "Synthesize event" results/test.log || true)
@@ -40,9 +39,10 @@ why) want=2
     touch "results/why-stop-$n"; wait "$taker" || true
     sudo -n chmod a+r results/why-"$n"-* 2>/dev/null || true
     # 真有调用记录才算取到，只有标题不算。
-    x=$(grep -cE "^ +[+!:| ]*[0-9]+ .*\(in " "results/why-$n-sample.txt" 2>/dev/null || true); y=$(grep -cE "^ +\*?[0-9]+ +.*\(.* \+ [0-9]+\)" "results/why-$n-spindump.txt" 2>/dev/null || true)
-    echo "== 取样 $n：sample ${x:-0} 行，spindump ${y:-0} 行"; tail -3 "results/why-$n-sample.log" "results/why-$n-spindump.log" 2>/dev/null
-    [ "${x:-0}" -gt 0 ] || [ "${y:-0}" -gt 0 ] || { echo "== 取样 $n 是空的，算没过"; bad=1; }
+    y=$(grep -cE "^ +\*?[0-9]+ +.*\(.* \+ [0-9]+\)" "results/why-$n-spindump.txt" 2>/dev/null || true)
+    # 变量名后面紧跟中文标点要加大括号：53026794416 里 bash 把冒号也认成了名字，第二条没跑就停了。
+    echo "== 取样 ${n}：${y:-0} 行"; tail -3 "results/why-$n-spindump.log" 2>/dev/null
+    [ "${y:-0}" -gt 0 ] || { echo "== 取样 $n 是空的，算没过"; bad=1; }
   done;;
 flick) want=1; run flick "$U" SlideFlickUITests;;
 fresh-far) want=1; run fresh-far "$U" SlideFreshUITests/testFarSideTurnsOnTheFirstDrag;;

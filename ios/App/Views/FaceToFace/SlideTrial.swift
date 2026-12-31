@@ -169,7 +169,10 @@ enum SlideTrial: String {
 
 /// 对方那半有时拖了没翻（52975335637、52997615117），第一次又翻了。记下 App 收到的每一步：手指到没到、走了多少、字动没动。
 /// 「按下」「抬起」后面是第几毫秒、App 比手指晚了几毫秒；中间每一步是「状态,第几毫秒,手指走了几点,滚动位置,速度」；最后「停」是抬手 1.5 秒以后。
-/// 后面再接两段：App 自己叫它滑到第几句（第几毫秒,第几句,要滑几秒），系统问停在哪、App 答第几句（第几毫秒,第几句,速度）。只记，不碰滚动。
+/// 后面再接两段：App 自己叫它滑到第几句（第几毫秒,第几句,要滑几秒），系统问停在哪、App 答第几句（第几毫秒,第几句,速度）。
+/// 最后「手指」一段是每一步带的时间：「收到,时间戳,位置[合并在里面的每个采样 时间戳:位置]」，都从 App 收到按下那一刻算，位置乘 10。
+/// 53026794416 里 80 次有 10 次，手指停了 0.2 秒才抬，App 却当成没停住：抬手的时间戳是对的，最后一步的时间戳比手指真停下晚了 70 毫秒以上，原因要靠这一段看。
+/// 只记，不碰滚动。
 @MainActor @Observable final class SlideFarTrace {
     static let shared = SlideFarTrace()
 
@@ -178,6 +181,7 @@ enum SlideTrial: String {
     @ObservationIgnored private var start: CFTimeInterval = 0
     @ObservationIgnored private var steps: [String] = []
     @ObservationIgnored private var glides: [String] = []
+    @ObservationIgnored private var stamps: [String] = []
 
     private var now: Int { Int((CACurrentMediaTime() - start) * 1000) }
 
@@ -186,8 +190,19 @@ enum SlideTrial: String {
         start = CACurrentMediaTime()
         steps = ["按下,0,晚\(Int((start - time) * 1000))"]
         glides = []
+        stamps = []
         text = ""
     }
+
+    func move(_ touched: SplitRoll?, _ touch: UITouch, _ samples: [UITouch]) {
+        guard let roll, touched === roll else { return }
+        let inside: [String] = samples.map { (sample: UITouch) -> String in "\(stamp(sample)):\(place(sample))" }
+        stamps.append("\(now),\(stamp(touch)),\(place(touch))[\(inside.joined(separator: " "))]")
+    }
+
+    private func stamp(_ touch: UITouch) -> Int { Int((touch.timestamp - start) * 1000) }
+
+    private func place(_ touch: UITouch) -> Int { Int(touch.location(in: nil).y * 10) }
 
     func lift(_ touched: SplitRoll?, at time: TimeInterval) {
         guard let roll, touched === roll else { return }
@@ -217,7 +232,8 @@ enum SlideTrial: String {
             }
             let walked: String = self.steps.joined(separator: " ")
             let asked: String = self.glides.joined(separator: " ")
-            self.text = "\(walked) 叫它滑：\(asked) 问停在哪：\(answers.joined(separator: " "))"
+            let fingers: String = self.stamps.joined(separator: " ")
+            self.text = "\(walked) 叫它滑：\(asked) 问停在哪：\(answers.joined(separator: " ")) 手指：\(fingers)"
         }
     }
 

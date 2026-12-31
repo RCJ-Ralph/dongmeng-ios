@@ -42,7 +42,8 @@ final class SlideFreshUITests: XCTestCase {
     /// 打开，只拖一下对方那半，位置、距离、速度、等多久都和 `testFarSideDoesNotMoveTheBar` 第一下一样。80 次。
     func testFarSideTurnsOnTheFirstDrag() {
         continueAfterFailure = true
-        var still: [String] = [], missed: [String] = []
+        // 手指停了 0.2 秒才抬，App 要认得出「停住了」。原因还没查清，先只数出来，不判。
+        var still: [String] = [], missed: [String] = [], unsure: [String] = []
         let end = Date().addingTimeInterval(Self.limit)
         for turn in 1...80 {
             guard Date() < end else {
@@ -60,6 +61,7 @@ final class SlideFreshUITests: XCTestCase {
             // 先判再读记录：等记录要时间，晚到的也算没翻。
             let text = record(app, "debug.slide.far")
             print("SLIDEFRESH 对方 \(turn)：\(place) \(text.isEmpty ? "没有记录" : text)")
+            if text.contains("没停住") { unsure.append("\(turn)") }
             if place == Self.latest {
                 still.append("第 \(turn) 次")
                 keep(app, "fresh-far-\(turn)")
@@ -69,7 +71,7 @@ final class SlideFreshUITests: XCTestCase {
             }
             app.terminate()
         }
-        print("SLIDEFRESH 对方 一共 80 次：没翻 \(still.count)，没记到 \(missed.count)：\(missed.joined(separator: "、"))")
+        print("SLIDEFRESH 对方 一共 80 次：没翻 \(still.count)，没记到 \(missed.count)：\(missed.joined(separator: "、"))；没认出停住 \(unsure.count)：\(unsure.joined(separator: "、"))")
         XCTAssertEqual(still, [], "对方拖一下就翻")
         XCTAssertEqual(missed, [], "每一下都要记到")
     }
