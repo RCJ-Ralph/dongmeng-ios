@@ -1,15 +1,18 @@
 import XCTest
 
 /// 回到登录页以后，测试工具偶尔说「通过邮箱继续」点不到（见 `LoginPageProbeUITests`）。那条先记几秒现场再点，分不清点的那一刻工具是不是已经改口了。
-/// 这里只开单向：专门查的三轮里，慢的五次都是单向。1 秒还说点不到，就再问一次、马上用手指真的点，中间什么都不记；下一次慢的先把页面上每个东西挨个问一遍点不点得到，再点：
-/// 要是哪块满屏的空元素这时变成点得到，就是工具把它当成最上面的了；要是一个都点不到，更像工具自己那边断了。平常也问两遍，好比。
+/// 这里只开单向：专门查的三轮里，慢的五次都是单向。1 秒还说点不到，就先把页面上每个东西挨个问一遍点不点得到，再用手指真的点；下一次慢的再问一次就马上点，中间什么都不记，这样轮着来。
+/// 问的时候要是一个都点不到，更像工具自己那边断了；只有几个点不到，就看是哪几个。平常也问两遍，好比：
+/// 平常满屏的空元素和键同时都算点得到（52989497243），所以不能靠「哪块空元素变成点得到」来找是谁。
+/// 52985927174、52989497243 各 40 次，慢了 3 次，紧接着用手指点都进得去，挨个问一次都没轮上：所以改成先问，开 100 次。
+/// 系统那边的窗口每次都数一下，看多出来的那个是不是只在慢的时候有。
 /// 不替代原来那条，也不进整轮。工具说过点不到就算没过，手指点得进去也一样；手指点不进去另外写明。
 final class LoginFingerUITests: XCTestCase {
     func testFingerWhileTheToolSaysNo() {
         continueAfterFailure = true
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         var slow: [String] = [], dead: [String] = []
-        for turn in 1...40 {
+        for turn in 1...100 {
             let app = XCUIApplication()
             app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES",
                                    "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -32,13 +35,14 @@ final class LoginFingerUITests: XCTestCase {
                     keep(board.debugDescription, "finger-usual-system-tree")
                     print("FINGER 第 \(turn) 次 平常挨个问：\(askAll(app, "finger-usual-ask"))")
                 }
-                print("FINGER 第 \(turn) 次 马上能点")
+                print("FINGER 第 \(turn) 次 马上能点，系统的窗口 \(board.windows.count)")
                 app.terminate()
                 continue
             }
 
             var story = "第 \(turn) 次 \(String(format: "%.1f", Date().timeIntervalSince(start))) 秒还说点不到"
-            if slow.count % 2 == 1 {
+            if slow.count % 2 == 0 {
+                story += "；系统的窗口 \(board.windows.count)"
                 // 挨个问要几秒，问完键可能已经好了：最后再问一次键，看问的这一阵它是不是一直点不到。
                 story += "；挨个问：\(askAll(app, "finger-slow-ask"))；问完键点得到 \(email.isHittable)；系统弹窗 \(board.alerts.count)，系统的窗口 \(board.windows.count)"
                 keep(board.debugDescription, "finger-slow-system-tree")
@@ -57,7 +61,7 @@ final class LoginFingerUITests: XCTestCase {
             }
             app.terminate()
         }
-        print("FINGER 一共 40 次，工具说点不到 \(slow.count) 次，手指点不动或没走到 \(dead.count) 次")
+        print("FINGER 一共 100 次，工具说点不到 \(slow.count) 次，手指点不动或没走到 \(dead.count) 次")
         XCTAssertEqual(dead, [], "手指应该点得动")
         XCTAssertEqual(slow, [], "回到登录页应该马上能点")
     }
