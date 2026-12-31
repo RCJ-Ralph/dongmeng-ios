@@ -1,0 +1,154 @@
+import XCTest
+
+/// 备用的判法（late2、login2）。Ralph 点头以前不算进 13 份，也不拿来打包；原来的 late、login 一个字没动。
+/// 三条专查 180 次里，测试工具 8 次说「通过邮箱继续」点不到，紧接着手指 8 次都点得进去（52985927174、52989497243、53004144324）。
+/// 所以只有「回到登录页」这一处换判法：工具说点不到就用手指真的点一下，必须进得了邮箱页，工具说的只印出来、数清楚。
+/// 键不在、键不能用、App 自己也摸不到、手指点不进去，照样算没过；手指只点一次，没进去不再点。
+enum LoginBackup {
+    /// 工具说点不到的一共几次，连着几次。
+    static var said = 0
+    static var inARow = 0
+}
+
+extension XCTestCase {
+    private func box(_ frame: CGRect) -> String { "(\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height)))" }
+
+    private func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func pageProbe(_ app: XCUIApplication) -> String {
+        app.descendants(matching: .any)["debug.page"].firstMatch.value as? String ?? ""
+    }
+
+    private func keepBackup(_ app: XCUIApplication, _ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()), tree = XCTAttachment(string: app.debugDescription)
+        (picture.name, tree.name) = (name, name + "-tree")
+        for each in [picture, tree] {
+            each.lifetime = .keepAlways
+            add(each)
+        }
+    }
+
+    /// 手指点之前，键本身要好好的：在、能用，App 自己按旁白的办法也摸得到它，没有只管旁白的那层或标志挡着。好的回 nil。
+    private func trouble(_ keys: [XCUIElement], _ probe: String) -> String? {
+        let parts: [String] = probe.components(separatedBy: "；")
+        let touched: String = parts.first { $0.hasPrefix("旁白摸到") } ?? ""
+        let hits: String = parts.first { $0.hasPrefix("按下去") } ?? ""
+        if hits.isEmpty || hits.contains("Shade") || hits.contains("MarkDots") { return "按下去碰到的不对：\(hits)" }
+        for key in keys {
+            guard let shot = try? key.snapshot() else { return "键不在" }
+            if !shot.isEnabled { return "「\(shot.label)」不能用" }
+            if !touched.contains(box(shot.frame)) { return "App 自己摸不到「\(shot.label)」：\(touched)" }
+        }
+        return nil
+    }
+
+    /// 手指真的点一下「通过邮箱继续」。时间都从开机算起，和 App 里记的是同一个钟；要带 `-LTKeyboardLog YES` 才有。
+    /// `lifted`：App 收到的手指抬起，是哪一刻。`answered`：App 最晚什么时候处理完这一下，取键盘开始弹和测试工具点完里早的那个，只会比真的晚。
+    private func pressEmail(_ app: XCUIApplication, _ email: XCUIElement) -> (isIn: Bool, lifted: TimeInterval?, answered: TimeInterval) {
+        let asked = now()
+        email.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let tapped = now()
+        let isIn = app.textFields.firstMatch.waitForExistence(timeout: 8)
+        let text = app.descendants(matching: .any)["debug.keyboard"].firstMatch.value as? String ?? ""
+        var marks: [(name: String, at: TimeInterval)] = []
+        for beat in text.components(separatedBy: " ") {
+            let parts: [String] = beat.components(separatedBy: "@")
+            if parts.count == 3, let time = Double(parts[1]) { marks.append((parts[0], time / 1000)) }
+        }
+        let lifted = marks.last { $0.name == "抬" && $0.at > asked - 0.01 && $0.at < tapped + 0.01 }?.at
+        var answered = tapped
+        if let lifted, let rise = marks.first(where: { $0.name == "弹" && $0.at >= lifted })?.at { answered = min(rise, tapped) }
+        return (isIn, lifted, answered)
+    }
+
+    /// 给 login2 用，代替 `waitForLoginPage`。工具说能点：和原来一样往下走，回 true。
+    /// 3 秒还说点不到：记现场，两枚键都要好好的，手指点一下要进得了邮箱页，然后回 false：这一次已经在邮箱页上了，叫的人重新打开 App 再走后面的步骤。
+    /// 原来的标准是 30 秒以内能点。手指在三秒多就点、测试工具十秒内就点完，点得进去就是早于 30 秒能点，不会放过更慢的。
+    func loginPageIsReady(_ app: XCUIApplication, _ email: XCUIElement, limit: TimeInterval) -> Bool {
+        let start = now()
+        while now() - start < 3 {
+            if email.isHittable {
+                LoginBackup.inARow = 0
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        LoginBackup.said += 1
+        LoginBackup.inARow += 1
+        let scene = look(app, email)
+        keepBackup(app, "backup-slow")
+        if let wrong = trouble([email, app.buttons["通过 Apple 继续"]], pageProbe(app)) {
+            XCTFail("登录页的键不对：\(wrong)。\(scene)")
+            return false
+        }
+        let press = pressEmail(app, email), done = press.answered - start
+        keepBackup(app, "backup-tapped")
+        print("PAGE 备用 工具说点不到（到现在 \(LoginBackup.said) 次）；手指点完在第 \(String(format: "%.1f", done)) 秒，\(press.isIn ? "进了邮箱页" : "没进去")；\(scene)")
+        XCTAssertTrue(press.isIn, "手指点了「通过邮箱继续」，要进邮箱页。\(scene)")
+        XCTAssertLessThan(done, limit, "手指要在 \(Int(limit)) 秒以内点得动")
+        XCTAssertLessThan(LoginBackup.inARow, 3, "连着三次打开都说点不到，不再往下走")
+        return false
+    }
+
+    /// 给 late2 用：回到登录页的这一次过不过，回没过的原因；过了是 nil。原来的标准是 3 秒以内能点，没变。
+    /// 工具说能点：几秒照原来那样算，超过 3 秒就没过；再用手指点一下，也要进得去。
+    /// 半秒还说点不到：手指马上点，要 3 秒以内点下去，App 也要 3 秒以内处理完。量不出来、说不清的也算没过。
+    fileprivate func openByFinger(_ app: XCUIApplication, _ email: XCUIElement, _ name: String, keepsUsual: Bool) -> String? {
+        let start = now()
+        var ready: TimeInterval?
+        repeat {
+            if email.isHittable {
+                ready = now() - start
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while now() - start < 0.5
+        // 平常是什么样也记下来；慢的时候要赶在 3 秒以内点，只问 App 自己一次。
+        if ready != nil, keepsUsual { print("PAGE 平常 \(look(app, email))") }
+        let probe = pageProbe(app)
+        if let wrong = trouble([email], probe) {
+            keepBackup(app, "backup-wrong")
+            print("PAGE \(name) 键不对：\(wrong)")
+            return "\(name)：\(wrong)"
+        }
+        let press = pressEmail(app, email)
+        let lift: String = press.lifted.map { String(format: "%.1f", $0 - start) } ?? "没记到"
+        let answer: String = String(format: "%.1f", press.answered - start)
+        let end: String = press.isIn ? "进了邮箱页" : "没进去"
+        if let ready {
+            print("PAGE \(name) 工具说能点 \(String(format: "%.1f", ready)) 秒；手指第 \(lift) 秒抬起，App 最晚第 \(answer) 秒处理完，\(end)")
+        } else {
+            LoginBackup.said += 1
+            print("PAGE \(name) 工具说点不到；手指第 \(lift) 秒抬起，App 最晚第 \(answer) 秒处理完，\(end)；\(probe)")
+            keepBackup(app, "backup-tapped")
+        }
+        if !press.isIn { return "\(name)：手指点了没进邮箱页" }
+        guard let lifted = press.lifted else { return "\(name)：App 没记到手指" }
+        if let ready { return ready > 3 ? "\(name)：\(String(format: "%.1f", ready)) 秒才能点" : nil }
+        if lifted - start > 3 { return "\(name)：手指第 \(lift) 秒才点下去，说不清 3 秒以内能不能点" }
+        return press.answered - start > 3 ? "\(name)：App 第 \(answer) 秒才处理完，说不清是不是 3 秒以内" : nil
+    }
+}
+
+/// `LoginPageProbeUITests` 的备用判法：一样是两种模式各打开 20 次，每一次都用手指真的点进去。
+final class LoginPageProbe2UITests: XCTestCase {
+    func testOpenFortyTimes() {
+        continueAfterFailure = true
+        var late: [String] = []
+        for turn in 1...40 {
+            let mode = turn % 2 == 0 ? "face_to_face" : "solo", app = XCUIApplication()
+            app.launchArguments = ["-LTServer", "YES", "-LTStartMode", mode, "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTKeyboardLog", "YES",
+                                   "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let action = app.buttons["capsule.notice.action"], email = app.buttons["通过邮箱继续"], name = "第 \(turn) 次 \(mode)"
+            guard action.waitForExistence(timeout: 60) else { late.append("\(name)：胶囊没出来"); continue }
+            Thread.sleep(forTimeInterval: 1)
+            action.tap()
+            guard email.waitForExistence(timeout: 20) else { late.append("\(name)：没回到登录页"); continue }
+            if let wrong = openByFinger(app, email, name, keepsUsual: turn <= 2) { late.append(wrong) }
+            app.terminate()
+        }
+        print("PAGE 备用 一共 40 次，工具说点不到 \(LoginBackup.said) 次，没过 \(late.count) 次")
+        XCTAssertEqual(late, [], "回到登录页，手指应该马上点得动")
+    }
+}
