@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；late：回到登录页打开 40 次，查偶尔点不到；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
+# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；solo：单向点回旧记录、拿掉详情键以后的状态胶囊；late：回到登录页打开 40 次，查偶尔点不到；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
 # dim：「登录」键为什么比小样暗。每条只跑一次。
 # 52860728584 的 look 和 dim 两台测试机跑到一半失联，日志一起没了：look 拆成三份，每台少做一点；都等电脑稳了再开模拟器。
 set -uo pipefail
@@ -55,6 +55,7 @@ case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
 pet) want=12; run pet "$U" JerboaUITests;;
 signup) want=14; run signup "$U" SignUpUITests;;
+solo) want=10; run solo "$U" ContinueRecordUITests InteractionTests/testNoticeCapsule;;
 late) want=1; run late "$U" LoginPageProbeUITests;;
 se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")

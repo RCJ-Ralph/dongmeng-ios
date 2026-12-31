@@ -1,11 +1,12 @@
 import XCTest
 
 /// 回到登录页以后，等「通过邮箱继续」能点。平常 0.2 秒；偶尔十几秒都点不到（52840656791 一次，52886402065 三次，和电脑忙不忙对不上），
-/// 原因没查清。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
+/// 52904887878 抓到一次：按下去碰到的是 `HomeShade`，手指真点进得去。
+/// 是不是它让测试工具判断点不到，还没证实；它已经不接手指了，接着看。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
 /// App 要带 `-LTPageProbe YES`。
 extension XCTestCase {
     /// 点不到时的现场。
-    private func look(_ app: XCUIApplication, _ email: XCUIElement) -> String {
+    func look(_ app: XCUIApplication, _ email: XCUIElement) -> String {
         let probe = app.descendants(matching: .any)["debug.page"].firstMatch, apple = app.buttons["通过 Apple 继续"]
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         return """
@@ -82,6 +83,14 @@ final class LoginPageProbeUITests: XCTestCase {
             let seconds = timeUntilLoginPageIsReady(app, email, limit: 40).seconds
             print("PAGE 第 \(turn) 次 \(mode) \(seconds.map { String(format: "%.1f 秒", $0) } ?? "40 秒没好")")
             if seconds ?? 40 > 3 { late.append("第 \(turn) 次 \(mode)") }
+            if turn <= 2 {
+                // 平常是什么样也记下来，和点不到时比；这一页按下去不该碰到只管旁白的那层，也不该碰到标志。
+                print("PAGE 平常 \(look(app, email))")
+                let probe = app.descendants(matching: .any)["debug.page"].firstMatch.value as? String ?? ""
+                let hits = probe.components(separatedBy: "；").first { $0.hasPrefix("按下去") } ?? ""
+                XCTAssertFalse(hits.isEmpty, "读得到按下去碰到谁")
+                XCTAssertFalse(hits.contains("Shade") || hits.contains("MarkDots"), hits)
+            }
             app.terminate()
         }
         XCTAssertEqual(late, [], "回到登录页应该马上能点")

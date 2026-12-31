@@ -39,6 +39,8 @@ final class MarkDots: UIView {
     init() {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
+        // 盖满整个登录页，旁白的手指要摸得到底下的键。
+        accessibilityElementsHidden = true
         backgroundColor = .clear
     }
 

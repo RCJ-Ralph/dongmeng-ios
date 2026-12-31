@@ -160,6 +160,7 @@ struct EmailSignUpView: View {
             .offset(y: stage.isDropped ? 64 : 0)
             .animation(stage.isDropped && !stage.isCalm ? .timingCurve(0.25, 1.25, 0.4, 1, duration: 0.4) : nil, value: stage.isDropped)
             .modifier(Shown(isOn: stage.flow.step == .password))
+            .modifier(Aside(isAway: stage.flow.step != .password && !stage.isDropped, wait: 0.3))
         emailBox
             .modifier(Dent(pet: pet))
             .modifier(Shown(isOn: stage.box == .email, isPlain: !stage.isCalm))
@@ -171,6 +172,7 @@ struct EmailSignUpView: View {
             CodeBoxes(stage: stage, pet: pet, width: spot.width, isAsking: isAsking)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                .modifier(Aside(isAway: stage.box != .cells, wait: stage.isCalm ? 0.3 : 0))
             CodeField(code: stage.flow.code, focused: $stage.focused) { text in
                 stage.enter(text, app: app)
                 return stage.flow.code
@@ -211,6 +213,7 @@ struct EmailSignUpView: View {
         return LoginField(field: .password, placeholder: "密码", text: password(for: step), focused: passwordFocus(for: step),
                           isShown: isHere && stage.isShown, trailing: isEmpty ? 18 : 44,
                           returnKey: step == .proof ? .continue : .go, isLocked: stage.flow.isBusy,
+                          mark: step == .proof ? "signup.proof" : "signup.password",
                           onReturn: { if step == .proof { stage.submit(app: app) } else { stage.signIn(app: app) } },
                           onCaret: { pet?.moveCaret($0) }, onCover: { if stage.flow.step == step { stage.cover() } })
             .modifier(BoxEdge(color: edge))
@@ -354,8 +357,8 @@ private struct Shown: ViewModifier {
     }
 }
 
-/// 不在用的输入框挪到屏幕外面。几格叠在同一处，光是看不见、点不到、不给旁白读还不够：
-/// 上面那格是系统的输入框，旁白的手指摸下去还是摸到它，底下正在用的那格就摸不到了（52886402065）。
+/// 不在用的框挪到屏幕外面。几格叠在同一处，光是看不见、点不到、不给旁白读还不够：
+/// 旁白的手指摸下去还是摸到最上面那格，底下正在用的就摸不到了（52886402065）。画出来的六格也一样，只挪输入框不够（52904887878）。
 /// `wait`：还要淡出的，等淡完再挪；回来时马上回来。
 private struct Aside: ViewModifier {
     let isAway: Bool

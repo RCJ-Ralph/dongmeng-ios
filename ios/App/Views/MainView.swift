@@ -94,11 +94,6 @@ struct MainView: View {
     /// 同时有几种状态时先说哪个，和胶囊正画成什么样。
     @State private var notices = NoticeQueue()
     @State private var noticeStage: NoticeStage
-    /// 单向翻译菜单键右边的详情键。
-    @State private var detail: DetailStage
-    /// 单向翻译屏幕上这一段在存档里的编号，也是副本；还没存进去就是 nil。
-    @State private var soloSaved: String?
-    @ScaledMetric(relativeTo: .body) private var fontScale: CGFloat = 1
     /// 连着耳机时，耳机那团和提醒怎么排；`holdsCapsule`：手指按在胶囊上。
     @State private var ears = HeadphoneCapsule(hasAsked: HeadphoneUse.hasAsked)
     @State private var holdsCapsule = false
@@ -153,7 +148,6 @@ struct MainView: View {
         let lock = lockPreview ?? TalkLock(), noticeStage = NoticeStage()
         _lock = State(initialValue: lock)
         _noticeStage = State(initialValue: noticeStage)
-        _detail = State(initialValue: DetailStage(notices: noticeStage))
         let clocks = ClockStage(still: clockSeconds ?? (conversation ? 192 : nil))
         _clocks = State(initialValue: clocks)
         let menu = MenuStage(still: opensMenu ? menuPreview ?? .init() : nil, motion: MotionStill.current)
@@ -385,57 +379,6 @@ struct MainView: View {
         if session == nil { showArchive = true } else { EdgeDoor.still { showArchive = true } }
     }
 
-    /// 单向翻译屏幕上这一段，存档里已经有的那一条；还没存的没有详情可看。
-    private var detailRecord: String? {
-        isFace || linesAreClosed ? nil : soloSaved
-    }
-
-    /// 存档变了，或者屏幕上换了一段。
-    private func noteSolo(_ library: HistoryLibrary) {
-        let id = library.current(translator.soloRecord), saved = library.session(id) == nil ? nil : id
-        if soloSaved != saved { soloSaved = saved }
-    }
-
-    /// 单向的胶囊最多多长才碰不到详情键。
-    private func roomBesideDetail(_ width: CGFloat) -> CGFloat {
-        let unit = width / 393, key = ArchiveTopBarMetrics.key
-        return width - (Self.menuX * unit + DetailKeyMotion.travel + key / 2 + 8) - (ArchiveTopBarMetrics.inset * unit + key + NoticeRow.gap)
-    }
-
-    /// 单向的胶囊最多多长：左边离菜单键 12、右边离缩放键 12。
-    private func soloRoom(_ width: CGFloat) -> CGFloat {
-        let unit = width / 393, key = ArchiveTopBarMetrics.key
-        return width - (Self.menuX * unit + key / 2 + NoticeRow.gap) - (ArchiveTopBarMetrics.inset * unit + key + NoticeRow.gap)
-    }
-
-    /// 胶囊正要展开，拉满了会碰到详情键。
-    private func coversDetail(_ front: NoticeQueue.Front?, width: CGFloat) -> Bool {
-        guard let front, !front.isCircle, !isFace else { return false }
-        return NoticeCapsule.fullLength(front.notice, scale: fontScale, maxLength: soloRoom(width)) > roomBesideDetail(width)
-    }
-
-    private func detailInput(_ width: CGFloat) -> DetailStage.Input {
-        let isWanted = detailRecord != nil && menu.isAway && !modeStage.isMoving
-        return .init(isWanted: isWanted, isBlocked: isWanted && !noticesWait && coversDetail(shownNotice, width: width),
-                     room: roomBesideDetail(width), isCalm: reduceMotion, haste: noticeHaste)
-    }
-
-    /// 交给胶囊画的：会碰到详情键的，等它融回菜单键再展开；这时已经是小圆的先还是小圆。
-    private func waitingForDetail(_ front: NoticeQueue.Front?, width: CGFloat) -> NoticeQueue.Front? {
-        guard var front, !detail.isClear, coversDetail(front, width: width) else { return front }
-        guard noticeStage.notice != nil else { return nil }
-        front.isCircle = true
-        return front
-    }
-
-    /// 看这条记录的详情。正在录的音先停下来，一起存进去。
-    private func openDetail() {
-        guard let id = detailRecord else { return }
-        collapsePanel()
-        if isRecording { translator.stopRecording() }
-        openArchive(id)
-    }
-
     /// 点「最近使用」里的一条：正在翻的自动存好，回到那条的主屏，语言相同，停在上次最后一句，话筒不开（2026-12-30 Ralph 看过小样定的）。
     /// 不知道是哪种主屏的、只有录音没有字的，照旧打开详情。
     private func continueRecord(_ id: String) {
@@ -647,12 +590,6 @@ struct MainView: View {
         .ignoresSafeArea()
         .onAppear { Hand.ready() }
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.onChange(of: detailInput(proxy.size.width), initial: true) { _, input in detail.show(input) }
-            }
-            .ignoresSafeArea()
-        }
         // 小键展开和大转盘展开，同时只有一个。
         .onChange(of: keys.isOpen) { _, isOpen in if isOpen { collapsePanel() } }
         .onChange(of: isNearTalking, initial: true) { _, isTalking in keys.isNearTalking = isTalking }
@@ -710,9 +647,6 @@ struct MainView: View {
             .modifier(MenuKeyShift(menu: menu, keys: keys, unit: sx))
         }
         if !isFace {
-            DetailKey(stage: detail, action: openDetail)
-                .position(x: Self.menuX * sx, y: Self.topRowY * sy)
-                .opacity(modeStage.isMoving ? 0 : 1)
             // 点偏到圆角外面一点也算（方框的左上角离圆心 30），和商标键一样四周放宽 8，样子不变。
             menuButton(from: Self.topRowY * sy) { menuFace().opacity(modeStage.isMoving ? 0 : 1).contentShape(Circle().inset(by: -8)).contentShape(.accessibility, Circle()) }
                 .position(x: Self.menuX * sx, y: Self.topRowY * sy)
@@ -1034,8 +968,6 @@ struct MainView: View {
             }
             .onReceive(app.history.$saveFailed) { saveFailed = $0 }
             .onReceive(app.history.$showsCloudFull) { showsCloudFull = $0 }
-            .onReceive(app.history.$library) { noteSolo($0) }
-            .onChange(of: translator.soloRecord) { _, _ in noteSolo(app.history.library) }
             .fullScreenCover(item: $usageAccount) { model in
                 NavigationStack {
                     AccountUsagePage(model: model)
@@ -1152,7 +1084,7 @@ struct MainView: View {
         icon()
             .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
             .background {
-                MenuKeyFace(isHidden: detail.isMoving)
+                MenuKeyFace()
                 PuffGlow()
             }
     }
@@ -1300,7 +1232,7 @@ struct MainView: View {
         let leading = isFace ? inset : Self.menuX * sx + key / 2 + NoticeRow.gap
         let trailing = inset + (isFace && faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
         let phones = translator.headphones, shown = shownNotice, isEar = shown?.notice.headphones != nil
-        return NoticeCapsule(front: noticesWait ? nil : waitingForDetail(shown, width: size.width), stage: noticeStage, clocks: clocks,
+        return NoticeCapsule(front: noticesWait ? nil : shown, stage: noticeStage, clocks: clocks,
                              row: isFace ? faceRow : NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset), size: size,
                              maxLength: max(key, size.width - leading - trailing), slides: isFace,
                              side: noticesWait ? nil : ears.second(notices.front, isFocused: isFace && faceRow.isFocused),

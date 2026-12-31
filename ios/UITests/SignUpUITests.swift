@@ -14,6 +14,11 @@ final class SignUpUITests: XCTestCase {
             if isDone() { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
+        // 谁叠在上面，看这棵树。
+        let tree = XCTAttachment(string: XCUIApplication().debugDescription)
+        tree.name = "tree-\(name)"
+        tree.lifetime = .keepAlways
+        add(tree)
         XCTFail("等不到：\(name)")
     }
 
@@ -58,6 +63,13 @@ final class SignUpUITests: XCTestCase {
     }
 
     private func code(_ app: XCUIApplication) -> XCUIElement { app.textFields["signup.code"] }
+
+    /// 大键底边离整块键盘的顶多远。`keyboards` 只量到第一排键上面一点，数字键盘比字母键盘多留 17，不能拿它量（52904887878）。
+    private func gap(_ app: XCUIApplication, _ key: XCUIElement) -> CGFloat {
+        let board = part(app, "inputView")
+        XCTAssertTrue(board.exists, "找得到整块键盘")
+        return board.frame.minY - key.frame.maxY
+    }
 
     /// 填好邮箱，点「发送验证码」，等 6 格出来。
     private func send(_ app: XCUIApplication) {
@@ -185,6 +197,7 @@ final class SignUpUITests: XCTestCase {
     /// 断网：底下出来「重试」，在「发送验证码」那个位置；把同一个码再交一次，不用重填。没网不掉耳朵。
     func testRetryKeepsTheCode() {
         let app = open(["-LTDrops", "1"]), place = app.buttons["发送验证码"].frame
+        XCTAssertEqual(gap(app, app.buttons["发送验证码"]), 12, accuracy: 1, "「发送验证码」离键盘 12")
         send(app)
         code(app).typeText(Self.right)
         let retry = app.buttons["重试"]
@@ -195,8 +208,9 @@ final class SignUpUITests: XCTestCase {
         XCTAssertFalse(app.buttons["重新发送"].exists)
         XCTAssertEqual(retry.frame.width, place.width, accuracy: 0.5)
         XCTAssertEqual(retry.frame.height, place.height, accuracy: 0.5)
-        XCTAssertEqual(app.keyboards.firstMatch.frame.minY - retry.frame.maxY, 12, accuracy: 1, "离键盘 12")
         shot(app, "signup-offline")
+        print("SIGNUP 重试：发送验证码 \(place) 重试 \(retry.frame) 键盘 \(part(app, "inputView").frame)")
+        XCTAssertEqual(gap(app, retry), 12, accuracy: 1, "「重试」也离键盘 12")
         retry.tap()
         isHome(app)
     }
@@ -222,7 +236,7 @@ final class SignUpUITests: XCTestCase {
         send(app)
         code(app).typeText(Self.right)
         XCTAssertTrue(app.staticTexts["确认是本人"].waitForExistence(timeout: 15))
-        let password = app.secureTextFields["密码"], next = app.buttons["继续"]
+        let password = app.secureTextFields["signup.proof"], next = app.buttons["继续"]
         wait("能填") { password.isHittable }
         wait("捂上眼") { self.mood(app) == "捂眼" }
         XCTAssertFalse(next.isEnabled)
@@ -251,7 +265,7 @@ final class SignUpUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[isWrong].waitForExistence(timeout: 10))
         code(app).typeText(Self.right)
         XCTAssertTrue(app.staticTexts["确认是本人"].waitForExistence(timeout: 15))
-        let password = app.secureTextFields["密码"], next = app.buttons["继续"]
+        let password = app.secureTextFields["signup.proof"], next = app.buttons["继续"]
         wait("能填") { password.isHittable }
         for turn in 2...5 {
             password.typeText("x")
@@ -289,7 +303,7 @@ final class SignUpUITests: XCTestCase {
         app.buttons["用密码登录"].tap()
         XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["邮箱或用户名"].value as? String, Self.address, "邮箱带过去")
-        app.secureTextFields["密码"].typeText("not-a-real-one")
+        app.secureTextFields["signup.password"].typeText("not-a-real-one")
         shot(app, "signup-password")
         back.tap()
         wait("还在填邮箱") { email.isHittable }
@@ -321,7 +335,7 @@ final class SignUpUITests: XCTestCase {
     func testPasswordLoginStillWorks() {
         let app = open(["-LTLogin", "fail"]), before = beats(app).count
         app.buttons["用密码登录"].tap()
-        let account = app.textFields["邮箱或用户名"], password = app.secureTextFields["密码"]
+        let account = app.textFields["邮箱或用户名"], password = app.secureTextFields["signup.password"]
         XCTAssertTrue(account.waitForExistence(timeout: 5))
         wait("能填") { account.isHittable && password.isHittable }
         // 手指真的点两格，各点一下：焦点真的过去（跳鼠看着哪格就是哪格），不是只有测试工具说点得到。
@@ -360,6 +374,8 @@ final class SignUpUITests: XCTestCase {
     /// 键盘弹着，每一屏的框都在同一个高度，框、小键、大键都完整，谁也没压着谁。三种大小的手机都跑。
     func testEveryStepStaysWhole() {
         let app = open(["-LTOldAccount", "YES", "-LTDrops", "1"]), back = app.buttons["返回"].firstMatch
+        // 一屏不对，后面几屏也接着量，一次看全。
+        continueAfterFailure = true
         var tops: [CGFloat] = []
         func check(_ name: String, _ parts: [XCUIElement]) {
             Thread.sleep(forTimeInterval: 0.8)
@@ -383,7 +399,7 @@ final class SignUpUITests: XCTestCase {
         check("填邮箱", [app.textFields["邮箱"], app.buttons["是不是 \(Self.address)？"], app.buttons["用密码登录"], send])
         app.buttons["用密码登录"].tap()
         XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 5))
-        check("用密码登录", [app.textFields["邮箱或用户名"], app.secureTextFields["密码"], app.buttons["登录"]])
+        check("用密码登录", [app.textFields["邮箱或用户名"], app.secureTextFields["signup.password"], app.buttons["登录"]])
         back.tap()
         wait("回来") { send.isHittable }
         app.buttons["是不是 \(Self.address)？"].tap()
@@ -396,8 +412,8 @@ final class SignUpUITests: XCTestCase {
         check("没网", [code(app), app.staticTexts[isOffline], app.buttons["重试"]])
         app.buttons["重试"].tap()
         XCTAssertTrue(app.staticTexts["确认是本人"].waitForExistence(timeout: 15))
-        app.secureTextFields["密码"].typeText("x")
-        check("补密码", [app.secureTextFields["密码"], app.buttons["继续"]])
+        app.secureTextFields["signup.proof"].typeText("x")
+        check("补密码", [app.secureTextFields["signup.proof"], app.buttons["继续"]])
         for top in tops { XCTAssertEqual(top, tops[0], accuracy: 1, "换屏时框没有上下动：\(tops)") }
     }
 

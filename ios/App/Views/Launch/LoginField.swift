@@ -17,6 +17,8 @@ struct LoginField: UIViewRepresentable {
     var content: UITextContentType?
     /// 正在等服务器：先不能改字。
     var isLocked = false
+    /// 给界面测试认的：注册页有两格密码，名字一样。
+    var mark: String?
     var onReturn: () -> Void
     /// 光标在屏幕哪里。
     var onCaret: (CGPoint) -> Void
@@ -45,6 +47,7 @@ struct LoginField: UIViewRepresentable {
         view.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: UIColor(LT.Color.placeholder)])
         // 打了字以后提示就没了，旁白还要知道这是哪一格。
         view.accessibilityLabel = placeholder
+        view.accessibilityIdentifier = mark
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.delegate = context.coordinator

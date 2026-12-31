@@ -168,7 +168,13 @@ struct LaunchFlow: View {
 private struct HomeShade: UIViewRepresentable {
     let isOn: Bool
 
-    func makeUIView(context: Context) -> Shade { Shade() }
+    func makeUIView(context: Context) -> Shade {
+        let view = Shade()
+        // 它只管整个 App 给不给读，自己不接手指，也不让旁白摸到：登录页上点「通过邮箱继续」时按到过它（52904887878）。
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
     func updateUIView(_ view: Shade, context: Context) { view.isOn = isOn }
 
     final class Shade: UIView {

@@ -553,9 +553,6 @@ final class TranslationController: ObservableObject {
         session.prepare(source: source, target: target)
     }
 
-    /// 单向翻译屏幕上这一段是哪一条。
-    var soloRecord: String { soloWhole.id }
-
     /// 屏幕上这一段在存档里是哪几条；还没存的也算，只是现在还找不到。
     var ongoingRecords: Set<String> {
         [soloWhole.id, faceWhole.id]

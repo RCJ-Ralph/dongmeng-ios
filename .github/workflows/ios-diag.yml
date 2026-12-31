@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        part: [signup, late, login, pet, se, max, signshots, shots, extras]
+        part: [signup, solo, late, login, pet, se, max, signshots, shots, extras]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
