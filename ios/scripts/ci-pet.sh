@@ -54,7 +54,7 @@ want=0
 case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
 pet) want=18; run pet "$U" JerboaUITests;;
-signup) want=20; run signup "$U" SignUpUITests;;
+signup) want=21; run signup "$U" SignUpUITests;;
 solo|switch)
   # InteractionTests 拍图靠脚本在旁边代拍，和 ci-uitest.sh 的 watch_shots 一样；52920594901 漏了这个，第一张就等满 120 秒。
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"
@@ -74,7 +74,7 @@ late) want=1; run late "$U" LoginPageProbeUITests;;
 late2|login2)  # 代替 late、login：只有「回到登录页」换成手指真的点进去，2027-01-01 08:53 Ralph 点头
   # login2 和原来的 login 只许差两行：类名、等登录页。多差一个字就停。
   perl -pe 's/^final class EmailArrivalUITests/final class EmailArrival2UITests/; s/^        waitForLoginPage\(app, email, limit: 30\)$/        guard loginPageIsReady(app, email, limit: 30) else { return loginPage(args, mode: mode) }/' UITests/EmailArrivalUITests.swift | diff - UITests/EmailArrival2UITests.swift || { echo "login2 和原来的 login 对不上"; exit 1; }
-  if [ "$PART" = late2 ]; then want=1; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
+  if [ "$PART" = late2 ]; then want=2; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
   echo "== 工具说点不到、改用手指点的一共 $(grep -cE "^PAGE .*工具说点不到(；|（)" results/test.log) 次" >> results/test.log;;
 finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那一刻，手指点不点得动；只查原因，不进 13 份
 se|max) want=8; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"

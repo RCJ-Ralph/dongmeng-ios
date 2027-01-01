@@ -548,6 +548,25 @@ final class SignUpUITests: XCTestCase {
         isHome(app)
     }
 
+    /// 过了有效期才填：对的码也说「已失效」，只能重新发送；新的那个照常能进。
+    func testCodeTypedTooLate() {
+        let expired = "验证码已失效，请重新获取"
+        let app = open(["-LTLasts", "5", "-LTAgain", "3"])
+        send(app)
+        Thread.sleep(forTimeInterval: 6)
+        code(app).typeText(Self.right)
+        XCTAssertTrue(app.staticTexts[expired].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts[isWrong].exists)
+        XCTAssertFalse(app.buttons["重试"].exists)
+        shot(app, "signup-too-late")
+        let again = app.buttons["重新发送"]
+        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        again.tap()
+        wait("重新发到了") { self.isSeen(app, "已发到 \(Self.address)") && self.code(app).value as? String == "已填 0 位" }
+        code(app).typeText(Self.right)
+        isHome(app)
+    }
+
     // MARK: 位置
 
     /// 键盘弹着，每一屏的框都在同一个高度，框、小键、大键都完整，谁也没压着谁。三种大小的手机都跑。

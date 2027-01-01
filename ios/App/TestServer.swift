@@ -13,7 +13,7 @@ import LiveTransCore
 /// `-LTSignUp YES`：打开注册页甲（`EmailSignUpSwitch`）。发验证码：`-LTLogin` 照上面的，`-LTSend busy|limited|offline|slow` 只管发这一步；`-LTAgain 3` 过几秒能重新发送，不写是 60。
 /// 对的验证码是 `481926`，别的都不对；错满 5 次、用过一次就没了。`-LTOldAccount YES`：这个邮箱以前用密码注册过，要补密码 `hello777`。
 /// `-LTSend`、`-LTConfirm` 还可以写几样用逗号隔开的，一次用一样，用完了照常：`internal`、`http`、`closed`、`invalid`、`conflict` 是服务器回的错；
-/// `lost` 是收下了、验证码也用掉了，回应丢在路上。
+/// `lost` 是收下了、验证码也用掉了，回应丢在路上。`-LTLasts 5`：头一个验证码 5 秒后失效，也可以用逗号写几个；不写是 600。
 /// `-LTDrops 2`：交验证码时头两次断网。`-LTConfirm slow`：过 `-LTSlow` 秒才回。
 /// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
@@ -33,6 +33,8 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     private var bought: CloudSubscription.Plan?
     /// 还能用的验证码试了几次；nil 是没发过、用掉了、试满了。
     private var tries: Int?
+    /// 现在这个验证码什么时候失效。
+    private var expires = Date.distantFuture
     private var drops = 0
     /// `-LTSend`、`-LTConfirm` 用到第几样了。
     private var turns: [String: Int] = [:]
@@ -175,7 +177,7 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     private func confirm(_ sent: Data?) -> (Int, [String: Any]) {
         let fields = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         return lock.withLock {
-            guard let used = tries, used < EmailSignUp.limit else { return (400, ["error": "invalid_email_code"]) }
+            guard let used = tries, used < EmailSignUp.limit, Date() < expires else { return (400, ["error": "invalid_email_code"]) }
             guard fields["code"] as? String == "481926" else {
                 tries = used + 1
                 return (400, ["error": "invalid_email_code"])
@@ -207,8 +209,12 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         case "auth/email-codes" where Self.argument("-LTSend") == "limited":
             return (429, ["error": "rate_limited"])
         case "auth/email-codes":
-            lock.withLock { tries = 0 }
-            return (202, ["expires_in": 600, "resend_after": Self.argument("-LTAgain").flatMap(Int.init) ?? 60])
+            let lasts = turn("-LTLasts").flatMap(Int.init) ?? 600
+            lock.withLock {
+                tries = 0
+                expires = Date().addingTimeInterval(Double(lasts))
+            }
+            return (202, ["expires_in": lasts, "resend_after": Self.argument("-LTAgain").flatMap(Int.init) ?? 60])
         case "auth/email-codes/confirm" where Self.argument("-LTLogin") == "busy":
             return (503, ["error": "service_unavailable"])
         case "auth/email-codes/confirm":

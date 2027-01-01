@@ -249,7 +249,7 @@ import LiveTransCore
         let was = flow
         do {
             let ticket = try await app.sendEmailCode(to: address)
-            flow.sent(to: address, resendAfter: ticket.resendAfter, at: Date())
+            flow.sent(to: address, resendAfter: ticket.resendAfter, lastsFor: ticket.expiresIn, at: Date())
             moved(from: was.step == .email ? .email : flow.step)
         } catch {
             Self.log.error("send: \(EmailSignUp.trace(error), privacy: .public)")
@@ -297,7 +297,7 @@ import LiveTransCore
             moved(from: old)
         } catch {
             Self.log.error("signIn: \(EmailSignUp.trace(error), privacy: .public)")
-            let refusal = flow.refused(error, saying: app.loginMessage(for: error)), isWrong = refusal == .wrong
+            let refusal = flow.refused(error, saying: app.loginMessage(for: error), at: Date()), isWrong = refusal == .wrong
             hasWrongPassword = isWrong && flow.step == .password
             if isWrong { isShown = false }
             if flow.step != old {

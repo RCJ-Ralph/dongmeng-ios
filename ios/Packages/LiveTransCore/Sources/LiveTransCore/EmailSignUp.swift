@@ -42,7 +42,7 @@ public struct EmailSignUp: Equatable, Sendable {
         case unfinished
         /// 验证码不对；补密码那一屏是密码不对。
         case wrong
-        /// 上一次交这个验证码没等到结果，再交就不行了：多半那次已经成功、用掉了。再交没有用，只能重新发送。只在 `shown` 里出现。
+        /// 这个验证码再交也没有用，只能重新发送：过了有效期；或者上一次交没等到结果，再交就不行了，多半那次已经成功、用掉了。只在 `shown` 里出现。
         case expired
         /// 没网、断线。服务器一直不回的不算，那是 `said`，和没网分开说。
         case offline
@@ -61,7 +61,7 @@ public struct EmailSignUp: Equatable, Sendable {
     public private(set) var isBusy = false
     public private(set) var isResending = false
     public private(set) var problem: Problem?
-    /// 手上的验证码不能用了：重新发送时服务器说信没发出去，它已经把旧的作废了；或者已经用掉了（`expired`）。记着这句，直到真的发成功。
+    /// 手上的验证码不能用了：重新发送时服务器说信没发出去，它已经把旧的作废了；或者过期了、已经用掉了（`expired`）。记着这句，直到真的发成功。
     private var voided: Problem?
     /// 该写出来的那一句。旧验证码作废以后，填验证码那屏不打字、打字、填错都还是 `voided` 那句，不能再说「已发到」。
     public var shown: Problem? {
@@ -79,6 +79,8 @@ public struct EmailSignUp: Equatable, Sendable {
     /// 什么时候能重新发送。按钟点算，切到邮件再回来不会停。
     public private(set) var resendAt: Date?
     private var wait = 60.0
+    /// 手上的验证码什么时候失效，从发到手那刻算，也按钟点。nil 是不知道。
+    private var expiresAt: Date?
     /// 点了「发送验证码」，正在等的是哪个邮箱。
     private var asked: String?
 
@@ -135,7 +137,8 @@ public struct EmailSignUp: Equatable, Sendable {
     }
 
     /// 发出去了。点「发送验证码」等着的就到下一屏；重新发送的留在原地，那时可能已经退回去改邮箱了，不能把人带走。
-    public mutating func sent(to address: String, resendAfter seconds: Int, at now: Date) {
+    /// `lastsFor`：服务器说的有效期，单位是秒；没说就不判断过没过期。
+    public mutating func sent(to address: String, resendAfter seconds: Int, lastsFor: Int? = nil, at now: Date) {
         let isAwaited = address == asked
         guard isAwaited || address == sentTo else { return }
         sentTo = address
@@ -145,6 +148,7 @@ public struct EmailSignUp: Equatable, Sendable {
         tries = 0
         wait = Double(max(0, seconds))
         resendAt = now.addingTimeInterval(wait)
+        expiresAt = lastsFor.flatMap { $0 > 0 ? now.addingTimeInterval(Double($0)) : nil }
         if isAwaited {
             asked = nil
             isBusy = false
@@ -161,6 +165,8 @@ public struct EmailSignUp: Equatable, Sendable {
         let reason = (error as? CloudAPIError)?.statusCode == 400 ? Problem.unfinished : Self.problem(error, Self.words(for: error) ?? message)
         // 只认这一个码：没网、超时的时候服务器可能根本没收到，旧的那个也许还能用。
         if address == sentTo, (error as? CloudAPIError)?.code == "email_delivery_failed" { voided = reason }
+        // 没等到结果：服务器可能已经换了新的，旧的那个时间不能再拿来算。
+        if address == sentTo, Self.isUnclear(error) { expiresAt = nil }
         if address == asked {
             asked = nil
             isBusy = false
@@ -261,7 +267,8 @@ public struct EmailSignUp: Equatable, Sendable {
         case wrong, other
     }
 
-    public mutating func refused(_ error: Error, saying message: String) -> Refusal {
+    /// `now`：什么时候等到这个回答的，用来看验证码过没过期。
+    public mutating func refused(_ error: Error, saying message: String, at now: Date? = nil) -> Refusal {
         isBusy = false
         switch (error as? CloudAPIError)?.code ?? "" {
         case _ where step == .password:
@@ -275,7 +282,7 @@ public struct EmailSignUp: Equatable, Sendable {
         case "invalid_email_code":
             tries += 1
             problem = .wrong
-            if unclear.contains(code) {
+            if unclear.contains(code) || isOver(at: now) {
                 // 信没发出去的那次旧的肯定作废了，那句更要紧。
                 if voided == nil { voided = .expired }
             } else {
@@ -326,6 +333,12 @@ public struct EmailSignUp: Equatable, Sendable {
         return true
     }
 
+    /// 过了有效期。正在重新发送时说不清交的是旧的还是新的，不算。
+    private func isOver(at now: Date?) -> Bool {
+        guard let now, let expiresAt, !isResending else { return false }
+        return now >= expiresAt
+    }
+
     private mutating func openCode() {
         step = .code
         code = ""
@@ -344,6 +357,7 @@ public struct EmailSignUp: Equatable, Sendable {
         refuted = []
         isResending = false
         resendAt = nil
+        expiresAt = nil
         tries = 0
     }
 

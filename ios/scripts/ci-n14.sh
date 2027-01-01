@@ -10,12 +10,16 @@ b || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b;
 echo "== 测试用的编译过了"
 if [ "$PART" = extras ]; then
   # 正式包里不许有性能小窗；打测试包加上条件才有。找的是长一点的字，太短的字程序里不单独存。
+  # 「按下通过邮箱继续」是只给界面测试记的（KeyboardLog），两种都不许有；测试用的那个里要找得到，不然等于没查。
+  has() { find "$1" -path '*.app/*' -type f -exec env LC_ALL=C grep -la "按下通过邮箱继续" {} + | wc -l | tr -d ' '; }
+  n=$(has build/Build/Products); echo "== 测试用的里有按下记录的文件：$n"; [ "$n" != 0 ] || { bad=1; echo "不对：找不到，查法没用"; }
   for kind in 正式 测试包; do
     extra=(); [ "$kind" = 测试包 ] && extra=(LT_EXTRA_CONDITIONS=PERF_PANEL)
     x build -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "release-$kind" CODE_SIGNING_REQUIRED=NO ${extra[@]+"${extra[@]}"} > "results/release-$kind.log" 2>&1 \
       && echo "== $kind 编译过了" || { bad=1; echo "== $kind 没编过"; grep "error:" "results/release-$kind.log" | sed "s#$PWD/##" | sort -u | head -40; continue; }
     n=$(find "release-$kind/Build/Products" -path '*.app/*' -type f -exec env LC_ALL=C grep -la "复制性能记录" {} + | wc -l | tr -d ' ')
     echo "== $kind 里有性能小窗的文件：$n"
+    m=$(has "release-$kind/Build/Products"); echo "== $kind 里有按下记录的文件：$m"; [ "$m" = 0 ] || { bad=1; echo "不对：$kind 里不该有"; }
     { [ "$kind" = 正式 ] && [ "$n" = 0 ]; } || { [ "$kind" = 测试包 ] && [ "$n" != 0 ]; } || { bad=1; echo "不对"; }
   done
   want=12
