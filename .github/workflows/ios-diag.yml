@@ -23,13 +23,28 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  both:
-    name: 八批合在一起 ${{ matrix.part }}
+  core:
+    name: 核心包单元测试
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: 单元测试
+        run: scripts/ci-card-core.sh
+
+  card:
+    name: 左滑删卡松手丢了 ${{ matrix.part }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [both, bothbad]
+        part: [card, cardbad]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -61,7 +76,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-both.sh
+        run: scripts/ci-card.sh
       - name: 加密截图和日志
         if: always()
         run: |

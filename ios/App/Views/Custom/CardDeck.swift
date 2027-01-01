@@ -466,6 +466,7 @@ private struct DeckTouch: UIViewRepresentable {
         pan.maximumNumberOfTouches = 1
         pan.delegate = hand
         pan.hold = press
+        pan.dropsStrays = true
         view.addGestureRecognizer(UITapGestureRecognizer(target: hand, action: #selector(Coordinator.tap)))
         view.addGestureRecognizer(press)
         view.addGestureRecognizer(pan)
@@ -589,6 +590,11 @@ final class CardSwipe: UIPanGestureRecognizer {
 
     private static let slop: CGFloat = 10
 
+    /// 卡叠才开：滑到一半松手没送到，下一次点按会接在后面，像一步滑过了删除线。认出来就作废，弹回去，不删。
+    /// 翻页的不用管，翻错了翻回来就是。
+    var dropsStrays = false
+    private var gap: TouchGap?
+
     private var way: CGPoint { CGPoint(x: now.x - down.x, y: now.y - down.y) }
 
     var isSideways: Bool { abs(way.x) > abs(way.y) }
@@ -619,6 +625,7 @@ final class CardSwipe: UIPanGestureRecognizer {
             down = touch.location(in: nil)
             now = down
             (downAt, leftAfter) = (touch.timestamp, nil)
+            gap = dropsStrays ? TouchGap(x: Double(down.x), y: Double(down.y), at: touch.timestamp) : nil
             #if DEBUG
             DeckLog.stall()
             #endif
@@ -628,11 +635,13 @@ final class CardSwipe: UIPanGestureRecognizer {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         follow(touches, event)
+        if breaks() { return }
         super.touchesMoved(touches, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         follow(touches, event)
+        if breaks() { return }
         // 手机忙的时候整个滑动一次送到，到松手系统还没认出来：滑过的距离够了就照样算。
         if state == .possible, let finger, touches.contains(finger), abs(way.x) > Self.slop, isSideways, !isHeld { state = .began }
         super.touchesEnded(touches, with: event)
@@ -642,14 +651,32 @@ final class CardSwipe: UIPanGestureRecognizer {
         super.reset()
         finger = nil
         slack = nil
+        gap = nil
+    }
+
+    /// 滑到一半接上了别的点按：和被系统打断一样收场。
+    private func breaks() -> Bool {
+        guard gap?.isBroken == true else { return false }
+        if state == .began || state == .changed { state = .cancelled }
+        return state == .cancelled
     }
 
     private func follow(_ touches: Set<UITouch>, _ event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
         now = finger.location(in: nil)
-        guard leftAfter == nil else { return }
+        #if DEBUG
+        if finger.phase == .ended { now.x += DeckLog.leap }
+        #endif
         // 几段并成一次送来时，里面每一段的时间都还在。
         let steps = event.coalescedTouches(for: finger) ?? [finger]
+        if gap != nil {
+            for step in steps {
+                let place = step.location(in: nil)
+                gap?.move(x: Double(place.x), y: Double(place.y), at: step.timestamp)
+            }
+            gap?.move(x: Double(now.x), y: Double(now.y), at: finger.timestamp)
+        }
+        guard leftAfter == nil else { return }
         let left = steps.first { hypot($0.location(in: nil).x - down.x, $0.location(in: nil).y - down.y) > Self.slop }
         leftAfter = left.map { $0.timestamp - downAt }
     }
@@ -658,7 +685,9 @@ final class CardSwipe: UIPanGestureRecognizer {
 #if DEBUG
 /// 只给界面测试看（`-LTDeckLog YES`）：卡叠上的手指被认成了什么，读屏元素 debug.deck，像「拿起@120 放下@131 滑@131 滑完-240@140」，毫秒。
 /// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理。
+/// `-LTDeckLeap -200`：松手那一步横着多挪这么远，像松手没送到、下一次点按接在了后面。
 @MainActor final class DeckLog {
+    static let leap = CGFloat(UserDefaults.standard.double(forKey: "LTDeckLeap"))
     private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     private var beats: [String] = []
 

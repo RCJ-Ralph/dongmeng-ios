@@ -139,6 +139,27 @@ final class CardTapUITests: XCTestCase {
         }
     }
 
+    /// 左滑到一半，松手没送到 App，卡片停在半路；过一会儿点别处，那一下接在了滑动后面，看着像一步滑过了删除线。不能删，弹回去。
+    /// 同样的距离，没停过、一口气滑过去的，照样删。
+    func testATapAfterALostReleaseDoesNotDelete() {
+        let (app, cards) = openDeck(["-LTDeckLeap", "-200"])
+        let card = cards.element(boundBy: 0), home = card.frame
+        let at = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: home.minX + home.width * 0.8, dy: home.minY + home.height * 0.3))
+        func swipe(hold: TimeInterval) {
+            at.press(forDuration: 0.01, thenDragTo: at.withOffset(CGVector(dx: -80, dy: 0)), withVelocity: 600, thenHoldForDuration: hold)
+        }
+        swipe(hold: 2)
+        Thread.sleep(forTimeInterval: 4)
+        let text = deck(app)
+        print("DECK 松手没送到 \(text)")
+        XCTAssertTrue(text.contains("滑完-2"), "那一下真的接上了：\(text)")
+        XCTAssertEqual(cards.count, 7, "接错的那一下不删：\(text)")
+        XCTAssertEqual(card.frame.minX, home.minX, accuracy: 1, "弹回原处")
+        swipe(hold: 0)
+        waitFor("一口气滑过线照样删") { cards.count == 6 }
+        print("DECK 一口气滑过线 \(deck(app))")
+    }
+
     /// 垃圾桶露着、App 卡住：在它上面短短划一下、按久了才松，都不是点，不能删。真的点一下才删。
     func testOnlyARealTapOnTheBinDeletes() {
         let (app, cards) = openDeck(["-LTHoldStall", "1.5"])
