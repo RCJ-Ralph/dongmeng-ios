@@ -214,7 +214,7 @@ final class ContinueRecordUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         XCTAssertFalse(app.buttons["solo.detail"].exists, "没有详情键")
         XCTAssertFalse(app.buttons["这条记录的详情和录音"].exists, "没有详情键")
-        // 原来那枚键的地方现在什么都没有：菜单键右边、和它同一行没有别的键。
+        // 原来那枚键的地方现在什么都没有：菜单键右边、和它同一行的键只剩右上角的缩放键。
         let row = app.buttons.allElementsBoundByIndex.filter { $0.isHittable && abs($0.frame.midY - menu.frame.midY) < 10 }
         XCTAssertFalse(row.contains { $0.frame.midX > menu.frame.midX + 30 && $0.frame.midX < menu.frame.midX + 90 }, "\(row.map(\.label))")
         shoot("solo-no-detail")

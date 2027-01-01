@@ -122,7 +122,7 @@ final class AppModel: ObservableObject {
         #if DEBUG || PREVIEW_BYPASS
         if TestServer.isOn {
             let store = TestServer.openStore()
-            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared, userAgent: DeviceIdentity.userAgent)
+            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared)
             isLoggedIn = store.read() != nil
             if !TestServer.isReopened {
                 UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
@@ -135,8 +135,7 @@ final class AppModel: ObservableObject {
         }
         #endif
         let store = KeychainTokenStore()
-        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId),
-                             userAgent: DeviceIdentity.userAgent)
+        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId))
         isLoggedIn = store.read() != nil
         #if DEBUG || PREVIEW_BYPASS
         if ProcessInfo.processInfo.arguments.contains("-skipLogin") {

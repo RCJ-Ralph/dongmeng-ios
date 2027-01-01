@@ -152,38 +152,6 @@ final class CloudAPIClientTests: XCTestCase {
 
     let base = URL(string: "https://api.example.com")!
 
-    /// 发往 Cloud 的请求（登录、查询、换令牌、换完再试）和连 Agent 的，都说自己是哪个 App、哪个版本。
-    func testEveryRequestSaysWhichAppSentIt() async throws {
-        let agent = AppAgent.value(version: "0.1.0", commit: "ba9a8ec", system: "26.1")
-        XCTAssertEqual(agent, "LiveTrans/0.1.0+ba9a8ec (iOS 26.1)")
-        let tokens = #"{"access_token":"a1","refresh_token":"r1"}"#
-        let transport = FakeTransport([(200, tokens), (401, #"{"error":"unauthorized"}"#), (200, tokens), (200, #"{"devices":[]}"#)])
-        let client = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(), transport: transport,
-                                    device: DeviceReport(installId: "i1", platform: "ios", model: "iPhone 16 Pro"), userAgent: agent)
-        try await client.login(identifier: "jason", password: "pw")
-        _ = try await client.devices()
-        XCTAssertEqual(transport.requests.compactMap { $0.url?.lastPathComponent }, ["login", "devices", "refresh", "devices"])
-        for request in transport.requests + [client.translationSocketRequest(token: "test-token")] {
-            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), agent, request.url?.path ?? "")
-        }
-    }
-
-    /// 后端认的样子：字母、数字和 . + _ -，最长 32 个字符；短号拿不到就只写版本。
-    func testAppAgentKeepsToWhatTheBackendReads() {
-        func name(_ version: String?, _ commit: String?, _ system: String = "26.1") -> String {
-            AppAgent.value(version: version, commit: commit, system: system)
-        }
-        for missing in [nil, "", "$(LT_COMMIT)", "ba9", "ba9a8ec dirty"] as [String?] {
-            XCTAssertEqual(name("0.1.0", missing), "LiveTrans/0.1.0 (iOS 26.1)", missing ?? "nil")
-        }
-        XCTAssertEqual(name("0.1.0", "ba9a8ec", "17.0.1"), "LiveTrans/0.1.0+ba9a8ec (iOS 17.0.1)")
-        XCTAssertEqual(name(nil, "ba9a8ec"), "LiveTrans/0+ba9a8ec (iOS 26.1)")
-        XCTAssertEqual(name("-1.0 测试\n", nil), "LiveTrans/1.0 (iOS 26.1)")
-        XCTAssertEqual(name(String(repeating: "1", count: 40), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 32)) (iOS 26.1)")
-        XCTAssertEqual(name(String(repeating: "1", count: 24), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 24))+ba9a8ec (iOS 26.1)")
-        XCTAssertEqual(name(String(repeating: "1", count: 25), "ba9a8ec"), "LiveTrans/\(String(repeating: "1", count: 25)) (iOS 26.1)")
-    }
-
     func testLoginStoresTokens() async throws {
         let store = InMemoryTokenStore()
         let transport = FakeTransport([(200, #"{"access_token":"a1","refresh_token":"r1"}"#)])

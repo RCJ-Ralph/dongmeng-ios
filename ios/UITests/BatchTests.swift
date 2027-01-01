@@ -164,13 +164,10 @@ final class BatchTests: XCTestCase {
                 app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 2, dy: 200)).tap()
                 Thread.sleep(forTimeInterval: 2)
             }
-            // 还没有字幕可看，往下拉底栏也不收，问候语不动（2026-12-31 起没有缩放键，往回翻才收）。
-            let middle = words.frame.midY
-            app.pullSolo()
+            part(app, "solo.zoom").tap()
             Thread.sleep(forTimeInterval: 2)
-            shoot("greeting-pulled-\(cards)")
-            XCTAssertFalse(app.buttons["solo.raise"].exists, "没有字幕，底栏不收")
-            XCTAssertEqual(words.frame.midY, middle, accuracy: 1, "问候语不跟着动")
+            shoot("greeting-focus-\(cards)")
+            XCTAssertLessThan(words.frame.midY, size.height / 2, "专注时不低于屏幕正中")
             app.terminate()
         }
     }

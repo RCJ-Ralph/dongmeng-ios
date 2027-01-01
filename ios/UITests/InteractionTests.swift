@@ -908,10 +908,10 @@ final class InteractionTests: XCTestCase {
         save(app, "project-rename.png")
     }
 
-    /// 登录（原来的邮箱页，`-LTScreen email` 直接画它）：键盘上的「下一项」到密码；键盘弹着也点得到登录键。现在的页面在 `SignUpUITests`。
+    /// 登录：键盘上的「下一项」到密码；键盘弹着也点得到登录键。
     func testEmailLoginReturnKeyMovesToPassword() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "email", "-LTSignUp", "NO", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "email", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let identifier = app.textFields.firstMatch
         XCTAssertTrue(identifier.waitForExistence(timeout: 8))
@@ -2519,7 +2519,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["welcome.phrase"].label, "听懂每个人")
 
         email.tap()
-        XCTAssertTrue(app.staticTexts["用邮箱继续"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["用邮箱登录"].waitForExistence(timeout: 4))
         app.buttons["返回"].firstMatch.tap()
         XCTAssertTrue(apple.waitForExistence(timeout: 4))
         awaits(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
@@ -2576,8 +2576,7 @@ final class InteractionTests: XCTestCase {
     /// 麦克风点一下开始、再点一下结束；开着才能录音，关麦时录音一起停。听着、录着的时候不能换模式。
     func testSoloMicrophoneAndRecording() {
         let app = XCUIApplication()
-        // 话筒开了底栏会自己沉，这里看的是底栏上的键，让它留着；沉下去的样子在 `SoloFocusUITests`。
-        app.launchArguments = ["-LTScreen", "main", "-LTBarStays", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let mic = app.buttons["solo.mic"], record = app.buttons["dial.record"]
         let face = app.buttons["dial.mode.facetoface"], greeting = app.descendants(matching: .any)["greeting"]
@@ -2641,9 +2640,8 @@ final class InteractionTests: XCTestCase {
         // 往上三格是更早的第 4 句。
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 33.0 / 300)).tap()
         XCTAssertTrue(waitForValue(bar, "从新到旧第 4 句，共 24 句"))
-        Thread.sleep(forTimeInterval: 1.5)
-        // 看旧的时底栏收着，多露出 76。
-        XCTAssertEqual(current.frame.maxY, 64 + 637 - 20 + 76, accuracy: 5)
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(current.frame.maxY, 64 + 637 - 20, accuracy: 5)
         save(app, "solo-bar-tap.png")
 
         // 往下拖看更早的，和直接拉正文的方向一样。
@@ -2679,19 +2677,17 @@ final class InteractionTests: XCTestCase {
         }
     }
 
-    /// 往回看的时候又来了新句子：正在看的不动，定位条说有新的；点右下的圆键回到最新。
+    /// 往回看的时候又来了新句子：正在看的不动，定位条说有新的；点小点回到最新。
     func testSoloNewSentenceWhileLookingBack() {
         let app = XCUIApplication()
-        // 一屏放不下才有定位条，所以从 24 句开始；没人碰 8 秒会自己回最新，这里先不让它回。
-        app.launchArguments = ["-LTScreen", "solo-lines-24", "-LTHomeWait", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
         let current = app.descendants(matching: .any)["solo.current"].firstMatch
         XCTAssertTrue(app.buttons["solo.mic"].waitForExistence(timeout: 8))
         app.buttons["solo.mic"].tap()
         XCTAssertTrue(bar.waitForExistence(timeout: 12))
-        XCTAssertFalse(app.buttons["solo.down"].exists, "正在看最新一句，没有圆键")
-        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 55.0 / 300)).tap()
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5 - 11.0 / 300)).tap()
         let looked = NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == false }
         awaits(for: looked, evaluatedWith: nil)
         // 测试机慢时光读一次屏幕就要一两秒，等短了会误报。
@@ -2702,8 +2698,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(current.label, label, "新句子不能把正在看的顶走")
         save(app, "solo-unseen.png")
         app.buttons["solo.mic"].tap()
-        XCTAssertTrue(app.buttons["solo.down"].waitForExistence(timeout: 4))
-        app.buttons["solo.down"].tap()
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.98)).tap()
         awaits(for: NSPredicate { _, _ in (bar.value as? String)?.hasPrefix("从新到旧第 1 句") == true }, evaluatedWith: nil)
         waitForAwaited(timeout: 4)
     }
@@ -2730,7 +2725,7 @@ final class InteractionTests: XCTestCase {
     /// 往回看时手指按在字幕上不放，来了几句新的，正在看的那句不动（2026-12-28）。
     func testSoloNewSentenceUnderFinger() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "solo-lines-24", "-LTHomeWait", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
         let current = app.descendants(matching: .any)["solo.current"].firstMatch
@@ -2749,7 +2744,7 @@ final class InteractionTests: XCTestCase {
     /// 慢慢拖定位条，途中来了新句子：手指走几格就是几句，不多不少，也不自己滑到最新（2026-12-28）。
     func testSoloNewSentenceWhileScrubbing() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "solo-lines-14", "-LTHomeWait", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "solo-lines-14", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let bar = app.descendants(matching: .any)["solo.bar"].firstMatch
         let pitch = app.frame.height / 852 * 11
@@ -2770,8 +2765,8 @@ final class InteractionTests: XCTestCase {
         save(app, "solo-scrub-new.png")
     }
 
-    /// 单向的胶囊在右上角原地出来（2026-12-31 起没有缩放键），离屏幕边 16、离菜单键不少于 12；录音时间在底下，和它互不影响。
-    func testSoloCapsuleAtTheEdge() {
+    /// 单向的胶囊从缩放键左边分裂出来，两头离缩放键、菜单键都不少于 12；录音时间在底下，和它互不影响。
+    func testSoloCapsuleBesideZoomKey() {
         func open(_ screen: String) -> XCUIApplication {
             let app = XCUIApplication()
             app.launchArguments = ["-LTScreen", screen, "-LTNoticeIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -2788,27 +2783,27 @@ final class InteractionTests: XCTestCase {
         let capsule = app.descendants(matching: .any)["capsule.notice"].firstMatch
         XCTAssertTrue(capsule.waitForExistence(timeout: 4))
         Thread.sleep(forTimeInterval: 1.5)
-        let menu = app.buttons["菜单"].frame
-        XCTAssertEqual(capsule.frame.maxX, 377, accuracy: 1)
-        XCTAssertEqual(capsule.frame.midY, menu.midY, accuracy: 0.5)
+        let zoom = app.buttons["solo.zoom"], menu = app.buttons["菜单"].frame
+        XCTAssertEqual(zoom.frame.midX, 355, accuracy: 1)
+        XCTAssertEqual(zoom.frame.midY, menu.midY, accuracy: 0.5)
+        XCTAssertEqual(capsule.frame.maxX, 321, accuracy: 1)
         XCTAssertGreaterThanOrEqual(capsule.frame.minX - menu.maxX, 11.5)
-        XCTAssertFalse(app.buttons["solo.zoom"].exists, "缩放键拿掉了")
-        save(app, "solo-capsule-edge.png")
+        XCTAssertTrue(zoom.isHittable, "胶囊开着，缩放键照样能点")
+        save(app, "solo-capsule-zoom.png")
     }
 
-    /// 单向的专注：往回翻字幕，面板沉下去，左边留录音键、右边留话筒；点一下空白处回来。往下划面板不进。
+    /// 单向的专注：点缩放键，面板沉下去，左边留录音键、右边留话筒；再点一次回来。往下划面板不进。
     func testSoloFocus() {
         let app = XCUIApplication()
-        // 7 句一屏放得下，往下拉一点照样收。
-        app.launchArguments = ["-LTScreen", "solo-lines-7", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "solo-lines-7-say", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        let raise = app.buttons["solo.raise"], record = app.buttons["dial.record"], mic = app.buttons["solo.mic"]
+        let zoom = app.buttons["solo.zoom"], record = app.buttons["dial.record"], mic = app.buttons["solo.mic"]
         let current = app.descendants(matching: .any)["solo.current"].firstMatch
-        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        XCTAssertTrue(zoom.waitForExistence(timeout: 8))
         XCTAssertTrue(current.waitForExistence(timeout: 4))
-        XCTAssertFalse(raise.exists, "底栏在的时候没有")
+        XCTAssertEqual(zoom.label, "专注")
         let home = mic.frame, line = current.frame
-        app.pullSolo()
+        zoom.tap()
         waitFor("话筒变成长条") { abs(mic.frame.width - 96) < 1 }
         XCTAssertEqual(mic.frame.maxX, 377, accuracy: 1)
         XCTAssertEqual(mic.frame.height, 44, accuracy: 1)
@@ -2817,10 +2812,11 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(record.isHittable)
         XCTAssertTrue(mic.isHittable)
         XCTAssertFalse(app.buttons["dial.mode.facetoface"].isHittable, "底栏沉下去了")
-        XCTAssertEqual(raise.label, "显示底部面板")
+        XCTAssertEqual(zoom.label, "退出专注")
+        XCTAssertEqual(zoom.frame.midX, 355, accuracy: 1)
         XCTAssertEqual(current.frame.maxY - line.maxY, 76, accuracy: 2, "字幕往下铺 76")
         save(app, "solo-focus.png")
-        app.tapToRaise()
+        zoom.tap()
         waitFor("回到平时") { abs(mic.frame.midX - home.midX) < 1 && abs(mic.frame.width - home.width) < 1 }
         XCTAssertEqual(current.frame.maxY, line.maxY, accuracy: 2)
         XCTAssertTrue(app.buttons["dial.record"].isHittable)
@@ -3578,7 +3574,7 @@ final class InteractionTests: XCTestCase {
             save(app, "menu-from-\(screen).png")
             key.tap()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 4), screen)
-            XCTAssertEqual(app.buttons["solo.raise"].exists, isFocused, screen)
+            XCTAssertEqual(app.buttons["solo.zoom"].label, isFocused ? "退出专注" : "专注", screen)
             if isFocused {
                 XCTAssertEqual(mic.frame.width, 96, accuracy: 1)
                 // 专注时从字幕那里往右划也打得开。
@@ -3588,7 +3584,7 @@ final class InteractionTests: XCTestCase {
                 waitFor("划开", timeout: 20) { abs(key.frame.midX - 348.3) < 1 }
                 key.tap()
                 XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
-                XCTAssertTrue(app.buttons["solo.raise"].exists, "还是专注")
+                XCTAssertEqual(app.buttons["solo.zoom"].label, "退出专注")
             } else {
                 XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "转盘收着")
                 XCTAssertTrue(app.buttons["dial.record"].isHittable)
@@ -3722,10 +3718,13 @@ final class InteractionTests: XCTestCase {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
         waitFor("登录页能点", timeout: 20) { email.isHittable }
-        openEmailPage(app)
-        app.textFields["邮箱"].tap()
-        app.textFields["邮箱"].typeText("tester@example.com")
-        signInByCode(app)
+        email.tap()
+        let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("tester")
+        password.tap()
+        password.typeText("not-a-real-one\n")
         // 系统可能问要不要存密码。
         for place in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
             for title in ["以后", "Not Now"] where place.buttons[title].exists { place.buttons[title].tap() }
@@ -4160,8 +4159,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["solo.menu"].waitForExistence(timeout: 4), "点一下就换")
         XCTAssertTrue(more.waitForNonExistence(timeout: 4), "单向没有商标键")
         XCTAssertFalse(turn.exists)
-        waitFor("单向的菜单键能点") { app.buttons["solo.menu"].isHittable }
-        XCTAssertFalse(app.buttons["solo.raise"].exists, "切过来底栏都在")
+        waitFor("单向的缩放键回来") { app.buttons["solo.zoom"].isHittable }
         XCTAssertEqual(app.buttons["solo.menu"].frame.width, 44, accuracy: 1)
 
         app.buttons["dial.mode.facetoface"].tap()
@@ -4169,7 +4167,7 @@ final class InteractionTests: XCTestCase {
         waitFor("商标键长好") { abs(more.frame.midX - home.midX) < 0.5 && abs(more.frame.width - home.width) < 0.5 }
         XCTAssertEqual(more.label, "更多")
         XCTAssertFalse(turn.exists)
-        XCTAssertFalse(app.buttons["solo.raise"].exists)
+        XCTAssertFalse(app.buttons["solo.zoom"].exists)
     }
 
     /// 点缩放键进专注：面板、录音键、模式键都不在，商标键到左下角，我方话筒和对方那枚一样大；再点一次回来。
@@ -4246,7 +4244,7 @@ final class InteractionTests: XCTestCase {
     /// 翻译进行中不能换语言：单向话筒开着时点面板没有反应，停下来才能打开转盘。
     func testLanguagesStayPutWhileTranslating() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "main", "-LTPanelIdle", "60", "-LTBarStays", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main", "-LTPanelIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let mic = app.buttons["solo.mic"], name = app.descendants(matching: .any)["dial.selectedLanguage"]
         XCTAssertTrue(mic.waitForExistence(timeout: 8))

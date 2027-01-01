@@ -142,9 +142,6 @@ struct LaunchFlow: View {
     }
 
     private func openEmail() {
-        #if DEBUG
-        KeyboardLog.pressesEmail()
-        #endif
         if let pet { pet.enter() } else {
             let pet = JerboaStage(from: stage)
             pet.onGone = { [weak pet] in if self.pet === pet { self.pet = nil } }

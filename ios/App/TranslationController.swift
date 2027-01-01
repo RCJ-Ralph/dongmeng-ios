@@ -386,16 +386,13 @@ final class TranslationController: ObservableObject {
 
     /// 单向翻译的截图：`count` 句，句子和画板一样。`grows` 是最新一句慢慢变长到高过一屏，`waits` 是下一句刚开口。
     static func soloPreview(count: Int, talking: Bool = false, recording: Bool = false, long: Int? = nil,
-                            grows: Bool = false, waits: Bool = false, words: Bool = false) -> TranslationController {
+                            grows: Bool = false, waits: Bool = false) -> TranslationController {
         let controller = TranslationController(api: nil, installId: "preview")
         let now = Date()
-        // 四种文字断行各看一次：译文语言由 `-LTLanguage` 定。
-        let asked = ProcessInfo.processInfo.arguments.drop { $0 != "-LTLanguage" }.dropFirst().first ?? "en"
         controller.transcript = SubtitleTranscript(lines: (0..<count).map { index in
             let all = count > 12 ? boardLines.count : 12
             var (_, near, far) = boardLines[all - 1 - index % all]
             if let long, index == count - 1 - long { (near, far) = (longSentence.near, longSentence.far) }
-            if words, index == count - 1, let long = wordy[asked] { (near, far) = (wordySource, long) }
             return Line(source: near, translation: far, completedAt: now)
         })
         if talking { controller.phase = .listening }
@@ -405,23 +402,12 @@ final class TranslationController: ObservableObject {
         return controller
     }
 
-    /// 一句三四行的话，四种文字各一份，看断行用。
-    private static let wordySource = "我想把回程的机票改到下周五，另外麻烦您看一下靠窗的座位还有没有。"
-    private static let wordy = [
-        "en": "I would like to change my return flight to next Friday, and could you also check whether a window seat is still free?",
-        "zh": "我想把回程的机票改到下周五，另外麻烦您看一下靠窗的座位还有没有，没有的话走道也可以，谢谢。",
-        "ar": "أود تغيير رحلة العودة إلى يوم الجمعة القادم، رقم الحجز هو LT 4821، وهل لا يزال المقعد بجانب النافذة متاحًا؟",
-        "th": "ฉันอยากเปลี่ยนเที่ยวบินขากลับเป็นวันศุกร์หน้า และช่วยตรวจสอบให้หน่อยได้ไหมว่าที่นั่งริมหน้าต่างยังว่างอยู่หรือเปล่า",
-    ]
-
     /// 预览没有麦克风：打开以后停一会儿就来一句，界面测试用。
     private func previewListening() {
         phase = .listening
         previewTalk = Task { [weak self] in
             var index = 0
-            // 界面测试用 `-LTFeed 6`：来满这么多句就不再来，话筒还开着。
-            let most = UserDefaults.standard.integer(forKey: "LTFeed")
-            while most == 0 || index < most {
+            while true {
                 guard (try? await Task.sleep(for: .seconds(1.5))) != nil, !Task.isCancelled, let self else { return }
                 let id = UUID()
                 waitingID = id

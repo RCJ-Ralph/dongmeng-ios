@@ -41,6 +41,14 @@ final class MidlineUITests: XCTestCase {
         print("MIDLINE \(name)：屏幕 \(app.frame.size)，中线 \(line.frame.midY / tall)（画布上离正中 \(line.frame.midY / tall - 386.5)），我方那句 \(near.frame)，对方那句 \(far.frame)，商标键 \(more.frame)，对方话筒 \(app.buttons["f2f.mic.far"].frame)")
     }
 
+    /// App 到现在一共收到几次按下、几次松开。少了的，是系统没送到，不是中线自己没收尾。
+    private func heard(_ count: Int, _ name: String) {
+        let trace = app.descendants(matching: .any)["debug.midline"].label
+        print("MIDLINE \(name) \(trace)")
+        XCTAssertEqual(trace.filter { $0 == "触" }.count, count, "\(name)：App 收到几次按下")
+        XCTAssertEqual(trace.filter { $0 == "离" }.count, count, "\(name)：App 收到几次松开")
+    }
+
     /// 停在哪就是哪，不滑不吸；两半的字跟着整块走，不丢、不换。
     func testStopsWhereTheFingerStops() {
         open()
@@ -72,12 +80,15 @@ final class MidlineUITests: XCTestCase {
         let from = line.frame.midY
         pull(60 * tall)
         XCTAssertEqual(line.frame.midY - from, 60 * tall, accuracy: 2)
+        heard(1, "拉完")
         line.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)).tap()
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(line.frame.midY - from, 60 * tall, accuracy: 2, "只点一下，线回原处")
+        heard(2, "点完")
         line.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).doubleTap()
         Thread.sleep(forTimeInterval: 2)
         XCTAssertEqual(line.frame.midY, from, accuracy: 1.5, "连点两下回正中")
+        heard(4, "连点完")
     }
 
     /// 手指离开了，手势没说松手：线照样停在松手的地方，再点一下不会被当成接着拖。
@@ -92,6 +103,7 @@ final class MidlineUITests: XCTestCase {
         XCTAssertEqual(line.frame.midY - from, 60 * tall, accuracy: 2, "点一下，线回原处")
         pull(-40 * tall)
         XCTAssertEqual(line.frame.midY - from, 20 * tall, accuracy: 2, "接着还能再拉")
+        heard(3, "再拉完")
     }
 
     /// 拉过头会弹回来；两头三行的句子都不被压住。平时和专注都看。
@@ -152,15 +164,18 @@ final class MidlineUITests: XCTestCase {
         XCTAssertEqual(line.frame.midY, deep, accuracy: 1.5, "再进专注，回到上次拉的位置")
     }
 
-    /// 滚字、定位条、横着划开菜单，都和原来一样；起手在中线上横划也能开菜单，中线回原处。
+    /// 往回滑字就进专注（2026-12-31 定的），中线落在专注的位置；拖定位条、横着划开菜单都不再动它，
+    /// 起手在中线上横划也能开菜单。点空处退出来，中线回到平时的正中。
     func testOtherGesturesStillWork() {
         open("f2f-lines-7", ["-LTHandLog", "YES"])
-        let from = line.frame.midY, latest = near.label
+        let from = line.frame.midY, latest = near.label, focused = 426.5 * tall
+        XCTAssertEqual(from, 386.5 * tall, accuracy: 1)
         let page = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width * 0.4, dy: 500 * tall))
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.4)
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: -70 * tall)), withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.4)
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertNotEqual(near.label, latest, "上下滚字")
-        XCTAssertEqual(line.frame.midY, from, accuracy: 1, "滚字不带动中线")
+        XCTAssertLessThan(more.frame.midX, 60, "往回滑字，进了专注")
+        XCTAssertEqual(line.frame.midY, focused, accuracy: 1, "中线正好在专注的位置")
 
         let bar = app.descendants(matching: .any)["f2f.near.bar"]
         let top = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0)).withOffset(CGVector(dx: 0, dy: 12))
@@ -168,7 +183,7 @@ final class MidlineUITests: XCTestCase {
         top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: -33 * tall)), withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.2)
         Thread.sleep(forTimeInterval: 1.2)
         XCTAssertNotEqual(bar.value as? String, read, "定位条最上面一截还是定位条的")
-        XCTAssertEqual(line.frame.midY, from, accuracy: 1, "拖定位条不带动中线")
+        XCTAssertEqual(line.frame.midY, focused, accuracy: 1, "拖定位条不带动中线")
 
         for y in [460 * tall, line.frame.midY + 8, line.frame.midY + 8, line.frame.midY + 8] {
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: y))
@@ -181,8 +196,13 @@ final class MidlineUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.2)
             close.tap()
             Thread.sleep(forTimeInterval: 2)
-            XCTAssertEqual(line.frame.midY, from, accuracy: 1, "中线回原处")
+            XCTAssertEqual(line.frame.midY, focused, accuracy: 1, "中线回原处")
         }
+
+        app.tapToRaise()
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertGreaterThan(more.frame.midX, 300, "点空处，退出专注")
+        XCTAssertEqual(line.frame.midY, from, accuracy: 1, "退出专注，中线回到平时的正中")
     }
 
     /// 中线拉到最低、最高，碰哪里 App 都好好的，中线下面照样能横着划开菜单。平时和专注都看。

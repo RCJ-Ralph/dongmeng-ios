@@ -188,14 +188,6 @@ final class CallCheck {
         var speaks = false
         session.soundForTest = { samples in samples.indices.map { speaks ? ($0 / 20 % 2 == 0 ? 6_000 : -6_000) : 0 } }
 
-        /// 说完的字幕照旧留在屏幕上：只看这一段新出来的。
-        var old: Set<UUID> = []
-        var fresh: [SubtitleTranscript.Line] { shown.filter { !old.contains($0.id) } }
-        func next() async {
-            await rest(session)
-            old = Set(shown.map(\.id))
-        }
-
         // 连按四次都没说话。
         var ids: [UUID] = []
         for _ in 1...4 {
@@ -214,7 +206,7 @@ final class CallCheck {
         session.textForTest("第三句", id: ids[2])
         session.textForTest("第二句", id: ids[1])
         check("晚到的字按先后显示", shown.map(\.source) == ["第二句", "第三句"])
-        await next()
+        await rest(session)
 
         // 前面那轮没声音，后面那句照念；前面的晚到，等后面的念完。
         session.press(.near, source: "zh", target: "en", isDuo: true)
@@ -234,7 +226,7 @@ final class CallCheck {
         session.completeForTest(second)
         await pause(0.3)
         note("晚到的等念完再念", Array(queued[since...]), Array(20...29) + Array(10...14))
-        await next()
+        await rest(session)
 
         // 有声音的照旧占着等。
         speaks = true
@@ -242,8 +234,8 @@ final class CallCheck {
         await pause(0.8)
         session.release(.near)
         await pause(0.6)
-        check("有声音：照旧占着", fresh.count == 1 && fresh[0].source.isEmpty && fresh[0].isOpen)
-        await next()
+        check("有声音：照旧占着", shown.count == 1 && shown[0].source.isEmpty && shown[0].isOpen)
+        await rest(session)
 
         // 滑到另一边：前一轮没声音，只收前一轮的。前一轮的尾巴最多晚 0.35 秒到，过了再出声。
         speaks = false
@@ -253,11 +245,11 @@ final class CallCheck {
         await pause(0.6)
         speaks = true
         await pause(0.8)
-        check("滑过去：只收没声音的", fresh.map(\.side) == [.far])
+        check("滑过去：只收没声音的", shown.map(\.side) == [.far])
         session.release(.far)
         await pause(0.6)
-        check("滑过去：后一轮照旧占着", fresh.map(\.side) == [.far])
-        await next()
+        check("滑过去：后一轮照旧占着", shown.map(\.side) == [.far])
+        await rest(session)
 
         // 反过来：前一轮说了，滑过去没说。
         session.press(.near, source: "zh", target: "en", isDuo: true)
@@ -267,8 +259,8 @@ final class CallCheck {
         await pause(0.8)
         session.release(.far)
         await pause(0.6)
-        check("滑过去没说：只留前一轮", fresh.map(\.side) == [.near])
-        await next()
+        check("滑过去没说：只留前一轮", shown.map(\.side) == [.near])
+        await rest(session)
 
         session.stop()
         report = "查完了；" + lines.joined(separator: "；")
@@ -344,14 +336,6 @@ final class CallCheck {
         var speaks = false
         session.soundForTest = { samples in samples.indices.map { speaks ? ($0 / 20 % 2 == 0 ? 6_000 : -6_000) : 0 } }
 
-        /// 说完的字幕照旧留在屏幕上：只看这一段新出来的。
-        var old: Set<UUID> = []
-        var fresh: [SubtitleTranscript.Line] { shown.filter { !old.contains($0.id) } }
-        func next() async {
-            await rest(session)
-            old = Set(shown.map(\.id))
-        }
-
         func press(_ target: String = "en") async -> UUID? {
             speaks = false
             session.press(.near, source: "zh", target: target, isDuo: true)
@@ -390,7 +374,7 @@ final class CallCheck {
             check("马上说：半秒内就连", late >= 0 && late < 500)
             check("马上说：开头不丢", isWhole(id) && session.soundsForTest[id]?.first != 0)
             check("马上说：照样送去翻", session.isSealedForTest(id))
-            await next()
+            await rest(session)
         }
 
         // 停一会儿才开口：半秒是听到了才连，0.8 秒是差不多录满了。
@@ -406,8 +390,8 @@ final class CallCheck {
             check("\(name)：只连一条", count(id) == 1)
             check("\(name)：开头不丢", isWhole(id) && session.isSealedForTest(id))
             session.textForTest("对面说的", id: id)
-            check("\(name)：照样出字", fresh.map(\.source) == ["对面说的"])
-            await next()
+            check("\(name)：照样出字", shown.map(\.source) == ["对面说的"])
+            await rest(session)
         }
 
         // 刚开口就滑走：最后一小段声音里才听到，也算说了。
@@ -420,7 +404,7 @@ final class CallCheck {
         session.release(.near)
         await pause(0.5)
         check("刚开口就滑走：照样连", count(short) == 1 && isWhole(short) && session.isSealedForTest(short))
-        await next()
+        await rest(session)
 
         // 没听到人说话，但录满了：照样连、照样送，占的位置松手就收，出了字再显示。
         guard await press() != nil, let full = slide() else { report = "没查成：没在收音"; return }
@@ -428,13 +412,13 @@ final class CallCheck {
         check("录满：照样连", count(full) == 1)
         session.release(.far)
         await pause(0.5)
-        check("录满：照样送", session.isSealedForTest(full) && fresh.isEmpty)
+        check("录满：照样送", session.isSealedForTest(full) && shown.isEmpty)
         let sounds = session.soundsForTest[full] ?? []
         check("录满：声音都在", sounds.count >= Int(TalkTurn.linkAfter * 16_000)
               && session.packetsForTest(full).count >= sounds.count * 2)
         session.textForTest("很轻的一句", id: full)
-        check("录满：出了字再显示", fresh.map(\.source) == ["很轻的一句"])
-        await next()
+        check("录满：出了字再显示", shown.map(\.source) == ["很轻的一句"])
+        await rest(session)
         check("有授权时没报正在连", waits == 0 && messages.isEmpty)
 
         // 授权在滑的途中才回来（换了语言，要重新申请）：没开口的那几轮不连，按下的第一句照连。

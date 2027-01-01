@@ -47,7 +47,6 @@ final class PageProbe: UIView {
         }
         parts.append("按下去 " + hits.joined(separator: "，"))
         parts.append("旁白摸到 " + touched(in: window).joined(separator: "，"))
-        parts.append("打字框 " + fields(in: window).joined(separator: "，"))
         var found: [String] = []
         list(window, in: window, into: &found)
         parts.append("还在的 \(found.count) 个 " + found.prefix(60).joined(separator: "，"))
@@ -69,14 +68,6 @@ final class PageProbe: UIView {
             }
             if found.last?.hasSuffix(" " + name) != true { found.append("\(Int(point.y)) \(name)") }
         }
-        return found
-    }
-
-    /// 每个打字框：光标在不在里面、弹键盘被系统回绝过几次。没有字。
-    private func fields(in view: UIView) -> [String] {
-        var found: [String] = []
-        if let field = view as? LoginTextField { found.append("光标在 \(field.isFirstResponder) 回绝 \(field.refusals) 次") }
-        for child in view.subviews { found += fields(in: child) }
         return found
     }
 

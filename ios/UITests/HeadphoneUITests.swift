@@ -75,34 +75,6 @@ final class HeadphoneUITests: XCTestCase {
         XCTAssertTrue(circle.waitForExistence(timeout: 40))
         XCTAssertEqual(circle.value as? String, "通过耳机播放")
         XCTAssertFalse(element(app, "capsule.ear.oneEach").exists)
-        sleep(2)
-        XCTAssertEqual(circle.frame.midX, 355, accuracy: 1, "没有提醒，耳机贴最边上")
-    }
-
-    /// 单向来了提醒（2026-12-31 Ralph 定）：提醒在右，耳机在左，提醒展开时把它往左推；提醒收成圆，两个圆隔着 56。
-    func testSoloEarStaysLeftOfTheNotice() {
-        let app = launch(["-LTEars", "3", "-LTNoticeIdle", "20"], screen: "solo-lines-7-rec-offline")
-        let notice = element(app, "capsule.notice"), circle = element(app, "capsule.ear.circle"), menu = app.buttons["菜单"]
-        XCTAssertTrue(notice.waitForExistence(timeout: 30))
-        XCTAssertTrue(circle.waitForExistence(timeout: 40), "放得下，耳机在胶囊左边")
-        sleep(2)
-        XCTAssertEqual(notice.frame.maxX, 377, accuracy: 1, "提醒一直贴着右边")
-        XCTAssertLessThanOrEqual(circle.frame.maxX, notice.frame.minX + 4, "不压在提醒上")
-        XCTAssertGreaterThanOrEqual(circle.frame.midX - 22, menu.frame.maxX + 11, "不碰菜单键")
-        keep(app, "solo-ear-pushed")
-        let round = element(app, "capsule.notice.circle")
-        XCTAssertTrue(round.waitForExistence(timeout: 40), "没人碰，提醒收成圆")
-        sleep(2)
-        XCTAssertEqual(round.frame.midX, 355, accuracy: 1)
-        XCTAssertEqual(circle.frame.midX, 299, accuracy: 1)
-        keep(app, "solo-ear-beside")
-    }
-
-    private func keep(_ app: XCUIApplication, _ name: String) {
-        let picture = XCTAttachment(screenshot: app.screenshot())
-        picture.name = name
-        picture.lifetime = .keepAlways
-        add(picture)
     }
 
     /// 扬声器放给对方听、音量只有一成：灰的说一声，自己走，耳机小圆还在。

@@ -44,7 +44,7 @@ public struct NoticeMotion: Equatable, Sendable {
         }
     }
 
-    struct Spring: Equatable, Sendable {
+    private struct Spring: Equatable, Sendable {
         var value: CGFloat = 0
         var velocity: CGFloat = 0
 
@@ -532,7 +532,7 @@ public struct NoticePose: Equatable, Sendable {
         public var from: CGPoint
         public var to: CGPoint
 
-        static func mix(_ a: Line, _ b: Line, _ x: CGFloat) -> Line {
+        fileprivate static func mix(_ a: Line, _ b: Line, _ x: CGFloat) -> Line {
             func at(_ p: CGPoint, _ q: CGPoint) -> CGPoint { CGPoint(x: p.x + (q.x - p.x) * x, y: p.y + (q.y - p.y) * x) }
             return Line(from: at(a.from, b.from), to: at(a.to, b.to))
         }

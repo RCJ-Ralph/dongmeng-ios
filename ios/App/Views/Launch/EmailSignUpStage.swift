@@ -1,14 +1,10 @@
 import SwiftUI
 import Observation
-import OSLog
 import LiveTransCore
 
 /// 注册页甲走到哪、正在换哪一屏：规则在 `EmailSignUp`，这里管换屏的先后、六格依次出现、跳鼠，和向服务器要什么（小样二）。
 /// 验证码和密码只在这里和请求里，不打印、不告诉跳鼠。
 @MainActor @Observable final class EmailSignUpStage {
-    /// 报错时记下错误码，页面上不显示。
-    private static let log = Logger(subsystem: "com.livetrans.ios", category: "EmailSignUp")
-
     private(set) var flow = EmailSignUp()
     private(set) var password = ""
     private(set) var isShown = false
@@ -249,10 +245,9 @@ import LiveTransCore
         let was = flow
         do {
             let ticket = try await app.sendEmailCode(to: address)
-            flow.sent(to: address, resendAfter: ticket.resendAfter, lastsFor: ticket.expiresIn, at: Date())
+            flow.sent(to: address, resendAfter: ticket.resendAfter, at: Date())
             moved(from: was.step == .email ? .email : flow.step)
         } catch {
-            Self.log.error("send: \(EmailSignUp.trace(error), privacy: .public)")
             let old = flow
             flow.notSent(to: address, error, saying: app.loginMessage(for: error))
             guard flow.problem != nil, flow.problem != old.problem else { return }
@@ -296,8 +291,7 @@ import LiveTransCore
             flow.declined()
             moved(from: old)
         } catch {
-            Self.log.error("signIn: \(EmailSignUp.trace(error), privacy: .public)")
-            let refusal = flow.refused(error, saying: app.loginMessage(for: error), at: Date()), isWrong = refusal == .wrong
+            let refusal = flow.refused(error, saying: app.loginMessage(for: error)), isWrong = refusal == .wrong
             hasWrongPassword = isWrong && flow.step == .password
             if isWrong { isShown = false }
             if flow.step != old {
@@ -342,14 +336,13 @@ import LiveTransCore
     static let offline = "网络断开，请重试"
 
     var message: String? {
-        switch flow.shown {
+        switch flow.problem {
         case nil: nil
         case .unfinished: "这个邮箱不完整，检查一下"
         case .offline: Self.offline
         case .said(let text, _): text
-        case .expired: "验证码已失效，请重新获取"
         case .wrong where flow.step == .proof: "密码不对"
-        case .wrong: flow.isSpent ? "错了 \(EmailSignUp.limit) 次，这个验证码不能用了" : "验证码错误，请重新输入"
+        case .wrong: flow.isSpent ? "错了 \(EmailSignUp.limit) 次，这个验证码不能用了" : "验证码不对，或者已经过期"
         }
     }
 

@@ -27,8 +27,6 @@ import LiveTransCore
     private(set) var isSunk: Bool
     /// 字幕要按专注时的高度留地方：一开始进就是，完全退出来才不是。
     private(set) var isRoomy: Bool
-    /// 单向：底栏刚回来那一小会儿，中间那截先不理会手指，连着点两下空处，第二下不会误开转盘、误换模式（2026-12-31 定）。
-    private(set) var isFresh = false
     /// 展开的时候胶囊正开着：那一条已经看到过，键不为它亮边。
     private(set) var seen: String?
 
@@ -44,9 +42,6 @@ import LiveTransCore
     @ObservationIgnored var isNearTalking = false {
         didSet { if oldValue != isNearTalking { refresh() } }
     }
-
-    /// 现在是单向：没有中线和商标键，只有底栏、录音键、话筒在动。
-    @ObservationIgnored var isSolo = false
 
     @ObservationIgnored private let notices: NoticeStage
     @ObservationIgnored private let lock: TalkLock
@@ -86,7 +81,7 @@ import LiveTransCore
     private var goal: KeyFan.Goal {
         .init(isOpen: isOpen, held: held, isFocused: isFocused,
               waits: notices.notice != nil && notices.motion.out > 0.12, menuFold: menuFold, isHurried: isHurried, hasSwitch: true, hasTop: hasTop,
-              pushed: pushing?.share.map { CGFloat($0) }, trails: isSolo)
+              pushed: pushing?.share.map { CGFloat($0) })
     }
 
     // MARK: - 讨论、短频快
@@ -186,7 +181,7 @@ import LiveTransCore
 
     func setFocus(_ focused: Bool) {
         guard isFocused != focused else { return }
-        aim(focused)
+        isFocused = focused
         if !focused {
             rest.raised(at: now)
             waitToLower()
@@ -194,43 +189,11 @@ import LiveTransCore
         run()
     }
 
-    /// 单向底栏回来以后多久才理会手指。
-    private static let freshSeconds: Double = 0.4
-    @ObservationIgnored private var freshening: Task<Void, Never>?
-
-    private func aim(_ focused: Bool) {
-        guard isFocused != focused else { return }
-        isFocused = focused
-        freshening?.cancel()
-        let fresh = isSolo && !focused
-        if isFresh != fresh { isFresh = fresh }
-        guard fresh else { return }
-        freshening = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.freshSeconds))) != nil, !Task.isCancelled else { return }
-            self?.isFresh = false
-        }
-    }
-
     // MARK: - 底栏自己收、自己回来（规则见 `BarRest`）
 
     /// 转盘、侧边菜单开着，或者正在换模式：底栏先不自己收。
-    @ObservationIgnored var keepsBar = false {
-        didSet {
-            // 单向说着话时开过菜单：关上以后从头计时，不然底栏一直不收。
-            guard isSolo, oldValue, !keepsBar, !isFocused else { return }
-            rest.raised(at: now)
-            waitToLower()
-        }
-    }
-    @ObservationIgnored private var rest: BarRest = {
-        var rest = BarRest()
-        #if DEBUG || PREVIEW_BYPASS
-        // 界面测试用 `-LTBarAgain 60` 放长。
-        let value = UserDefaults.standard.double(forKey: "LTBarAgain")
-        if value > 0 { rest.patience = value }
-        #endif
-        return rest
-    }()
+    @ObservationIgnored var keepsBar = false
+    @ObservationIgnored private var rest = BarRest()
     @ObservationIgnored private var lowering: Task<Void, Never>?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -248,25 +211,6 @@ import LiveTransCore
         waitToLower()
     }
 
-    /// 单向的话筒开着。
-    @ObservationIgnored private(set) var isListening = false
-
-    /// 单向：话筒开了、停了。`waits`：先滑回最新一句要多久；`isAtLatest`：停下时正停在最新一句。
-    func listen(_ isOn: Bool, hasLines: Bool, waits: TimeInterval, isAtLatest: Bool) {
-        isListening = isOn
-        #if DEBUG || PREVIEW_BYPASS
-        if UserDefaults.standard.bool(forKey: "LTBarStays") { return }
-        #endif
-        guard isOn else {
-            let comesBack = rest.soloEnded(isAtLatest: isAtLatest)
-            waitToLower()
-            if comesBack { setFocus(false) }
-            return
-        }
-        rest.talkBegan(at: now + waits, isSpoken: SoloSpoken.isOn, soon: hasLines ? BarRest.soloSoon : BarRest.soloFirst)
-        waitToLower()
-    }
-
     /// 到点就收；那一刻小键、转盘、菜单开着就不收。
     private func waitToLower() {
         lowering?.cancel()
@@ -280,7 +224,7 @@ import LiveTransCore
 
     /// 拖刻度往回翻：手指没在字上，底栏自己收。用旁白时不收，手指下的东西不能没了。
     func lowerToRead() {
-        guard slides, !SoloSpoken.isOn, !isFocused else { return }
+        guard !nextDuo, !UIAccessibility.isVoiceOverRunning, !isFocused else { return }
         rest.lowered(by: .reading)
         waitToLower()
         setFocus(true)
@@ -291,23 +235,18 @@ import LiveTransCore
         if isFocused, rest.returnsAtLatest { setFocus(false) }
     }
 
+    /// 点了单向右上角的缩放键。
+    func zoom() { setFocus(!isFocused) }
+
     // MARK: - 滑字幕带着底栏收、放（规则见 `SlideFocus`）
 
     @ObservationIgnored private var pushing: SlideFocus?
     /// 中线这一帧要从哪挪到哪（都是专注走到几分）。手指按着字幕时，靠它把字按在原处。
     @ObservationIgnored var onFall: (@MainActor (_ from: CGFloat, _ to: CGFloat) -> Void)?
-    /// 单向没有中线，字幕跟着底栏让出来的地方走：底栏这一帧要从几分走到几分。
-    @ObservationIgnored var onSink: (@MainActor (_ from: CGFloat, _ to: CGFloat) -> Void)?
-    /// 单向：手指带着底栏过了一半那一刻震一下。
-    @ObservationIgnored private var feel: SlideFeel?
-
-    /// 短频快不跟着收；单向一直跟。
-    private var slides: Bool { isSolo || !nextDuo }
 
     func slideBegan() {
-        guard slides else { return }
+        guard !nextDuo else { return }
         pushing = SlideFocus()
-        feel = isSolo ? SlideFeel(isDown: isFocused) : nil
         rest.touched(true, at: now)
         waitToLower()
     }
@@ -319,13 +258,12 @@ import LiveTransCore
         pushing = next
         guard let share else { return }
         // 过了一半，中线、商标键才跟着走。
-        if SlideTrial.current == .fall, (share > 0.5) != isFocused { aim(share > 0.5) }
-        if let beat = feel?.move(to: share) { Hand.play(beat) }
+        if SlideTrial.current == .fall, (share > 0.5) != isFocused { isFocused = share > 0.5 }
         run()
     }
 
-    /// 松手。`speed`：每秒往旧的那边多少；`onLatest`：会停在最新一句；`isCut`：被系统打断的。
-    func slideEnded(speed: Double, canTurn: Bool, onLatest: Bool, isCut: Bool = false) {
+    /// 松手。`speed`：每秒往上多少；`onLatest`：会停在最新一句。
+    func slideEnded(speed: Double, canTurn: Bool, onLatest: Bool) {
         guard let last = pushing else { return }
         pushing = nil
         // 说话时收下去的，停在最新一句也不回来，要手指往回拉。
@@ -337,9 +275,7 @@ import LiveTransCore
             rest.raised(at: now)
         }
         waitToLower()
-        if let beat = feel?.end(isDown: stays), !isCut { Hand.play(beat) }
-        feel = nil
-        aim(stays)
+        if isFocused != stays { isFocused = stays }
         run()
     }
 
@@ -422,13 +358,7 @@ import LiveTransCore
     private func apply(_ next: KeyFan) {
         if fan != next { fan = next }
         if !next.isOut, !isOpen { settleRoles() }
-        if sink != next.sink {
-            if let onSink {
-                let before = sink
-                MainActor.assumeIsolated { onSink(before, next.sink) }
-            }
-            sink = next.sink
-        }
+        if sink != next.sink { sink = next.sink }
         if focus != next.focus {
             if let onFall {
                 let before = focus
@@ -483,7 +413,7 @@ struct FocusMoving<Content: View>: View {
     var body: some View { content(keys.focus) }
 }
 
-/// 底栏沉下去多少，字幕就跟着长高多少：`base` 加上那么多份 `grow`。
+/// 进专注时跟着长高：`base` 加上走到哪了那么多份 `grow`。
 struct FocusHeight: ViewModifier {
     let keys: KeyStage
     var width: CGFloat?
@@ -492,7 +422,7 @@ struct FocusHeight: ViewModifier {
     var alignment: Alignment = .topLeading
 
     func body(content: Content) -> some View {
-        content.frame(width: width, height: max(0, base + grow * keys.sink), alignment: alignment)
+        content.frame(width: width, height: max(0, base + grow * keys.focus), alignment: alignment)
     }
 }
 
@@ -517,7 +447,7 @@ struct FocusSink: ViewModifier {
             .offset(y: 190 * unit * keys.sink)
             .opacity(keys.isSunk ? 0 : 1)
             // 回来的路上还在动，先不接：连点两下空处，第二下落在模式键上会误换模式。
-            .allowsHitTesting(!keys.isFocused && keys.sink < 0.15 && !keys.isFresh)
+            .allowsHitTesting(!keys.isFocused && keys.sink < 0.15)
     }
 }
 

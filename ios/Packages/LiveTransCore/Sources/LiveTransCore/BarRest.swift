@@ -1,6 +1,6 @@
 import Foundation
 
-/// 底栏什么时候自己收、什么时候自己回来（画板「滑一滑就专注」，2026-12-31 Ralph：「都照画板」）。面对面、单向都用它。
+/// 面对面的底栏什么时候自己收、什么时候自己回来（画板「滑一滑就专注」，2026-12-31 Ralph：「都照画板」）。
 ///
 /// 只记「为什么收着」和「几点该收」，时刻由外面给。手指推着走的那一段在 `SlideFocus`。
 public struct BarRest: Equatable, Sendable {
@@ -9,13 +9,8 @@ public struct BarRest: Equatable, Sendable {
 
     /// 我开口这么久以后自己收；不到就松手，什么都没说，不收。
     public static let soon: TimeInterval = 0.2
-    /// 单向点了话筒以后多久收：已经有字幕的，和还没有的（胶囊先滑走）。
-    public static let soloSoon: TimeInterval = 0.22
-    public static let soloFirst: TimeInterval = 0.17
     /// 说着话把它叫出来，这么久没碰再收。
     public static let again: TimeInterval = 4
-    /// 只有界面测试会改短、改长。
-    public var patience = BarRest.again
 
     public private(set) var reason: Reason?
     /// 几点该自己收；nil 是不会自己收。
@@ -28,10 +23,10 @@ public struct BarRest: Equatable, Sendable {
     public init() {}
 
     /// 我这边开始说。短频快两枚键都算；讨论里对方按他那枚不算，不用来叫。
-    /// `isSpoken`：开着旁白，不自己收，免得手指下的东西没了。`soon`：多久以后收。
-    public mutating func talkBegan(at time: TimeInterval, isSpoken: Bool = false, soon: TimeInterval = BarRest.soon) {
+    /// `isSpoken`：开着旁白，不自己收，免得手指下的东西没了。
+    public mutating func talkBegan(at time: TimeInterval, isSpoken: Bool = false) {
         isTalking = !isSpoken
-        due = isTalking ? time + soon : nil
+        due = isTalking ? time + Self.soon : nil
         isOpening = isTalking
     }
 
@@ -40,14 +35,6 @@ public struct BarRest: Equatable, Sendable {
         isTalking = false
         isOpening = false
         due = nil
-    }
-
-    /// 单向说完了。停在最新一句，底栏马上回来（返回 true）；还在翻旧的先不出来，翻回最新一句才回来。
-    public mutating func soloEnded(isAtLatest: Bool) -> Bool {
-        talkEnded()
-        guard reason != nil else { return false }
-        reason = .reading
-        return isAtLatest
     }
 
     /// 底栏收下去了。已经因为说话收着的，往回翻不改原因。
@@ -61,7 +48,7 @@ public struct BarRest: Equatable, Sendable {
     public mutating func raised(at time: TimeInterval) {
         reason = nil
         isOpening = false
-        due = isTalking && !isTouched ? time + patience : nil
+        due = isTalking && !isTouched ? time + Self.again : nil
     }
 
     /// 手指按在字上、按在底栏上：按着不收，抬起来从头计时。
@@ -70,7 +57,7 @@ public struct BarRest: Equatable, Sendable {
         isTouched = isDown
         // 刚开口那 0.2 秒里手指本来就按着话筒，照样收。
         guard isTalking, reason == nil, !isOpening else { return }
-        due = isDown ? nil : time + patience
+        due = isDown ? nil : time + Self.again
     }
 
     /// 到点了，该收了。只回一次 true。

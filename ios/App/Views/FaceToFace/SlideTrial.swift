@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import LiveTransCore
 import Observation
 
 /// 面对面「滑一滑就专注」：平时一直是 `fall`。测试包带 `-LTSlide` 可以换成别的做法来比，也才记下每一帧（`SlideTrace`）。
@@ -95,13 +94,6 @@ enum SlideTrial: String {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         // 起点马上记，不等下一帧：慢的机器上等到第一帧，手指已经走掉一大截。
         note()
-    }
-
-    /// 不是手指拖的：还没在记就从现在记起，记到停稳。
-    func follow(_ view: UIScrollView, roll: SplitRoll, state: @escaping () -> (CGFloat, CGFloat)) {
-        guard observer == nil else { return }
-        start(view, roll: roll, state: state)
-        lift()
     }
 
     func lift() {
@@ -363,52 +355,6 @@ struct SlideFarElement: View {
             .accessibilityLabel("对方滑动记录")
             .accessibilityValue(SlideFarTrace.shared.text)
             .accessibilityIdentifier("debug.slide.far")
-    }
-}
-
-/// `-LTCarryCheck YES`：长的一句里快甩，松手时排版还停在上一次的地方，App 该从滚动区真的在的地方算停在哪。
-/// 真手指甩出来的差多少说不准，算错了 App 也照错的地方滑过去、停在那里，看不出来；所以摆好位置直接问 App 自己的算法。
-@MainActor enum SlideCarryCheck {
-    static let isOn = UserDefaults.standard.bool(forKey: "LTCarryCheck")
-    static let text: String = {
-        var parts: [String] = []
-        for isSolo in [true, false] {
-            let name: String = isSolo ? "单向" : "面对面"
-            parts.append("\(name)往旧 \(goal(isSolo: isSolo, laid: 60, now: 80, ahead: 70))")
-            parts.append("\(name)往新 \(goal(isSolo: isSolo, laid: 190, now: 160, ahead: -60))")
-        }
-        return parts.joined(separator: "，")
-    }()
-
-    /// 三句，中间那句高 400，一页 300：开头停在 72，句尾停在 172，中间哪里都能停。`laid`：上次排版时在哪；`now`：滚动区真的在哪。
-    private static func goal(isSolo: Bool, laid: CGFloat, now: CGFloat, ahead: CGFloat) -> String {
-        let places: [(y: CGFloat, height: CGFloat)] = [(0, 60), (72, 400), (484, 60)]
-        let roll = SplitRoll()
-        roll.long = LongSentence(page: 300, fade: 0)
-        roll.rows = places.map { SplitRowSpot(id: UUID(), y: $0.y, top: $0.y - laid, height: $0.height, line: 20) }
-        roll.large = roll.rows[1].id
-        if isSolo { roll.layStops(from: [], unit: 1, isWhole: false) }
-        let view = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
-        view.contentInsetAdjustmentBehavior = .never
-        view.contentSize = CGSize(width: 300, height: 1000)
-        view.contentOffset.y = now
-        roll.scrollView = view
-        // 底栏还要走的那段和惯性同号，才归 App 带着走。
-        roll.beginCarry(speed: ahead * 5, ahead: ahead, inset: 0, fall: ahead > 0 ? 40 : -40)
-        let end: CGFloat? = withExtendedLifetime(view) { roll.carriedGoal }
-        roll.cancelCarry()
-        return end.map { String(format: "%.0f", Double($0)) } ?? "没接手"
-    }
-}
-
-/// 眼睛看不到的 1×1 元素 debug.carry。
-struct SlideCarryElement: View {
-    var body: some View {
-        Color.clear.frame(width: 1, height: 1)
-            .accessibilityElement()
-            .accessibilityLabel("快甩停在哪")
-            .accessibilityValue(SlideCarryCheck.text)
-            .accessibilityIdentifier("debug.carry")
     }
 }
 

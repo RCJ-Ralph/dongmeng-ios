@@ -314,7 +314,7 @@ private struct BoardScreenshot: View {
 
 /// 单向翻译和画板逐屏对照：`solo-lines-<几句>`，后面可以接 `at<第几句>`（往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句很长）、`longpast`（第 3 句很长）、`grow`（最新一句慢慢变长）、`say`（麦克风开着）、
-/// `words`（最新一句换成译文语言的一长句，配 `-LTLanguage`）、`wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`hour`（录满 100 分钟了）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
+/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`hour`（录满 100 分钟了）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
 private struct SoloScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
@@ -330,8 +330,7 @@ private struct SoloScreenshot: View {
             recording: parts.contains("rec"),
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
             grows: parts.contains("grow"),
-            waits: parts.contains("wait"),
-            words: parts.contains("words")))
+            waits: parts.contains("wait")))
         opensDial = parts.contains("dial")
         isFocused = parts.contains("focus")
         seconds = parts.contains("hour") ? 6321 : 192

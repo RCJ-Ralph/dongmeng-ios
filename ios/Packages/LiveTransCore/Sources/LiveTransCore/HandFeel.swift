@@ -37,8 +37,6 @@ public enum HandFeel: String, CaseIterable, Sendable {
     case no
     /// 登录这一路（2026-12-30 Jason 定）：成功、橙点碰到话筒、没登录成。落下的最重，成功的最轻。
     case signedIn, land, refused
-    /// 单向滑字幕，底栏收下去、升上来（2026-12-31 Ralph：「可以」）：一样重，收的闷一点，升的脆一点。
-    case barDown, barUp
     /// 下面几种不在方案的 12 种里，照原来的震：存好了、删掉了、拿起一张卡、左滑过了删除线。
     case saved, deleted, lifted, past
 
@@ -85,8 +83,6 @@ public enum HandFeel: String, CaseIterable, Sendable {
         case .signedIn: [.tap(0, 0.35, 0.85)]
         case .land: [.tap(0, 0.65, 0.35), .hum(12, 140, 0.28, 0, 0.1)]
         case .refused: [.tap(0, 0.55, 0.08)]
-        case .barDown: [.tap(0, 0.35, 0.3)]
-        case .barUp: [.tap(0, 0.35, 0.7)]
         case .saved, .deleted, .lifted, .past: []
         }
     }
@@ -103,8 +99,7 @@ public enum HandFeel: String, CaseIterable, Sendable {
         case .talk, .deleted, .lifted: .heavy(1)
         case .lock: .rigid(1)
         case .line: .medium(0.8)
-        case .taut, .dial, .barUp: .rigid(0.6)
-        case .barDown: .soft(0.8)
+        case .taut, .dial: .rigid(0.6)
         case .letter: .rigid(0.8)
         case .middle, .home: .rigid(0.5)
         case .no: .warning
