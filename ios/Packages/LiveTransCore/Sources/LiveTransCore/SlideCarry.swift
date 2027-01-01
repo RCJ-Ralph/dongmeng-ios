@@ -28,6 +28,10 @@ public struct SlideCarry: Equatable, Sendable {
         self.speed = left > 0 ? min(max(speed, 0), most) : max(min(speed, 0), most)
     }
 
+    /// 凑成整像素。半页的边走多少，字幕的滚动位置就补多少，两边要用同一个凑好的数：
+    /// 各凑各的，快停下来时字会一像素一像素地来回抖。`scale`：一点是几个像素。
+    public static func whole(_ length: Double, scale: Double) -> Double { scale > 0 ? (length * scale).rounded() / scale : length }
+
     public var isDone: Bool { left == 0 }
 
     /// 走 `dt` 秒，返回这一下往下走了多少。

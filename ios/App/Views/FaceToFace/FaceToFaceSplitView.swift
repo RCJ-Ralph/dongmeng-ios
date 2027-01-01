@@ -51,7 +51,7 @@ struct FaceToFaceSplitView: View {
                 // 翻正以后从顶上那排键下面排起，底边离中线 18。
                 .padding(.bottom, duo.isTurned ? DuoTurn.foot * sy : 0)
                 .modifier(DuoTurn(duo: duo))
-                .modifier(SplitHeight(keys: keys, pull: pull, base: Self.dividerY * sy, grow: Self.dividerFall * sy, sign: 1, sy: sy, alignment: .bottom))
+                .modifier(FarHeight(keys: keys, pull: pull, base: Self.dividerY * sy, sy: sy))
             // 中间那条线由 `GreetingScene` 画：切换时它是跑出来的。
             Color.clear
                 .frame(width: 328 * sx, height: 1 * sy)
@@ -65,6 +65,20 @@ struct FaceToFaceSplitView: View {
                   isTalking: talking == side, someoneTalks: talking != nil, inConversation: inConversation,
                   keys: keys, pull: pull, marks: marks, isTurned: side == .far && duo.isTurned,
                   hintText: duo.isDuo ? language.duoHint(isMine: side == .near, isLeft: duo.isLeft) : language.talkHint, sx: sx, sy: sy)
+    }
+}
+
+/// 上半一直到中线。中线每走一步都是整像素，见 `MidlineStage.drop`。
+private struct FarHeight: ViewModifier {
+    let keys: KeyStage
+    let pull: MidlineStage
+    let base: CGFloat
+    let sy: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        content.frame(height: max(0, base + pull.drop(keys.focus, sy: sy, scale: displayScale)), alignment: .bottom)
     }
 }
 
@@ -88,6 +102,7 @@ private struct SplitHalf: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.voicedLines) private var voicedLines
+    @Environment(\.displayScale) private var displayScale
     /// 此刻滚到哪，带小数；刻度和文字深浅都看它。
     @State private var roll = SplitRoll()
     /// 往回翻时已经排到第几句，见 `SplitRoll.reach`。
@@ -328,9 +343,9 @@ private struct SplitHalf: View {
 
     /// 我方这半：往上推，底栏跟着手指收；往回拉，跟着回来。中线往下走的时候，字留在手指底下。
     private func followFinger() {
-        let inset = L.textTop * sy, sy = self.sy
+        let inset = L.textTop * sy, sy = self.sy, scale = displayScale
         keys.onFall = { [weak roll = self.roll, pull] from, to in
-            roll?.hold(against: (pull.middle(to) - pull.middle(from)) * sy)
+            roll?.hold(against: pull.drop(to, sy: sy, scale: scale) - pull.drop(from, sy: sy, scale: scale))
         }
         // 底栏收着时，点一下底下空着的地方，它就回来。
         roll.takesTap = { [keys] point in keys.isFocused && point.y > FaceToFaceLayout.raiseTop * sy }
@@ -346,11 +361,7 @@ private struct SplitHalf: View {
             switch pan.state {
             case .began:
                 #if DEBUG
-                if SlideTrial.asked != nil {
-                    SlideTrace.shared.start(scrollView) { (keys.sink, keys.focus) } lines: { [weak roll] in
-                        Dictionary(roll?.rows.map { ($0.id, $0.y) } ?? [], uniquingKeysWith: { first, _ in first })
-                    } reading: { [weak roll] in roll?.id ?? roll?.rows.first?.id } aims: { [weak roll] in roll?.aims ?? [] }
-                }
+                if SlideTrial.asked != nil { SlideTrace.shared.start(scrollView, roll: roll) { (keys.sink, keys.focus) } }
                 #endif
                 guard SlideTrial.current != .plain else { return }
                 roll.beginHold()
@@ -366,8 +377,8 @@ private struct SplitHalf: View {
                 keys.slideEnded(speed: Double(speed / sy), canTurn: roll.rows.count > 1, onLatest: roll.isLatest(ahead: ahead, inset: inset))
                 // 中线还要往回带着字走：两段合成一段，字一路往一边走。
                 if !UIAccessibility.isReduceMotionEnabled {
-                    let goal: CGFloat = pull.middle(keys.isFocused ? 1 : 0), here: CGFloat = pull.middle(keys.focus)
-                    roll.beginCarry(speed: speed, ahead: ahead, inset: inset, fall: (goal - here) * sy)
+                    let goal: CGFloat = pull.drop(keys.isFocused ? 1 : 0, sy: sy, scale: scale), here: CGFloat = pull.drop(keys.focus, sy: sy, scale: scale)
+                    roll.beginCarry(speed: speed, ahead: ahead, inset: inset, fall: goal - here)
                 }
                 #if DEBUG
                 SlideTrace.shared.lift()
@@ -423,6 +434,9 @@ private struct SplitHalf: View {
                         .modifier(SplitRowFade(hasGlass: side == .far && !isTurned, long: long,
                                                lineHeight: SubtitleStyle.lineHeight(text: line.text, isLarge: line.id == large),
                                                gap: line.id == large ? SplitRow.currentGap * sy : 0, inset: inset, sy: sy))
+                        #if DEBUG
+                        .modifier(SlideDot(id: line.id, dots: roll.dots))
+                        #endif
                 }
             }
             .scrollTargetLayout()

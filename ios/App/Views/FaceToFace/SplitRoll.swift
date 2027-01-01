@@ -72,6 +72,8 @@ import LiveTransCore
         let speed: CGFloat
     }
     @ObservationIgnored private(set) var aims: [Aim] = []
+    /// 每句真的画在屏幕哪里。
+    let dots = SlideDots()
 
     func aim(at y: CGFloat, speed: CGFloat) {
         guard let nearest = rows.indices.min(by: { abs(rows[$0].y - y) < abs(rows[$1].y - y) }) else { return }
@@ -89,14 +91,18 @@ import LiveTransCore
     /// 停在同一个地方，字只往一边走。`speed`：每秒往旧的滑多少；`ahead`：照惯性还要滑多远。
     @MainActor func beginCarry(speed: CGFloat, ahead: CGFloat, inset: CGFloat, fall: CGFloat) {
         guard let scrollView, let first = rows.first, let last = rows.last else { return }
-        let now = first.y - first.top + inset
+        // 从滚动区自己量，不看 `rows`：手指走得快，松手时那一份还是上一次排版的，照它算会停偏。
+        let now = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        #if DEBUG
+        defer { if SlideTrial.asked != nil { SlideTrace.shared.release(speed: speed, ahead: ahead, fall: fall, isCarried: carry != nil) } }
+        #endif
         // 拉过了头，让系统弹回来。
         guard now >= first.y, now <= last.y + overflow(last) else { return }
         let reading = rows.contains { $0.id == large } ? large : first.id
         let goal: CGFloat = now + ahead
         // 分开写，编译器才推得快。
         let nearest: CGFloat? = rows.map(\.y).min { (one: CGFloat, two: CGFloat) -> Bool in abs(one - goal) < abs(two - goal) }
-        let end: CGFloat = settle(at: goal, inset: inset, large: reading) ?? nearest ?? now
+        let end: CGFloat = settle(at: goal, from: now, inset: inset, large: reading) ?? nearest ?? now
         guard SlideCarry.isNeeded(glide: Double(end - now), fall: Double(fall)) else { return }
         carry = SlideCarry(left: Double(fall - (end - now)), speed: Double(-speed))
         spot = scrollView.contentOffset.y
@@ -107,6 +113,17 @@ import LiveTransCore
             return MainActor.assumeIsolated { self.stepCarry(dt) }
         }
     }
+
+    /// 字正由 `carry` 带着走时，它现在该在哪，从第一句顶上量；没带着是 nil。
+    var carriedTo: CGFloat? {
+        guard carry != nil, let scrollView else { return nil }
+        return spot + scrollView.adjustedContentInset.top
+    }
+
+    #if DEBUG
+    /// 带到头停在哪，从第一句顶上量。
+    var carriedGoal: CGFloat? { carry.flatMap { carry in carriedTo.map { $0 + fallLeft - CGFloat(carry.left) } } }
+    #endif
 
     @MainActor private func stepCarry(_ dt: Double) -> Bool {
         guard var next = carry, let scrollView else { return false }
@@ -195,11 +212,11 @@ import LiveTransCore
         return (row.id, place.fraction, height + (nextHeight - height) * place.fraction, min(max(0, inset - row.top), overflow(row)))
     }
 
-    /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句。
-    func settle(at proposed: CGFloat, inset: CGFloat, large: UUID?) -> CGFloat? {
+    /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句；`now`：现在滚到哪，不给就看上次排版的。
+    func settle(at proposed: CGFloat, from now: CGFloat? = nil, inset: CGFloat, large: UUID?) -> CGFloat? {
         guard let first = rows.first else { return nil }
         let spots = rows.map { LongSentence.Row(top: Double($0.y), end: Double($0.y + overflow($0))) }
-        guard let y = LongSentence.rest(at: Double(proposed), from: Double(first.y - first.top + inset), rows: spots,
+        guard let y = LongSentence.rest(at: Double(proposed), from: Double(now ?? first.y - first.top + inset), rows: spots,
                                         reading: rows.firstIndex(where: { $0.id == large })) else { return nil }
         return CGFloat(y)
     }
@@ -367,6 +384,16 @@ struct SplitSnap: ScrollTargetBehavior {
             }
         }
         let shift = roll.snapShift
+        // 松手以后半页还在跟着底栏变高变矮，每变一次系统都来问停在哪，答了就马上摆过去。字正由 `carry` 带着走，就答它现在的位置；
+        // 照常答某一句的开头，字会一格一格地跳（53159151642：滚动位置停在 42.5、75.4、108.5，正好是各句的开头）。带完了再照常对齐。
+        if let y = roll.carriedTo {
+            target.rect.origin.y = y - shift
+            #if DEBUG
+            // 记的是带到头停在哪，和别的时候一样能拿来对「说好停哪句，就停哪句」。
+            if SlideTrial.asked != nil { roll.aim(at: roll.carriedGoal ?? y, speed: context.velocity.dy) }
+            #endif
+            return
+        }
         // 停住再抬手，系统有时仍把停之前的速度交过来（2026-12-28 实测：停了 0.33 秒，速度还有 0.28），照它算会自己滑走。
         // 手指已经不动了，就从现在的位置算停在哪。
         if context.velocity.dy != 0, roll.touch.wasStill, let first = roll.rows.first {

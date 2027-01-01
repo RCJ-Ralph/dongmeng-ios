@@ -37,6 +37,35 @@ final class SlideCarryTests: XCTestCase {
         XCTAssertLessThan(against.step(0.001), 0.01, "方向相反就从停着起步")
     }
 
+    /// 屏幕只能停在整像素上。半页的边和滚动位置按同一个凑好的数走，画出来的字才真的一路往一边；各凑各的会来回抖。
+    func testWholePixelsDoNotShake() {
+        func shake(isWhole: Bool) -> Double {
+            func pixel(_ y: Double) -> Double { SlideCarry.whole(y, scale: 3) }
+            var worst = 0.0
+            for start in 0..<12 {
+                // 半页平时的边不一定正好在整像素上。
+                let edge = (Double(start) + 0.5) / 36
+                var carry = SlideCarry(left: -41, speed: -200), line = SlideCarry(left: 40, speed: 0)
+                var fall = 0.0, moved = 0.0, walked = 0.0
+                let first = pixel(edge)
+                var last = first
+                for _ in 0..<150 {
+                    fall += line.step(1.0 / 120)
+                    moved += carry.step(1.0 / 120)
+                    let drop = isWhole ? pixel(fall) : fall
+                    // 边画在哪，减去滚动位置。
+                    let place = pixel(edge + drop) - pixel(drop - moved)
+                    walked += abs(place - last)
+                    last = place
+                }
+                worst = max(worst, walked - abs(last - first))
+            }
+            return worst
+        }
+        XCTAssertEqual(shake(isWhole: true), 0, accuracy: 0.000_1)
+        XCTAssertGreaterThan(shake(isWhole: false), 1, "各凑各的，真的会抖")
+    }
+
     func testSettlesInTime() {
         for speed in [0.0, 750] {
             XCTAssertLessThan(walk(SlideCarry(left: 60, speed: speed), frame: 1.0 / 60).count, 60, "一秒以内停好")

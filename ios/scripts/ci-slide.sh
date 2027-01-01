@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 面对面滑一滑就专注，第 2 步（底栏自己收放、松手一路往一边走）。slide 6 条、bar 底栏 7 条、keys 小键 7 条、hand 震动 18 条、old 内容跟着改过的老测试；midline、old：不带开关时原来的行为不能变，挑拉中线、进出专注、滑字幕的老测试，分两台跑。每条只跑一次。
+# 面对面滑一滑就专注，第 2 步（底栏自己收放、松手一路往一边走）。slide 7 条、bad 对照：字由 App 带着走时照样摆到句子开头，轻甩的两条要没过、bar 底栏 7 条、keys 小键 7 条、hand 震动 18 条、old 内容跟着改过的老测试；midline、old：不带开关时原来的行为不能变，挑拉中线、进出专注、滑字幕的老测试，分两台跑。每条只跑一次。
 set -uo pipefail
 SCHEME=LiveTrans.xcodeproj/xcshareddata/xcschemes/LiveTrans.xcscheme
 grep -q preferredScreenCaptureFormat "$SCHEME" || perl -pi -e 's/<TestAction\b/<TestAction preferredScreenCaptureFormat = "screenshots"/' "$SCHEME"
 U=$(cat .sim-udid); mkdir -p screenshots results; bad=0
 b() { xcodebuild build-for-testing -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$U" -derivedDataPath build CODE_SIGNING_ALLOWED=NO > results/build.log 2>&1; }
+if [ "$PART" = bad ]; then scripts/ci-slide-break.sh || { echo "== 没改坏，对照不算"; exit 1; }; git diff --stat -- App || true; fi
 b || { xcodebuild -downloadComponent MetalToolchain > results/metal.log 2>&1; b; } || { grep "error:" results/build.log | sed "s#$PWD/##" | sort -u | head -60; exit 1; }
 echo "== 编译过了"; grep "warning:" results/build.log | grep -E "Slide|SplitRoll|KeyFan|KeyStage|FaceToFace|Midline" | sed "s#$PWD/##" | sort -u | head -20
 source scripts/ci-watch.sh; settle
@@ -17,7 +18,13 @@ run() { # 名字 手机 哪几条
 : > results/test.log; watch_hang results/test.log
 want=0
 case "$PART" in
-slide) want=6; run slide "$U" SlideFocusUITests;;
+slide) want=7; run slide "$U" SlideFocusUITests;;
+bad) want=0; run bad "$U" SlideFocusUITests/testShortFlickGoesOneWay SlideFocusUITests/testShortFlickBackGoesOneWay
+  # 两条都要没过，而且是因为字来回走、或者没画在 App 带到的地方；别的原因不算。
+  [ "$bad" = 1 ] && bad=0 || { bad=1; echo "== 改坏了也全过"; }
+  for t in testShortFlickGoesOneWay testShortFlickBackGoesOneWay; do
+    grep -qE "Test Case.*$t\]' failed" results/test.log && grep -E "error: -.*$t\]" results/test.log | grep -qE "冲过去再退回来|字就画在哪" && echo "== 对照 ${t}：没过，原因对" || { bad=1; echo "== 对照 ${t}：没照预想没过"; }
+  done;;
 why) want=2
   # 只查慢在哪：每条测试第一次手指动（慢推）时，记 15 秒 App 主线程停在哪一行。取样自己会拖慢画面，所以这台的帧数不拿来比。
   # 53017250634 里 sample 写出来的是空的，还整理了四分多钟，后面几下全错过；原因没查清。
@@ -61,7 +68,7 @@ old) want=18
   touch "$q/stop"; wait "$shooter" || true; rm -rf "$q";;
 esac
 # 先打印结果，再打印现场：52886402065 里 pet、signup、max 的日志在现场那一段就断了，后面的结果一行都没有。另存一份跟着截图走。
-{ grep -hE "^== |^ECHO|^SLIDE|^ROLL|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
+{ grep -hE "^== |^ECHO|^SLIDE|^看的那句|^排版说的|^滚动位置|^松手|^叫它滑|^问停在哪|^ROLL|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
   n=$(grep -cE "Test Case.*passed" results/test.log); echo "== 过了 $n 条，该有 $want 条"; } > results/summary.txt
 cat results/summary.txt
 [ "$(grep -cE "Test Case.*passed" results/test.log)" = "$want" ] || bad=1

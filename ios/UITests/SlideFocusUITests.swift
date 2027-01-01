@@ -5,15 +5,17 @@ import XCTest
 final class SlideFocusUITests: XCTestCase {
     /// `worst`：按着的时候字幕和手指最多差多少；`jump`：相邻两次之间一下跳了多少。
     /// `held…`：抬手那一刻；`last…`：抬手以后全停稳。1 是收完、中线到底。
-    /// `turned`：抬手以后整块字来回走了多少；`lineTurned`：停下来看的那一句来回走了多少，-1 是没量到；`pace`：按着时相邻两帧隔几毫秒。这三个只印出来，不判。
+    /// `turned`：抬手以后整块字来回走了多少；`lineTurned`：停下来看的那一句来回走了多少，-1 是没量到，只在轻甩的两条里判；`pace`：按着时相邻两帧隔几毫秒。
+    /// `slip`：松手后 App 带着字走时，画出来的滚动位置和 App 写进去的最多差多少，-1 是没带过，也只在轻甩的两条里判。别的只印出来，不判。
     private struct Trace {
         var count = 0.0, worst = 0.0, jump = 0.0, finger = 0.0, text = 0.0
-        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0, turned = 0.0, pace = 0.0, lineTurned = 0.0
+        var heldSink = 0.0, heldFocus = 0.0, lastSink = 0.0, lastFocus = 0.0, turned = 0.0, pace = 0.0, lineTurned = 0.0, slip = 0.0
     }
 
-    private func open(_ mode: String) -> XCUIApplication {
+    /// `dots`：每句放一个看不见的小块，量它真的画在哪（`SlideDots`）。
+    private func open(_ mode: String, dots: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "f2f-lines-24", "-LTSlide", mode, "-LTNoticeIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "f2f-lines-24", "-LTSlide", mode, "-LTSlideDots", dots ? "YES" : "NO", "-LTNoticeIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(app.staticTexts["f2f.near.current"].waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 1.5)
@@ -56,12 +58,12 @@ final class SlideFocusUITests: XCTestCase {
         picture.lifetime = .keepAlways
         add(picture)
         let parts = (text.split(separator: "\n").first ?? "").split(separator: " ").compactMap { Double($0) }
-        guard parts.count == 12 else {
+        guard parts.count == 13 else {
             XCTFail("\(name)：App 没记到这一下拖动：\(text.prefix(80))")
             return Trace()
         }
         return Trace(count: parts[0], worst: parts[1], jump: parts[2], finger: parts[3], text: parts[4],
-                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8], turned: parts[9], pace: parts[10], lineTurned: parts[11])
+                     heldSink: parts[5], heldFocus: parts[6], lastSink: parts[7], lastFocus: parts[8], turned: parts[9], pace: parts[10], lineTurned: parts[11], slip: parts[12])
     }
 
     /// 慢慢推上去再停住抬手，然后慢慢拉回来。
@@ -111,12 +113,13 @@ final class SlideFocusUITests: XCTestCase {
         XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
         XCTAssertEqual(up.lastSink, 0, accuracy: 0.01, "底栏不动")
         _ = drag(app, from: 0.56, by: 130, speed: 8, hold: 4, "对照-拉")
-        _ = drag(app, from: 0.72, by: -90, speed: 900, hold: 0, "对照-甩上去")
+        app.terminate()
+        _ = drag(open("plain", dots: true), from: 0.72, by: -90, speed: 900, hold: 0, "对照-甩上去")
     }
 
     /// 快快一甩：没推满也收；往回一甩就回来。
     func testFlick() {
-        let app = open("fall")
+        let app = open("fall", dots: true)
         let up = drag(app, from: 0.72, by: -90, speed: 900, hold: 0, "甩上去")
         XCTAssertLessThanOrEqual(up.worst, 1, "字一直在手指底下")
         XCTAssertEqual(up.lastSink, 1, accuracy: 0.01, "收好")
@@ -128,13 +131,27 @@ final class SlideFocusUITests: XCTestCase {
 
     /// 轻轻一甩，只滑出去一两句：惯性带着字往上，中线带着字往下，合起来只往一边走。
     func testShortFlickGoesOneWay() {
-        let app = open("fall")
+        let app = open("fall", dots: true)
         let up = drag(app, from: 0.72, by: -40, speed: 220, hold: 0, "轻甩上去")
         XCTAssertEqual(up.lastSink, 1, accuracy: 0.01, "收好")
         XCTAssertEqual(up.lastFocus, 1, accuracy: 0.01)
         XCTAssertGreaterThanOrEqual(up.lineTurned, 0, "量到了正在看的那句")
         XCTAssertLessThanOrEqual(up.lineTurned, 1, "正在看的那句没有冲过去再退回来")
+        XCTAssertLessThanOrEqual(up.slip, 1, "App 带到哪，字就画在哪，没被摆到别处")
         XCTAssertNotEqual(app.descendants(matching: .any)["f2f.near.bar"].firstMatch.value as? String, "从新到旧第 1 句，共 24 句", "真的翻了")
+    }
+
+    /// 先推上去几句停好，再往回轻轻一甩：惯性带着字往下，中线带着字往上，合起来也只往一边走。
+    func testShortFlickBackGoesOneWay() {
+        let app = open("fall", dots: true)
+        let up = drag(app, from: 0.76, by: -130, speed: 40, hold: 1, "推上去")
+        XCTAssertEqual(up.lastSink, 1, accuracy: 0.01, "收好")
+        let back = drag(app, from: 0.6, by: 40, speed: 220, hold: 0, "轻甩回来")
+        XCTAssertEqual(back.lastSink, 0, accuracy: 0.01, "底栏回来了")
+        XCTAssertEqual(back.lastFocus, 0, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(back.lineTurned, 0, "量到了正在看的那句")
+        XCTAssertLessThanOrEqual(back.lineTurned, 1, "正在看的那句没有冲过去再退回来")
+        XCTAssertLessThanOrEqual(back.slip, 1, "App 带到哪，字就画在哪，没被摆到别处")
     }
 
     /// 对方翻他那半，我这边一点都不动。

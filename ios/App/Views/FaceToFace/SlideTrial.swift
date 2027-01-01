@@ -29,12 +29,15 @@ enum SlideTrial: String {
         var text: CGFloat
         var sink: CGFloat
         var focus: CGFloat
+        var offset: CGFloat
         var time: CFTimeInterval
         /// 松手以后每句的顶上在屏幕哪里。换大字时上面的句子变矮，整块字幕跟着挪，正在看的那句其实没动，只看 `text` 会当成来回。
         var lines: [UUID: CGFloat] = [:]
+        /// 同一时刻，每句真的画在屏幕哪里（`SlideDots`）。
+        var drawn: [UUID: CGFloat] = [:]
 
         func isSamePlace(as other: Spot) -> Bool {
-            finger == other.finger && text == other.text && sink == other.sink && focus == other.focus && lines == other.lines
+            finger == other.finger && text == other.text && sink == other.sink && focus == other.focus && lines == other.lines && drawn == other.drawn
         }
     }
 
@@ -46,9 +49,11 @@ enum SlideTrial: String {
     @ObservationIgnored private var glides: [String] = []
     @ObservationIgnored private weak var view: UIScrollView?
     @ObservationIgnored private var state: (() -> (CGFloat, CGFloat))?
-    @ObservationIgnored private var lines: (() -> [UUID: CGFloat])?
-    @ObservationIgnored private var reading: (() -> UUID?)?
-    @ObservationIgnored private var aims: (() -> [SplitRoll.Aim])?
+    @ObservationIgnored private weak var roll: SplitRoll?
+    /// 字由 App 带着走时，每一帧画出来的滚动位置和 App 刚写进去的差多少。系统半路把它摆到别处，这里就看得出来，和机器快慢无关。
+    @ObservationIgnored private var slips: [CGFloat] = []
+    /// 松手那一刻：手指多快、照惯性还要滑多远、那时滚动位置、中线还要走多少、字有没有由 App 带着走。
+    @ObservationIgnored private var letGo = ""
     @ObservationIgnored private var observer: CFRunLoopObserver?
     @ObservationIgnored private var end: Task<Void, Never>?
     /// 按下那一刻手指和字幕各在哪，手指现在在哪：都是手指真的位置，不是系统算的位移。
@@ -65,18 +70,17 @@ enum SlideTrial: String {
 
     func move(to finger: CGFloat) { live = finger }
 
-    /// `lines`：每句在滚动内容里的位置；`reading`：停下来看的是哪句；`aims`：系统每次问停在哪。
-    func start(_ view: UIScrollView, state: @escaping () -> (CGFloat, CGFloat), lines: @escaping () -> [UUID: CGFloat],
-               reading: @escaping () -> UUID?, aims: @escaping () -> [SplitRoll.Aim]) {
+    /// `state`：底栏、中线各走到几分。
+    func start(_ view: UIScrollView, roll: SplitRoll, state: @escaping () -> (CGFloat, CGFloat)) {
         finish()
         self.view = view
         self.state = state
-        self.lines = lines
-        self.reading = reading
-        self.aims = aims
+        self.roll = roll
+        slips = []
         spots = []
         glides = []
         drifts = []
+        letGo = ""
         lifted = nil
         text = ""
         // 排在 SwiftUI 排版和系统提交画面（2000000）后面，看到的就是这一帧真的画出来的。
@@ -95,7 +99,10 @@ enum SlideTrial: String {
     func lift() {
         guard observer != nil, lifted == nil else { return }
         lifted = spots.count
-        if !spots.isEmpty { spots[spots.count - 1].lines = placed(at: spots[spots.count - 1].text) }
+        if !spots.isEmpty {
+            spots[spots.count - 1].lines = placed(at: spots[spots.count - 1].text)
+            spots[spots.count - 1].drawn = roll?.dots.places ?? [:]
+        }
         end = Task { @MainActor [weak self] in
             // 底栏、中线都到头，字也不滑了，再没有新的一帧，才算停稳。
             let limit = CACurrentMediaTime() + 10
@@ -105,6 +112,12 @@ enum SlideTrial: String {
             }
             self?.finish()
         }
+    }
+
+    func release(speed: CGFloat, ahead: CGFloat, fall: CGFloat, isCarried: Bool) {
+        guard observer != nil, let view, let first = spots.first else { return }
+        let time = Int((CACurrentMediaTime() - first.time) * 1000)
+        letGo = "\(time)，手指每秒 \(Int(speed))，还要滑 \(Int(ahead))，滚动位置 \(Int(view.contentOffset.y.rounded()))，中线还要走 \(Int(fall))，\(isCarried ? "App 带着走" : "系统自己滑")"
     }
 
     /// 52997615117 甩回来停在最新一句，53008272611 快到时一帧里跳回 67 点、停在第 3 句。记下是谁叫它滑的。
@@ -118,10 +131,15 @@ enum SlideTrial: String {
     private var isSettled: Bool {
         guard let view, let last = spots.last else { return true }
         let atEnds = [last.sink, last.focus].allSatisfy { $0 < 0.002 || $0 > 0.998 }
-        return atEnds && !view.isDecelerating && CACurrentMediaTime() - last.time > 0.8
+        return atEnds && !view.isDecelerating && roll?.isMoving != true && CACurrentMediaTime() - last.time > 0.8
     }
 
-    private func placed(at text: CGFloat) -> [UUID: CGFloat] { (lines?() ?? [:]).mapValues { $0 + text } }
+    /// 排版说每句在屏幕哪里。单向的滚动区是倒着的，往上减。
+    private func placed(at text: CGFloat) -> [UUID: CGFloat] {
+        guard let view, let roll else { return [:] }
+        let way: CGFloat = view.convert(CGPoint(x: 0, y: 1), to: nil).y < text ? -1 : 1
+        return Dictionary(roll.rows.map { ($0.id, text + $0.y * way) }, uniquingKeysWith: { first, _ in first })
+    }
 
     private func note() {
         guard let view, let state else { return }
@@ -129,7 +147,9 @@ enum SlideTrial: String {
         let finger = lifted == nil ? view.panGestureRecognizer.translation(in: nil).y : spots.last?.finger ?? 0
         let text = view.convert(CGPoint.zero, to: nil).y
         // 按着的时候不量每一句，免得量法自己拖慢画面。
-        let spot = Spot(finger: finger, text: text, sink: sink, focus: focus, time: CACurrentMediaTime(), lines: lifted == nil ? [:] : placed(at: text))
+        if let meant = roll?.carriedTo { slips.append(abs(view.contentOffset.y + view.adjustedContentInset.top - meant)) }
+        let spot = Spot(finger: finger, text: text, sink: sink, focus: focus, offset: view.contentOffset.y, time: CACurrentMediaTime(),
+                        lines: lifted == nil ? [:] : placed(at: text), drawn: lifted == nil ? [:] : roll?.dots.places ?? [:])
         if spots.last.map({ $0.isSamePlace(as: spot) }) != true { spots.append(spot) }
     }
 
@@ -157,8 +177,12 @@ enum SlideTrial: String {
         let path = zip(after.dropFirst(), after).map { abs($0.text - $1.text) }.reduce(0, +)
         let turned = path - abs(still.text - last.text)
         // 停下来看的那一句，在屏幕上来回走了多少；人眼看到的是这个。
-        let id = reading?()
-        let line: [CGFloat] = after.compactMap { spot in id.flatMap { spot.lines[$0] } }
+        // 量真的画出来的位置。原来用「滚动位置加上排版说它在哪」来算（53159151642），换大字那一下对不上：照两份记录算，排版一开头就报换完以后的位置，
+        // 滚动位置却是跟着动画一点点挪的，两样不是同一刻；第一帧里排版报的还正好多减了滚动位置刚走的那段（9.7 和 9.7，对照里 7 和 7）。
+        // 两样都还印出来，好对照。
+        let id = roll?.id ?? roll?.rows.first?.id
+        let line: [CGFloat] = after.compactMap { spot in id.flatMap { spot.drawn[$0] } }
+        let laid: [CGFloat] = after.compactMap { spot in id.flatMap { spot.lines[$0] } }
         var lineTurned: CGFloat = -1
         if let from = line.first, let to = line.last, line.count > 1 {
             let walked: CGFloat = zip(line.dropFirst(), line).map { abs($0 - $1) }.reduce(0, +)
@@ -173,15 +197,20 @@ enum SlideTrial: String {
             parts.append(String(format: "%.0f,%.0f,%.0f,%.0f,%.0f", (spot.time - first.time) * 1000, (spot.finger - first.finger) * 10, (spot.text - first.text) * 10,
                                 spot.sink * 100, spot.focus * 100))
         }
-        let sums: [CGFloat] = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, CGFloat(pace), lineTurned]
+        let sums: [CGFloat] = [worst, jump, last.finger - first.finger, last.text - first.text, last.sink, last.focus, still.sink, still.focus, turned, CGFloat(pace), lineTurned, slips.max() ?? -1]
         // 分开写：连成一句，编译器推不出来（52996257156）。
         let total: String = sums.map { String(format: "%.3f", Double($0)) }.joined(separator: " ")
         let each: String = parts.joined(separator: " ")
-        let origin: CGFloat = line.first ?? 0
-        let moves: [String] = line.map { (y: CGFloat) -> String in String(format: "%.0f", Double(y - origin) * 10) }
+        func moves(_ places: [CGFloat]) -> String {
+            let origin: CGFloat = places.first ?? 0
+            let steps: [String] = places.map { (y: CGFloat) -> String in String(format: "%.0f", Double(y - origin) * 10) }
+            return steps.joined(separator: " ")
+        }
+        // 滚动位置本身，乘了 10。一路连续地走才对；一下跳一整句，就是又被系统对齐到了某句的开头。
+        let offsets: [String] = after.map { (spot: Spot) -> String in String(format: "%.0f", Double(spot.offset) * 10) }
         let asked: String = glides.joined(separator: " ")
         // 「第几毫秒,第几句,速度」。松手那一问带着速度；滚动区变大变小时系统也可能来问，那时速度是 0。
-        let recent: [SplitRoll.Aim] = (aims?() ?? []).filter { $0.time >= first.time }
+        let recent: [SplitRoll.Aim] = (roll?.aims ?? []).filter { $0.time >= first.time }
         let answers: [String] = recent.map { (aim: SplitRoll.Aim) -> String in
             let time = Int((aim.time - first.time) * 1000)
             return "\(time),\(aim.index),\(String(format: "%.2f", Double(aim.speed)))"
@@ -189,7 +218,53 @@ enum SlideTrial: String {
         // 「几帧,最小,最大」。
         let low: String = String(format: "%.1f", Double(drifts.min() ?? 0)), high: String = String(format: "%.1f", Double(drifts.max() ?? 0))
         let drift: String = "从按下算：\(drifts.count),\(low),\(high)"
-        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves.joined(separator: " "))\n叫它滑：\(asked)\n问停在哪：\(answers.joined(separator: " "))\n\(drift)"
+        text = "\(held.count) \(total)\n\(each)\n看的那句：\(moves(line))\n排版说的：\(moves(laid))\n滚动位置：\(offsets.joined(separator: " "))\n松手：\(letGo)\n叫它滑：\(asked)\n问停在哪：\(answers.joined(separator: " "))\n\(drift)"
+    }
+}
+
+/// 每句左上角放一个看不见的小块，量的是它：系统把它和字一起摆上屏幕，动画走到哪它就在哪。
+final class SlideDots {
+    /// `-LTSlideDots YES` 才放。只给量「来回走没走」的那几条用，别的照旧，不多出东西拖慢画面。
+    static let isOn = UserDefaults.standard.bool(forKey: "LTSlideDots")
+    private let views = NSMapTable<NSUUID, UIView>.strongToWeakObjects()
+
+    @MainActor func add(_ view: UIView, for id: UUID) { views.setObject(view, forKey: id as NSUUID) }
+
+    /// 每句的小块在屏幕上多高。
+    @MainActor var places: [UUID: CGFloat] {
+        var places: [UUID: CGFloat] = [:]
+        for case let id as NSUUID in views.keyEnumerator() {
+            guard let view = views.object(forKey: id), view.window != nil else { continue }
+            places[id as UUID] = view.convert(CGPoint.zero, to: nil).y
+        }
+        return places
+    }
+}
+
+struct SlideDot: ViewModifier {
+    let id: UUID
+    let dots: SlideDots
+
+    func body(content: Content) -> some View {
+        content.background(alignment: .topLeading) {
+            if SlideDots.isOn {
+                Dot(id: id, dots: dots).frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+
+    private struct Dot: UIViewRepresentable {
+        let id: UUID
+        let dots: SlideDots
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            dots.add(view, for: id)
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) { dots.add(view, for: id) }
     }
 }
 

@@ -59,6 +59,13 @@ import LiveTransCore
     /// 中线在哪。
     func middle(_ focus: CGFloat) -> CGFloat { CGFloat(MidlinePage.rest + MidlinePage.fall * Double(focus)) + offset(focus) }
 
+    /// 中线比平时往下多少，屏幕上的，凑成整像素。我方那半从这里排起，字幕的滚动位置也照这个数补：
+    /// 两边各自凑整的话，松手后快停下来的那一段，字会一像素一像素地来回抖。
+    func drop(_ focus: CGFloat, sy: CGFloat, scale: CGFloat) -> CGFloat {
+        let exact: CGFloat = (CGFloat(MidlinePage.fall) * focus + offset(focus)) * sy
+        return CGFloat(SlideCarry.whole(Double(exact), scale: Double(scale)))
+    }
+
     // MARK: - 手指
 
     /// `point`：按在画布上哪里。

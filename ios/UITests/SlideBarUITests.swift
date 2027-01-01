@@ -106,13 +106,15 @@ final class SlideBarUITests: XCTestCase {
     }
 
     /// 拖刻度往回翻，底栏收；拖回最新一句，它回来。
+    /// 方向和直接拉正文一样：往中线拖（往上）看更早的（`PositionBar.position`）。53159151642 里这条写反了，往下拖，
+    /// 本来就停在最新一句，底栏不收是对的。起手避开中线上下各 22 的把手：平时中线在 386，底栏收着时在 426。
     func testScrubbingTheTicks() {
         open("f2f-lines-24")
-        drag(from: 440, by: 60, x: 380)
+        drag(from: 540, by: -60, x: 380)
         isLowered("往回翻就收")
         XCTAssertNotEqual(bar.value as? String, "从新到旧第 1 句，共 24 句")
         shot("scrubbed")
-        drag(from: 540, by: -160, x: 380)
+        drag(from: 500, by: 160, x: 380)
         isRaised("回到最新一句就回来")
         XCTAssertEqual(bar.value as? String, "从新到旧第 1 句，共 24 句")
     }

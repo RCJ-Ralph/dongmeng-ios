@@ -78,7 +78,7 @@ final class SlideBusyUITests: XCTestCase {
             let parts = (text.split(separator: "\n").first ?? "").split(separator: " ").compactMap { Double($0) }
             XCTAssertTrue(place.hasPrefix("从新到旧第 "), "第 \(turn) 次读到了停在哪：\(place)")
             XCTAssertNotEqual(place, Self.latest, "第 \(turn) 次真的翻了")
-            if parts.count == 12 {
+            if parts.count == 13 {
                 XCTAssertLessThanOrEqual(parts[1], 1, "第 \(turn) 次字一直在手指底下")
                 XCTAssertEqual(parts[7], 1, accuracy: 0.01, "第 \(turn) 次底栏收好")
                 XCTAssertEqual(parts[8], 1, accuracy: 0.01)

@@ -42,9 +42,9 @@ jobs:
     name: 滑动专注 ${{ matrix.part }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 5
       matrix:
-        part: [slide, busy, bar, keys, old, midline, hand, flick, fresh-far, fresh-flick]
+        part: [slide, bad, bar, busy, flick, fresh-flick, fresh-far, keys, old, midline, hand]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
