@@ -319,11 +319,16 @@ final class EmailSignUpTests: XCTestCase {
 
     /// 只认 email_delivery_failed：别的 503、太频繁时，旧的那个还能用，照旧一打字就收。
     func testOnlyDeliveryFailureDropsTheCode() {
-        for failure in [error(503, "service_unavailable"), error(503, "email_sign_in_not_enabled"), error(429, "rate_limited")] {
+        let cases: [(CloudAPIError, EmailSignUp.Problem)] = [
+            (error(503, "service_unavailable"), .said(busy, canRetry: true)),
+            (error(503, "email_sign_in_not_enabled"), .said(closed, canRetry: false)),
+            (error(429, "rate_limited"), .said("x", canRetry: true)),
+        ]
+        for (failure, reason) in cases {
             var all = filling()
             XCTAssertNotNil(all.resend(at: start + 60))
             all.notSent(to: "anna@gmail.com", failure, saying: "x")
-            XCTAssertEqual(all.shown, .said("x", canRetry: true))
+            XCTAssertEqual(all.shown, reason, failure.code)
             _ = all.enter("1")
             XCTAssertNil(all.shown, failure.code)
         }
