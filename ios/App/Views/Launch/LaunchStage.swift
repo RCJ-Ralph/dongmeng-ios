@@ -60,6 +60,10 @@ import LiveTransCore
     @ObservationIgnored var isHearing = false
     /// 落到话筒之前又预备过一次。
     @ObservationIgnored private var isPrimed = false
+    #if DEBUG
+    /// 界面测试用 `-LTSignInHold 秒`：按下登录以后这么久不走下一帧，装成手机很忙。
+    @ObservationIgnored private var heldUntil = 0.0
+    #endif
 
     /// 1 是 393 宽的画板上的 1。
     var unit: CGFloat { size.width / LoginShow.Layout.width }
@@ -159,6 +163,7 @@ import LiveTransCore
     private func tick(_ dt: Double) -> Bool {
         guard ticker != nil else { return false }
         #if DEBUG
+        if CACurrentMediaTime() < heldUntil { return true }
         PageProbe.shared.ticks += 1
         #endif
         if let lean { show.lean(x: lean.x, y: lean.y) }
@@ -250,6 +255,10 @@ import LiveTransCore
     func beginSignIn() {
         feel.prepare()
         change { $0.beginSignIn() }
+        // 别等下一帧：手机很忙时服务器可能比下一帧还快，`LaunchFlow` 会当成没人在登录，动画和震动就全跳过了（53105946076）。
+        #if DEBUG
+        heldUntil = CACurrentMediaTime() + UserDefaults.standard.double(forKey: "LTSignInHold")
+        #endif
     }
     func succeed() {
         feel.prepare()

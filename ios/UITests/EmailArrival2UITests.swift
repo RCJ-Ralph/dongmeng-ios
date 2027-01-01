@@ -110,9 +110,10 @@ final class EmailArrival2UITests: XCTestCase {
     }
 
     /// 用 Apple 登录：按下那一下照旧，后面同样是成功一下、落下一下。
+    /// 第三遍按下以后 1.5 秒不走下一帧：服务器先答，也不许跳过动画和震动（53105946076 里真的跳过了一次）。
     func testAppleSignInIsFelt() {
-        for mode in ["solo", "face_to_face"] {
-            let app = loginPage(["-LTHandLog", "YES"], mode: mode), apple = app.buttons["通过 Apple 继续"]
+        for (mode, hold) in [("solo", "0"), ("face_to_face", "0"), ("face_to_face", "1.5")] {
+            let app = loginPage(["-LTHandLog", "YES", "-LTSignInHold", hold], mode: mode), apple = app.buttons["通过 Apple 继续"]
             wait("能点") { apple.isHittable }
             Thread.sleep(forTimeInterval: 2)
             apple.tap()
@@ -120,9 +121,9 @@ final class EmailArrival2UITests: XCTestCase {
             XCTAssertTrue(mic.waitForExistence(timeout: 60), "到主页")
             Thread.sleep(forTimeInterval: 4)
             // 登录页自己打字也震，从按下算起。
-            let all = felt(app, after: 0, "Apple \(mode)").map(\.name)
-            guard let start = all.lastIndex(of: "launch.press") else { XCTFail("\(mode)：按下没震"); continue }
-            XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], mode)
+            let all = felt(app, after: 0, "Apple \(mode) 停 \(hold)").map(\.name)
+            guard let start = all.lastIndex(of: "launch.press") else { XCTFail("\(mode) 停 \(hold)：按下没震"); continue }
+            XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], "\(mode) 停 \(hold)")
             app.terminate()
         }
     }
