@@ -36,18 +36,14 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
       - name: 单元测试
-        run: scripts/ci-five-core.sh
+        run: scripts/ci-late-core.sh
 
-  five:
-    name: 五处 ${{ matrix.part }}
-    # 等核心包那台跑完再开，一共最多 5 台；核心包没过也照样跑，出齐了一起看。
-    needs: core
-    if: ${{ !cancelled() }}
+  room:
+    name: 空间写满 ${{ matrix.part }}
     strategy:
       fail-fast: false
-      max-parallel: 5
       matrix:
-        part: [signup, switch, link, roll, bad]
+        part: [full]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -79,7 +75,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-five.sh
+        run: scripts/ci-late.sh
       - name: 加密截图和日志
         if: always()
         run: |

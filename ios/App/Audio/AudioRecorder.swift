@@ -171,6 +171,8 @@ final class AudioRecorder: @unchecked Sendable {
     private var handle: FileHandle?
     private var samples = 0
     private var failed = false
+    /// 停下以后压缩、存档要用的地方，先占着。
+    private let room = RecordingRoom()
     /// 这一段已经写不进去了，再开也没用。
     var isBroken: Bool { queue.sync { reported } }
     private var reported = false
@@ -197,6 +199,14 @@ final class AudioRecorder: @unchecked Sendable {
             failed = handle == nil
             if failed { reportFailure() }
         }
+        // 要写几 MB，不让主线程等。
+        queue.async { [self] in
+            guard let files, handle != nil, !failed, room.held == 0 else { return }
+            do {
+                try room.open(in: files.folder)
+                try room.hold(recorded: 0)
+            } catch { cutShort() }
+        }
         lock.withLock { accepting = true }
     }
 
@@ -209,11 +219,16 @@ final class AudioRecorder: @unchecked Sendable {
             do {
                 try handle.write(contentsOf: block.withUnsafeBytes { Data($0) })
                 samples += block.count
-            } catch {
-                failed = true
-                reportFailure()
-            }
+                try room.hold(recorded: samples * 2)
+            } catch { cutShort() }
         }
+    }
+
+    /// 写不下了：占着的先还回去，录好的这段才压得成、存得进。
+    private func cutShort() {
+        failed = true
+        room.release()
+        reportFailure()
     }
 
     private func reportFailure() {
@@ -229,6 +244,7 @@ final class AudioRecorder: @unchecked Sendable {
         return queue.sync {
             guard let name else { return nil }
             try? handle?.close()
+            room.release()
             let result = Result(name: name, seconds: Double(samples) / Double(AudioFormat.sampleRate), isCut: failed)
             self.name = nil
             handle = nil

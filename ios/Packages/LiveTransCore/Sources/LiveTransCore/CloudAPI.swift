@@ -306,9 +306,9 @@ public actor CloudAPIClient {
 
     /// 这组还没存的令牌是谁的。
     public func me(as fresh: AuthTokens) async throws -> CloudUser {
-        let data = try await raw("users/me", method: "GET", body: Optional<String>.none, token: fresh.accessToken,
-                                 authorized: true, timeout: Self.signInTimeout)
-        return try decoder.decode(CloudUser.self, from: data)
+        let reply = try await raw("users/me", method: "GET", body: Optional<String>.none, token: fresh.accessToken,
+                                  authorized: true, timeout: Self.signInTimeout)
+        return try decoder.decode(CloudUser.self, from: reply.data)
     }
 
     /// 通过 Apple 登录：把系统给的身份令牌和原始 nonce 交给后端换我们自己的令牌。
@@ -398,9 +398,9 @@ public actor CloudAPIClient {
         do {
             _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
         } catch let error as CloudAPIError where error.statusCode == 401 {
-            let data = try await raw("auth/refresh", method: "POST", body: RefreshBody(refreshToken: tokens.refreshToken), token: nil,
-                                     authorized: false, headers: device?.headers ?? [:])
-            tokens = try decoder.decode(AuthTokens.self, from: data)
+            let reply = try await raw("auth/refresh", method: "POST", body: RefreshBody(refreshToken: tokens.refreshToken), token: nil,
+                                      authorized: false, headers: device?.headers ?? [:])
+            tokens = try decoder.decode(AuthTokens.self, from: reply.data)
             _ = try await raw(path, method: "POST", body: body(tokens), token: tokens.accessToken, authorized: true)
         }
     }
@@ -441,18 +441,24 @@ public actor CloudAPIClient {
         if let sourceLanguage, let targetLanguage, !rejectsLanguages {
             let body = Body(installId: installId, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage)
             do {
-                return try await send("translation-sessions", method: "POST", body: body)
+                return try await openSession(body)
             } catch let error as CloudAPIError where error.statusCode == 400 && error.code == "invalid_request" {
                 // 旧版在创建会话前拒绝额外字段。只在明确拒绝时重试，避免重复创建会话。
-                let grant: TranslationSessionGrant = try await send("translation-sessions", method: "POST",
-                                                                    body: Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
+                let grant = try await openSession(Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
                 // 去掉语言就成了，确实是旧版：这次打开 App 期间不再带，省一次来回。
                 rejectsLanguages = true
                 return grant
             }
         }
-        return try await send("translation-sessions", method: "POST",
-                              body: Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
+        return try await openSession(Body(installId: installId, sourceLanguage: nil, targetLanguage: nil))
+    }
+
+    /// 授权到几点是服务器的时间。手机时间不准的，换成手机上的几点，后面都拿手机的时间比。
+    private func openSession<Body: Encodable>(_ body: Body) async throws -> TranslationSessionGrant {
+        let reply = try await perform("translation-sessions", method: "POST", body: body, authorized: true, query: [], headers: [:])
+        var grant = try decoder.decode(TranslationSessionGrant.self, from: reply.data)
+        grant.expiresAt = grant.expiresAt.map(reply.onThisPhone)
+        return grant
     }
 
     public func endTranslationSession(_ sessionId: String) async throws {
@@ -497,8 +503,8 @@ public actor CloudAPIClient {
     func send<Body: Encodable, Result: Decodable>(_ path: String, method: String, body: Body?, authorized: Bool = true,
                                                   query: [URLQueryItem] = [], headers: [String: String] = [:],
                                                   timeout: TimeInterval? = nil) async throws -> Result {
-        let data = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers, timeout: timeout)
-        return try decoder.decode(Result.self, from: data)
+        let reply = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers, timeout: timeout)
+        return try decoder.decode(Result.self, from: reply.data)
     }
 
     func sendNoContent<Body: Encodable>(_ path: String, method: String, body: Body?, headers: [String: String] = [:]) async throws {
@@ -512,7 +518,7 @@ public actor CloudAPIClient {
     func currentRefreshToken() -> String? { tokens.read()?.refreshToken }
 
     private func perform<Body: Encodable>(_ path: String, method: String, body: Body?, authorized: Bool,
-                                          query: [URLQueryItem], headers: [String: String], timeout: TimeInterval? = nil) async throws -> Data {
+                                          query: [URLQueryItem], headers: [String: String], timeout: TimeInterval? = nil) async throws -> Reply {
         let token = authorized ? tokens.read()?.accessToken : nil
         do {
             return try await raw(path, method: method, body: body, token: token,
@@ -543,9 +549,9 @@ public actor CloudAPIClient {
         defer { refreshing = nil }
         struct Body: Encodable { let refreshToken: String }
         do {
-            let data = try await raw("auth/refresh", method: "POST", body: Body(refreshToken: current.refreshToken), token: nil, authorized: false,
-                                     headers: device?.headers ?? [:])
-            let fresh = try decoder.decode(AuthTokens.self, from: data)
+            let reply = try await raw("auth/refresh", method: "POST", body: Body(refreshToken: current.refreshToken), token: nil, authorized: false,
+                                      headers: device?.headers ?? [:])
+            let fresh = try decoder.decode(AuthTokens.self, from: reply.data)
             // 这期间退出了登录，或者换了人，不能写回去。
             guard tokens.read()?.refreshToken == current.refreshToken else {
                 throw CloudAPIError(statusCode: 401, code: "not_logged_in")
@@ -567,7 +573,7 @@ public actor CloudAPIClient {
 
     private func raw<Body: Encodable>(_ path: String, method: String, body: Body?, token: String?, authorized: Bool,
                                       query: [URLQueryItem] = [], headers: [String: String] = [:],
-                                      timeout: TimeInterval? = nil) async throws -> Data {
+                                      timeout: TimeInterval? = nil) async throws -> Reply {
         if authorized && token == nil { throw CloudAPIError(statusCode: 401, code: "not_logged_in") }
         var url = baseURL.appendingPathComponent("api/v1/" + path)
         if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -585,14 +591,38 @@ public actor CloudAPIClient {
             request.httpBody = try encoder.encode(body)
         }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let sentAt = Date()
         let (data, response) = try await transport.send(request)
+        let receivedAt = Date()
         guard (200..<300).contains(response.statusCode) else {
             let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             throw CloudAPIError(statusCode: response.statusCode, code: body?["error"] as? String ?? "http_\(response.statusCode)",
                                 operationId: body?["operation_id"] as? String,
                                 retryAfter: response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
         }
-        return data
+        return Reply(data: data, serverDate: response.value(forHTTPHeaderField: "Date"), sentAt: sentAt, receivedAt: receivedAt)
+    }
+}
+
+/// 一次回答，连同来回时两边各是几点。
+private struct Reply {
+    var data: Data
+    /// 回答里写的服务器时间，只到秒。
+    var serverDate: String?
+    var sentAt: Date
+    var receivedAt: Date
+
+    /// 服务器说的几点，是这台手机上的几点。
+    /// 服务器写时间的那一刻一定在发出和收到之间：对得上就说明手机是准的，一点不动；对不上按还剩多久重算，取最早的那个，宁可早换不晚换。
+    func onThisPhone(_ date: Date) -> Date {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(identifier: "GMT")
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let server = serverDate.flatMap({ format.date(from: $0) }) else { return date }
+        let left = date.timeIntervalSince(server)
+        let earliest = sentAt.addingTimeInterval(left - 1), latest = receivedAt.addingTimeInterval(left)
+        return date >= earliest && date <= latest ? date : earliest
     }
 }
 

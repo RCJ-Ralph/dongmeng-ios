@@ -53,6 +53,20 @@ final class RecordingPlayback: NSObject, ObservableObject {
         duration = player?.duration ?? 0
     }
 
+    /// 同一个名字的文件换成了新的（「更新整段」，前面的还是原来那些）：接着现在的位置，正在放就不停。
+    func reload() {
+        guard let url, let old = player, let fresh = try? AVAudioPlayer(contentsOf: url) else { return }
+        let wasPlaying = isPlaying, place = old.isPlaying ? old.currentTime : position
+        old.stop()
+        player = fresh
+        fresh.delegate = self
+        fresh.prepareToPlay()
+        duration = fresh.duration
+        position = min(place, duration)
+        fresh.currentTime = min(position, max(0, duration - 0.02))
+        if wasPlaying, !fresh.play() { finish() }
+    }
+
     var isReady: Bool { player != nil }
 
     func toggle() { isPlaying ? pause() : play() }

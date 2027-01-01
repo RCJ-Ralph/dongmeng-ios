@@ -625,9 +625,10 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
     public mutating func dropDeleted() {
         outbox.removeAll { operation in
             if operation.kind != .sessionDelete, let id = operation.sessionId, tombstones.contains(id) { return true }
-            if operation.kind != .projectDelete, let id = operation.projectId, projectTombstones.contains(id) { return true }
+            if operation.kind == .projectUpsert, let id = operation.projectId, projectTombstones.contains(id) { return true }
             return false
         }
+        takeOut(of: projectTombstones)
         settleFull()
     }
 
@@ -750,8 +751,23 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         guard projects.contains(where: { $0.id == projectId }) else { return }
         removeProject(projectId)
         // 还没推上去的修改和移入都不用推了（移入一个服务器没见过的项目会被拒）。
-        outbox.removeAll { ($0.kind == .projectUpsert || $0.kind == .sessionProject) && $0.projectId == projectId }
+        outbox.removeAll { $0.kind == .projectUpsert && $0.projectId == projectId }
+        takeOut(of: [projectId])
         outbox.append(.deleteProject(projectId))
+    }
+
+    /// 正要移进去的项目没了。云端可能还把这一条算在原来的项目里，改成移出来；云端还没见过的那几条不用说。
+    private mutating func takeOut(of gone: Set<String>) {
+        let moves = outbox.indices.filter { outbox[$0].kind == .sessionProject && outbox[$0].projectId.map(gone.contains) == true }
+        guard !moves.isEmpty else { return }
+        let unseen = unseenSessions(among: Set(moves.compactMap { outbox[$0].sessionId }))
+        for index in moves.reversed() {
+            if let id = outbox[index].sessionId, !unseen.contains(id) {
+                outbox[index] = .moveSession(id, to: nil)
+            } else {
+                outbox.remove(at: index)
+            }
+        }
     }
 
     /// 把记录移进项目；`projectId` 为 nil 是移出。

@@ -134,6 +134,10 @@ final class FaceToFaceSession {
     /// 锁住以后太久没人说话，快要自己结束了；又有人说话就取消。
     var onEnding: ((Bool) -> Void)?
     var onLines: (([SubtitleTranscript.Line]) -> Void)?
+    /// 开始这一段之前屏幕上就有的句子；点回旧记录以后，晚到的那句也补在这里。
+    var earlier = SubtitleTranscript()
+    /// 这一段结束以后又存进去一句：哪一句、哪一条记录。又点回那条的，屏幕上要补上。
+    var onLate: ((UUID, String) -> Void)?
     var onError: ((String) -> Void)?
     /// 话已经说了、还没连上翻译服务，过了 0.8 秒才报，免得每次一闪。
     var onWaiting: ((Bool) -> Void)?
@@ -736,6 +740,7 @@ final class FaceToFaceSession {
                 // 这一段已经结束：出来一句存一句，不等全部收完。
                 if let archive = turn.archive ?? (isClosing ? whole : nil) {
                     save(record, in: archive)
+                    if isClosing { onLate?(line.id, archive.id) }
                 } else if let index = unsaved.firstIndex(where: { $0.id == record.id }) {
                     unsaved[index] = record
                 } else {
@@ -855,6 +860,7 @@ final class FaceToFaceSession {
     /// 换了账户：没存的都不要了。
     func discard() {
         isClosing = false
+        onLate = nil
         closed = nil
         unsaved = []
         for turn in turns.values { turn.archive = nil }

@@ -460,7 +460,7 @@ final class AppModel: ObservableObject {
 
     nonisolated static func describe(_ error: Error) -> String {
         if let error = error as? CloudAPIError { return error.userMessage }
-        if (error as? URLError) != nil { return networkUnavailable }
+        if LostLink.isCause(of: error) { return networkUnavailable }
         // 和面对面那边同一句。
         if AudioSessionSetup.isTaken(error) { return "麦克风正被占用，通话或闹钟结束后再说一次" }
         return "出错了，请重试"

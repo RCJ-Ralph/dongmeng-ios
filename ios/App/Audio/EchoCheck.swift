@@ -171,6 +171,8 @@ struct EchoCheckView: View {
     @State private var through = UserDefaults.standard.string(forKey: "LTEchoCall") == "through" ? ThroughCheck() : nil
     @State private var end = UserDefaults.standard.string(forKey: "LTEchoCall") == "end" ? EndCheck() : nil
     @State private var record = UserDefaults.standard.string(forKey: "LTEchoCall") == "record" ? RecordCheck() : nil
+    @State private var full = UserDefaults.standard.string(forKey: "LTEchoCall") == "full" ? FullCheck() : nil
+    @State private var late = UserDefaults.standard.string(forKey: "LTEchoCall") == "late" ? LateCheck() : nil
 
     var body: some View {
         Text(report)
@@ -181,6 +183,8 @@ struct EchoCheckView: View {
 
     private var report: String {
         if let record { return record.report }
+        if let full { return full.report }
+        if let late { return late.report }
         if let through { return through.report }
         if let end { return end.report }
         if let link { return link.report }
@@ -190,6 +194,8 @@ struct EchoCheckView: View {
 
     private func run() async {
         if let record { return await record.run() }
+        if let full { return await full.run() }
+        if let late { return await late.run() }
         if let through { return await through.run() }
         if let end { return await end.run() }
         if let link { return await link.run() }

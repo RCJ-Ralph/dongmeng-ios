@@ -73,6 +73,8 @@ final class TranslationController: ObservableObject {
     /// 屏幕上这一段存成的那一条，录音是里面的分段（2026-12-30 Ralph：一段对话只存一条记录）。
     private var soloWhole = FaceToFaceSession.Archive()
     private var faceWhole = FaceToFaceSession.Archive()
+    /// 屏幕上的字还在、但换了语言分出去的那几条：晚到的译文还要补到屏幕上。
+    private var splitRecords: Set<String> = []
     /// 这一段是用哪两种语言说的。
     private var spoken: Set<String>?
     /// 屏幕上是点回来接着翻的哪条旧记录：新句子、录音都存进它，不另起一条。
@@ -204,7 +206,31 @@ final class TranslationController: ObservableObject {
         soloLanguages = ("zh", "en")
         for kind in ["source_final", "translation_final"] { handle(#"{"type":"\#(kind)","message":"\#(text)"}"#) }
     }
+    /// 当作开口说这两种语言（见 `LateCheck`）。
+    func speakForTest(_ source: String, _ target: String) {
+        chosen = (source, target)
+        splitIfChanged()
+    }
+    /// 当作关了麦，最后一句交给 `LastSentence` 等着，和平时走同一条路，只是不连服务器。
+    func lastForTest() -> LastSentence {
+        let last = LastSentence(socket: URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:9")!), source: "zh", target: "en",
+                                transcript: transcript, turns: soloTurns, isWaiting: false, archive: nil, history: history)
+        last.onEnd = { [weak self, weak last] _ in
+            self?.lastSentences.removeAll { $0 === last }
+            last?.release()
+        }
+        follow(last)
+        return last
+    }
+    /// 当作开始了一段面对面，不连服务器。
+    func talkForTest() -> FaceToFaceSession? {
+        let session = openConversation(source: "zh", target: "en")
+        session?.openForTest()
+        return session
+    }
     var queuedForTest: Int { audio.queuedCount }
+    /// 当作话筒收到了这一段，只写进录音（见 `FullCheck`）。
+    func recordForTest(_ samples: [Int16]) { recorder.append(samples) }
     func voiceForTest(_ data: Data) { speak(data) }
     #endif
 
@@ -493,6 +519,7 @@ final class TranslationController: ObservableObject {
             recordingOutcome = nil
         }
         let place = soloPlace
+        splitRecords.insert(place.id)
         saveLeftovers(in: nil)
         for id in Array(soloTurns.keys) where soloTurns[id]?.archive == nil { soloTurns[id]?.settle(in: place) }
         for id in ongoingRecords { leftAt[id] = Date() }
@@ -506,17 +533,22 @@ final class TranslationController: ObservableObject {
     }
 
     func beginConversation(source: String, target: String) {
-        guard !isActive, conversation == nil, let api else { return }
+        openConversation(source: source, target: target)?.prepare(source: source, target: target)
+    }
+
+    private func openConversation(source: String, target: String) -> FaceToFaceSession? {
+        guard !isActive, conversation == nil, let api else { return nil }
         chosen = (source, target)
         splitIfChanged()
         makeRoom(keepsLoose: false)
         phase = .idle
         missedError = nil
-        let previous = lines
         let session = FaceToFaceSession(api: api, installId: installId, history: history, player: player,
                                         recorder: recorder) { [weak self] in self?.settle($0) }
-        session.onLines = { [weak self] newLines in
-            self?.transcript = SubtitleTranscript(lines: previous + newLines)
+        session.earlier = SubtitleTranscript(lines: lines)
+        session.onLines = { [weak self, weak session] newLines in
+            guard let self, let session else { return }
+            transcript = SubtitleTranscript(lines: session.earlier.lines + newLines)
         }
         session.onCapture = { [weak self] speaker in
             guard let self else { return }
@@ -550,7 +582,7 @@ final class TranslationController: ObservableObject {
         }
         session.write(to: faceWhole, isContinued: continued != nil)
         conversation = session
-        session.prepare(source: source, target: target)
+        return session
     }
 
     /// 屏幕上这一段在存档里是哪几条；还没存的也算，只是现在还找不到。
@@ -624,12 +656,23 @@ final class TranslationController: ObservableObject {
         if let session = conversation {
             conversation = nil
             closing.append(session)
+            session.onLate = { [weak self] in self?.addLate($0, from: $1) }
             session.close(project: project) { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
         }
         missedError = nil
         isWaitingForService = false
         phase = .idle
         clearLines(keepsText: keepsText)
+    }
+
+    /// 面对面晚到的一句已经存好了；现在屏幕上就是那条记录，补到它该在的地方。
+    private func addLate(_ id: UUID, from record: String) {
+        guard let continued, continued.id == record, let library = history?.library,
+              let session = library.session(library.current(record)), let talk = ResumedTalk(session, mine: [continued.source]),
+              let line = talk.lines.first(where: { $0.id == id }) else { return }
+        let order = talk.lines.map(\.id)
+        conversation?.earlier.settle(line, in: order)
+        transcript.settle(line, in: order)
     }
 
     /// 单向翻译结束这一段：没跟着录音存的句子存成一条，屏幕清空。
@@ -694,6 +737,7 @@ final class TranslationController: ObservableObject {
         spoken = nil
         ended = []
         soloTurns = [:]
+        splitRecords = []
         soloWhole = .init()
         faceWhole = .init()
         history?.stopWriting()
@@ -954,14 +998,6 @@ final class TranslationController: ObservableObject {
         finishStream()
         let last = LastSentence(socket: socket, source: languages.source, target: languages.target, transcript: transcript,
                                 turns: soloTurns, isWaiting: isWaiting, archive: archive, history: history)
-        let whole = soloWhole
-        last.onUpdate = { [weak self, weak last] line, previous in
-            // 屏幕上的字还在才更新；已经清掉、换成面对面了就只存不显示。接着又开了麦克风的，只补这一句，不动新说的。
-            guard let self, let last, conversation == nil, soloWhole == whole else { return }
-            transcript.settle(line, after: previous)
-            soloTurns[line.id] = last.turns[line.id]
-            keepUnsaved()
-        }
         last.onEnd = { [weak self, weak last] extra in
             guard let last else { return }
             guard let self else { return last.release() }
@@ -969,9 +1005,24 @@ final class TranslationController: ObservableObject {
             lastSentences.removeAll { $0 === last }
             settle(SessionSettlement(sessionId: grant.sessionId, audioSeconds: usage.seconds, characters: characters)) { last.release() }
         }
-        lastSentences.append(last)
+        follow(last)
         self.socket = nil
         self.grant = nil
+    }
+
+    /// 晚到的字补到屏幕上。
+    private func follow(_ last: LastSentence) {
+        let whole = soloWhole
+        last.onUpdate = { [weak self, weak last] line, order in
+            // 屏幕上的字还在才更新，换了语言的也在；已经清掉、换成面对面了就只存不显示。接着又开了麦克风的，只补这一句，不动新说的。
+            guard let self, let last, conversation == nil, soloWhole.id == whole.id || splitRecords.contains(whole.id) else { return }
+            // 离开又点回来的：翻好了再补，翻不完的存档里也没有。
+            if continued != nil, !lines.contains(where: { $0.id == line.id }), last.turns[line.id]?.record(line) == nil { return }
+            transcript.settle(line, in: order)
+            soloTurns[line.id] = last.turns[line.id]
+            keepUnsaved()
+        }
+        lastSentences.append(last)
     }
 
     /// 来电话时先停一下：停止收音、不再推音频；会话保留，不发 finish、不调 /end。

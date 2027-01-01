@@ -183,6 +183,18 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
+    /// 最后一句还没翻好就结束，又点回刚才那条，或者换了语言接着说：译文晚到了也要回到屏幕上，只存一份。
+    func testALateSentenceComesBackToTheScreen() {
+        let text = check(["-LTEchoCall", "late"])
+        print("ECHO 晚到的一句 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["单向：点回来先有翻好的", "单向：晚到的回到屏幕上", "单向：新说的排在后面", "单向：存档里一句一份", "单向：不串到别的记录里",
+                     "换语言：晚到的译文补上", "换语言：没存两份", "面对面：晚到的回到屏幕上", "面对面：还是对方说的",
+                     "面对面：又开口以后才到的也在，按说的先后", "面对面：再说也不掉", "面对面：存档里一句一份"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
     /// 一段对话只存一条记录，录音是里面的分段；换了语言另起一条（2026-12-30 Ralph 定）。
     func testOneTalkIsOneRecord() {
         let text = check(["-LTEchoCall", "record"], within: 240)

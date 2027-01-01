@@ -268,6 +268,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
                (try? RecordingFiles.sampleTone(seconds: 6).withUnsafeBytes { Data($0) }.write(to: files.raw(later))) != nil {
                 store.saveRecording(later, seconds: 6)
             }
+            // `-LTJoined YES`（和上面那个一起用）：前两段已经拼成了整段，后来又录了 4 秒，等着「更新整段」。
+            let newest = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(20, 40))
+            if UserDefaults.standard.bool(forKey: "LTJoined") {
+                store.join("preview-port")
+                if (try? RecordingFiles.sampleTone(seconds: 4).withUnsafeBytes { Data($0) }.write(to: files.raw(newest))) != nil {
+                    store.saveRecording(newest, seconds: 4)
+                }
+            }
             #endif
         }
         // 示例都当作已经同步过。
@@ -488,6 +496,10 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
               joining.insert(sessionId).inserted else { return }
         let output = RecordingName.joined(sessionId)
         encoder.async {
+            #if DEBUG
+            // 界面测试用：`-LTJoinStall 12` 拼得慢，当作录音很长。
+            Thread.sleep(forTimeInterval: max(0, UserDefaults.standard.double(forKey: "LTJoinStall")))
+            #endif
             let seconds = try? recordings.join(takes.map(\.fileName), as: output)
             Task { @MainActor [weak self] in
                 guard let self else { return }

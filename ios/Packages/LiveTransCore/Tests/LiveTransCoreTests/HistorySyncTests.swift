@@ -75,7 +75,10 @@ private actor FakeCloud: HistoryCloud {
                 sessions[session]?.projectId = operation.projectId
             }
         case .projectUpsert: projects[operation.projectId ?? ""] = operation.payload
-        case .projectDelete: projects[operation.projectId ?? ""] = nil
+        case .projectDelete:
+            projects[operation.projectId ?? ""] = nil
+            // 服务器把还在这个项目里的都移出来，别的项目里的不动。
+            for (id, session) in sessions where session.projectId == operation.projectId { sessions[id]?.projectId = nil }
         }
         seen.insert(operation.operationId)
         log.append((operation.sessionId, operation.turnId, operation.projectId))
@@ -277,6 +280,62 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertEqual(sessions["c"]?.isDeleted, true)
         XCTAssertEqual(sessions["new"]?.title, "没上去的")
         XCTAssertEqual(sessions["new"]?.projectId, project)
+        XCTAssertTrue(phone.library.outbox.isEmpty)
+    }
+
+    /// 从甲项目移到乙项目，还没推上去就把乙删了：云端以为它还在甲里。要告诉云端移出来，不然再说一句，它又回到甲。
+    func testDeletingTheNewProjectTakesTheRecordOut() async throws {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100)
+        phone.say("甲", in: "a")
+        phone.update { library in
+            let first = library.createProject(name: "甲项目", color: 1, sourceLanguage: nil, targetLanguage: nil)!
+            library.move("a", to: first.id)
+            _ = library.createProject(name: "乙项目", color: 2, sourceLanguage: nil, targetLanguage: nil)
+        }
+        try await phone.exchange(cloud)
+        try await phone.exchange(cloud)
+        let old = try XCTUnwrap(phone.library.projects.first { $0.name == "甲项目" }?.id)
+        let new = try XCTUnwrap(phone.library.projects.first { $0.name == "乙项目" }?.id)
+        var sessions = await cloud.sessions
+        XCTAssertEqual(sessions["a"]?.projectId, old)
+
+        phone.update { library in
+            library.move("a", to: new)
+            library.deleteProject(new)
+        }
+        XCTAssertNil(phone.library.session("a")?.projectId)
+        try await phone.exchange(cloud)
+        sessions = await cloud.sessions
+        XCTAssertNil(sessions["a"]?.projectId, "云端还在原来的项目里")
+        phone.say("乙", in: "a")
+        try await phone.exchange(cloud)
+        XCTAssertNil(phone.library.session("a")?.projectId, "又回到原来的项目里了")
+        XCTAssertTrue(phone.library.outbox.isEmpty)
+    }
+
+    /// 乙项目是在别的手机上删的：也一样。
+    func testAProjectDeletedElsewhereTakesTheRecordOut() async throws {
+        let phone = newPhone(), cloud = FakeCloud(maxTurns: 100)
+        phone.say("甲", in: "a")
+        phone.update { library in
+            let first = library.createProject(name: "甲项目", color: 1, sourceLanguage: nil, targetLanguage: nil)!
+            library.move("a", to: first.id)
+            _ = library.createProject(name: "乙项目", color: 2, sourceLanguage: nil, targetLanguage: nil)
+        }
+        try await phone.exchange(cloud)
+        try await phone.exchange(cloud)
+        let new = try XCTUnwrap(phone.library.projects.first { $0.name == "乙项目" }?.id)
+        phone.update { library in
+            library.move("a", to: new)
+            let date = phone.clock
+            library.apply(HistoryPage(changes: [HistoryChange(cursor: library.cursor, project: .init(id: new, createdAt: date, updatedAt: date, deletedAt: date))],
+                                      nextCursor: library.cursor, hasMore: false), includesProjects: true)
+        }
+        try await cloud.otherDevice([.deleteProject(new)])
+        try await phone.exchange(cloud)
+        let sessions = await cloud.sessions
+        XCTAssertNil(sessions["a"]?.projectId, "云端还在原来的项目里")
+        XCTAssertNil(phone.library.session("a")?.projectId)
         XCTAssertTrue(phone.library.outbox.isEmpty)
     }
 

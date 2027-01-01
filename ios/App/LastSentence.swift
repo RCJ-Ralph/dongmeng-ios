@@ -85,8 +85,8 @@ final class LastSentence {
     private var background = UIBackgroundTaskIdentifier.invalid
     private var limit: Task<Void, Never>?
     let began = Date()
-    /// 又翻出来一些，屏幕上还留着这几句的话跟着更新。参数是哪一句、它前面是哪一句。
-    var onUpdate: ((SubtitleTranscript.Line, UUID?) -> Void)?
+    /// 又翻出来一些，屏幕上还留着这几句的话跟着更新。参数是哪一句、这一段本来的先后。
+    var onUpdate: ((SubtitleTranscript.Line, [UUID]) -> Void)?
     /// 收完了，结算完要调 `release()`。参数是等的这段时间多翻出来的字数。
     var onEnd: ((Int) -> Void)?
 
@@ -188,9 +188,10 @@ final class LastSentence {
                 turn.save(line, in: place, history: history)
             } else if let rest {
                 turn.save(line, in: rest.archive, history: history, project: rest.project)
+                // 存过了就记下：字还在屏幕上的话，换了语言以后不会又存进新的那条。
+                if turn.record(line) != nil { turns[line.id]?.settle(in: rest.archive) }
             }
-            let index = transcript.lines.firstIndex { $0.id == line.id } ?? 0
-            onUpdate?(line, index > 0 ? transcript.lines[index - 1].id : nil)
+            onUpdate?(line, transcript.lines.map(\.id))
         case .finished, .sessionTerminated, .error:
             end()
         case .ready, .ttsSegment, .detectedLanguage:
