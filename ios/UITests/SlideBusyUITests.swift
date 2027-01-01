@@ -92,6 +92,7 @@ final class SlideBusyUITests: XCTestCase {
     /// 上面那条整下拖动和抬手都落在卡住的那段里，按着时只画得到一帧，量不出贴不贴手指（53048599221）。
     /// 这里只卡 0.3 秒、拖 500 点，卡完手指还在走。从按下那一刻量：系统平时丢掉起步的 10 点，漏了不到 20 点也不补，
     /// 所以最多差 20 点，而且要一直差同样多。不补的 5 次来对照，只印出来。
+    /// 停 1.5 秒再抬：53056805302 里只停 0.2 秒，卡完以后第一帧要等 0.45 到 0.74 秒才画出来，手指已经抬了，5 次里 4 次量不够 3 帧。
     func testNearSideFollowsWhenTheFirstBatchRunsAhead() {
         continueAfterFailure = true
         for extra in [[], ["-LTSlideCatch", "NO"]] as [[String]] {
@@ -100,7 +101,7 @@ final class SlideBusyUITests: XCTestCase {
                 let app = open(extra, stall: "0.3")
                 let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
                 start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -500)),
-                            withVelocity: XCUIGestureVelocity(700), thenHoldForDuration: 0.2)
+                            withVelocity: XCUIGestureVelocity(700), thenHoldForDuration: 1.5)
                 let text = record(app, "debug.slide"), place = value(app, "f2f.near.bar")
                 let drift = text.components(separatedBy: "从按下算：").last ?? ""
                 print("SLIDEBUSY 我方 快拖 \(name) \(turn)：\(place) 从按下算 \(drift)\n\(text)")
