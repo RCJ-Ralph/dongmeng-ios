@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；solo：单向点回旧记录、拿掉详情键以后的状态胶囊；late：回到登录页打开 40 次，查偶尔点不到；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
+# 跳鼠进登录页的小测试。login：登录这一路原来的全部；pet：跳鼠自己的全部；signup：注册页甲的全部；switch：换账户登录、重新登录、登录页进出邮箱页（2027-01-01 打开新邮箱页以后也要走一遍）；solo：单向点回旧记录、拿掉详情键以后的状态胶囊；late：回到登录页打开 40 次，查偶尔点不到；shots、signshots：截几种样子；se、max：小屏、大屏上键盘弹着时框和键完整、报错那行的位置；
 # dim：「登录」键为什么比小样暗。每条只跑一次。
 # 52860728584 的 look 和 dim 两台测试机跑到一半失联，日志一起没了：look 拆成三份，每台少做一点；都等电脑稳了再开模拟器。
 set -uo pipefail
@@ -53,34 +53,37 @@ run() { # 名字 手机 哪几条
 want=0
 case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
-pet) want=12; run pet "$U" JerboaUITests;;
-signup) want=14; run signup "$U" SignUpUITests;;
-solo) want=10
+pet) want=18; run pet "$U" JerboaUITests;;
+signup) want=21; run signup "$U" SignUpUITests;;
+solo|switch)
   # InteractionTests 拍图靠脚本在旁边代拍，和 ci-uitest.sh 的 watch_shots 一样；52920594901 漏了这个，第一张就等满 120 秒。
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"
   ( while [ ! -f "$q/stop" ]; do for req in "$q"/*.req; do [ -e "$req" ] || continue; name=$(basename "$req" .req)
       xcrun simctl io "$U" screenshot --type=png --mask=ignored "screenshots/$name" >/dev/null 2>&1 && { rm -f "$req"; touch "$q/${name}.done"; }
     done; sleep 0.15; done ) & shooter=$!
-  run solo "$U" ContinueRecordUITests InteractionTests/testNoticeCapsule
+  I=InteractionTests
+  if [ "$PART" = solo ]; then want=10; run solo "$U" ContinueRecordUITests $I/testNoticeCapsule
+  else want=20; run switch "$U" SwitchAccountUITests $I/testReloginKeepsUnsavedFaceLines $I/testReloginKeepsUnsavedSoloLines $I/testLoginPageAndEmail \
+    $I/testLoginPageKeepsMovingAfterQuickReturn $I/testSigningOutShowsLoginPage $I/testEmailLoginReturnKeyMovesToPassword; fi
   touch "$q/stop"; wait "$shooter" || true; rm -rf "$q";;
 voice) want=7  # 面对面按着不说话、来回滑、滑过去什么时候连（2026-12-31 真机），加上同一段代码里原来的四条；其余的整轮里跑
   xcrun simctl privacy "$U" grant microphone com.livetrans.ios || echo "话筒权限没先给上，测试里会点允许"
   E=EchoCheckUITests; run voice "$U" $E/testSilentTalksLeaveNoDots $E/testSlidingBackAndForthInSilence $E/testSlidingLinksOnlyForSpeech $E/testPressingWithEchoCancelling $E/testSpeechWaitsWithoutEchoCancelling \
     $E/testWhatWasSaidBeforeACallIsKept $E/testLateSpeechAfterACallIsDropped;;
 late) want=1; run late "$U" LoginPageProbeUITests;;
-late2|login2)  # late、login 的备用判法：只有「回到登录页」换成手指真的点进去。Ralph 点头以前不算进 13 份，也不拿来打包
-  # 备用那份和原来的 login 只许差两行：类名、等登录页。多差一个字就停。
-  perl -pe 's/^final class EmailArrivalUITests/final class EmailArrival2UITests/; s/^        waitForLoginPage\(app, email, limit: 30\)$/        guard loginPageIsReady(app, email, limit: 30) else { return loginPage(args, mode: mode) }/' UITests/EmailArrivalUITests.swift | diff - UITests/EmailArrival2UITests.swift || { echo "备用的 login2 和原来的 login 对不上"; exit 1; }
-  echo "== 备用的判法：Ralph 点头以前不算进 13 份，也不拿来打包" >> results/test.log
-  if [ "$PART" = late2 ]; then want=1; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
+late2|login2)  # 代替 late、login：只有「回到登录页」换成手指真的点进去，2027-01-01 08:53 Ralph 点头
+  # login2 和原来的 login 只许差两行：类名、等登录页。多差一个字就停。
+  perl -pe 's/^final class EmailArrivalUITests/final class EmailArrival2UITests/; s/^        waitForLoginPage\(app, email, limit: 30\)$/        guard loginPageIsReady(app, email, limit: 30) else { return loginPage(args, mode: mode) }/' UITests/EmailArrivalUITests.swift | diff - UITests/EmailArrival2UITests.swift || { echo "login2 和原来的 login 对不上"; exit 1; }
+  if [ "$PART" = late2 ]; then want=2; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
   echo "== 工具说点不到、改用手指点的一共 $(grep -cE "^PAGE .*工具说点不到(；|（)" results/test.log) 次" >> results/test.log;;
 finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那一刻，手指点不点得动；只查原因，不进 13 份
-se|max) want=4; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
+se|max) want=8; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
   v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
   xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null; quiet
   run "$PART" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText \
-    JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole;;
+    JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole SignUpUITests/testEveryStepStaysWholeWithLargeText \
+    SignUpUITests/testDeliveryFailureFitsWithLargeText SignUpUITests/testEveryReasonFits SignUpUITests/testEveryReasonFitsWithLargeText;;
 esac
 # 先打印结果，再打印现场：52886402065 里 pet、signup、max 的日志在现场那一段就断了，后面的结果一行都没有。另存一份跟着截图走。
 { grep -hE "^== |^ECHO|^PET|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500

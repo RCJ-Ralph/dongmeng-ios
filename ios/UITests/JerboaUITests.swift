@@ -1,6 +1,8 @@
 import XCTest
 
-/// 邮箱登录页的跳鼠（2026-12-30 Jason 看过小样同意）。它在干什么看 debug.pet：「心情 橙点在哪 走着还是停着 说了什么」。
+/// 邮箱登录页的跳鼠（2026-12-30 Jason 看过小样同意）。2027-01-01 起邮箱页换成验证码的新页面：这里原来的 12 条照旧测原来的页面（`-LTSignUp NO`），
+/// 新页面上用户还会碰到的那几件（看密码、切走盖回去、键的颜色、掉耳朵、旁白、没人碰）同样的标准各测一遍，名字里带 NewPage。
+/// 它在干什么看 debug.pet：「心情 橙点在哪 走着还是停着 说了什么」。
 final class JerboaUITests: XCTestCase {
     private func part(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
@@ -27,31 +29,47 @@ final class JerboaUITests: XCTestCase {
         add(picture)
     }
 
+    /// 哪一页：原来的邮箱页；新页面填邮箱那屏；新页面「用密码登录」那屏。
+    private enum Page { case old, email, password }
+    private var page = Page.old
+
+    private func hidden(_ app: XCUIApplication) -> XCUIElement { app.secureTextFields[page == .old ? "密码" : "signup.password"] }
+    private func shown(_ app: XCUIApplication) -> XCUIElement { app.textFields[page == .old ? "密码" : "signup.password"] }
+
     /// 登录过期 → 重新登录 → 登录页 → 邮箱页，等橙点落到尾巴上。
-    private func emailPage(_ args: [String] = []) -> XCUIApplication {
+    private func emailPage(_ args: [String] = [], on page: Page = .old) -> XCUIApplication {
+        self.page = page
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTPetLog", "YES",
-                               "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + args
+                               "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            + (page == .old ? ["-LTSignUp", "NO"] : []) + args
         app.launch()
         let action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(action.waitForExistence(timeout: 40))
         wait("胶囊能点") { action.isHittable }
         Thread.sleep(forTimeInterval: 1)
         action.tap()
-        open(app)
-        return app
+        if open(app) { return app }
+        // 工具在登录页说点不到，进了邮箱页还可能接着说（53083065587：「返回」点不到），这一次打开里就量不准「点得到」。
+        // 先用手指点「返回」，要真的退回登录页；再和 login2 一样重新打开 App，后面的检查一条不少。连着三次都这样就算没过。
+        backByFinger(app)
+        return emailPage(args, on: page)
     }
 
-    private func open(_ app: XCUIApplication) {
+    /// 回 false：工具在登录页说点不到，是用手指点进来的。
+    @discardableResult private func open(_ app: XCUIApplication) -> Bool {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        waitForLoginPage(app, email, limit: 20)
-        email.tap()
-        XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 10))
+        // 和 login2 一样的判法：工具说点不到就用手指真的点一下，进了邮箱页才往下走，不再点第二下。
+        let isUsual = loginPageIsReady(app, email, limit: 20)
+        if isUsual { email.tap() }
+        XCTAssertTrue(app.textFields[page == .old ? "邮箱或用户名" : "邮箱"].waitForExistence(timeout: 10))
         waitForKeyboard(app)
         wait("橙点落到尾巴上") { self.pet(app).ball == "尾巴" }
         XCTAssertEqual(pet(app).mood, "看着")
+        if isUsual, page == .password { _ = openPasswordPage(app) }
+        return isUsual
     }
 
     /// 等键盘弹出来，和 `wait` 一样最多 20 秒。等不到时把画面、光标在不在框里记下来（52942966435 出过一次），照样算没过。
@@ -62,22 +80,49 @@ final class JerboaUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.1)
         }
         shot(app, "pet-no-keyboard")
-        let field = app.textFields["邮箱或用户名"]
+        let field = app.textFields[page == .old ? "邮箱或用户名" : "邮箱"]
         XCTFail("等不到：键盘弹出来。框还在 \(field.exists)；\(part(app, "debug.page").value as? String ?? "没有 debug.page")")
     }
 
     private func fill(_ app: XCUIApplication) {
         app.textFields["邮箱或用户名"].typeText("tester")
-        app.secureTextFields["密码"].tap()
+        hidden(app).tap()
         wait("捂上眼") { self.pet(app).mood == "捂眼" }
-        app.secureTextFields["密码"].typeText("not-a-real-one")
+        hidden(app).typeText("not-a-real-one")
+    }
+
+    /// 打字框有多高，量屏幕上的像素：正中那一竖条里，上边线和下边线的中点隔多远。
+    /// 不用测试工具报的高度：它偶尔把 1.1 点的边线也算进去，报成 53.1，画面其实一个像素都没变（53065189356）。
+    private func drawnHeight(_ app: XCUIApplication, _ box: XCUIElement) -> CGFloat {
+        let image = app.screenshot().image, scale = image.scale, frame = box.frame
+        let strip = CGRect(x: (frame.midX * scale).rounded(), y: ((frame.minY - 4) * scale).rounded(), width: 1, height: ((frame.height + 8) * scale).rounded())
+        guard let part = image.cgImage?.cropping(to: strip), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 0 }
+        let height = part.height
+        var bytes = [UInt8](repeating: 0, count: height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: height))
+        }
+        let rows: [[Int]] = (0..<height).map { row in (0..<3).map { Int(bytes[row * 4 + $0]) } }
+        var count: [[Int]: Int] = [:]
+        for row in rows { count[row, default: 0] += 1 }
+        guard let ground = count.max(by: { $0.value < $1.value })?.key else { return 0 }
+        var lines: [(first: Int, last: Int)] = []
+        for (index, row) in rows.enumerated() {
+            let gap: Int = zip(row, ground).map { abs($0 - $1) }.reduce(0, +)
+            guard gap > 24 else { continue }
+            if let end = lines.last, end.last == index - 1 { lines[lines.count - 1].last = index } else { lines.append((index, index)) }
+        }
+        guard let top = lines.first, let bottom = lines.last else { return 0 }
+        return CGFloat(bottom.first + bottom.last - top.first - top.last) / 2 / scale
     }
 
     /// 键盘弹着：返回键、两格、「登录」都完整，都点得到，谁也没压着谁。三种大小的手机都跑这一条。
     private func checkWhole(_ app: XCUIApplication, _ name: String) {
         let keyboard = app.keyboards.firstMatch.frame, window = app.windows.firstMatch.frame
         let back = app.buttons["返回"].firstMatch, key = app.buttons["登录"], account = app.textFields["邮箱或用户名"]
-        let password = app.secureTextFields["密码"].exists ? app.secureTextFields["密码"] : app.textFields["密码"]
+        let password = hidden(app).exists ? hidden(app) : shown(app)
         let all = [back, account, password, key]
         print("PET \(name)：屏 \(window.size) 键盘 \(keyboard.minY) 框 \(account.frame) \(password.frame) 登录 \(key.frame)")
         XCTAssertGreaterThan(keyboard.height, 100, "\(name)：键盘在")
@@ -90,8 +135,19 @@ final class JerboaUITests: XCTestCase {
         for (above, below) in zip(all, all.dropFirst()) {
             XCTAssertLessThanOrEqual(above.frame.maxY, below.frame.minY + 0.5, "\(name)：\(above.label)和\(below.label)没有叠在一起")
         }
-        for part in [account, password, key] { XCTAssertEqual(part.frame.height, 52, accuracy: 1, "\(name)：\(part.label)没被压扁") }
-        XCTAssertTrue(app.staticTexts["用邮箱登录"].isHittable, "\(name)：标题看得见")
+        XCTAssertEqual(key.frame.height, 52, accuracy: 1, "\(name)：\(key.label)没被压扁")
+        for part in [account, password] {
+            let height = drawnHeight(app, part)
+            print("PET \(name)：\(part.label)画出来高 \(height)，工具说 \(part.frame.height)")
+            XCTAssertEqual(height, 52, accuracy: 1, "\(name)：\(part.label)没被压扁")
+        }
+        if page == .old {
+            XCTAssertTrue(app.staticTexts["用邮箱登录"].isHittable, "\(name)：标题看得见")
+        } else {
+            // 新页面几屏的标题叠在一处，不在这一屏的挪到屏幕外面；「用密码登录」也是小键上的字，按高矮分开。
+            let titles = app.staticTexts.matching(identifier: "用密码登录").allElementsBoundByIndex.map(\.frame)
+            XCTAssertTrue(titles.contains { $0.height > 30 && $0.minX >= 0 && $0.maxX <= window.maxX && $0.minY > back.frame.maxY - 0.5 }, "\(name)：标题看得见 \(titles)")
+        }
         XCTAssertFalse(app.staticTexts["输入你的账户和密码"].exists, "\(name)：小标题拿掉了")
     }
 
@@ -164,8 +220,11 @@ final class JerboaUITests: XCTestCase {
 
     /// 「登录」键的颜色和小样一样，量的是屏幕上的像素：不能点时底 #4A4946、字 #151515，能点时、等登录时底 #F9F9F7（2026-12-31 Jason 定）。
     /// 不能点的时候旁白照旧知道它不能点。
-    func testLoginKeyMatchesTheSample() {
-        let app = emailPage(["-LTLogin", "slow", "-LTSlow", "25"]), key = app.buttons["登录"]
+    func testLoginKeyMatchesTheSample() { checkLoginKey(on: .old) }
+    func testNewPageLoginKeyMatchesTheSample() { checkLoginKey(on: .password) }
+
+    private func checkLoginKey(on page: Page) {
+        let app = emailPage(["-LTLogin", "slow", "-LTSlow", "25"], on: page), key = app.buttons["登录"]
         func look(_ name: String) -> (ground: [Int], ink: [Int]) {
             let color = colors(app, key.frame.insetBy(dx: key.frame.width * 0.35, dy: 8))
             print("PET 登录键 \(name)：底 \(color.ground) 字 \(color.ink) 能点 \(key.isEnabled)")
@@ -183,8 +242,8 @@ final class JerboaUITests: XCTestCase {
         XCTAssertFalse(key.isEnabled, "只填了账户：不能点")
         check(look("只填了账户").ground, 0x4A4946, "只填了账户，底")
 
-        app.secureTextFields["密码"].tap()
-        app.secureTextFields["密码"].typeText("not-a-real-one")
+        hidden(app).tap()
+        hidden(app).typeText("not-a-real-one")
         wait("能点") { key.isEnabled }
         Thread.sleep(forTimeInterval: 0.5)
         let ready = look("能点")
@@ -209,11 +268,14 @@ final class JerboaUITests: XCTestCase {
     }
 
     /// 看密码：字、键盘、光标都不丢，接着打的字接在后面，盖回去以后再打也不会整格清空。
-    func testShowingThePasswordKeepsEverything() {
-        let app = emailPage()
+    func testShowingThePasswordKeepsEverything() { checkShowing(on: .old) }
+    func testNewPageShowingThePasswordKeepsEverything() { checkShowing(on: .password) }
+
+    private func checkShowing(on page: Page) {
+        let app = emailPage(on: page)
         XCTAssertFalse(app.buttons["显示密码"].exists, "没字时没有小眼睛")
         fill(app)
-        let shown = app.textFields["密码"], hidden = app.secureTextFields["密码"], eye = app.buttons["显示密码"], shut = app.buttons["隐藏密码"]
+        let shown = self.shown(app), hidden = self.hidden(app), eye = app.buttons["显示密码"], shut = app.buttons["隐藏密码"]
         XCTAssertTrue(eye.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(eye.frame.width, 44)
         XCTAssertGreaterThanOrEqual(eye.frame.height, 44)
@@ -242,26 +304,37 @@ final class JerboaUITests: XCTestCase {
     }
 
     /// 切走 App 再回来：密码盖回圆点，字还在，跳鼠捂回眼睛。
-    func testLeavingTheAppCoversThePassword() {
-        let app = emailPage()
+    func testLeavingTheAppCoversThePassword() { checkLeavingTheApp(on: .old) }
+    func testNewPageLeavingTheAppCoversThePassword() { checkLeavingTheApp(on: .password) }
+
+    private func checkLeavingTheApp(on page: Page) {
+        let app = emailPage(on: page)
         fill(app)
         app.buttons["显示密码"].tap()
         wait("偷看") { self.pet(app).mood == "偷看" }
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
         app.activate()
-        XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 10), "盖回去了")
-        XCTAssertFalse(app.textFields["密码"].exists)
+        XCTAssertTrue(hidden(app).waitForExistence(timeout: 10), "盖回去了")
+        XCTAssertFalse(shown(app).exists)
         XCTAssertTrue(app.buttons["显示密码"].exists)
         wait("捂回去") { self.pet(app).mood == "捂眼" }
         app.buttons["显示密码"].tap()
-        XCTAssertEqual(app.textFields["密码"].value as? String, "not-a-real-one", "字还在")
+        XCTAssertEqual(shown(app).value as? String, "not-a-real-one", "字还在")
     }
 
     /// 只有账户或密码不对才掉耳朵、把看着的密码盖回去；键盘和光标还在原处。再打字就捂回去。
     func testOnlyAWrongPasswordDropsTheEars() {
-        for (way, reason) in [("fail", "账户或密码不对"), ("offline", "网络不可用"), ("timeout", "登录响应超时，请重试")] {
-            let app = emailPage(["-LTLogin", way]), isWrong = way == "fail"
+        checkEars([("fail", "账户或密码不对"), ("offline", "网络不可用"), ("timeout", "登录响应超时，请重试")], on: .old)
+    }
+
+    func testNewPageOnlyAWrongPasswordDropsTheEars() {
+        checkEars([("fail", "账户或密码不对"), ("offline", "网络断开，请重试"), ("timeout", "登录响应超时，请重试")], on: .password)
+    }
+
+    private func checkEars(_ cases: [(way: String, reason: String)], on page: Page) {
+        for (way, reason) in cases {
+            let app = emailPage(["-LTLogin", way], on: page), isWrong = way == "fail"
             fill(app)
             app.buttons["显示密码"].tap()
             wait("偷看") { self.pet(app).mood == "偷看" }
@@ -278,9 +351,9 @@ final class JerboaUITests: XCTestCase {
             }
             print("PET \(way)：\(moods.sorted())")
             XCTAssertEqual(moods.contains("耳朵掉了"), isWrong, way)
-            XCTAssertEqual(app.secureTextFields["密码"].exists, isWrong, "\(way)：只有密码不对才盖回去")
+            XCTAssertEqual(hidden(app).exists, isWrong, "\(way)：只有密码不对才盖回去")
             XCTAssertTrue(app.keyboards.firstMatch.exists, "\(way)：键盘还在")
-            let password = isWrong ? app.secureTextFields["密码"] : app.textFields["密码"]
+            let password = isWrong ? hidden(app) : shown(app)
             password.typeText("4")
             wait("\(way)：再打字") { self.pet(app).mood == (isWrong ? "捂眼" : "偷看") }
             XCTAssertFalse(error.exists, "\(way)：一打字报错就收起来")
@@ -321,6 +394,21 @@ final class JerboaUITests: XCTestCase {
         XCTAssertGreaterThan(words.count, 1, "这段时间真的冒过气泡")
     }
 
+    /// 新页面上也一样：页面上的字里没有一句是跳鼠说的。
+    func testNewPageVoiceOverDoesNotReadThePet() {
+        let app = emailPage(on: .email)
+        var words = Set<String>(), texts = Set<String>()
+        for _ in 0..<30 {
+            words.insert(pet(app).words)
+            texts.formUnion(app.staticTexts.allElementsBoundByIndex.map(\.label))
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        print("PET 新页面说过：\(words.sorted())；页面上的字：\(texts.sorted())")
+        XCTAssertGreaterThan(words.count, 1, "这段时间真的冒过气泡")
+        XCTAssertTrue(texts.contains("发送验证码") || texts.contains("用邮箱继续"), "真的读到了页面上的字")
+        XCTAssertEqual(words.intersection(texts), [], "跳鼠说的读不到")
+    }
+
     /// 点返回：橙点回到字标，跳鼠没了，也不再一帧一帧算；再进来一样。
     func testLeavingReturnsTheBall() {
         let app = emailPage()
@@ -336,14 +424,17 @@ final class JerboaUITests: XCTestCase {
     }
 
     /// 没人碰：睡着，再过一会儿停下来不算了；打一个字就醒。
-    func testStopsWhenNobodyTouches() {
-        let app = emailPage()
+    func testStopsWhenNobodyTouches() { checkStops(on: .old) }
+    func testNewPageStopsWhenNobodyTouches() { checkStops(on: .email) }
+
+    private func checkStops(on page: Page) {
+        let app = emailPage(on: page)
         wait("睡着", 60) { self.pet(app).mood == "睡着" }
         Thread.sleep(forTimeInterval: 2)
         shot(app, "pet-sleep")
         wait("停下", 120) { self.pet(app).pace == "停" }
         XCTAssertEqual(pet(app).mood, "睡着")
-        app.textFields["邮箱或用户名"].typeText("a")
+        app.textFields[page == .old ? "邮箱或用户名" : "邮箱"].typeText("a")
         wait("醒了") { self.pet(app).mood == "看着" && self.pet(app).pace == "走" }
     }
 

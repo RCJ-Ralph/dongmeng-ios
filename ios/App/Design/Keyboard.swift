@@ -52,6 +52,15 @@ import UIKit.UIGestureRecognizerSubclass
         shared.spot.accessibilityValue = shared.beats.joined(separator: " ")
     }
 
+    /// 「通过邮箱继续」真的被按下、App 正在处理的那一刻。`-LTPressStall 4`：先让主线程停 4 秒再记，给对照用。
+    /// 这个名字故意写长：太短的字程序里不单独存，查正式包里有没有这一段就查不出来（`ci-n14.sh`）。
+    static func pressesEmail() {
+        guard isOn else { return }
+        let stall = UserDefaults.standard.double(forKey: "LTPressStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        note("按下通过邮箱继续")
+    }
+
     func show(in window: UIWindow) {
         guard spot.window !== window else { return }
         spot.isAccessibilityElement = true
