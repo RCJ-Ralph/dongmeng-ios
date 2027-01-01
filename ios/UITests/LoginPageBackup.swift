@@ -42,14 +42,16 @@ extension XCTestCase {
         return nil
     }
 
-    /// 手指真的点一下「通过邮箱继续」。时间都从开机算起，和 App 里记的是同一个钟；要带 `-LTKeyboardLog YES` 才有。
+    /// 手指真的点一下「通过邮箱继续」。时间都从开机算起，和 App 里记的是同一个钟；带了 `-LTKeyboardLog YES` 才有，没带时 `lifted` 是 nil。
     /// `lifted`：App 收到的手指抬起，是哪一刻。`answered`：App 最晚什么时候处理完这一下，取键盘开始弹和测试工具点完里早的那个，只会比真的晚。
     private func pressEmail(_ app: XCUIApplication, _ email: XCUIElement) -> (isIn: Bool, lifted: TimeInterval?, answered: TimeInterval) {
         let asked = now()
         email.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let tapped = now()
         let isIn = app.textFields.firstMatch.waitForExistence(timeout: 8)
-        let text = app.descendants(matching: .any)["debug.keyboard"].firstMatch.value as? String ?? ""
+        // pet、signup、se、max 打开 App 时不带键盘记录，直接读会当成找不到、算没过（53075296587）。没有记录就拿工具点完的时刻算，只会更晚、更严。
+        let record = app.descendants(matching: .any)["debug.keyboard"].firstMatch
+        let text = record.exists ? record.value as? String ?? "" : ""
         var marks: [(name: String, at: TimeInterval)] = []
         for beat in text.components(separatedBy: " ") {
             let parts: [String] = beat.components(separatedBy: "@")
