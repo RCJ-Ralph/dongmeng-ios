@@ -386,7 +386,8 @@ public struct EmailSignUp: Equatable, Sendable {
     public static func trace(_ error: Error) -> String {
         if let error = error as? CloudAPIError { return "\(error.statusCode) \(error.code)" }
         if let error = error as? URLError { return "URLError \(error.code.rawValue)" }
-        return String(describing: type(of: error))
+        // 这里有个自己的 `type(email:)`，不写 `Swift.` 会被它挡住。
+        return String(describing: Swift.type(of: error))
     }
 }
 
