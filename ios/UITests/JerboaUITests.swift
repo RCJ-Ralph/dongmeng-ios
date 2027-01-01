@@ -50,20 +50,26 @@ final class JerboaUITests: XCTestCase {
         wait("胶囊能点") { action.isHittable }
         Thread.sleep(forTimeInterval: 1)
         action.tap()
-        open(app)
-        return app
+        if open(app) { return app }
+        // 工具在登录页说点不到，进了邮箱页还可能接着说（53083065587：「返回」点不到），这一次打开里就量不准「点得到」。
+        // 先用手指点「返回」，要真的退回登录页；再和 login2 一样重新打开 App，后面的检查一条不少。连着三次都这样就算没过。
+        backByFinger(app)
+        return emailPage(args, on: page)
     }
 
-    private func open(_ app: XCUIApplication) {
+    /// 回 false：工具在登录页说点不到，是用手指点进来的。
+    @discardableResult private func open(_ app: XCUIApplication) -> Bool {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
         // 和 login2 一样的判法：工具说点不到就用手指真的点一下，进了邮箱页才往下走，不再点第二下。
-        if loginPageIsReady(app, email, limit: 20) { email.tap() }
+        let isUsual = loginPageIsReady(app, email, limit: 20)
+        if isUsual { email.tap() }
         XCTAssertTrue(app.textFields[page == .old ? "邮箱或用户名" : "邮箱"].waitForExistence(timeout: 10))
         waitForKeyboard(app)
         wait("橙点落到尾巴上") { self.pet(app).ball == "尾巴" }
         XCTAssertEqual(pet(app).mood, "看着")
-        if page == .password { _ = openPasswordPage(app) }
+        if isUsual, page == .password { _ = openPasswordPage(app) }
+        return isUsual
     }
 
     /// 等键盘弹出来，和 `wait` 一样最多 20 秒。等不到时把画面、光标在不在框里记下来（52942966435 出过一次），照样算没过。

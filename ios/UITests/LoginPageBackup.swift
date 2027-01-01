@@ -92,6 +92,18 @@ extension XCTestCase {
         return false
     }
 
+    /// 给 pet 用：工具失灵的那一次，手指点一下「返回」，要真的退回登录页。只点一次。工具这时怎么说也印出来。
+    func backByFinger(_ app: XCUIApplication) {
+        let back = app.buttons["返回"].firstMatch
+        XCTAssertTrue(back.exists && back.isEnabled, "「返回」在，也能用")
+        let said = back.isHittable
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let isBack = app.buttons["通过邮箱继续"].waitForExistence(timeout: 8) && app.textFields.firstMatch.waitForNonExistence(timeout: 8)
+        keepBackup(app, "backup-back")
+        print("PAGE 备用 「返回」工具说\(said ? "点得到" : "点不到")；手指点了\(isBack ? "退回登录页" : "没退回去")")
+        XCTAssertTrue(isBack, "手指点了「返回」，要退回登录页")
+    }
+
     /// 给 late2 用：回到登录页的这一次过不过，回没过的原因；过了是 nil。原来的标准是 3 秒以内能点，没变。
     /// 工具说能点：几秒照原来那样算，超过 3 秒就没过；再用手指点一下，也要进得去。
     /// 半秒还说点不到：手指马上点，要 3 秒以内点下去，App 也要 3 秒以内处理完。量不出来、说不清的也算没过。
