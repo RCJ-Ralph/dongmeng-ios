@@ -269,6 +269,7 @@ public struct HistorySearchHit: Equatable, Sendable {
     }
 
     /// 按半个汉字宽算：一行约 54。前面超过 32 就只留最后 20，前面加「…」；不从一个用空格分开的词、一个数中间截开。
+    /// 词后面没有空格（网址）就从后面第一个标点断开；连标点也没有，才照样留最后 20。
     private static func shortened(_ before: String) -> String {
         func width(_ character: Character) -> Int { character.isASCII ? 1 : 2 }
         guard before.reduce(0, { $0 + width($1) }) > 32 else { return before }
@@ -280,17 +281,45 @@ public struct HistorySearchHit: Equatable, Sendable {
             if used > 20 { break }
             start = previous
         }
-        var tail = before[start...]
-        if start > before.startIndex, let first = tail.first {
-            let previous = before[before.index(before: start)]
-            if isDigit(previous), isDigit(first) {
+        if start > before.startIndex, start < before.endIndex {
+            let rest = before.indices[start...]
+            if isInsideNumber(before, at: start) {
                 // 中文里数字后面没有空格：跳过这个数剩下的几位。
-                if let end = tail.firstIndex(where: { !isDigit($0) }) { tail = tail[end...] }
-            } else if isSpaced(previous), isSpaced(first), let space = tail.firstIndex(where: \.isWhitespace) {
-                tail = tail[space...]
+                if let end = rest.first(where: { !isInsideNumber(before, at: $0) }) { start = end }
+            } else if isSpaced(before[before.index(before: start)]), isSpaced(before[start]) {
+                let space = rest.first { before[$0].isWhitespace && !isInsideNumber(before, at: $0) }
+                let mark = rest.first { !isSpaced(before[$0]) && !isInsideNumber(before, at: $0) }
+                start = space ?? mark ?? start
             }
         }
-        return "…" + tail.drop { $0.isWhitespace || $0.isPunctuation }
+        while start < before.endIndex, before[start].isWhitespace || before[start].isPunctuation, !isSign(before, at: start) {
+            start = before.index(after: start)
+        }
+        return "…" + before[start...]
+    }
+
+    /// 在这里断开会不会把一个数切成两半。1,250、3.14、2026-12-31、0412 345 678、-5 都整个算一个数。
+    private static func isInsideNumber(_ text: String, at index: String.Index) -> Bool {
+        guard index > text.startIndex, index < text.endIndex else { return false }
+        let before = text.index(before: index)
+        if isDigit(text[index]) {
+            if isDigit(text[before]) || isSign(text, at: before) { return true }
+            return joinsDigits(text[before]) && before > text.startIndex && isDigit(text[text.index(before: before)])
+        }
+        let after = text.index(after: index)
+        return isDigit(text[before]) && joinsDigits(text[index]) && after < text.endIndex && isDigit(text[after])
+    }
+
+    private static func joinsDigits(_ character: Character) -> Bool {
+        character.isWhitespace || ".,:/-–'’٫٬".contains(character)
+    }
+
+    /// 数前面的正负号。「PO-2026」里的短横不是。
+    private static func isSign(_ text: String, at index: String.Index) -> Bool {
+        guard "-−+".contains(text[index]) else { return false }
+        let after = text.index(after: index)
+        guard after < text.endIndex, isDigit(text[after]) else { return false }
+        return index == text.startIndex || !isSpaced(text[text.index(before: index)])
     }
 
     private static func isDigit(_ character: Character) -> Bool {

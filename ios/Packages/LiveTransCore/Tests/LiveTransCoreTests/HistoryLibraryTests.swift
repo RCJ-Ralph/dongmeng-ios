@@ -274,18 +274,44 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(lead("1234567890123456789012345678901234567890", "ABC"), "…12345678901234567890")
     }
 
-    /// 各种文字、表情、网址都搜得到，原话一个字不少。
+    /// 带千分位、小数点、负号的数和日期、电话，整个算一个数：要么完整，要么整个不显示，不能剩下另一个数。
+    func testSearchHitDoesNotLeaveAnotherNumber() {
+        func lead(_ before: String, _ word: String = "Haiphong") -> String? { HistorySearchHit(before + word, matching: word)?.before }
+        XCTAssertEqual(lead("我昨天跟司机确认过，这批货一共1,250箱都已经到了码头"), "…箱都已经到了码头")
+        XCTAssertEqual(lead("The price we agreed on last week was 1,250 dollars each at "), "…dollars each at ")
+        XCTAssertEqual(lead("我昨天跟司机确认过，合同上写的是2026-12-31前送到了码头"), "…前送到了码头")
+        XCTAssertEqual(lead("我昨天跟司机确认过了，每箱是3.14公斤都已经到了码头"), "…公斤都已经到了码头")
+        XCTAssertEqual(lead("Call him again on this new number 0412 345 678 right after "), "…right after ")
+        // 负号跟着数走：没切到就留着，切在负号后面就整个不显示。
+        XCTAssertEqual(lead("我昨天跟司机确认过，冷柜温度要-5度才能送到码头去了"), "…-5度才能送到码头去了")
+        XCTAssertEqual(lead("我昨天跟司机确认过，冷柜温度要-5度才能送到A码头去了"), "…度才能送到A码头去了")
+        // 没切到的照样完整。
+        XCTAssertEqual(lead("我昨天跟司机确认过，合同上写的是2026-12-31之前到码头"), "…2026-12-31之前到码头")
+        XCTAssertEqual(lead("我们昨天已经把文件交给货代了，一共是1,250", "箱"), "…货代了，一共是1,250")
+    }
+
+    /// 切在一个词中间、后面又没有空格：从后面第一个标点（或者不用空格的文字）断开。
+    func testSearchHitBreaksAWordWithoutSpaces() {
+        func lead(_ before: String) -> String? { HistorySearchHit(before + "Haiphong", matching: "Haiphong")?.before }
+        XCTAssertEqual(lead("看这里 https://example.com/tracking/"), "…com/tracking/")
+        XCTAssertEqual(lead("我昨天已经跟你们说过了containerships已经到了"), "…已经到了")
+        // 后面连标点也没有：还是留最后 20。
+        XCTAssertEqual(lead("abcdefghijklmnopqrstuvwxyzabcdefghijklmnop"), "…wxyzabcdefghijklmnop")
+    }
+
+    /// 各种文字、表情、网址都搜得到，原话一个字不少。网址前面太长，从标点处断开，别的例子都要完整。
     func testSearchFindsEveryScript() {
+        let address = "看这里 https://example.com/tracking/ABC123456789?lang=zh 就行"
         for (text, word) in [("الحاوية وصلت إلى الميناء أمس", "الميناء"), ("ตู้คอนเทนเนอร์มาถึงท่าเรือแล้ว", "ท่าเรือ"), ("កុងតឺន័រមកដល់កំពង់ផែហើយ", "កំពង់ផែ"),
                              ("ຕູ້ຄອນເທນເນີມາຮອດທ່າເຮືອແລ້ວ", "ທ່າເຮືອ"), ("ကွန်တိန်နာ ဆိပ်ကမ်းသို့ ရောက်ပြီ", "ဆိပ်ကမ်း"), ("कंटेनर कल बंदरगाह पहुँच गया", "बंदरगाह"),
                              ("컨테이너가 어제 항구에 도착했어요", "항구"), ("コンテナは昨日港に着きました", "港"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👨‍👩‍👧"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👍🏽"),
-                             ("看这里 https://example.com/tracking/ABC123456789?lang=zh 就行", "abc123456789"), ("订单PO-2026号，共1,250箱", "1,250"),
+                             (address, "abc123456789"), ("订单PO-2026号，共1,250箱", "1,250"),
                              ("cafe\u{301} 在码头边", "café")] {
             var library = HistoryLibrary()
             library.record(turn("t", text), sessionId: "s", kind: .solo, startedAt: t0)
             XCTAssertEqual(library.visibleSessions(matching: word).count, 1, word)
             let hit = HistorySearchHit(text, matching: word)
-            XCTAssertEqual(hit?.text, text, word)
+            XCTAssertEqual(hit?.text, text == address ? "…com/tracking/ABC123456789?lang=zh 就行" : text, word)
             XCTAssertEqual(hit?.match.lowercased(), word.lowercased(), word)
         }
     }
