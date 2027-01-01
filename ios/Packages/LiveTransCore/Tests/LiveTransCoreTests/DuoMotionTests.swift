@@ -179,6 +179,37 @@ final class DuoMotionTests: XCTestCase {
         XCTAssertEqual(KeyFanPose(KeyFan(settled: .init(isOpen: true, isHolding: true, hasSwitch: true)), isOpen: true, row: row).keys.count, 1)
     }
 
+    /// 讨论里正上方没有键：另外两枚位置不变，往上滑什么都选不中，也不留一块白。
+    func testNoTopPetalInTalk() {
+        let row: (CGFloat) -> NoticeRow = { focus in
+            NoticeRow(bend: PanelBend(0), ring: 0, size: CGSize(width: 393, height: 852), unit: 1, inset: 16, focus: focus)
+        }
+        let all = KeyFanPose(KeyFan(settled: .init(isOpen: true, hasSwitch: true)), isOpen: true, row: row)
+        let goal = KeyFan.Goal(isOpen: true, hasSwitch: true, hasTop: false)
+        let two = KeyFanPose(KeyFan(settled: goal), isOpen: true, row: row)
+        XCTAssertEqual(two.keys.map(\.petal), [.menu, .record])
+        XCTAssertEqual(two.keys.map(\.center), all.keys.dropFirst().map(\.center))
+        XCTAssertEqual(two.white, 0)
+        XCTAssertNil(KeyFanPose.target(dx: 0, dy: -56, count: 3, isHolding: false, hasTop: false))
+        XCTAssertEqual(KeyFanPose.target(dx: 56, dy: 0, count: 3, isHolding: false, hasTop: false), .menu)
+        // 从收着走到展开、再收回去：正上方一直没有东西，另外两枚照样到位、照样收干净。
+        var fan = KeyFan()
+        for _ in 0..<120 {
+            _ = fan.step(1.0 / 60, to: goal)
+            XCTAssertEqual(fan.out(.zoom), 0)
+        }
+        XCTAssertEqual(fan.out(.menu), 1)
+        XCTAssertEqual(fan.out(.record), 1)
+        XCTAssertFalse(fan.step(1.0 / 60, to: goal), "停稳了就歇")
+        let shut = KeyFan.Goal(hasSwitch: true, hasTop: false)
+        for _ in 0..<120 {
+            _ = fan.step(1.0 / 60, to: shut)
+            XCTAssertEqual(fan.out(.zoom), 0)
+        }
+        XCTAssertFalse(fan.isOut)
+        XCTAssertFalse(fan.step(1.0 / 60, to: shut))
+    }
+
     /// 短频快时正上方是录音键，不变白；录音时外面那圈要等键出来才亮。
     func testTopPetalIsGreyInDuo() {
         let row: (CGFloat) -> NoticeRow = { focus in

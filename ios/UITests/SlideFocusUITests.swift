@@ -126,6 +126,17 @@ final class SlideFocusUITests: XCTestCase {
         XCTAssertEqual(down.lastFocus, 0, accuracy: 0.01)
     }
 
+    /// 轻轻一甩，只滑出去一两句：惯性带着字往上，中线带着字往下，合起来只往一边走。
+    func testShortFlickGoesOneWay() {
+        let app = open("fall")
+        let up = drag(app, from: 0.72, by: -40, speed: 220, hold: 0, "轻甩上去")
+        XCTAssertEqual(up.lastSink, 1, accuracy: 0.01, "收好")
+        XCTAssertEqual(up.lastFocus, 1, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(up.lineTurned, 0, "量到了正在看的那句")
+        XCTAssertLessThanOrEqual(up.lineTurned, 1, "正在看的那句没有冲过去再退回来")
+        XCTAssertNotEqual(app.descendants(matching: .any)["f2f.near.bar"].firstMatch.value as? String, "从新到旧第 1 句，共 24 句", "真的翻了")
+    }
+
     /// 对方翻他那半，我这边一点都不动。
     func testFarSideDoesNotMoveTheBar() {
         let app = open("fall")

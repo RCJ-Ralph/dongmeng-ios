@@ -5,7 +5,7 @@ final class RingTests: XCTestCase {
     func testBlueEdgeFadesOnTheKey() throws {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "main-f2f", "-LTEdgeLeave", "15", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "main-f2f", "-LTBarStays", "YES", "-LTEdgeLeave", "15", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         for id in ["f2f.mic.far", "f2f.mic.near"] {
             let mic = app.buttons[id]

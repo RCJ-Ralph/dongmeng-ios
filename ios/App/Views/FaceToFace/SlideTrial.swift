@@ -2,25 +2,20 @@ import SwiftUI
 import UIKit
 import Observation
 
-/// 面对面「滑一滑就专注」第 1 步的小试验：手指按着字幕时，底栏、中线一起动，字还 1:1 跟手吗。
-/// 只有测试包带 `-LTSlide` 才开；不带时和原来完全一样。第 2 步换成正式的，这个文件里的开关就拿掉。
+/// 面对面「滑一滑就专注」：平时一直是 `fall`。测试包带 `-LTSlide` 可以换成别的做法来比，也才记下每一帧（`SlideTrace`）。
 /// - `fall`：照画板，推过一半中线就往下走，同时补滚动位置。
 /// - `wait`：退路，手指按着时中线不动，松手才走。
 /// - `plain`：对照，底栏、中线都不带，只记滑字幕这一件事：同一台机器一秒画几帧、松手以后字怎么停。
 enum SlideTrial: String {
     case fall, wait, plain
 
-    static let current: SlideTrial? = {
-        #if DEBUG
-        return UserDefaults.standard.string(forKey: "LTSlide").flatMap { SlideTrial(rawValue: $0) }
-        #else
-        return nil
-        #endif
-    }()
-
     #if DEBUG
+    static let asked = UserDefaults.standard.string(forKey: "LTSlide").flatMap { SlideTrial(rawValue: $0) }
+    static let current = asked ?? .fall
     /// 测试用：`-LTSlideCatch NO` 不补 App 忙时漏掉的那段（见 `SlideCatchUp`），拿来对照。
     static let catchesUp = UserDefaults.standard.object(forKey: "LTSlideCatch") == nil || UserDefaults.standard.bool(forKey: "LTSlideCatch")
+    #else
+    static let current = SlideTrial.fall
     #endif
 }
 

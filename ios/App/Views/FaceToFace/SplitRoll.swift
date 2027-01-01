@@ -48,8 +48,21 @@ import LiveTransCore
     /// 手指拖着字幕每走一步都来一次，松手、取消也来。
     @ObservationIgnored var onPan: (@MainActor (UIPanGestureRecognizer) -> Void)?
     @ObservationIgnored fileprivate var panWatcher: PanWatcher?
+    /// 点在这儿（屏幕上的位置）要不要管；要管的点一下，叫 `onTap`。
+    @ObservationIgnored var takesTap: (@MainActor (CGPoint) -> Bool)?
+    @ObservationIgnored var onTap: (@MainActor () -> Void)?
     /// 滚动位置只能停在整像素上，差的那一点攒着，下一帧补上，不然字会一点点漂。
     @ObservationIgnored private var owed: CGFloat = 0
+
+    /// 正在看的（大字）是哪句；nil 是最新一句。
+    @ObservationIgnored var large: UUID?
+    /// 松手后中线还在走，字由这里带着滑到位，见 `SlideCarry`；没有是 nil。
+    @ObservationIgnored private var carry: SlideCarry?
+    @ObservationIgnored private var carrier: FrameTicker?
+    /// 字由这里带着时，滚动位置该在哪；中线还要走多少；带了多久。
+    @ObservationIgnored private var spot: CGFloat = 0
+    @ObservationIgnored private var fallLeft: CGFloat = 0
+    @ObservationIgnored private var carried: Double = 0
 
     #if DEBUG
     /// 系统每次来问「停在哪」：什么时候问的、答的是第几句（从 1 数）、那时的速度。只给测试看。
@@ -67,10 +80,66 @@ import LiveTransCore
     }
     #endif
 
-    func beginHold() { owed = 0 }
+    func beginHold() {
+        owed = 0
+        cancelCarry()
+    }
 
-    /// 手指按着时中线往下挪了 `distance`：滚动位置加上同样多，字还在手指底下。
+    /// 松手了，中线还要走 `fall`（往下是正）。惯性和它方向相反、又滑不远时，不让系统自己滑：
+    /// 停在同一个地方，字只往一边走。`speed`：每秒往旧的滑多少；`ahead`：照惯性还要滑多远。
+    @MainActor func beginCarry(speed: CGFloat, ahead: CGFloat, inset: CGFloat, fall: CGFloat) {
+        guard let scrollView, let first = rows.first, let last = rows.last else { return }
+        let now = first.y - first.top + inset
+        // 拉过了头，让系统弹回来。
+        guard now >= first.y, now <= last.y + overflow(last) else { return }
+        let reading = rows.contains { $0.id == large } ? large : first.id
+        let goal: CGFloat = now + ahead
+        // 分开写，编译器才推得快。
+        let nearest: CGFloat? = rows.map(\.y).min { (one: CGFloat, two: CGFloat) -> Bool in abs(one - goal) < abs(two - goal) }
+        let end: CGFloat = settle(at: goal, inset: inset, large: reading) ?? nearest ?? now
+        guard SlideCarry.isNeeded(glide: Double(end - now), fall: Double(fall)) else { return }
+        carry = SlideCarry(left: Double(fall - (end - now)), speed: Double(-speed))
+        spot = scrollView.contentOffset.y
+        fallLeft = fall
+        carried = 0
+        carrier = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            return MainActor.assumeIsolated { self.stepCarry(dt) }
+        }
+    }
+
+    @MainActor private func stepCarry(_ dt: Double) -> Bool {
+        guard var next = carry, let scrollView else { return false }
+        carried += dt
+        // 手又按上来，或者半路底栏改了主意、等太久了：放手，照常对齐到一句。
+        guard !scrollView.isTracking, carried < 1.5 else {
+            cancelCarry()
+            return false
+        }
+        // 系统自己的惯性还在，停掉它。
+        if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
+        spot -= CGFloat(next.step(dt))
+        scrollView.contentOffset.y = spot
+        carry = next
+        guard next.isDone, abs(fallLeft) < 0.05 else { return true }
+        cancelCarry()
+        return false
+    }
+
+    /// 帧还会再来一次，那时 `carry` 已经没了，自己停。
+    func cancelCarry() {
+        carry = nil
+        carrier = nil
+    }
+
+    /// 手指按着时中线往下挪了 `distance`：滚动位置加上同样多，字还在手指底下。松手后由 `carry` 带着时也一样。
     func hold(against distance: CGFloat) {
+        if carry != nil, let scrollView {
+            fallLeft -= distance
+            spot += distance
+            scrollView.contentOffset.y = spot
+            return
+        }
         guard let scrollView, scrollView.isDragging, !scrollView.isDecelerating, distance != 0 else { return }
         let before = scrollView.contentOffset.y
         owed += distance
@@ -104,7 +173,7 @@ import LiveTransCore
     }
 
     var isTouched: Bool { scrollView?.isTracking ?? false }
-    var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
+    var isMoving: Bool { isTouched || carry != nil || scrollView?.isDecelerating ?? false }
 
     private func overflow(_ row: SplitRowSpot) -> CGFloat { CGFloat(long.overflow(row.height, line: row.line)) }
 
@@ -152,6 +221,7 @@ import LiveTransCore
     func nudge(from before: [SplitRowSpot], reading id: UUID) -> Bool {
         guard pinned == id, let scrollView, let old = before.first(where: { $0.id == id }),
               let new = rows.first(where: { $0.id == id }), abs(new.y - old.y) > 0.3 else { return false }
+        if carry != nil { spot += new.y - old.y }
         scrollView.contentOffset.y += new.y - old.y
         return true
     }
@@ -172,6 +242,7 @@ import LiveTransCore
     }
 
     func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
+        cancelCarry()
         rest?.cancel()
         glideEnd?.cancel()
         glide = animation
@@ -309,7 +380,7 @@ struct SplitSnap: ScrollTargetBehavior {
             target = aligned
         }
         #if DEBUG
-        if SlideTrial.current != nil { roll.aim(at: target.rect.minY + shift, speed: context.velocity.dy) }
+        if SlideTrial.asked != nil { roll.aim(at: target.rect.minY + shift, speed: context.velocity.dy) }
         #endif
     }
 }
@@ -334,6 +405,10 @@ struct ScrollViewFinder: UIViewRepresentable {
             let watcher = PanWatcher(roll: roll)
             roll.panWatcher = watcher
             scrollView.panGestureRecognizer.addTarget(watcher, action: #selector(PanWatcher.panned))
+            let tap = UITapGestureRecognizer(target: watcher, action: #selector(PanWatcher.tapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = watcher
+            scrollView.addGestureRecognizer(tap)
         }
         view.isUserInteractionEnabled = false
         return view
@@ -360,7 +435,7 @@ struct ScrollViewFinder: UIViewRepresentable {
 }
 
 /// 滚动区自己的拖动手势走到哪了。系统先滚字幕，再叫它。
-@MainActor final class PanWatcher: NSObject {
+@MainActor final class PanWatcher: NSObject, UIGestureRecognizerDelegate {
     private weak var roll: SplitRoll?
 
     init(roll: SplitRoll) { self.roll = roll }
@@ -369,6 +444,14 @@ struct ScrollViewFinder: UIViewRepresentable {
         if pan.state == .began { roll?.catchUp(pan) }
         roll?.onPan?(pan)
     }
+    @objc func tapped() { roll?.onTap?() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        roll?.takesTap?(touch.location(in: nil)) == true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 }
 
 /// 只看手指什么时候动、什么时候抬，不认任何手势，也不挡别的手势。

@@ -227,6 +227,7 @@ struct FaceToFaceBar: View {
             if !isRound, !keys.isFocused {
                 expandArea(u, board: board)
             }
+            if isFace, keys.isFocused { raiseSpot(u) }
             modeKeys(u, board: board)
                 .modifier(DuoShift(duo: duo, part: .modes, dial: panelProgress, unit: u))
                 .modifier(FocusSink(keys: keys, unit: u))
@@ -311,6 +312,22 @@ struct FaceToFaceBar: View {
             .offset(y: L.barTop * u)
             // 旁白走两侧的语言代码，不多出一个没有名字的按钮。
             .accessibilityHidden(true)
+    }
+
+    /// 底栏收着时底下空着的那块，只给旁白：手指点的由字幕那边管（`SplitRoll.onTap`）。
+    private func raiseSpot(_ u: CGFloat) -> some View {
+        let key = ArchiveTopBarMetrics.key, inset = ArchiveTopBarMetrics.inset + key + 16
+        let taken: CGFloat = 2 * ArchiveTopBarMetrics.inset + key + L.farMicWidth + 32
+        let width: CGFloat = L.pageWidth - taken
+        return Color.clear
+            .frame(width: width * u, height: key * u)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("退出专注")
+            .accessibilityIdentifier("f2f.raise")
+            .accessibilityAction { keys.setFocus(false) }
+            .allowsHitTesting(false)
+            .offset(x: inset * u, y: (L.archive.y - key / 2) * u)
     }
 
     /// 只有点一下：展开转盘。往哪边划都不做事（2026-12-27 Ralph 把往下划进专注、左右划换卡都去掉了）。

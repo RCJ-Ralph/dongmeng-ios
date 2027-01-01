@@ -114,15 +114,25 @@ final class MidlineUITests: XCTestCase {
             guard name == "平时" else { break }
             line.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).doubleTap()
             Thread.sleep(forTimeInterval: 1.5)
-            focus()
+            // 直接开在专注里：推着进去，最新一句会被推走，就量不到它了。
+            app.terminate()
+            open("f2f-lines-7-three-focus")
         }
     }
 
     private func focus() {
-        more.tap()
-        XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForExistence(timeout: 5))
-        app.buttons["f2f.key.zoom"].tap()
+        app.slideIntoFocus()
         Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertLessThan(more.frame.midX, 60, "进了专注")
+    }
+
+    /// 点空处退出来，再把字拉回最新一句。
+    private func leave() {
+        app.tapToRaise()
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertGreaterThan(more.frame.midX, 300, "退出来了")
+        app.slideNear(from: 620, by: 200)
+        Thread.sleep(forTimeInterval: 1.5)
     }
 
     /// 专注时拉得更远；退出来夹进平时的范围，再进去还在上次的地方。
@@ -133,7 +143,7 @@ final class MidlineUITests: XCTestCase {
         pull(500 * tall)
         let deep = line.frame.midY
         say("专注")
-        focus()
+        leave()
         let shallow = line.frame.midY
         say("退出专注")
         XCTAssertLessThanOrEqual(near.frame.maxY, more.frame.minY + 6, "夹进平时的范围")

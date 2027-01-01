@@ -32,12 +32,14 @@ public struct KeyFan: Equatable, Sendable {
         public var isHurried: Bool
         /// 平时也有第三枚：换面对面的用法（讨论、短频快）。专注时那个位置是录音键。
         public var hasSwitch: Bool
+        /// 正上方那一枚有没有：讨论里没有，短频快那里是录音键（2026-12-31 起进出专注不再靠它）。
+        public var hasTop: Bool
         /// 手指正推着字幕，把底栏带到了几分；没在推是 nil。
         public var pushed: CGFloat?
 
         public init(isOpen: Bool = false, isHolding: Bool = false, isPushed: Bool = false, held: Petal? = nil,
                     isFocused: Bool = false, waits: Bool = false, menuFold: CGFloat = 0, isHurried: Bool = false,
-                    hasSwitch: Bool = false, pushed: CGFloat? = nil) {
+                    hasSwitch: Bool = false, hasTop: Bool = true, pushed: CGFloat? = nil) {
             self.isOpen = isOpen
             self.isHolding = isHolding
             self.isPushed = isPushed
@@ -47,6 +49,7 @@ public struct KeyFan: Equatable, Sendable {
             self.menuFold = menuFold
             self.isHurried = isHurried
             self.hasSwitch = hasSwitch
+            self.hasTop = hasTop
             self.pushed = pushed
         }
 
@@ -85,6 +88,8 @@ public struct KeyFan: Equatable, Sendable {
     private var wasOpen = false
     /// 这一次出来几个小键；收回途中不变。
     public private(set) var count = 2
+    /// 这一次有没有正上方那一枚；收回途中不变。
+    public private(set) var hasTop = true
     /// 还有小键没收干净。
     public private(set) var isOut = false
     /// 减弱动态效果时淡入多少，平时一直是 1。
@@ -116,6 +121,9 @@ public struct KeyFan: Equatable, Sendable {
         return furthest > 0.002 ? max(0, min(1, furthest)) * fade : 0
     }
 
+    /// 第 `i` 个位置这一次有没有键。
+    private func has(_ i: Int) -> Bool { i < count && (i > 0 || hasTop) }
+
     public init() {}
 
     /// 直接停在 `goal`。
@@ -131,9 +139,10 @@ public struct KeyFan: Equatable, Sendable {
     /// 走 `dt` 秒。还在动返回 true。
     public mutating func step(_ dt: Double, to goal: Goal, isCalm: Bool = false) -> Bool {
         let time = CGFloat(dt)
-        let waits = goal.waits && goal.isOpen && outs[0].value < 0.01
+        let waits = goal.waits && goal.isOpen && outs[goal.hasTop ? 0 : 1].value < 0.01
         if goal.isOpen {
             isOut = true
+            hasTop = goal.hasTop
             if goal.isOpen != wasOpen {
                 count = goal.count
                 age = 0
@@ -155,7 +164,7 @@ public struct KeyFan: Equatable, Sendable {
         if isCalm {
             fade = max(0, min(1, (isFading ? fade : 0) + (goal.isOpen ? 1 : -1) * time / 0.18))
             isFading = true
-            for i in 0..<3 { outs[i] = Spring(value: fade > 0 && i < count ? 1 : 0) }
+            for i in 0..<3 { outs[i] = Spring(value: fade > 0 && has(i) ? 1 : 0) }
             foldSpring = Spring(value: foldTo)
             linkSpring = Spring(value: isLinked ? 1 : 0)
             focusSpring = Spring(value: focusTo)
@@ -194,7 +203,7 @@ public struct KeyFan: Equatable, Sendable {
         // 按住时轻轻地一伸一缩，告诉人往上推。
         let linkedOut: CGFloat = 0.86 + 0.035 * sin(age * 4)
         var targets = [CGFloat](repeating: 0, count: 3)
-        for i in 0..<count {
+        for i in 0..<count where has(i) {
             // 一个接一个出来，收回时倒过来。
             let late: CGFloat = isOpen ? CGFloat(i) * 0.06 : CGFloat(count - 1 - i) * (goal.isHurried ? 0.018 : 0.045)
             let isDue = age > late
@@ -254,7 +263,7 @@ public struct KeyFan: Equatable, Sendable {
         guard !(goal.isOpen && goal.isHolding), linkSpring.value < 0.004 else { return false }
         for i in 0..<3 where abs(presses[i].value - (goal.held?.rawValue == i ? 1 : 0)) >= 0.01 { return false }
         if isCalm { return fade == (goal.isOpen ? 1 : 0) }
-        for i in 0..<3 where !outs[i].isStill(at: goal.isOpen && i < count ? 1 : 0) { return false }
+        for i in 0..<3 where !outs[i].isStill(at: goal.isOpen && has(i) ? 1 : 0) { return false }
         if let pushed = goal.pushed {
             guard sinkSpring.value == pushed else { return false }
         } else if !sinkSpring.isStill(at: focusTo, within: 0.0008, speed: 0.01) {
@@ -265,9 +274,12 @@ public struct KeyFan: Equatable, Sendable {
     }
 
     private mutating func settle(_ goal: Goal, isCalm: Bool = false) {
-        if goal.isOpen { count = goal.count }
+        if goal.isOpen {
+            count = goal.count
+            hasTop = goal.hasTop
+        }
         for i in 0..<3 {
-            outs[i] = Spring(value: goal.isOpen && i < count ? 1 : 0)
+            outs[i] = Spring(value: goal.isOpen && has(i) ? 1 : 0)
             presses[i] = Spring(value: goal.held?.rawValue == i ? 1 : 0)
         }
         foldSpring = Spring(value: goal.fold)

@@ -49,7 +49,7 @@ public struct KeyFanPose: Equatable, Sendable {
         let line = row(fan.focus), half = line.reach
         let at = line.spot(line.key).point
         center = at
-        let petals = KeyFan.Petal.allCases.prefix(fan.count)
+        let petals = KeyFan.Petal.allCases.prefix(fan.count).filter { $0 != .zoom || fan.hasTop }
         let furthest = petals.map { fan.out($0) }.max() ?? 0
         isFanned = fan.isOut && furthest > 0.002
         let lag = (fan.focus - fan.trail) * 2 * half
@@ -110,8 +110,8 @@ public struct KeyFanPose: Equatable, Sendable {
     static func neck(_ out: CGFloat) -> CGFloat { 46 * sin(CGFloat.pi * pow(clamp(out), 1.3)) }
 
     /// 按住商标键滑动时，手指在哪个小键上。`dx` 往小键排开的方向为正，`dy` 往下为正，都从商标键的圆心量。
-    public static func target(dx: CGFloat, dy: CGFloat, count: Int, isHolding: Bool, time: CGFloat = 0) -> KeyFan.Petal? {
-        if abs(dx) < 34, dy < -26 { return .zoom }
+    public static func target(dx: CGFloat, dy: CGFloat, count: Int, isHolding: Bool, hasTop: Bool = true, time: CGFloat = 0) -> KeyFan.Petal? {
+        if abs(dx) < 34, dy < -26 { return hasTop ? .zoom : nil }
         let end = pitch * CGFloat(count - 1) + 34 + (count == 3 ? time : 0)
         guard !isHolding, abs(dy) < 34, dx > 26, dx < end else { return nil }
         return KeyFan.Petal(rawValue: min(count - 1, max(1, Int((dx / pitch).rounded()))))

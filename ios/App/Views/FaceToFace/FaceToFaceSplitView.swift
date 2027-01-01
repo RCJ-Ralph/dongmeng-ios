@@ -210,7 +210,7 @@ private struct SplitHalf: View {
         #if DEBUG
         .overlay(alignment: .topLeading) { if side == .near { RollTraceElement() } }
         .overlay(alignment: .topTrailing) {
-            if SlideTrial.current != nil {
+            if SlideTrial.asked != nil {
                 if side == .near { SlideTraceElement() } else { SlideFarElement() }
             }
         }
@@ -218,10 +218,10 @@ private struct SplitHalf: View {
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
         .feel(.dial, trigger: scrubTicks)
         .onAppear { seenID = texts.first?.id }
-        .onAppear { if side == .near, SlideTrial.current != nil { followFinger() } }
+        .onAppear { if side == .near { followFinger() } }
         #if DEBUG
         .onAppear {
-            guard side == .far, SlideTrial.current != nil else { return }
+            guard side == .far, SlideTrial.asked != nil else { return }
             SlideFarTrace.shared.roll = roll
             roll.onPan = { SlideFarTrace.shared.note($0) }
         }
@@ -332,16 +332,25 @@ private struct SplitHalf: View {
         keys.onFall = { [weak roll = self.roll, pull] from, to in
             roll?.hold(against: (pull.middle(to) - pull.middle(from)) * sy)
         }
-        roll.onPan = { [weak roll = self.roll, keys] pan in
+        // 底栏收着时，点一下底下空着的地方，它就回来。
+        roll.takesTap = { [keys] point in keys.isFocused && point.y > FaceToFaceLayout.raiseTop * sy }
+        roll.onTap = { [keys] in
+            guard keys.isFocused else { return }
+            Hand.press()
+            keys.setFocus(false)
+        }
+        roll.onPan = { [weak roll = self.roll, keys, pull] pan in
             guard let roll, let scrollView = roll.scrollView else { return }
             // App 忙时系统漏算的那段，字补了，底栏也照着补。
             let place = Double(-(pan.translation(in: nil).y + roll.missed) / sy)
             switch pan.state {
             case .began:
                 #if DEBUG
-                SlideTrace.shared.start(scrollView) { (keys.sink, keys.focus) } lines: { [weak roll] in
-                    Dictionary(roll?.rows.map { ($0.id, $0.y) } ?? [], uniquingKeysWith: { first, _ in first })
-                } reading: { [weak roll] in roll?.id ?? roll?.rows.first?.id } aims: { [weak roll] in roll?.aims ?? [] }
+                if SlideTrial.asked != nil {
+                    SlideTrace.shared.start(scrollView) { (keys.sink, keys.focus) } lines: { [weak roll] in
+                        Dictionary(roll?.rows.map { ($0.id, $0.y) } ?? [], uniquingKeysWith: { first, _ in first })
+                    } reading: { [weak roll] in roll?.id ?? roll?.rows.first?.id } aims: { [weak roll] in roll?.aims ?? [] }
+                }
                 #endif
                 guard SlideTrial.current != .plain else { return }
                 roll.beginHold()
@@ -353,8 +362,13 @@ private struct SplitHalf: View {
                 // 停住再抬手，系统有时还会交来停之前的速度，见 `SplitSnap`。
                 let speed = pan.state == .ended && !roll.touch.wasStill ? -pan.velocity(in: nil).y : 0
                 let rate = scrollView.decelerationRate.rawValue
-                keys.slideEnded(speed: Double(speed / sy), canTurn: roll.rows.count > 1,
-                                onLatest: roll.isLatest(ahead: speed / 1000 * rate / (1 - rate), inset: inset))
+                let ahead = speed / 1000 * rate / (1 - rate)
+                keys.slideEnded(speed: Double(speed / sy), canTurn: roll.rows.count > 1, onLatest: roll.isLatest(ahead: ahead, inset: inset))
+                // 中线还要往回带着字走：两段合成一段，字一路往一边走。
+                if !UIAccessibility.isReduceMotionEnabled {
+                    let goal: CGFloat = pull.middle(keys.isFocused ? 1 : 0), here: CGFloat = pull.middle(keys.focus)
+                    roll.beginCarry(speed: speed, ahead: ahead, inset: inset, fall: (goal - here) * sy)
+                }
                 #if DEBUG
                 SlideTrace.shared.lift()
                 #endif
@@ -428,7 +442,8 @@ private struct SplitHalf: View {
         .onPreferenceChange(SplitRowSpots.self) { rolled($0, stamp) }
         .scrollTargetBehavior(SplitSnap(roll: roll, large: large, inset: inset))
         .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
+        // 我方只有一句、放得下，也推得动底栏。
+        .scrollBounceBehavior(side == .near ? .always : .basedOnSize)
         .modifier(SplitHeight(keys: keys, pull: pull, width: (L.textLeading + L.textWidth) * sx, base: inset + height, grow: heightGrow * sy, sign: sign, sy: sy,
                               reach: barReach * sy))
         .coordinateSpace(.named("roll"))
@@ -513,7 +528,9 @@ private struct SplitHalf: View {
         .accessibilityValue("从新到旧第 \(topIndex + 1) 句，共 \(texts.count) 句" + (hasUnseen ? "，有新的句子" : ""))
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: glide(to: topIndex - 1, duration: 0.46)
+            case .increment:
+                glide(to: topIndex - 1, duration: 0.46)
+                if topIndex == 0 { settleBar(at: 0) }
             case .decrement: glide(to: topIndex + 1, duration: 0.46)
             @unknown default: break
             }
@@ -531,8 +548,9 @@ private struct SplitHalf: View {
     }
 
     /// 上下拖，刻度和正文跟手走；点一格直接跳。横向滑不算：上半的条在屏幕左边，那里向右滑是打开菜单。
+    /// 我方按屏幕量：拖着的时候中线会往下走，按条自己量，手指没动也算动了。
     private func scrub(_ bar: PositionBar) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: side == .near ? .global : .local)
             .updating($isScrubbing) { _, scrubbing, _ in scrubbing = true }
             .onChanged { value in
                 let move = value.translation
@@ -546,6 +564,7 @@ private struct SplitHalf: View {
                 let before = topID
                 show(texts[index].id, position - Double(index))
                 if topID != before { scrubTicks += 1 }
+                if side == .near, position > 0.5 { keys.lowerToRead() }
                 // 途中只滚动、不换字号，免得每过一句就重排一次。
                 let lead = scrub.lead * max(0, 1 - abs(position - start))
                 if !roll.scrub(to: texts[index].id, fraction: position - Double(index), lead: lead) {
@@ -555,9 +574,12 @@ private struct SplitHalf: View {
             .onEnded { value in
                 if scrubStart == nil, hypot(value.translation.width, value.translation.height) < 10 {
                     scrubTicks += 1
-                    let onDot = hasUnseen && value.location.y < L.unseenTap * sy
+                    let y = value.location.y - (side == .near ? (pull.middle(keys.focus) + 1) * sy : 0)
+                    let onDot = hasUnseen && y < L.unseenTap * sy
                     let anchor = L.textTop * sy + (roll.lineHeight > 0 ? roll.lineHeight : 29) / 2
-                    glide(to: onDot ? 0 : bar.index(tappedAt: value.location.y - anchor, current: topIndex), duration: 0.46)
+                    let index = onDot ? 0 : bar.index(tappedAt: y - anchor, current: topIndex)
+                    glide(to: index, duration: 0.46)
+                    settleBar(at: index)
                 } else {
                     endScrub()
                 }
@@ -566,6 +588,7 @@ private struct SplitHalf: View {
 
     /// 还在自己滑的时候按上来，从屏幕上此刻的位置接着拖。
     private func beginScrub() {
+        roll.cancelCarry()
         if roll.glide != nil {
             roll.cancelGlide()
             if let place = roll.place(inset: L.textTop * sy), texts.contains(where: { $0.id == place.id }) {
@@ -581,6 +604,13 @@ private struct SplitHalf: View {
         guard scrubStart != nil else { return }
         scrubStart = nil
         glide(to: topIndex, duration: 0.3)
+        settleBar(at: topIndex)
+    }
+
+    /// 拖刻度、点刻度停在第 `index` 句：看旧的底栏收着，回到最新一句它就回来。
+    private func settleBar(at index: Int) {
+        guard side == .near else { return }
+        if index == 0 { keys.cameToLatest() } else { keys.lowerToRead() }
     }
 
     /// 停到第 `index` 句：对齐、放大、刻度归位是同一个动作，同一条曲线。
@@ -600,6 +630,7 @@ private struct SplitHalf: View {
         roll.beginGlide(animation, duration: duration) { glideTicks += 1 }
         withAnimation(animation) {
             largeID = index == 0 ? nil : id
+            roll.large = largeID
             topID = id
             roll.id = id
             roll.fraction = 0
