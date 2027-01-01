@@ -139,6 +139,12 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     /// 热力图的「今天」。预览 / 截图固定在示例数据那天，CI 哪天跑画面都一样。
     var today: Date { isPreview ? Self.previewNow : Date() }
 
+    /// 用量页开着的时候过了零点、换了时区：热力图的今天往前走一格，再点进统计也从新的今天开始。
+    func dayChanged() {
+        _ = stats.renewIfOutdated()
+        objectWillChange.send()
+    }
+
     /// 和画布同一天（2026-12-16 本地 23:00）、同一份示例数据，截图可以和画布逐屏对照。
     private static let previewNow = PreviewUsageStatsSource.now(calendar: .heatmap)
     private static let previewSource = PreviewUsageStatsSource(calendar: .heatmap)

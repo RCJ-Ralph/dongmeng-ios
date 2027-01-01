@@ -210,6 +210,7 @@ extension Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "zh_CN")
         calendar.firstWeekday = 2
+        calendar.timeZone = PhoneZone.now
         return calendar
     }
 }

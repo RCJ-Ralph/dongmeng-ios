@@ -24,6 +24,13 @@ struct UsageStatsPage: View {
 
     enum DragTarget { case week, hour }
 
+    /// 过了零点自己换过去的地方：到这里不震，手没碰过。
+    @State private var followed = ""
+
+    private static func place(_ mode: Mode, _ day: Date, _ monday: Date) -> String {
+        "\(mode)-\(day.timeIntervalSince1970)-\(monday.timeIntervalSince1970)"
+    }
+
     init(store: UsageStatsStore, mode: Mode = .week) {
         self.store = store
         _mode = State(initialValue: mode)
@@ -92,12 +99,19 @@ struct UsageStatsPage: View {
             }
         }
         // 换周 / 换天 / 切周日时轻轻震一下（选择反馈）。
-        .feel(.dial, trigger: "\(mode)-\(selected.timeIntervalSince1970)-\(monday.timeIntervalSince1970)")
+        .onChange(of: Self.place(mode, selected, monday)) { _, now in if now != followed { Hand.tick(.dial) } }
         .task(id: [weekStart, store.now]) { await store.loadWeek(weekStart) }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, store.renewIfOutdated() else { return }
-            selected = store.today
-            monday = store.monday(of: store.today)
+            if phase == .active { _ = store.renewIfOutdated() }
+        }
+        // 开着的时候过了零点、落地换了时区。
+        .onReceive(PhoneZone.changes) { _ in _ = store.renewIfOutdated() }
+        // 谁先发现换了日子都一样，这里跟到新的今天。
+        .onChange(of: store.now) {
+            let today = store.today, thisMonday = store.monday(of: today)
+            followed = Self.place(mode, today, thisMonday)
+            selected = today
+            monday = thisMonday
         }
         .retriesWhenBack(store.weeks[weekStart]?.isFailed == true) { await store.loadWeek(weekStart) }
         .retriesWhenBack(isDay && store.dayHours[selected]?.isFailed == true) { await store.loadDay(selected) }

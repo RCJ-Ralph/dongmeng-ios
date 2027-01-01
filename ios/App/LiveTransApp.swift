@@ -9,6 +9,9 @@ struct LiveTransApp: App {
         #if DEBUG
         TestLog.quiet()
         #endif
+        #if DEBUG || PREVIEW_BYPASS
+        PhoneZone.listenForTest()
+        #endif
         GreetingWarm.begin()
     }
 

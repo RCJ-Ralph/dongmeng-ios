@@ -16,6 +16,8 @@ struct UsageLangDetailPage: View {
     @State private var curveN = 0
     @State private var dragOffset: CGFloat = 0
     @State private var swipedAt = Date.distantPast
+    /// 换时区自己换过去的地方：到这里不震，手没碰过。
+    @State private var followed = ""
     @Environment(\.creditRate) private var rate
 
     private static let limit = 6
@@ -69,7 +71,9 @@ struct UsageLangDetailPage: View {
                 }
             }
         }
-        .feel(.dial, trigger: "\(monday.timeIntervalSince1970)-\(at.timeIntervalSince1970)-\(selected?.timeIntervalSince1970 ?? 0)")
+        .onChange(of: Self.place(monday, at, selected)) { _, now in if now != followed { Hand.tick(.dial) } }
+        .onReceive(PhoneZone.changes) { _ in _ = store.renewIfOutdated() }
+        .onChange(of: calendar.timeZone) { old, _ in stay(from: old) }
         .task(id: [weekStart, store.now]) {
             await store.loadWeek(weekStart)
             await store.loadSessions(week: weekStart, pair: pair)
@@ -78,6 +82,21 @@ struct UsageLangDetailPage: View {
             await store.loadWeek(weekStart)
             await store.loadSessions(week: weekStart, pair: pair)
         }
+    }
+
+    /// 换了时区，还看原来那一天、那一周；往西飞，那天还没到的话看今天。
+    private func stay(from old: TimeZone) {
+        let day = min(calendar.sameDay(as: at, in: old), store.today)
+        let week = min(store.monday(of: calendar.sameDay(as: monday, in: old)), store.monday(of: store.today))
+        let picked = selected.map { calendar.sameDay(as: $0, in: old) }.flatMap { $0 <= store.today ? $0 : nil }
+        followed = Self.place(week, day, picked)
+        at = day
+        monday = week
+        selected = picked
+    }
+
+    private static func place(_ monday: Date, _ day: Date, _ picked: Date?) -> String {
+        "\(monday.timeIntervalSince1970)-\(day.timeIntervalSince1970)-\(picked?.timeIntervalSince1970 ?? 0)"
     }
 
     // MARK: - 名字

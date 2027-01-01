@@ -230,6 +230,14 @@ public struct HistorySessionRecord: Codable, Equatable, Identifiable, Sendable {
         public var target: String
     }
 
+    /// 标题、原文、译文、语言代码里有没有 `needle`。
+    func mentions(_ needle: String) -> Bool {
+        if SearchText.contains(displayTitle, needle) { return true }
+        return turns.contains { turn in
+            [turn.sourceText, turn.translatedText, turn.sourceLanguage, turn.targetLanguage].contains { SearchText.contains($0, needle) }
+        }
+    }
+
     /// 对话里第一处写着 `query` 的那句（先看原文，再看译文）。对话里没有就是 nil：可能是标题或语言搜到的。
     public func searchHit(_ query: String) -> HistorySearchHit? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,7 +268,7 @@ public struct HistorySearchHit: Equatable, Sendable {
         after = String(line[range.upperBound...])
     }
 
-    /// 按半个汉字宽算：一行约 54。前面超过 32 就只留最后 20，前面加「…」；不从一个外文单词中间截开。
+    /// 按半个汉字宽算：一行约 54。前面超过 32 就只留最后 20，前面加「…」；不从一个用空格分开的词、一个数中间截开。
     private static func shortened(_ before: String) -> String {
         func width(_ character: Character) -> Int { character.isASCII ? 1 : 2 }
         guard before.reduce(0, { $0 + width($1) }) > 32 else { return before }
@@ -273,12 +281,31 @@ public struct HistorySearchHit: Equatable, Sendable {
             start = previous
         }
         var tail = before[start...]
-        if start > before.startIndex, before[before.index(before: start)].isCased, tail.first?.isCased == true,
-           let space = tail.firstIndex(where: \.isWhitespace) {
-            tail = tail[space...]
+        if start > before.startIndex, let first = tail.first {
+            let previous = before[before.index(before: start)]
+            if isDigit(previous), isDigit(first) {
+                // 中文里数字后面没有空格：跳过这个数剩下的几位。
+                if let end = tail.firstIndex(where: { !isDigit($0) }) { tail = tail[end...] }
+            } else if isSpaced(previous), isSpaced(first), let space = tail.firstIndex(where: \.isWhitespace) {
+                tail = tail[space...]
+            }
         }
         return "…" + tail.drop { $0.isWhitespace || $0.isPunctuation }
     }
+
+    private static func isDigit(_ character: Character) -> Bool {
+        character.unicodeScalars.first?.properties.numericType == .decimal
+    }
+
+    /// 词和词之间用空格分开的文字。汉字、假名、泰语、老挝语、缅甸语、高棉语不空格，哪里都能断。
+    private static func isSpaced(_ character: Character) -> Bool {
+        guard character.isLetter || isDigit(character), let scalar = character.unicodeScalars.first?.value else { return false }
+        return !unspaced.contains { $0.contains(scalar) }
+    }
+
+    private static let unspaced: [ClosedRange<UInt32>] = [
+        0x0E00...0x0EFF, 0x1000...0x109F, 0x1780...0x17FF, 0x2E80...0x312F, 0x31A0...0x9FFF, 0xF900...0xFAFF, 0xFF66...0xFF9F, 0x20000...0x3FFFF
+    ]
 }
 
 public struct HistoryLibrary: Codable, Equatable, Sendable {
@@ -805,11 +832,6 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         let withContent = sessions.filter(\.hasContent)
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return withContent }
-        return withContent.filter { session in
-            if SearchText.contains(session.displayTitle, needle) { return true }
-            return session.turns.contains { turn in
-                [turn.sourceText, turn.translatedText, turn.sourceLanguage, turn.targetLanguage].contains { SearchText.contains($0, needle) }
-            }
-        }
+        return withContent.filter { $0.mentions(needle) }
     }
 }

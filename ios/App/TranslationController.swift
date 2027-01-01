@@ -126,6 +126,10 @@ final class TranslationController: ObservableObject {
     private var conversation: FaceToFaceSession?
     /// 有人正按着话筒说话时，前一句翻译失败了：先记着，松手再提示，不然那一句就无声无息地没了。
     private var missedError: String?
+    /// 上面那句什么时候提示出来的。一松手马上又有人按下，提示一闪就被盖掉，等于没说：再记着，下次停下来补说。
+    private var missedShown: (message: String, at: Date)?
+    /// 提示亮了这么久就算看到了。
+    private static let missedGlance: TimeInterval = 1
     /// 已经结束、但还有句子没存的对话；这一段结束时才写进存档。
     private var ended: [FaceToFaceSession] = []
     /// 这一段结束了，还在等最后一句的。
@@ -555,10 +559,17 @@ final class TranslationController: ObservableObject {
         }
         session.onCapture = { [weak self] speaker in
             guard let self else { return }
-            if let speaker { side = speaker }
+            if let speaker {
+                side = speaker
+                if let shown = missedShown, phase == .failed(shown.message), Date().timeIntervalSince(shown.at) < Self.missedGlance {
+                    missedError = missedError ?? shown.message
+                }
+                missedShown = nil
+            }
             phase = speaker == nil ? .idle : .listening
             if speaker == nil, let message = missedError {
                 missedError = nil
+                missedShown = (message, Date())
                 phase = .failed(message)
             }
         }

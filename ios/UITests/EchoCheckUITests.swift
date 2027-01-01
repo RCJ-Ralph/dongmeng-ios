@@ -206,6 +206,29 @@ final class EchoCheckUITests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: "按下到第一段声音").count - 1, 3, "三次按下各记一行。实际：\(text)")
     }
 
+    /// 面对面两边挨着用：抢着按、一松手另一边马上按、锁着时换人。句子归对边、都存下来；没翻成的那句，等停下来要说得出来。
+    func testBothSidesTalkingBackToBack() {
+        let text = check(["-LTEchoCall", "sides"])
+        print("ECHO 两边挨着说 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["抢着按：先按的接着收", "抢着按：后按的松手不打断", "马上换人：我那句照样送去翻", "马上换人：归我这边", "马上换人：对方接着收",
+                     "锁着时换人：那句照样送去翻", "字倒着到：照说的先后排", "字倒着到：各归各边", "没翻成：不打断正在说的", "没翻成：又开口了也不打断",
+                     "没翻成：停下来就提示", "没翻成：看过的不再提", "存档：三句都在", "存档：各归各边", "存档：语言没反"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
+    /// 各种语言的字幕一行实际多高：只打印，不判。很长的网址、没有空格的长词要折行，不能超出去。
+    func testLineHeightsOfEveryLanguage() {
+        let text = check(["-LTEchoCall", "text"])
+        print("ECHO 行高 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["网址：折行不超宽", "中文里的网址：折行不超宽", "一个长词：折行不超宽"] {
+            XCTAssertTrue(text.contains("；\(name) 对"), "\(name)。实际：\(text)")
+        }
+        XCTAssertGreaterThanOrEqual(text.components(separatedBy: "行高 ").count - 1, 22, text)
+    }
+
     /// 单向还在「正在连接」就按回主页，25 秒后回来：接着连，不能说失败，也不能说麦克风被占用。
     func testLeavingWhileConnectingGoesOnAfterwards() {
         let text = check(["-LTEchoCall", "leave"]) { app, report in

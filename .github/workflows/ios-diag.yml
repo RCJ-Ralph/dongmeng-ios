@@ -36,15 +36,15 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
 
       - name: 单元测试
-        run: scripts/ci-ans-core.sh
+        run: scripts/ci-search-core.sh
 
-  ans:
-    name: 换人和回来 ${{ matrix.part }}
+  search:
+    name: 换日子两边说和搜索 ${{ matrix.part }}
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        part: [switch, bad, press, pressbad]
+        part: [day, talk, search, longbad]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -76,7 +76,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-ans.sh
+        run: scripts/ci-search.sh
       - name: 加密截图和日志
         if: always()
         run: |

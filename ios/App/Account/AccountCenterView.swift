@@ -71,6 +71,7 @@ struct AccountUsagePage: View {
         .task { await app.refreshPlanTable() }
         .refreshable { await load(isRefresh: true) }
         .retriesWhenBack(model.usage.isFailed || model.overview.isFailed || model.quota.isFailed) { await load() }
+        .onReceive(PhoneZone.changes) { _ in model.dayChanged() }
         .fullScreenCover(isPresented: $showPlans) {
             PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }

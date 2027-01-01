@@ -258,6 +258,38 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(english?.match, "container")
     }
 
+    /// 截短时不从一个词、一个数中间切开：阿拉伯语切开字形会变，数字切开就成了另一个数。
+    func testSearchHitDoesNotCutAWordOrANumber() {
+        func lead(_ before: String, _ word: String) -> String? { HistorySearchHit(before + word, matching: word)?.before }
+        for (before, word) in [("أخبر السائق من فضلك أن الحاويات المستوردة كلها ", "تأخرت"), ("기사님께 컨테이너 도착시간이 변경되었다고 ", "전해주세요"),
+                               ("कृपया ड्राइवर को बताइए कि अंतरराष्ट्रीय मालवाहक ", "कंटेनर")] {
+            guard let shown = lead(before, word) else { XCTFail("没搜到：\(word)"); continue }
+            XCTAssertTrue(shown.hasPrefix("…"), shown)
+            let words = before.split(separator: " "), kept = shown.dropFirst().split(separator: " ")
+            XCTAssertEqual(Array(words.suffix(kept.count)), kept, shown)
+        }
+        XCTAssertEqual(lead("The booking number you asked me about is 403218776509 from port ", "Haiphong"), "…from port ")
+        XCTAssertEqual(lead("我刚才在电话里跟他们确认过了，订单号是4032187765091234已经到", "海关"), "…已经到")
+        // 前面整段就是一个数：还是要看得到后面几位。
+        XCTAssertEqual(lead("1234567890123456789012345678901234567890", "ABC"), "…12345678901234567890")
+    }
+
+    /// 各种文字、表情、网址都搜得到，原话一个字不少。
+    func testSearchFindsEveryScript() {
+        for (text, word) in [("الحاوية وصلت إلى الميناء أمس", "الميناء"), ("ตู้คอนเทนเนอร์มาถึงท่าเรือแล้ว", "ท่าเรือ"), ("កុងតឺន័រមកដល់កំពង់ផែហើយ", "កំពង់ផែ"),
+                             ("ຕູ້ຄອນເທນເນີມາຮອດທ່າເຮືອແລ້ວ", "ທ່າເຮືອ"), ("ကွန်တိန်နာ ဆိပ်ကမ်းသို့ ရောက်ပြီ", "ဆိပ်ကမ်း"), ("कंटेनर कल बंदरगाह पहुँच गया", "बंदरगाह"),
+                             ("컨테이너가 어제 항구에 도착했어요", "항구"), ("コンテナは昨日港に着きました", "港"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👨‍👩‍👧"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👍🏽"),
+                             ("看这里 https://example.com/tracking/ABC123456789?lang=zh 就行", "abc123456789"), ("订单PO-2026号，共1,250箱", "1,250"),
+                             ("cafe\u{301} 在码头边", "café")] {
+            var library = HistoryLibrary()
+            library.record(turn("t", text), sessionId: "s", kind: .solo, startedAt: t0)
+            XCTAssertEqual(library.visibleSessions(matching: word).count, 1, word)
+            let hit = HistorySearchHit(text, matching: word)
+            XCTAssertEqual(hit?.text, text, word)
+            XCTAssertEqual(hit?.match.lowercased(), word.lowercased(), word)
+        }
+    }
+
     // MARK: 项目
 
     func testProjectLifecycleQueuesOperationsInOrder() throws {

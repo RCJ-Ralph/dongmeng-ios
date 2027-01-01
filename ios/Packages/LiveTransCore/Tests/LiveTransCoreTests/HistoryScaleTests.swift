@@ -124,4 +124,54 @@ final class HistoryScaleTests: XCTestCase {
             }
         }
     }
+
+    /// 单向连着说很久（听课）：说到第几句时，这几步各要多久（2027-01-02）。`LT_SCALE=100,500,2000`。
+    /// 前两步和 `TranslationController.keepUnsaved`、`SoloSubtitles` 里做的一样，那两处在 App 里，核心包测不到，照着写一份。
+    func testAnHourOfListening() throws {
+        for count in sizes {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let lines = (0..<count).map { index in
+                SubtitleTranscript.Line(source: turn(index, at: t0).sourceText, translation: turn(index, at: t0).translatedText,
+                                        completedAt: t0.addingTimeInterval(Double(index) * 4))
+            }
+            func records(_ lines: [SubtitleTranscript.Line]) -> [HistoryTurnRecord] {
+                lines.compactMap { line in
+                    guard let completedAt = line.completedAt, !line.source.isEmpty, !line.translation.isEmpty else { return nil }
+                    return HistoryTurnRecord(id: line.id.uuidString.lowercased(), sourceLanguage: "zh", targetLanguage: "en",
+                                             sourceText: line.source, translatedText: line.translation, completedAt: completedAt)
+                }
+            }
+
+            // 每翻好一句一次：把没存的重新理一遍，和上一份比。
+            let before = [UnsavedTalk(id: "long", kind: .solo, startedAt: t0, turns: records(Array(lines.dropLast())))]
+            spend("听课，翻好一句理一遍没存的（主线程）", count, setUp: { lines }) {
+                XCTAssertTrue([UnsavedTalk(id: "long", kind: .solo, startedAt: self.t0, turns: records($0))] != before)
+            }
+
+            // 屏幕每重画一次：倒过来排，再算一个看有没有变的数。
+            var stamp = 0
+            spend("听课，屏幕倒着排一遍（主线程）", count, setUp: { lines }) { lines in
+                let rows = Array(lines.reversed())
+                var hasher = Hasher()
+                for row in rows {
+                    hasher.combine(row.id)
+                    hasher.combine(row.translation.count)
+                }
+                stamp = hasher.finalize()
+                XCTAssertEqual(rows.first?.id, lines.last?.id)
+            }
+            XCTAssertNotEqual(stamp, 0)
+
+            // 留底每句整份重写：从第一句说到这一句，一共写了多少。
+            let file = HistoryFile(url: folder.appendingPathComponent("history.json"))
+            file.save(unsaved: [UnsavedTalk(id: "long", kind: .solo, startedAt: t0, turns: records(lines))])
+            file.flush()
+            let path = folder.appendingPathComponent("unsaved.json").path
+            let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.size] as? Int)
+            print("SCALE \(count) 句 听课，留底一份 \(size / 1024) KB，从头说到这里一共写 \(size * (count + 1) / 2 / 1_048_576) MB（按每句写一遍算）")
+            XCTAssertEqual(file.loadUnsaved()?.first?.turns.count, count)
+        }
+    }
 }

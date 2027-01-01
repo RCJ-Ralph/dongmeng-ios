@@ -8,6 +8,7 @@ import LiveTransCore
 /// 存档顶栏「搜索」键、侧边菜单「搜索」进来的搜索页。只在本机记录里搜（同步拉下来的也在本机），不走后端：
 /// 标题、原文、译文、语言名（中文、英语）和代号（CHN、USA）都能搜。
 /// 没输入时显示最近一个月的月历，下面是选中那天的记录；输入后按日期分组列出结果，新的在上，同一天里按时间先后。
+/// 搜在后台做（5000 句一次要 63 毫秒）：打字快时只算最后一次，没搜完先留着原来的样子，先后由 `SearchDesk` 管。
 struct ArchiveSearchView: View {
     @ObservedObject var store: HistoryStore
     var onClose: () -> Void
@@ -22,6 +23,8 @@ struct ArchiveSearchView: View {
     @State private var hasShown = false
     @FocusState private var focused: Bool
     @State private var pickedDay: Date?
+    @State private var desk: SearchDesk
+    @State private var searching: Task<Void, Never>?
     @StateObject private var dictation = SearchDictation()
     @Environment(\.archiveUnit) private var u
     @Environment(\.archiveMicBusy) private var micBusy
@@ -35,6 +38,13 @@ struct ArchiveSearchView: View {
         self.open = open
         _query = State(initialValue: initialQuery)
         startsWithQuery = !initialQuery.isEmpty
+        var desk = SearchDesk()
+        // 带着词进来的只有截图入口：一进来就要是结果，当场搜。
+        if case .start(let job) = desk.want(initialQuery, revision: store.revision),
+           let found = Self.search(job.query, library: store.library, rows: Self.rows(store.archive.entries), isStopped: { false }) {
+            desk.finish(job, found)
+        }
+        _desk = State(initialValue: desk)
     }
 
     /// 点开一条之前先收键盘：不然系统记着，返回时又把它弹出来。
@@ -48,15 +58,17 @@ struct ArchiveSearchView: View {
 
     var body: some View {
         let entries = store.archive
+        // 第一个字还没搜完时还是月历；清空了马上回到月历。
+        let found = needle.isEmpty ? nil : desk.shown
         ScrollView {
             ZStack(alignment: .top) {
-                if needle.isEmpty {
-                    recentMonth(entries).transition(.opacity)
+                if let found {
+                    results(found, entries.entries).transition(.opacity)
                 } else {
-                    results(Self.matches(entries.entries, library: store.library, query: needle)).transition(.opacity)
+                    recentMonth(entries).transition(.opacity)
                 }
             }
-            .animation(LT.Motion.quick, value: needle.isEmpty)
+            .animation(LT.Motion.quick, value: found == nil)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
@@ -67,7 +79,11 @@ struct ArchiveSearchView: View {
         .onAppear {
             if !hasShown, !startsWithQuery { focused = true }
             hasShown = true
+            ask()
         }
+        .onChange(of: query) { ask() }
+        // 搜着的时候有新句子、删了记录、同步到了别的。
+        .onChange(of: store.revision) { ask() }
         .onChange(of: viewedDay) { _, viewed in pickedDay = viewed?.day }
         .onDisappear { dictation.stop() }
         // 自己打字了就不再听，免得识别结果盖掉刚打的字。
@@ -176,9 +192,11 @@ struct ArchiveSearchView: View {
 
     // MARK: 有输入：结果（21:13456）
 
-    @ViewBuilder private func results(_ found: [ArchiveEntry]) -> some View {
-        if found.isEmpty {
-            Text(verbatim: "没有找到与「\(needle)」相关的记录")
+    /// 搜到的几条、带出的那句、「没有找到」里的词都是同一次搜索的。已经删掉的不显示。
+    @ViewBuilder private func results(_ findings: HistoryFindings, _ entries: [ArchiveEntry]) -> some View {
+        let found = findings.kept(entries)
+        if findings.foundNothing {
+            Text(verbatim: "没有找到与「\(findings.query)」相关的记录")
                 .font(LTFont.han(17 * u))
                 .foregroundStyle(LT.Color.secondary)
                 .multilineTextAlignment(.center)
@@ -186,7 +204,7 @@ struct ArchiveSearchView: View {
                 .padding(.top, 60 * u)
                 .padding(.horizontal, 26 * u)
                 .accessibilityIdentifier("archive.search.empty")
-        } else {
+        } else if !found.isEmpty {
             let days = Dictionary(grouping: found) { calendar.startOfDay(for: $0.start) }
                 .sorted { $0.key > $1.key }
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -200,7 +218,7 @@ struct ArchiveSearchView: View {
                 ForEach(days, id: \.key) { group in
                     dayHeader(group.key).edgeBlurred()
                     ForEach(group.value.sorted { $0.start < $1.start }) { entry in
-                        let hit = Self.hit(entry, library: store.library, query: needle)
+                        let hit = findings.hits[entry.id]
                         Button { TapGuard.tap { show(.record(entry.id)) } } label: { ArchiveRecordRow(entry: entry, hit: hit) }
                             .buttonStyle(LTPressStyle())
                             .accessibilityLabel(entry.listTitle)
@@ -237,23 +255,46 @@ struct ArchiveSearchView: View {
 
     // MARK: 匹配
 
-    /// 标题里没有搜的词、是对话里的一句搜到的，带出那一句（画板 SearchLine）。标题里看得到的不用再带。
-    static func hit(_ entry: ArchiveEntry, library: HistoryLibrary, query: String) -> HistorySearchHit? {
-        guard !SearchText.contains(entry.listTitle, query) else { return nil }
-        return library.session(entry.id)?.searchHit(query)
+    /// 框里的字或者记录变了：该搜的去搜，不该搜的停。
+    private func ask() {
+        switch desk.want(query, revision: store.revision) {
+        case .keep: break
+        case .stop: searching?.cancel()
+        case .start(let job):
+            searching?.cancel()
+            look(job)
+        }
+    }
+
+    /// 拿一份现在的记录去后台搜，搜的时候记录再变也不乱。
+    private func look(_ job: SearchDesk.Job) {
+        let library = store.library, rows = Self.rows(store.archive.entries)
+        searching = Task {
+            guard let found = await Self.searchInBackground(job.query, library: library, rows: rows) else { return }
+            if let next = desk.finish(job, found) { look(next) }
+        }
+    }
+
+    private static func rows(_ entries: [ArchiveEntry]) -> [HistorySearchRow] {
+        entries.map { HistorySearchRow(id: $0.id, title: $0.listTitle, codes: $0.codes) }
+    }
+
+    /// 没标主线程的异步方法，系统放到后台跑；外面的任务停了，这里跟着停。
+    nonisolated private static func searchInBackground(_ query: String, library: HistoryLibrary, rows: [HistorySearchRow]) async -> HistoryFindings? {
+        #if DEBUG
+        // 界面测试用：`-LTSearchStall 6` 每次搜之前先等 6 秒。
+        let stall = PreviewWait.seconds("LTSearchStall")
+        if stall > 0 { try? await Task.sleep(for: .seconds(stall)) }
+        #endif
+        return search(query, library: library, rows: rows, isStopped: { Task.isCancelled })
     }
 
     /// 标题、原文、译文、语言 id 用记录库自己的搜索；再加上语言代号（CHN）和语言名（中文、英语、English）。
-    static func matches(_ entries: [ArchiveEntry], library: HistoryLibrary, query: String) -> [ArchiveEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return [] }
-        let textHits = Set(library.visibleSessions(matching: needle).map(\.id))
-        return entries.filter { entry in
-            if textHits.contains(entry.id) { return true }
-            return entry.codes.contains { code in
-                DialLanguage.all.first { $0.code == code }?.matches(needle) ?? SearchText.contains(code, needle)
-            }
-        }
+    /// 标题里没有搜的词、是对话里的一句搜到的，带出那一句（画板 SearchLine）。标题里看得到的不用再带。
+    nonisolated private static func search(_ query: String, library: HistoryLibrary, rows: [HistorySearchRow], isStopped: () -> Bool) -> HistoryFindings? {
+        library.search(query, in: rows, language: { code, needle in
+            DialLanguage.all.first { $0.code == code }?.matches(needle) ?? SearchText.contains(code, needle)
+        }, isStopped: isStopped)
     }
 }
 

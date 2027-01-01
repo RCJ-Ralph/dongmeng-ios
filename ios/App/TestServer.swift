@@ -21,7 +21,7 @@ import UIKit
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
 /// `-LTHistory stuck`：往云端推存档，头一次一直没回音（网很慢），后面的都收下；推了几次、收到几条删除写在 debug.history 上。
 /// `-LTHistory late`：头一次推送一直等到另一个账户登录进来，才回「登录过期」；有几句送到了乙的名下，也写在 debug.history 上。
-/// `-LTAccount away`：离开过 App 以前，账户那几个接口都当作没网；回来以后都答，用量是每天 10 分钟。
+/// `-LTAccount away`：离开过 App 以前，账户那几个接口都当作没网；回来以后都答，用量是每天 10 分钟。`days`：一直都答。
 /// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
 final class TestServer: HTTPTransport, @unchecked Sendable {
     static let shared = TestServer()
@@ -210,8 +210,9 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         if Self.showsHistory, url.path.hasSuffix("history/sync/push") {
             return try Self.reply(url, try await takeHistory(request.httpBody, isOther: isOther))
         }
-        if Self.argument("-LTAccount") == "away", url.path.contains("/account/") {
-            guard lock.withLock({ wasAway }) else { throw URLError(.notConnectedToInternet) }
+        let account = Self.argument("-LTAccount")
+        if account == "away" || account == "days", url.path.contains("/account/") {
+            guard account == "days" || lock.withLock({ wasAway }) else { throw URLError(.notConnectedToInternet) }
             if url.path.hasSuffix("account/usage/stats") { return try Self.reply(url, Self.usage(url)) }
             if url.path.hasSuffix("account/usage") { return try Self.reply(url, (200, ["usage": [Any]()])) }
         }

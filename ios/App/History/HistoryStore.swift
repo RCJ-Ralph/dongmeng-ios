@@ -36,12 +36,15 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     let projectPrep = PagePrep<[ArchiveEntry]>()
     @Published private(set) var library: HistoryLibrary {
         didSet {
+            revision += 1
             projectPrep.clear()
             cachedArchive = nil
             cachedText = nil
             if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice }
         }
     }
+    /// 记录改过几回。搜索页看它变了就再搜一遍，不用把整份记录比一遍。
+    private(set) var revision = 0
     /// 翻译界面要不要提示「云端历史已满」。
     @Published private(set) var showsCloudFull = false
     @Published private(set) var syncState: SyncState = .idle
