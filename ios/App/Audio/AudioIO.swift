@@ -1088,6 +1088,14 @@ enum AudioSessionSetup {
         }
     }
 
+    /// 录音不放了，把手机的声音还回去。排到队里轮到时再看：前面排着开话筒的话，会话已经是它的了，不能关。
+    static func endPlayback() {
+        queue.async {
+            guard AVAudioSession.sharedInstance().category == .playback else { return }
+            deactivateOnQueue()
+        }
+    }
+
     /// 打不开是因为电话、Siri 这类更优先的正占着。
     static func isTaken(_ error: Error) -> Bool {
         let taken: [AVAudioSession.ErrorCode] = [.insufficientPriority, .cannotInterruptOthers, .siriIsRecording]
@@ -1099,7 +1107,15 @@ enum AudioSessionSetup {
         queue.async { deactivateOnQueue() }
     }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 关掉过几次，每次关的时候是在放还是在收。
+    nonisolated(unsafe) static var closedForTest: [AVAudioSession.Category] = []
+    #endif
+
     static func deactivateOnQueue() {
+        #if DEBUG || PREVIEW_BYPASS
+        closedForTest.append(AVAudioSession.sharedInstance().category)
+        #endif
         if forget() { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }

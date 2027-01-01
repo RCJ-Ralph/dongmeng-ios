@@ -237,9 +237,14 @@ final class RowOpenUITests: XCTestCase {
         app.launchArguments = ["-LTScreen", "archive-record", "-LTTakes", "YES", "-LTHoldStall", "1.5", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let join = app.buttons["archive.takes.join"], remove = app.buttons["archive.takes.remove"], whole = app.buttons["archive.take.all"]
+        // 竖着划完页面自己会往下滑一截，键可能到了屏幕上面：看它在哪边，往那边找。
         func show(_ key: XCUIElement) {
-            for _ in 0..<4 where !key.isHittable {
-                app.swipeUp(velocity: .slow)
+            for _ in 0..<6 where !key.isHittable {
+                if key.exists, key.frame.midY < app.frame.midY {
+                    app.swipeDown(velocity: .slow)
+                } else {
+                    app.swipeUp(velocity: .slow)
+                }
                 Thread.sleep(forTimeInterval: 3)
             }
             XCTAssertTrue(key.isHittable, "\(key) 点得到")

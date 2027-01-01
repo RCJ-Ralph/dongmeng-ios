@@ -130,8 +130,7 @@ final class RecordingPlayback: NSObject, ObservableObject {
     /// 不放了，把手机的声音还回去。
     func release() {
         guard !isPlaying else { return }
-        // 收音已经把音频会话拿走了，就不能再关。
-        if AVAudioSession.sharedInstance().category == .playback { AudioSessionSetup.deactivate() }
+        AudioSessionSetup.endPlayback()
     }
 }
 

@@ -175,6 +175,7 @@ struct EchoCheckView: View {
     @State private var late = UserDefaults.standard.string(forKey: "LTEchoCall") == "late" ? LateCheck() : nil
     @State private var press = UserDefaults.standard.string(forKey: "LTEchoCall") == "press" ? PressCheck() : nil
     @State private var sides = UserDefaults.standard.string(forKey: "LTEchoCall") == "sides" ? SidesCheck() : nil
+    @State private var replay = UserDefaults.standard.string(forKey: "LTEchoCall") == "replay" ? ReplayCheck() : nil
     @State private var text = UserDefaults.standard.string(forKey: "LTEchoCall") == "text" ? TextCheck() : nil
     @State private var leave = UserDefaults.standard.string(forKey: "LTEchoCall") == "leave" ? LeaveCheck() : nil
     @State private var plans = UserDefaults.standard.string(forKey: "LTEchoCall") == "plans" ? PlansCheck() : nil
@@ -191,6 +192,7 @@ struct EchoCheckView: View {
         if let record { return record.report }
         if let press { return press.report }
         if let sides { return sides.report }
+        if let replay { return replay.report }
         if let text { return text.report }
         if let leave { return leave.report }
         if let plans { return plans.report }
@@ -208,6 +210,7 @@ struct EchoCheckView: View {
         if let record { return await record.run() }
         if let press { return await press.run() }
         if let sides { return await sides.run() }
+        if let replay { return await replay.run() }
         if let text { return await text.run() }
         if let leave { return await leave.run() }
         if let plans { return await plans.run() }

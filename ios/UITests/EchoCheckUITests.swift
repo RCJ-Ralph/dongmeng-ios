@@ -218,6 +218,18 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
+    /// 存档里放录音：来电话、拔耳机、拖到头都停对地方；放着录音回到面对面，刚开的话筒不能跟着关掉；同一条连点两下删除，还撤得回来。
+    func testPlayingARecordingAndGoingBack() {
+        let text = check(["-LTEchoCall", "replay"])
+        print("ECHO 放录音 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["放得出来", "来电话就停在原处", "再点接着放", "拔耳机就停", "拖到最右停在头上", "到头了再点从头来", "停下就把声音还回去",
+                     "放着录音回来，话筒没被关掉", "回来按下收到声音",
+                     "连点两下删除：还没真删", "撤销以后还在", "接着删别的：上一条当场删掉", "不撤销就真删"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
     /// 各种语言的字幕一行实际多高：只打印，不判。很长的网址、没有空格的长词要折行，不能超出去。
     func testLineHeightsOfEveryLanguage() {
         let text = check(["-LTEchoCall", "text"])

@@ -574,6 +574,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
 
     /// 先从列表里拿掉，过几秒真删。再删别的会话时，上一条立刻删掉。
     func scheduleDeletion(_ session: HistorySessionRecord, after seconds: Int) {
+        // 同一条连点了两下：还是等着，不能把第一下当真删掉。
+        guard session.id != pendingDeletion?.id else { return }
         commitDeletion()
         guard !isRecording(session.id) else { return }
         pendingDeletion = session
