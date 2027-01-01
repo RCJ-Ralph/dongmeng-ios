@@ -528,6 +528,7 @@ final class FaceToFaceSession {
         guard recording === turn else { return }
         let next = makeTurn(turn.side, source: turn.source, target: turn.target)
         next.isRest = true
+        next.retry = turn.retry.carriedOn()
         microphone.hand(turn.id, to: next.id)
         recording = next
         let heard = pace
@@ -672,7 +673,7 @@ final class FaceToFaceSession {
                 // 服务正在重启：等着的句子声音都还在，隔几秒再申请，和连不上时一样最多等 20 秒。等够了的那句才提示。
                 var delay: TimeInterval?, hasLost = false
                 for turn in turns.values where turn.needsLink {
-                    if TurnRetry.isComingBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
+                    if turn.retry.comesBack(error), let next = turn.retry.next(.unreachable, at: Date()) {
                         delay = min(next, delay ?? next)
                     } else {
                         complete(turn.id)
@@ -770,7 +771,9 @@ final class FaceToFaceSession {
             // 录音和翻译各管各的：正在录就只断开翻译，下次按话筒重新连。
             if archive == nil { stop() } else { disconnect() }
             onError?(reason.userMessage)
-        case .ready, .ttsSegment, .detectedLanguage:
+        case .ready:
+            turn.retry.linked()
+        case .ttsSegment, .detectedLanguage:
             // 另一轮的译音正在播放时，仍允许按住话筒收音。
             break
         }
@@ -886,6 +889,9 @@ final class FaceToFaceSession {
         handle(.subtitle(kind: .sourceFinal, text: text, segmentId: nil, targetLanguage: nil), id: id)
         handle(.subtitle(kind: .translationFinal, text: text, segmentId: nil, targetLanguage: nil), id: id)
     }
+    /// 界面测试用：当作这一轮的连接通了、断了。
+    func readyForTest(_ id: UUID) { handle(.ready, id: id) }
+    func failForTest(_ id: UUID, _ code: URLError.Code) { failTurn(id, error: URLError(code)) }
     var recordingForTest: UUID? { recording?.id }
     func isSealedForTest(_ id: UUID) -> Bool { turns[id]?.sealed == true }
     func isGoneForTest(_ id: UUID) -> Bool { turns[id] == nil }
@@ -949,18 +955,11 @@ final class FaceToFaceSession {
     }
 
     /// 一句话中途断线（换了网络、信号闪断）：声音都还在，换一条连接从头再翻一次，不用请人重说。
-    /// 上游自己断开也一样。只试一次，用的人太多、服务正在重启时最多等 20 秒；没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
+    /// 上游自己断开也一样。只试一次，用的人太多、服务正在重启时最多等 20 秒；说到一半换网络也一样等。从头就没有网、等超时了、已经出了结果的，照常提示。还按着话筒也不影响，接着收。
     private func reconnect(_ turn: Turn, after error: Error) -> Bool {
         guard !stopped, !turn.hasResult, let old = turn.authorization,
               !(error is TurnAudioBuffer.BufferError) else { return false }
-        let code = (error as? URLError)?.code
-        guard code != .timedOut, code != .notConnectedToInternet, code != .dataNotAllowed else { return false }
-        let reason = (error as? AgentProtocolError)?.description
-        let cause: TurnRetry.Cause
-        if let reason { cause = TurnRetry.cause(code: reason) ?? .dropped }
-        else if code == .badServerResponse || code == .cannotConnectToHost { cause = .unreachable }
-        else { cause = .dropped }
-        guard let delay = turn.retry.next(cause, at: Date()) else { return false }
+        guard let cause = turn.retry.cause(of: error), let delay = turn.retry.next(cause, at: Date()) else { return false }
         turn.socket = makeSocket(turn.id, buffer: turn.socket.recording())
         turn.authorization = nil
         old.characters -= turn.characters
@@ -968,7 +967,7 @@ final class FaceToFaceSession {
         timeline.restart(turn.id)
         onLines?(timeline.shown)
         // 握手就被拒绝：可能是这份授权用不了了，换一份；刚换过还被拒绝，就是服务还没起来，不再换。
-        if code == .badServerResponse, !turn.hasChangedGrant {
+        if (error as? URLError)?.code == .badServerResponse, !turn.hasChangedGrant {
             turn.hasChangedGrant = true
             if authorization === old { authorization = nil }
         }

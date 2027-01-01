@@ -588,6 +588,15 @@ public struct HistoryLibrary: Codable, Equatable, Sendable {
         return Array(edits.filter { operation in operation.sessionId.map { !unseen.contains($0) } ?? true }.prefix(limit))
     }
 
+    /// 退出登录时交给云端的最后一批：还没推上去的删除、改名和项目，删除在前。没传上去的句子不在里面，退出前已经问过。
+    /// 云端还没见过的那几场，改名和移项目也不用带：句子都不在，推了会被拒绝。
+    public var farewell: [HistoryOperation] {
+        let edits = outbox.filter { $0.kind != .turnUpsert && $0.kind != .sessionDelete }
+        let unseen = unseenSessions(among: Set(edits.compactMap(\.sessionId)))
+        let kept = edits.filter { operation in operation.sessionId.map { !unseen.contains($0) } ?? true }
+        return outbox.filter { $0.kind == .sessionDelete } + kept
+    }
+
     /// 这些会话里，云端还一句都没有的。
     private func unseenSessions(among ids: Set<String>) -> Set<String> {
         guard !ids.isEmpty else { return [] }

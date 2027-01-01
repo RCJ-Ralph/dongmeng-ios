@@ -500,12 +500,7 @@ final class TTSPlayer {
                 self.resumes += 1
                 self.move(to: self.own)
             } else {
-                let turns = self.backlog.turns
-                self.stopLine()
-                // 同一句后面的声音还在一包包传来，不拦的话会冒出半句，拔了耳机还是从喇叭里出来。
-                self.onCut?(turns)
-                // 切到后台以后停的：没有「念完了」来收尾，音频会话要在这里还给系统。
-                self.onRest?()
+                self.cut()
             }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -533,9 +528,22 @@ final class TTSPlayer {
     /// 连没连耳机、这一次怎么戴。
     var link: HeadphoneLink { ears.link }
 
-    /// 刚打开 App：看一眼本来连没连着。
+    /// 正在念的、排着的都不念了。
+    private func cut() {
+        let turns = backlog.turns
+        stopLine()
+        // 同一句后面的声音还在一包包传来，不拦的话会冒出半句，拔了耳机还是从喇叭里出来。
+        onCut?(turns)
+        // 切到后台以后停的：没有「念完了」来收尾，音频会话要在这里还给系统。
+        onRest?()
+    }
+
+    /// 刚打开 App：看一眼本来连没连着。插拔的时候也看。
     func lookForHeadphones() {
+        let before = headphones
         readRoute()
+        // 话筒马上要为了消回声重开，没念完的会跟着换过去、从喇叭里接着念：先停掉。
+        if SpeechResume.isCut(isSolo: isSounding, headphonesBefore: before, headphonesNow: headphones) { cut() }
         ears.readRoute()
         onRoute?()
     }

@@ -469,6 +469,62 @@ final class SignUpUITests: XCTestCase {
         }
     }
 
+    /// 信发出去了，回应丢在路上：照着「请重试」再点一次，到填验证码那屏，手里那个验证码能用。
+    func testLostAnswerStillReachesTheCode() {
+        let app = open(["-LTSend", "lost"])
+        fill(app, Self.address)
+        app.buttons["发送验证码"].tap()
+        XCTAssertTrue(app.staticTexts[isOffline].waitForExistence(timeout: 15))
+        let lost = Date()
+        XCTAssertTrue(isAt(app, "用邮箱继续"), "还不知道发没发出去，先留在这里")
+        Thread.sleep(forTimeInterval: 4)
+        app.buttons["发送验证码"].tap()
+        onCode(app)
+        let gone = Date().timeIntervalSince(lost), count = left(app)
+        XCTAssertGreaterThan(count, 0, "一分钟内就点了第二下，倒数还在")
+        // 两头都按整秒往上取，最多多出 2；又发了一封的话会多出 4 以上。
+        XCTAssertLessThanOrEqual(Double(count), 62 - gone, "从头一封算起，不是又发了一封")
+        XCTAssertTrue(isSeen(app, "已发到 \(Self.address)"))
+        XCTAssertFalse(isSeen(app, "尝试太频繁，请稍后再试"))
+        XCTAssertFalse(app.buttons["重新发送"].exists, "接着服务器的数")
+        shot(app, "signup-lost-then-code")
+        code(app).typeText(Self.right)
+        isHome(app)
+    }
+
+    /// 还有几秒能重新发送；没在倒数是 -1。
+    private func left(_ app: XCUIApplication) -> Int {
+        let line = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '秒后可以重新发送'")).firstMatch
+        return line.exists ? line.label.split(separator: " ").first.flatMap { Int($0) } ?? -1 : -1
+    }
+
+    /// 切去看邮件再回来：填到一半的、邮箱、倒数都在，键盘也在，接着填就能进。
+    func testLeavingForTheMailKeepsEverything() {
+        // 倒数长一点，机器慢的时候也数不完。
+        let app = open(["-LTAgain", "300"])
+        send(app)
+        code(app).typeText("48")
+        wait("打进去两位") { self.code(app).value as? String == "已填 2 位" }
+        // 读一次倒数要多久，机器忙时说不准，前后都记下时间。
+        let early = Date(), before = left(app), start = Date()
+        XCTAssertGreaterThan(before, 0)
+        XCUIDevice.shared.press(.home)
+        wait("切走了") { app.state == .runningBackground || app.state == .runningBackgroundSuspended }
+        Thread.sleep(forTimeInterval: 12)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        wait("还在填验证码") { self.code(app).exists && self.code(app).isHittable }
+        XCTAssertEqual(code(app).value as? String, "已填 2 位")
+        XCTAssertTrue(isSeen(app, "已发到 \(Self.address)"))
+        let least = Date().timeIntervalSince(start), after = left(app), most = Date().timeIntervalSince(early)
+        XCTAssertGreaterThan(after, 0)
+        XCTAssertGreaterThanOrEqual(Double(before - after), least - 2, "走开的时间也算")
+        XCTAssertLessThanOrEqual(Double(before - after), most + 2, "没有多数")
+        wait("键盘还在") { app.keyboards.firstMatch.exists }
+        code(app).typeText("1926")
+        isHome(app)
+    }
+
     /// 报错那句写得下：只占一行，左右不出屏，在邮箱框下面，没压着底下的键。
     private func checkReason(_ app: XCUIApplication, _ reason: String, above key: XCUIElement, below box: XCUIElement? = nil) {
         let line = app.staticTexts[reason].frame, window = app.windows.firstMatch.frame

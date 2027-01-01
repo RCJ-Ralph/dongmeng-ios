@@ -64,6 +64,10 @@ public struct TurnRetry: Sendable {
     private var wait = BusyWait()
     private var hasDropped = false
     private var hasWaited = false
+    /// 这一句、或者它接着的前一段连上过：网是有的，后来说没有网多半是正在换网络。
+    private var hasLinked = false
+    /// 现在这条连接是通的。
+    private var isLinked = false
 
     public init() {}
 
@@ -81,8 +85,44 @@ public struct TurnRetry: Sendable {
         return [.badServerResponse, .cannotConnectToHost, .networkConnectionLost].contains(code)
     }
 
+    /// 这一句的连接通了。
+    public mutating func linked() {
+        hasLinked = true
+        isLinked = true
+    }
+
+    /// 同一个人接着说，换一条连接：新的那一段从这里接着算。
+    public func carriedOn() -> TurnRetry {
+        var next = TurnRetry()
+        next.hasLinked = hasLinked
+        return next
+    }
+
+    /// 连接断了、没连上，该算哪一种；nil 是不试了，照常提示。
+    /// 说到一半从 Wi-Fi 换到蜂窝：旧的断了，新的要过一两秒才接得上，这时系统会说没有网、找不到服务器。
+    /// 连上过的就接着等，和连不上门一样最多 20 秒；从头就没有网的照旧马上提示。
+    public func cause(of error: Error) -> Cause? {
+        if let error = error as? AgentProtocolError { return Self.cause(code: error.description) ?? .dropped }
+        let lost = hasLinked && !isLinked ? Cause.unreachable : .dropped
+        guard let code = (error as? URLError)?.code else { return lost }
+        switch code {
+        case .timedOut, .dataNotAllowed: return nil
+        case .badServerResponse, .cannotConnectToHost: return .unreachable
+        case .notConnectedToInternet: return hasLinked ? lost : nil
+        default: return lost
+        }
+    }
+
+    /// 申请会话没成，这一句要不要接着等。
+    public func comesBack(_ error: Error) -> Bool {
+        if Self.isComingBack(error) { return true }
+        guard hasLinked, let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed].contains(code)
+    }
+
     /// 等人少、等服务起来合在一起最多 20 秒，不占用断线的那一次。
     public mutating func next(_ cause: Cause, at now: Date, delay: TimeInterval = .random(in: 3...5)) -> TimeInterval? {
+        isLinked = false
         guard cause != .dropped else {
             guard !hasDropped else { return nil }
             hasDropped = true

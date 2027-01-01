@@ -43,6 +43,15 @@ final class EchoCancellingTests: XCTestCase {
         XCTAssertTrue(EchoCancelling.givesUp(stops: 6))
     }
 
+    /// 单向念到一半拔掉耳机就停；没插拔、刚插上、面对面的不归这条管。
+    func testUnpluggingCutsOneWaySpeech() {
+        XCTAssertTrue(SpeechResume.isCut(isSolo: true, headphonesBefore: true, headphonesNow: false))
+        XCTAssertFalse(SpeechResume.isCut(isSolo: true, headphonesBefore: true, headphonesNow: true))
+        XCTAssertFalse(SpeechResume.isCut(isSolo: true, headphonesBefore: false, headphonesNow: false))
+        XCTAssertFalse(SpeechResume.isCut(isSolo: true, headphonesBefore: false, headphonesNow: true))
+        XCTAssertFalse(SpeechResume.isCut(isSolo: false, headphonesBefore: true, headphonesNow: false))
+    }
+
     /// 耳机没插拔就接着念，最多三次；插拔过一次都不接。
     func testSpeechResumesOnlyWhileHeadphonesStayTheSame() {
         for headphones in [false, true] {

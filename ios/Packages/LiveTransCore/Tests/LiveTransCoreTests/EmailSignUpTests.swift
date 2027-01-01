@@ -231,6 +231,107 @@ final class EmailSignUpTests: XCTestCase {
         }
     }
 
+    // MARK: 发出去了，回应丢在路上
+
+    private func tooOften(_ seconds: Int?) -> CloudAPIError { CloudAPIError(statusCode: 429, code: "rate_limited", retryAfter: seconds) }
+
+    /// 点了「发送验证码」，没等到回应；`failures` 是依次遇到的，隔 `every` 秒点一次。
+    private func unanswered(_ failures: [Error], every: Double = 4) -> EmailSignUp {
+        var all = EmailSignUp()
+        all.type(email: "anna@gmail.com")
+        for (index, failure) in failures.enumerated() {
+            XCTAssertEqual(all.send(at: start + every * Double(index)), .ask("anna@gmail.com"))
+            all.notSent(to: "anna@gmail.com", failure, saying: "x")
+            XCTAssertEqual(all.step, .email, "还不知道发没发出去，先留在这里")
+        }
+        return all
+    }
+
+    /// 信已经到了，人手里有验证码：照着「请重试」再点一次，要能填，不能说太频繁、等满一分钟再发一封。
+    func testLostAnswerStillLetsTheCodeIn() {
+        let lost = URLError(.networkConnectionLost)
+        for failures in [[lost], [URLError(.timedOut)], [error(502, "http_502")], [lost, lost], [lost, URLError(.notConnectedToInternet)]] as [[Error]] {
+            var all = unanswered(failures)
+            let name = "\(failures)"
+            XCTAssertEqual(all.send(at: start + 20), .ask("anna@gmail.com"), name)
+            XCTAssertTrue(all.cameAnyway(to: "anna@gmail.com", tooOften(41), at: start + 20), name)
+            XCTAssertEqual(all.step, .code, name)
+            XCTAssertEqual(all.sentTo, "anna@gmail.com", name)
+            XCTAssertFalse(all.isBusy, name)
+            XCTAssertNil(all.shown, name)
+            XCTAssertEqual(all.secondsLeft(at: start + 20), 41, "照服务器说的数")
+            XCTAssertEqual(all.enter("123456"), .filled(from: 0), name)
+            XCTAssertNotNil(all.submit(), name)
+        }
+    }
+
+    /// 错满 5 次再重新发送，回应丢了：新的那封到了也要填得进去。
+    func testLostResendStillLetsTheCodeIn() {
+        var all = filling()
+        refuse(&all, 5)
+        XCTAssertNotNil(all.resend(at: start + 60))
+        all.notSent(to: "anna@gmail.com", URLError(.networkConnectionLost), saying: "")
+        XCTAssertNotNil(all.resend(at: start + 64))
+        XCTAssertTrue(all.cameAnyway(to: "anna@gmail.com", tooOften(57), at: start + 64))
+        XCTAssertEqual(all.step, .code)
+        XCTAssertNil(all.shown)
+        XCTAssertEqual(all.secondsLeft(at: start + 64), 57)
+        XCTAssertEqual(all.enter("654321"), .filled(from: 0), "新的那个可以试")
+        XCTAssertNotNil(all.submit())
+    }
+
+    /// 没有凭据就不能说发到了：照旧留在原地说太频繁。
+    func testTooOftenIsNotAlwaysSent() {
+        let lost = URLError(.networkConnectionLost)
+        let cases: [(String, [Error], Error)] = [
+            ("头一次就太频繁", [], tooOften(40)),
+            ("根本没连上", [URLError(.notConnectedToInternet)], tooOften(40)),
+            ("服务器说过没发成", [lost, error(503, "email_delivery_failed")], tooOften(40)),
+            ("没说等多久", [lost], tooOften(nil)),
+            ("一小时的次数用完了", [lost], tooOften(1800)),
+            ("那封是这次点之前发的", [lost], tooOften(20)),
+            ("不是太频繁", [lost], error(503, "service_unavailable")),
+        ]
+        for (name, failures, failure) in cases {
+            var all = unanswered(failures)
+            XCTAssertEqual(all.send(at: start + 20), .ask("anna@gmail.com"), name)
+            XCTAssertFalse(all.cameAnyway(to: "anna@gmail.com", failure, at: start + 20), name)
+            XCTAssertEqual(all.step, .email, name)
+            XCTAssertNil(all.sentTo, name)
+        }
+        // 丢的是另一个邮箱的。
+        var other = unanswered([lost])
+        other.type(email: "bob@gmail.com")
+        XCTAssertEqual(other.send(at: start + 20), .ask("bob@gmail.com"))
+        XCTAssertFalse(other.cameAnyway(to: "bob@gmail.com", tooOften(41), at: start + 20))
+        // 很久以前丢的那次，不能拿来证明现在这次。
+        var old = unanswered([lost])
+        XCTAssertEqual(old.send(at: start + 1200), .ask("anna@gmail.com"))
+        XCTAssertFalse(old.cameAnyway(to: "anna@gmail.com", tooOften(41), at: start + 1200))
+    }
+
+    /// 没反应时连着点：等着的时候只问一次。
+    func testImpatientTaps() {
+        var all = EmailSignUp()
+        all.type(email: "anna@gmail.com")
+        XCTAssertEqual(all.send(at: start), .ask("anna@gmail.com"))
+        for second in 1...5 { XCTAssertEqual(all.send(at: start + Double(second)), .nothing) }
+        all.sent(to: "anna@gmail.com", resendAfter: 60, at: start + 6)
+        XCTAssertNil(all.resend(at: start + 7), "倒数没完")
+        XCTAssertEqual(all.resend(at: start + 66), "anna@gmail.com")
+        XCTAssertNil(all.resend(at: start + 66), "刚点过")
+        XCTAssertNil(all.resend(at: start + 130), "还没回话")
+    }
+
+    /// 粘贴来的前后带空格、换行，中间断开，都只认那 6 位。
+    func testPastedWithSpacesAndNewlines() {
+        for text in [" 481926", "481926\n", "\r\n481 926 ", "481\n926", "４８１９２６", "48-19-26"] {
+            var all = filling()
+            XCTAssertEqual(all.enter(text), .filled(from: 0), text)
+            XCTAssertEqual(all.code, "481926", text)
+        }
+    }
+
     /// 服务器发信没成（503 email_delivery_failed）：不算发出去，留在填邮箱那屏，马上能再点，再点是真的再发。
     func testNotDelivered() {
         var all = EmailSignUp()

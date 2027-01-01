@@ -125,12 +125,15 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
     public var code: String
     /// 推历史时服务器说是哪一条不行；旧服务器不说。
     public var operationId: String?
+    /// 太频繁时服务器说还要等几秒（`Retry-After`）；没说是 nil。
+    public var retryAfter: Int?
     public var description: String { "\(statusCode) \(code)" }
 
-    public init(statusCode: Int, code: String, operationId: String? = nil) {
+    public init(statusCode: Int, code: String, operationId: String? = nil, retryAfter: Int? = nil) {
         self.statusCode = statusCode
         self.code = code
         self.operationId = operationId
+        self.retryAfter = retryAfter
     }
 
     /// 这一条本身有问题，再推多少次都会被拒绝。云端满了、服务器出错不算。
@@ -354,7 +357,8 @@ public actor CloudAPIClient {
 
     /// 告诉服务器这组令牌作废。只用传进来的这一组，这时可能已经有新的人登录了，不碰本机存着的。
     /// `sessions`：退出时还没结算完的翻译，趁令牌还有效先结掉，不漏算用量、不占着名额。已经结过的服务器会拒绝，不会多算。
-    public func revoke(_ old: AuthTokens, settling sessions: [SessionSettlement] = []) async {
+    /// `history`：还没推上去的删除和改动（`HistoryLibrary.farewell`）。这时不送，删掉的记录再登录又会回来。
+    public func revoke(_ old: AuthTokens, settling sessions: [SessionSettlement] = [], history: [HistoryOperation] = []) async {
         var current = old
         for session in sessions {
             if let seconds = session.audioSeconds {
@@ -364,7 +368,29 @@ public actor CloudAPIClient {
             }
             try? await post("translation-sessions/\(session.sessionId)/end", as: &current) { _ in Optional<String>.none }
         }
+        await hand(history, as: &current)
         try? await post("auth/logout", as: &current) { RefreshBody(refreshToken: $0.refreshToken) }
+    }
+
+    /// 删除、改名、项目分开送：老服务器不认项目，不能拖着删除一起被拒绝。点了名说不行的那一条拿掉，剩下的接着送；没网就不送了。
+    private func hand(_ operations: [HistoryOperation], as tokens: inout AuthTokens) async {
+        let groups: [Set<HistoryOperation.Kind>] = [[.sessionDelete], [.titlePatch], [.projectUpsert, .projectDelete, .sessionProject]]
+        for kinds in groups {
+            var waiting = operations.filter { kinds.contains($0.kind) }
+            while !waiting.isEmpty {
+                // 接口一次最多收 100 条。
+                let batch = Array(waiting.prefix(100))
+                do {
+                    try await post("history/sync/push", as: &tokens) { _ in HistoryBody(operations: batch) }
+                    waiting.removeFirst(batch.count)
+                } catch let error as CloudAPIError {
+                    guard let id = error.rejectedOperation, let index = waiting.firstIndex(where: { $0.operationId == id }) else { break }
+                    waiting.remove(at: index)
+                } catch {
+                    return
+                }
+            }
+        }
     }
 
     /// 用退出前留下的令牌发一次。访问令牌过期了就换一次再发，换来的只用在这里，不写回本机。
@@ -380,6 +406,7 @@ public actor CloudAPIClient {
     }
 
     private struct RefreshBody: Encodable { let refreshToken: String }
+    private struct HistoryBody: Encodable { let operations: [HistoryOperation] }
     private struct UsageBody: Encodable { let sessionId: String; let audioSeconds: Int; let characters: Int }
 
     public func me() async throws -> CloudUser {
@@ -562,7 +589,8 @@ public actor CloudAPIClient {
         guard (200..<300).contains(response.statusCode) else {
             let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             throw CloudAPIError(statusCode: response.statusCode, code: body?["error"] as? String ?? "http_\(response.statusCode)",
-                                operationId: body?["operation_id"] as? String)
+                                operationId: body?["operation_id"] as? String,
+                                retryAfter: response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
         }
         return data
     }

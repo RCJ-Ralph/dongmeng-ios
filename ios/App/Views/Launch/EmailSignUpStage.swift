@@ -253,6 +253,8 @@ import LiveTransCore
             moved(from: was.step == .email ? .email : flow.step)
         } catch {
             Self.log.error("send: \(EmailSignUp.trace(error), privacy: .public)")
+            // 上一次其实发出去了，只是回应丢在路上：人手里有验证码，带去填。
+            if flow.cameAnyway(to: address, error, at: Date()) { return moved(from: was.step == .email ? .email : flow.step) }
             let old = flow
             flow.notSent(to: address, error, saying: app.loginMessage(for: error))
             guard flow.problem != nil, flow.problem != old.problem else { return }

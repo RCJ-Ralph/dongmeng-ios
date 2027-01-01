@@ -83,6 +83,9 @@ public struct EmailSignUp: Equatable, Sendable {
     private var expiresAt: Date?
     /// 点了「发送验证码」，正在等的是哪个邮箱。
     private var asked: String?
+    /// 每个邮箱最近一次是什么时候问的；没等到回应的那次是什么时候问的。
+    private var askedAt: [String: Date] = [:]
+    private var lostAt: [String: Date] = [:]
 
     public init() {}
 
@@ -133,6 +136,7 @@ public struct EmailSignUp: Equatable, Sendable {
         }
         isBusy = true
         asked = address
+        askedAt[address.lowercased()] = now
         return .ask(address)
     }
 
@@ -141,6 +145,7 @@ public struct EmailSignUp: Equatable, Sendable {
     public mutating func sent(to address: String, resendAfter seconds: Int, lastsFor: Int? = nil, at now: Date) {
         let isAwaited = address == asked
         guard isAwaited || address == sentTo else { return }
+        lostAt[address.lowercased()] = nil
         sentTo = address
         voided = nil
         unclear = []
@@ -161,6 +166,7 @@ public struct EmailSignUp: Equatable, Sendable {
 
     /// 没发出去。
     public mutating func notSent(to address: String, _ error: Error, saying message: String) {
+        recordLoss(to: address.lowercased(), error)
         // 服务器看得更严：我们觉得写全了，它不认。
         let reason = (error as? CloudAPIError)?.statusCode == 400 ? Problem.unfinished : Self.problem(error, Self.words(for: error) ?? message)
         // 只认这一个码：没网、超时的时候服务器可能根本没收到，旧的那个也许还能用。
@@ -176,6 +182,31 @@ public struct EmailSignUp: Equatable, Sendable {
             isResending = false
             resendAt = nil
             if step == .code, !isBusy { problem = reason }
+        }
+    }
+
+    /// 服务器隔多久才肯再发一封。
+    private static let pause = 60.0
+
+    /// 上一次问没等到回应，再问，服务器说太频繁：那封其实已经发出去了。是的话当作发到了，回 true。
+    /// 凭据是服务器说的还要等几秒：倒推回去，那封正好是没等到回应的那次问了以后才发的。推不出来就不算。
+    public mutating func cameAnyway(to address: String, _ error: Error, at now: Date) -> Bool {
+        guard let error = error as? CloudAPIError, error.statusCode == 429, let seconds = error.retryAfter,
+              (1...Int(Self.pause)).contains(seconds), let lost = lostAt[address.lowercased()] else { return false }
+        let sentAfter = now.addingTimeInterval(Double(seconds) - Self.pause).timeIntervalSince(lost)
+        guard (0..<Self.pause).contains(sentAfter) else { return false }
+        sent(to: address, resendAfter: seconds, at: now)
+        return true
+    }
+
+    /// 没等到回应的记下来，连着几次记最早的；中间断网的不影响。服务器说清楚了就忘掉。
+    private mutating func recordLoss(to address: String, _ error: Error) {
+        let answer = error as? CloudAPIError
+        if answer?.statusCode == 429 || answer?.code == "email_delivery_failed" {
+            lostAt[address] = nil
+        } else if Self.isUnclear(error), let asked = askedAt[address] {
+            if let first = lostAt[address], asked.timeIntervalSince(first) < Self.pause { return }
+            lostAt[address] = asked
         }
     }
 
@@ -212,6 +243,7 @@ public struct EmailSignUp: Equatable, Sendable {
     public mutating func resend(at now: Date) -> String? {
         guard step == .code, !isBusy, !isResending, let sentTo, secondsLeft(at: now) == 0 else { return nil }
         isResending = true
+        askedAt[sentTo.lowercased()] = now
         code = ""
         problem = nil
         wait = 60

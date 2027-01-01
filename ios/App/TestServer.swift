@@ -13,11 +13,12 @@ import LiveTransCore
 /// `-LTSignUp YES`：打开注册页甲（`EmailSignUpSwitch`）。发验证码：`-LTLogin` 照上面的，`-LTSend busy|limited|offline|slow` 只管发这一步；`-LTAgain 3` 过几秒能重新发送，不写是 60。
 /// 对的验证码是 `481926`，别的都不对；错满 5 次、用过一次就没了。`-LTOldAccount YES`：这个邮箱以前用密码注册过，要补密码 `hello777`。
 /// `-LTSend`、`-LTConfirm` 还可以写几样用逗号隔开的，一次用一样，用完了照常：`internal`、`http`、`closed`、`invalid`、`conflict` 是服务器回的错；
-/// `lost` 是收下了、验证码也用掉了，回应丢在路上。`-LTLasts 5`：头一个验证码 5 秒后失效，也可以用逗号写几个；不写是 600。
+/// `lost` 是收下了、验证码也用掉了，回应丢在路上；发验证码那步是信发出去了，回应丢在路上，一分钟内再要就说太频繁。`-LTLasts 5`：头一个验证码 5 秒后失效，也可以用逗号写几个；不写是 600。
 /// `-LTDrops 2`：交验证码时头两次断网。`-LTConfirm slow`：过 `-LTSlow` 秒才回。
 /// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
+/// `-LTHistory stuck`：往云端推存档，头一次一直没回音（网很慢），后面的都收下；推了几次、收到几条删除写在 debug.history 上。
 /// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
 final class TestServer: HTTPTransport, @unchecked Sendable {
     static let shared = TestServer()
@@ -36,6 +37,11 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     /// 现在这个验证码什么时候失效。
     private var expires = Date.distantFuture
     private var drops = 0
+    /// 往云端推存档推了几次，收下的里面有几条删除。
+    private var pushes = 0
+    private var deletions = 0
+    /// 发出去了、回应丢在路上的那封是什么时候发的。
+    private var lostAt: Date?
     /// `-LTSend`、`-LTConfirm` 用到第几样了。
     private var turns: [String: Int] = [:]
 
@@ -94,6 +100,26 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         }
     }
 
+    static var showsHistory: Bool { isOn && argument("-LTHistory") != nil }
+    var historyLedger: String { lock.withLock { "推\(pushes) 删掉\(deletions)" } }
+
+    /// 收下一次推送；头一次卡住，等到测试结束也没回音。
+    private func takeHistory(_ sent: Data?) async throws -> (Int, [String: Any]) {
+        let isFirst = lock.withLock {
+            pushes += 1
+            return pushes == 1
+        }
+        if isFirst {
+            try await Task.sleep(for: .seconds(900))
+            throw URLError(.timedOut)
+        }
+        let body = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        let operations = body["operations"] as? [[String: Any]] ?? []
+        let deleted = operations.filter { $0["kind"] as? String == "session.delete" }.count
+        lock.withLock { deletions += deleted }
+        return (200, ["cursors": operations.map { _ in 1 }])
+    }
+
     private static var keeps: String? { argument("-LTKeeps") }
     /// 关掉以后再打开：不重新摆，看上次留下的。
     static var isReopened: Bool { keeps == "again" }
@@ -136,6 +162,7 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
+        if Self.showsHistory, url.path.hasSuffix("history/sync/push") { return try Self.reply(url, try await takeHistory(request.httpBody)) }
         if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" {
             try await Task.sleep(for: .seconds(Self.argument("-LTSlow").flatMap(Double.init) ?? 4))
         }
@@ -160,17 +187,26 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         let step = url.path.hasSuffix("auth/email-codes") ? turn("-LTSend") : url.path.hasSuffix("auth/email-codes/confirm") ? turn("-LTConfirm") : nil
         if let failure = Self.failure(step) { return try Self.reply(url, failure) }
         if step == "lost" {
-            _ = confirm(request.httpBody)
+            if url.path.hasSuffix("auth/email-codes") {
+                _ = answer("auth/email-codes", isOther: false, sent: request.httpBody)
+                lock.withLock { lostAt = Date() }
+            } else {
+                _ = confirm(request.httpBody)
+            }
             throw URLError(.networkConnectionLost)
+        }
+        if url.path.hasSuffix("auth/email-codes"), let lost = lock.withLock({ lostAt }) {
+            let left = Int((60 - Date().timeIntervalSince(lost)).rounded(.up))
+            if left > 0 { return try Self.reply(url, (429, ["error": "rate_limited"]), headers: ["Retry-After": "\(left)"]) }
         }
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
         let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
         return try Self.reply(url, answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther, sent: request.httpBody))
     }
 
-    private static func reply(_ url: URL, _ answer: (Int, [String: Any])) throws -> (Data, HTTPURLResponse) {
+    private static func reply(_ url: URL, _ answer: (Int, [String: Any]), headers: [String: String]? = nil) throws -> (Data, HTTPURLResponse) {
         (try JSONSerialization.data(withJSONObject: answer.1),
-         HTTPURLResponse(url: url, statusCode: answer.0, httpVersion: nil, headerFields: nil)!)
+         HTTPURLResponse(url: url, statusCode: answer.0, httpVersion: nil, headerFields: headers)!)
     }
 
     /// 验证码那一步，和后端的次序一样：先记一次，再比；要补密码的那次还回来，密码不对的算。

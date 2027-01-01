@@ -163,6 +163,24 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.nextBatch(includesProjects: true).map(\.turnId), ["t2", "t3"])
     }
 
+    /// 退出登录时交出去的：删除在前，云端有的那几场的改名也带上；没传上去的句子、云端没见过的那场的改名不带。
+    func testLeavingHandsOverDeletionsAndEdits() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t1", "旧的"), sessionId: "old", kind: .solo, startedAt: t0)
+        library.record(turn("t2", "不要的"), sessionId: "gone", kind: .solo, startedAt: t0)
+        library.acknowledge(library.outbox)
+        XCTAssertTrue(library.farewell.isEmpty, "都推上去了，没有要带的")
+        library.record(turn("t3", "没传的"), sessionId: "new", kind: .solo, startedAt: t0)
+        library.rename("new", to: "云端没见过", at: t0)
+        library.rename("old", to: "改过名", at: t0)
+        let project = try XCTUnwrap(library.createProject(name: "项目", color: 1, sourceLanguage: nil, targetLanguage: nil))
+        library.move("old", to: project.id)
+        library.delete("gone")
+        XCTAssertEqual(library.farewell.map(\.kind), [.sessionDelete, .titlePatch, .projectUpsert, .sessionProject])
+        XCTAssertEqual(library.farewell.map(\.sessionId), ["gone", "old", nil, "old"])
+        XCTAssertEqual(library.unsyncedTurnCount, 1, "只是看一眼，队列不动")
+    }
+
     func testAcknowledgeRemovesOnlySentOperations() {
         var library = HistoryLibrary()
         library.record(turn("t1", "一"), sessionId: "s", kind: .solo, startedAt: t0)

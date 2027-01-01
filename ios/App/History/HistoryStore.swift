@@ -613,6 +613,12 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         scheduleSync()
     }
 
+    /// 退出登录，清掉本机之前：还没推上去的删除和改动交出来，用旧令牌送（`CloudAPIClient.revoke`）。还在等「撤销」的那条当真删掉。
+    func farewell() -> [HistoryOperation] {
+        commitDeletion()
+        return library.farewell
+    }
+
     /// 退出登录、注销账户：本机记录全部清掉（安卓端 `discardUser`），不往云端推删除。
     func discardLocal() {
         syncTask?.cancel()

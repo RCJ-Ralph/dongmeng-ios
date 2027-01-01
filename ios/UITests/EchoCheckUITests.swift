@@ -127,6 +127,18 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
+    /// 说到一半从 Wi-Fi 换到蜂窝：中间有一会儿没有网，这句不丢、话筒不停；从头就没有网照旧马上提示（2027-01-02）。
+    func testChangingNetworksKeepsTheSentence() {
+        let text = check(["-LTEchoCall", "move"], within: 120)
+        print("ECHO 说到一半换网络 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        XCTAssertFalse(text.contains(" 错"), text)
+        for name in ["断了：马上重接", "还没接上：接着试", "还没接上：话筒不停", "松手以后：接着试", "接上了：声音一个不少", "接上了：出字",
+                     "长谈：接着收、接着试", "从头没网：马上提示"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
     /// 短频快滑过去：听到有人说话、或者录满 0.8 秒才去连翻译服务，开头的声音不丢；授权照旧提前申请（2026-12-31）。
     func testSlidingLinksOnlyForSpeech() {
         let text = check(["-LTEchoCall", "links"], within: 240)
@@ -188,12 +200,14 @@ final class EchoCheckUITests: XCTestCase {
         print("ECHO 边念边听 \(text)")
         for name in ["消着回声", "没念时在听", "外放时在念", "外放时照样听", "念完在听", "念完声音还在来", "引擎停了自己重开", "还是这一段",
                      "关了念译文：平时那样收", "关了念译文：在听", "再打开：又消上", "戴耳机：不消回声", "戴耳机：念时照样听",
-                     "拔掉耳机", "拔掉耳机：在听", "念到一半插耳机：不冒半句", "念到一半插耳机：新的照念", "停下"] {
+                     "拔掉耳机", "拔掉耳机：在听", "念到一半插耳机：不冒半句", "念到一半插耳机：新的照念",
+                     "念到一半拔耳机：马上停", "念到一半拔耳机：不冒半句", "念到一半拔耳机：新的照念", "停下"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
         let plain = check(["-LTEchoCall", "through", "-LTEchoNever", "YES"], within: 240)
         print("ECHO 边念边听 没有回声消除 \(plain)")
-        for name in ["没有回声消除", "没念时在听", "外放时在念", "外放时不送", "念完在听", "念完声音还在来", "戴耳机：念时照样听", "拔掉耳机：在听"] {
+        for name in ["没有回声消除", "没念时在听", "外放时在念", "外放时不送", "念完在听", "念完声音还在来", "戴耳机：念时照样听", "拔掉耳机：在听",
+                     "念到一半拔耳机：马上停", "念到一半拔耳机：不冒半句", "念到一半拔耳机：新的照念"] {
             XCTAssertTrue(plain.contains("\(name) 对"), "没有回声消除：\(name)。实际：\(plain)")
         }
     }

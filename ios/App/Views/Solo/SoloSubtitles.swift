@@ -101,6 +101,9 @@ struct SoloSubtitles: View {
         .frame(width: L.pageWidth * sx, height: FaceToFaceLayout.pageHeight * sy, alignment: .topLeading)
         .animation(LT.Motion.appear, value: rows.count > 1)
         .feel(.dial, trigger: scrubTicks)
+        #if DEBUG
+        .overlay(alignment: .topTrailing) { GlideTraceElement() }
+        #endif
         .onAppear { seenID = rows.first?.id }
         #if DEBUG || PREVIEW_BYPASS
         .task {
@@ -134,7 +137,12 @@ struct SoloSubtitles: View {
         }
         .onChange(of: glideTicks) { _, _ in
             // 滑完再对准一次，差的那点小数去掉。
-            guard scrubStart == nil, !roll.isTouched, let topID else { return }
+            guard scrubStart == nil, let topID else { return }
+            switch roll.finish.step(touching: roll.isTouched, moving: roll.isMoving, isThere: nearestID == topID) {
+            case .wait: return
+            case .reread: return reread()
+            case .align: break
+            }
             roll.slid = 0
             roll.scroll(to: topID)
             if topIndex == 0 { reach = 0 }
@@ -242,6 +250,24 @@ struct SoloSubtitles: View {
         let index = topIndex, id = rows[index].id
         guard roll.fraction > 0 || (index == 0 ? nil : id) != largeID else { return }
         glide(to: index, duration: 0.32)
+    }
+
+    /// 屏幕上离最前面最近的是哪一句。自己滑的途中 `topID` 是要去的那句，不一定是它。
+    private var nearestID: UUID? {
+        let rows = self.rows
+        guard let place = roll.place(inset: L.inset * sy), let base = rows.firstIndex(where: { $0.id == place.id }) else { return nil }
+        return rows[min(Int((Double(base) + place.fraction).rounded()), rows.count - 1)].id
+    }
+
+    /// 自己滑的途中手来过，字已经去了别处：从现在的位置接着认，停下再对齐。
+    private func reread() {
+        #if DEBUG
+        GlideTrace.shared.reread += 1
+        #endif
+        guard let place = roll.place(inset: L.inset * sy), rows.contains(where: { $0.id == place.id }) else { return }
+        show(place.id, place.fraction)
+        roll.slid = place.slid
+        roll.waitForRest { restTicks += 1 }
     }
 
     /// 刻度和文字深浅走到这里；过了半句，正在看的就换成下一句。

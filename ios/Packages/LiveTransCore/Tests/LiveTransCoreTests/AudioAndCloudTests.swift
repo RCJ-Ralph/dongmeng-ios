@@ -62,6 +62,15 @@ private final class FakeTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// 一直没网。
+private final class OfflineTransport: HTTPTransport, @unchecked Sendable {
+    private(set) var paths: [String] = []
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        paths.append(request.url?.lastPathComponent ?? "")
+        throw URLError(.notConnectedToInternet)
+    }
+}
+
 /// 旧令牌一律 401；换令牌要等一会儿，`refresh` 决定换的结果。
 private final class RefreshTransport: HTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -309,6 +318,41 @@ final class CloudAPIClientTests: XCTestCase {
         let body = try XCTUnwrap(transport.requests.last?.httpBody)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["refresh_token": "r2"])
         XCTAssertNil(store.read(), "旧令牌不能回来")
+    }
+
+    /// 删完就退出登录：没推上去的删除和改名用旧令牌送完，才让它作废。不行的那一条拿掉，别的照送；老服务器不认项目，也不连累前面的。
+    func testLogoutSendsWaitingDeletionsWithTheOldToken() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = FakeTransport([(200, #"{"cursors":[1]}"#), (409, #"{"error":"conflict","operation_id":"o2"}"#),
+                                       (200, #"{"cursors":[2]}"#), (400, #"{"error":"invalid_request"}"#), (204, "")])
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let forgotten = await client.forgetTokens()
+        let old = try XCTUnwrap(forgotten)
+        await client.revoke(old, history: [.deleteSession(sessionId: "gone", operationId: "o1"),
+                                           .patchTitle(sessionId: "elsewhere", title: "一", operationId: "o2"),
+                                           .patchTitle(sessionId: "kept", title: "二", operationId: "o3"),
+                                           .deleteProject("p", operationId: "o4")])
+        XCTAssertEqual(transport.requests.compactMap { $0.url?.path.replacingOccurrences(of: "/api/v1/", with: "") },
+                       ["history/sync/push", "history/sync/push", "history/sync/push", "history/sync/push", "auth/logout"])
+        let sent = try transport.requests.dropLast().map { request -> [String] in
+            let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            let operations = body?["operations"] as? [[String: Any]] ?? []
+            return operations.compactMap { $0["operation_id"] as? String }
+        }
+        XCTAssertEqual(sent, [["o1"], ["o2", "o3"], ["o3"], ["o4"]])
+        XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer a")
+        XCTAssertNil(store.read(), "旧令牌不能回来")
+    }
+
+    /// 没网就退出：送一次不行就算了，不一样一样地等。
+    func testLogoutGivesUpOnDeletionsWhenOffline() async throws {
+        let store = InMemoryTokenStore(AuthTokens(accessToken: "a", refreshToken: "r"))
+        let transport = OfflineTransport()
+        let client = CloudAPIClient(baseURL: base, tokens: store, transport: transport)
+        let forgotten = await client.forgetTokens()
+        let old = try XCTUnwrap(forgotten)
+        await client.revoke(old, history: [.deleteSession(sessionId: "gone"), .patchTitle(sessionId: "kept", title: "二")])
+        XCTAssertEqual(transport.paths, ["push", "logout"])
     }
 
     func testClosingAnUnusedSessionReportsNoUsage() async throws {
@@ -576,5 +620,27 @@ final class CloudAPIClientTests: XCTestCase {
         } catch let error as CloudAPIError {
             XCTAssertEqual(error, CloudAPIError(statusCode: 429, code: "rate_limited"))
         } catch { XCTFail("\(error)") }
+    }
+
+    /// 太频繁时还要等几秒，写在回应的头里；写的不是数字就当没说。
+    func testReadsHowLongToWait() async {
+        for (sent, seconds) in [("42", 42), ("Wed, 21 Oct 2026 07:28:00 GMT", nil as Int?)] {
+            let client = CloudAPIClient(baseURL: base, tokens: InMemoryTokenStore(), transport: BusyTransport(wait: sent))
+            do {
+                _ = try await client.requestEmailCode(to: "anna@gmail.com")
+                XCTFail("expected error")
+            } catch let error as CloudAPIError {
+                XCTAssertEqual(error, CloudAPIError(statusCode: 429, code: "rate_limited", retryAfter: seconds))
+            } catch { XCTFail("\(error)") }
+        }
+    }
+}
+
+private struct BusyTransport: HTTPTransport {
+    let wait: String
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        (Data(#"{"error":"rate_limited"}"#.utf8),
+         HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": wait])!)
     }
 }

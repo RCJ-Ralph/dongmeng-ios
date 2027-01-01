@@ -206,6 +206,7 @@ private struct SplitHalf: View {
         }
         #if DEBUG
         .overlay(alignment: .topLeading) { if side == .near { RollTraceElement() } }
+        .overlay(alignment: .topTrailing) { if side == .near { GlideTraceElement() } }
         #endif
         .animation(.easeOut(duration: 0.3), value: inConversation && texts.isEmpty)
         .feel(.dial, trigger: scrubTicks)
@@ -251,7 +252,12 @@ private struct SplitHalf: View {
         }
         .onChange(of: glideTicks) { _, _ in
             // 滑完再对准一次，差的那点小数去掉。
-            guard scrubStart == nil, !roll.isTouched, let topID else { return }
+            guard scrubStart == nil, let topID else { return }
+            switch roll.finish.step(touching: roll.isTouched, moving: roll.isMoving, isThere: nearestID == topID) {
+            case .wait: return
+            case .reread: return reread()
+            case .align: break
+            }
             let overflow = roll.overflow(of: topID)
             // 滑的途中句子又长了一行，接着滑到新的句尾。
             if roll.atTail, overflow > roll.aimed + 1 { return glide(to: topIndex, duration: 0.34, tail: true) }
@@ -410,6 +416,24 @@ private struct SplitHalf: View {
         // 最新一句还在出字，长到放不下了：跟着停在句尾。
         if followsLatest, roll.atTail, place.id == texts.first?.id, !roll.isMoving,
            roll.overflow(of: place.id) > roll.aimed + 1 { tailTicks += 1 }
+    }
+
+    /// 屏幕上离最前面最近的是哪一句。自己滑的途中 `topID` 是要去的那句，不一定是它。
+    private var nearestID: UUID? {
+        guard let place = roll.place(inset: L.textTop * sy), let base = texts.firstIndex(where: { $0.id == place.id }) else { return nil }
+        return texts[min(Int((Double(base) + place.fraction).rounded()), texts.count - 1)].id
+    }
+
+    /// 自己滑的途中手来过，字已经去了别处：从现在的位置接着认，停下再对齐。
+    private func reread() {
+        #if DEBUG
+        GlideTrace.shared.reread += 1
+        #endif
+        guard let place = roll.place(inset: L.textTop * sy), texts.contains(where: { $0.id == place.id }) else { return }
+        roll.lineHeight = place.lineHeight
+        show(place.id, place.fraction)
+        roll.slid = place.slid
+        roll.waitForRest { restTicks += 1 }
     }
 
     /// 刻度和文字深浅走到这里；过了半句，正在看的就换成下一句。

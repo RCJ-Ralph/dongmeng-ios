@@ -65,6 +65,81 @@ final class BusyWaitTests: XCTestCase {
         XCTAssertNil(retry.next(.dropped, at: Date()))
     }
 
+    private let offline: [URLError.Code] = [.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost]
+
+    /// 连接报了这个错，隔多久再试；nil 是不试了，照常提示。
+    private func wait(_ retry: inout TurnRetry, after code: URLError.Code, at now: Date = Date()) -> TimeInterval? {
+        guard let cause = retry.cause(of: URLError(code)) else { return nil }
+        return retry.next(cause, at: now, delay: 3)
+    }
+
+    /// 说到一半从 Wi-Fi 换到蜂窝：旧的断了，新的还没接上，这时系统会说没有网。声音都在，接着等，别把这句丢了。
+    func testChangingNetworksKeepsTheSentence() {
+        for code in offline {
+            var retry = TurnRetry()
+            retry.linked()
+            XCTAssertEqual(wait(&retry, after: .networkConnectionLost), 0.4)
+            XCTAssertEqual(wait(&retry, after: code), 0.4, "\(code.rawValue)")
+            XCTAssertEqual(wait(&retry, after: code), 3, "不止等一次：\(code.rawValue)")
+        }
+    }
+
+    /// 断的那一下，系统直接说没有网。
+    func testTheDropItselfMaySayOffline() {
+        var retry = TurnRetry()
+        retry.linked()
+        XCTAssertEqual(wait(&retry, after: .notConnectedToInternet), 0.4)
+    }
+
+    /// 一直没有网：最多等 20 秒，照常提示。
+    func testStayingOfflineStillGivesUp() {
+        var retry = TurnRetry()
+        retry.linked()
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertNotNil(wait(&retry, after: .networkConnectionLost, at: start))
+        var now = start, tries = 0
+        while tries < 50, let delay = wait(&retry, after: .notConnectedToInternet, at: now) {
+            now += delay
+            tries += 1
+        }
+        XCTAssertGreaterThan(now.timeIntervalSince(start), 15)
+        XCTAssertLessThanOrEqual(now.timeIntervalSince(start), 20)
+    }
+
+    /// 锁着长谈时换了网：接着说的那一段是新的一条连接，也一样等。
+    func testTheNextPartWaitsToo() {
+        var first = TurnRetry()
+        first.linked()
+        var next = first.carriedOn()
+        XCTAssertEqual(wait(&next, after: .notConnectedToInternet), 0.4)
+        var unlinked = TurnRetry().carriedOn()
+        XCTAssertNil(wait(&unlinked, after: .notConnectedToInternet), "前面也没连上过")
+    }
+
+    /// 换网时正好要申请新的会话，也一样等。
+    func testChangingNetworksWhileAskingForASession() {
+        var retry = TurnRetry()
+        retry.linked()
+        for code in offline { XCTAssertTrue(retry.comesBack(URLError(code)), "\(code.rawValue)") }
+        XCTAssertFalse(retry.comesBack(CloudAPIError(statusCode: 402, code: "x")))
+    }
+
+    /// 一开始就没有网、关了蜂窝数据、等超时了：照旧马上提示。接回来又断的也照旧只试一次。
+    func testWhatIsStillToldAtOnce() {
+        for code in [URLError.Code.notConnectedToInternet, .dataNotAllowed, .timedOut] {
+            var fresh = TurnRetry()
+            XCTAssertNil(wait(&fresh, after: code), "\(code.rawValue)")
+            XCTAssertFalse(fresh.comesBack(URLError(code)), "\(code.rawValue)")
+        }
+        var retry = TurnRetry()
+        retry.linked()
+        XCTAssertNil(wait(&retry, after: .dataNotAllowed))
+        XCTAssertNil(wait(&retry, after: .timedOut))
+        XCTAssertNotNil(wait(&retry, after: .networkConnectionLost))
+        retry.linked()
+        XCTAssertNil(wait(&retry, after: .networkConnectionLost))
+    }
+
     func testTurnGivesUpAfterTwentySeconds() {
         var retry = TurnRetry()
         let start = Date(timeIntervalSince1970: 1_000)

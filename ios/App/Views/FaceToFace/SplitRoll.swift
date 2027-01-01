@@ -32,6 +32,8 @@ import LiveTransCore
     @ObservationIgnored weak var scrollView: UIScrollView?
     /// 手指最后一次动和抬起的时间。
     @ObservationIgnored var touch = TouchRest()
+    /// 自己滑的途中手来过没有。
+    @ObservationIgnored var finish = GlideFinish()
     @ObservationIgnored var proxy: ScrollViewProxy?
     /// 上次排版时的文字，见 `stamp`。变了就是前面插进了新句子，或者前面那句变长了。
     @ObservationIgnored private var seenStamp: Int?
@@ -109,12 +111,20 @@ import LiveTransCore
         return hasher.finalize()
     }
 
-    func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
+    @MainActor func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
         rest?.cancel()
         glideEnd?.cancel()
         glide = animation
+        finish.begin(touching: isTouched)
+        #if DEBUG
+        GlideTrace.shared.began += 1
+        // 测试用：对准的那一次晚这么久才来，来得及在这之前再甩一下。
+        let wait = max(duration, UserDefaults.standard.double(forKey: "LTGlideLong"))
+        #else
+        let wait = duration
+        #endif
         glideEnd = Task { @MainActor [weak self] in
-            guard (try? await Task.sleep(for: .seconds(duration + 0.05))) != nil, !Task.isCancelled else { return }
+            guard (try? await Task.sleep(for: .seconds(wait + 0.05))) != nil, !Task.isCancelled else { return }
             self?.glide = nil
             ended()
         }
@@ -307,7 +317,13 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         #if DEBUG
         RollTrace.shared.press(roll?.scrollView)
         #endif
+        roll?.finish.touch()
         moved(touches)
+        #if DEBUG
+        // 测试用：按下以后 App 卡这么久，手指后面的动作攒在一起才到。
+        let stall = UserDefaults.standard.double(forKey: "LTSlideStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        #endif
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { moved(touches) }
@@ -579,6 +595,25 @@ final class RollTrace {
         guard let view else { return }
         let finger = view.panGestureRecognizer.translation(in: nil).y
         text = String(format: "%.2f %.2f", finger, start - view.contentOffset.y)
+    }
+}
+
+/// 只给界面测试看：字幕自己滑了几次，其中几次途中手来过、没有拽回去。
+@MainActor @Observable
+final class GlideTrace {
+    static let shared = GlideTrace()
+    var began = 0
+    var reread = 0
+}
+
+/// 眼睛看不到的 1×1 元素 debug.glide，值是「滑了几次 手来过几次」。
+struct GlideTraceElement: View {
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel("对准记录")
+            .accessibilityValue("\(GlideTrace.shared.began) \(GlideTrace.shared.reread)")
+            .accessibilityIdentifier("debug.glide")
     }
 }
 

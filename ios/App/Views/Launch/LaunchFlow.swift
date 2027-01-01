@@ -92,6 +92,17 @@ struct LaunchFlow: View {
                     .accessibilityIdentifier("debug.ledger")
                     .zIndex(3)
             }
+            if TestServer.showsHistory {
+                // 推送在后台做，没有东西带着这里重画，自己隔一会儿看一次。
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityLabel(TestServer.shared.historyLedger)
+                        .accessibilityIdentifier("debug.history")
+                }
+                .allowsHitTesting(false)
+                .zIndex(3)
+            }
             #endif
         }
         .animation(stage?.isArriving == true ? Self.clear : Self.fade, value: showEmail)
