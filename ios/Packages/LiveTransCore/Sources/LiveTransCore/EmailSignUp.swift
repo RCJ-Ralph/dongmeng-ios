@@ -42,9 +42,11 @@ public struct EmailSignUp: Equatable, Sendable {
         case unfinished
         /// 验证码不对；补密码那一屏是密码不对。
         case wrong
+        /// 上一次交这个验证码没等到结果，再交就不行了：多半那次已经成功、用掉了。再交没有用，只能重新发送。只在 `shown` 里出现。
+        case expired
         /// 没网、断线。服务器一直不回的不算，那是 `said`，和没网分开说。
         case offline
-        /// 别的（超时、账户停用、太频繁、服务忙），照现有的那几句写。
+        /// 别的（超时、账户停用、太频繁、服务忙），照现有的那几句写；带英文码的换成 `words`。
         case said(String, canRetry: Bool)
     }
 
@@ -59,13 +61,17 @@ public struct EmailSignUp: Equatable, Sendable {
     public private(set) var isBusy = false
     public private(set) var isResending = false
     public private(set) var problem: Problem?
-    /// 重新发送时服务器说信没发出去：它已经把旧的那个验证码作废了。记着这句，直到真的发成功。
-    private var undelivered: Problem?
-    /// 该写出来的那一句。旧验证码作废以后，填验证码那屏不打字、打字、填错都还是「没发出去」那句，不能再说「已发到」。
+    /// 手上的验证码不能用了：重新发送时服务器说信没发出去，它已经把旧的作废了；或者已经用掉了（`expired`）。记着这句，直到真的发成功。
+    private var voided: Problem?
+    /// 该写出来的那一句。旧验证码作废以后，填验证码那屏不打字、打字、填错都还是 `voided` 那句，不能再说「已发到」。
     public var shown: Problem? {
-        guard step == .code, let undelivered, problem == nil || problem == .wrong else { return problem }
-        return undelivered
+        guard step == .code, let voided, problem == nil || problem == .wrong else { return problem }
+        return voided
     }
+    /// 交过、没等到结果的验证码：服务器可能已经收下、用掉了。
+    private var unclear: Set<String> = []
+    /// 服务器明确说过不对的。
+    private var refuted: Set<String> = []
     /// 这个验证码错了几次，密码不对也算。
     public private(set) var tries = 0
     /// 验证码发到了哪。
@@ -82,7 +88,7 @@ public struct EmailSignUp: Equatable, Sendable {
     public var isSpent: Bool { tries >= Self.limit }
     /// 没交上去的那个验证码可以原样再交一次。已经作废的不行，只能重新发送。
     public var canRetry: Bool {
-        guard step == .code, undelivered == nil, !isBusy, code.count == Self.length, !isSpent else { return false }
+        guard step == .code, voided == nil, !isBusy, code.count == Self.length, !isSpent else { return false }
         switch problem {
         case .offline, .said(_, canRetry: true): return true
         default: return false
@@ -133,7 +139,9 @@ public struct EmailSignUp: Equatable, Sendable {
         let isAwaited = address == asked
         guard isAwaited || address == sentTo else { return }
         sentTo = address
-        undelivered = nil
+        voided = nil
+        unclear = []
+        refuted = []
         tries = 0
         wait = Double(max(0, seconds))
         resendAt = now.addingTimeInterval(wait)
@@ -150,9 +158,9 @@ public struct EmailSignUp: Equatable, Sendable {
     /// 没发出去。
     public mutating func notSent(to address: String, _ error: Error, saying message: String) {
         // 服务器看得更严：我们觉得写全了，它不认。
-        let reason = (error as? CloudAPIError)?.statusCode == 400 ? Problem.unfinished : Self.problem(error, message)
+        let reason = (error as? CloudAPIError)?.statusCode == 400 ? Problem.unfinished : Self.problem(error, Self.words(for: error) ?? message)
         // 只认这一个码：没网、超时的时候服务器可能根本没收到，旧的那个也许还能用。
-        if address == sentTo, (error as? CloudAPIError)?.code == "email_delivery_failed" { undelivered = reason }
+        if address == sentTo, (error as? CloudAPIError)?.code == "email_delivery_failed" { voided = reason }
         if address == asked {
             asked = nil
             isBusy = false
@@ -261,21 +269,31 @@ public struct EmailSignUp: Equatable, Sendable {
             problem = Self.problem(error, message)
             return (error as? CloudAPIError)?.isWrongPassword == true ? .wrong : .other
         case "password_required" where step == .code:
+            unclear.remove(code)
             step = .proof
             return .needsPassword
         case "invalid_email_code":
             tries += 1
             problem = .wrong
+            if unclear.contains(code) {
+                // 信没发出去的那次旧的肯定作废了，那句更要紧。
+                if voided == nil { voided = .expired }
+            } else {
+                refuted.insert(code)
+                if voided == .expired { voided = nil }
+            }
             // 补密码的时候验证码过期了：回去重新要一个。
             if step == .proof { returnToCode() }
             return .wrong
         case "invalid_credentials" where step == .proof:
+            unclear.remove(code)
             tries += 1
             problem = .wrong
             if isSpent { returnToCode() }
             return .wrong
         default:
-            problem = Self.problem(error, message)
+            if Self.isUnclear(error), !refuted.contains(code) { unclear.insert(code) }
+            problem = Self.problem(error, Self.words(for: error) ?? message)
             return .other
         }
     }
@@ -321,7 +339,9 @@ public struct EmailSignUp: Equatable, Sendable {
 
     private mutating func forgetCode() {
         sentTo = nil
-        undelivered = nil
+        voided = nil
+        unclear = []
+        refuted = []
         isResending = false
         resendAt = nil
         tries = 0
@@ -330,7 +350,43 @@ public struct EmailSignUp: Equatable, Sendable {
     private static func problem(_ error: Error, _ message: String) -> Problem {
         if let error = error as? URLError, error.code != .timedOut { return .offline }
         guard let error = error as? CloudAPIError else { return .said(message, canRetry: true) }
-        return .said(message, canRetry: CloudAPIError.isBusyOrOffline(error))
+        switch error.code {
+        // 没开放，再交也一样。
+        case closed: return .said(message, canRetry: false)
+        // 建账户时和别人撞上了，服务器整个退回去，验证码没用掉：同一个可以再交。
+        case "conflict": return .said(message, canRetry: true)
+        default: return .said(message, canRetry: CloudAPIError.isBusyOrOffline(error))
+        }
+    }
+
+    private static let closed = "email_sign_in_not_enabled"
+
+    /// 填邮箱、填验证码、补密码这三屏自己的说法，不带英文码（2027-01-01 Ralph 定）。nil 照原来的那句。
+    /// 别处还用 `CloudAPIError.userMessage`：胶囊按那句认是哪一种，不能跟着改。
+    private static func words(for error: Error) -> String? {
+        guard let error = error as? CloudAPIError else { return nil }
+        switch error.code {
+        case closed: return "邮箱注册暂未开放，请使用 Apple 账户登录"
+        case "invalid_request": return "输入信息有误，请检查后重新提交"
+        case "conflict": return "操作未完成，请重试"
+        case "email_delivery_failed": return nil
+        default: return error.statusCode >= 500 ? "服务暂时不可用，请稍后重试" : nil
+        }
+    }
+
+    /// 交上去了没有、成没成，手机这边不知道。根本没连上的、服务器明确回绝的都不算。
+    private static func isUnclear(_ error: Error) -> Bool {
+        if let error = error as? CloudAPIError { return error.statusCode >= 500 && error.code != closed }
+        guard let error = error as? URLError else { return true }
+        let neverSent: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost]
+        return !neverSent.contains(error.code)
+    }
+
+    /// 写进日志的那一句：只有状态和错误码，没有邮箱、验证码、密码。页面上不显示。
+    public static func trace(_ error: Error) -> String {
+        if let error = error as? CloudAPIError { return "\(error.statusCode) \(error.code)" }
+        if let error = error as? URLError { return "URLError \(error.code.rawValue)" }
+        return String(describing: type(of: error))
     }
 }
 

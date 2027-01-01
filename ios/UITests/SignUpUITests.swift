@@ -4,7 +4,7 @@ import XCTest
 /// 2027-01-01 起默认就是这一页，`-LTSignUp NO` 才是原来的。跳鼠在干什么看 debug.pet，震动看 debug.hand，登录成功的动画看 debug.arrive。
 final class SignUpUITests: XCTestCase {
     private static let right = "481926", wrong = "111111", typo = "anna@gmial.com", address = "anna@gmail.com"
-    private let isWrong = "验证码不对，或者已经过期", isSpent = "错了 5 次，这个验证码不能用了", isOffline = "网络断开，请重试"
+    private let isWrong = "验证码错误，请重新输入", isSpent = "错了 5 次，这个验证码不能用了", isOffline = "网络断开，请重试"
 
     private func part(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
@@ -73,8 +73,8 @@ final class SignUpUITests: XCTestCase {
         action.tap()
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        waitForLoginPage(app, email, limit: 20)
-        email.tap()
+        // 和 login2 一样的判法：工具说点不到就用手指真的点一下，进了邮箱页才往下走，不再点第二下。
+        if loginPageIsReady(app, email, limit: 20) { email.tap() }
         XCTAssertTrue(app.textFields[isOn ? "邮箱" : "邮箱或用户名"].waitForExistence(timeout: 10))
         wait("键盘弹出来") { app.keyboards.firstMatch.exists }
         wait("橙点落到尾巴上") { (self.part(app, "debug.pet").value as? String ?? "").contains(" 尾巴 ") }
@@ -104,9 +104,23 @@ final class SignUpUITests: XCTestCase {
         return board.frame.minY - key.frame.maxY
     }
 
+    /// 打完邮箱，等字真的进了框、「发送验证码」亮了再往下。字是键盘那边送过来的，机器忙、键盘第一次弹说明的时候会晚几秒，
+    /// 那时点下去键还是灰的，点了也没用（53065189356）。
+    private func fill(_ app: XCUIApplication, _ text: String) {
+        let email = app.textFields["邮箱"]
+        email.typeText(text)
+        wait("邮箱打进去了") { email.value as? String == text && app.buttons["发送验证码"].isEnabled }
+    }
+
+    /// 真的看得见：不在这一屏的说明挪到屏幕外面去了，元素树里还在，光看有没有会当成看得见（53065189356）。
+    private func isSeen(_ app: XCUIApplication, _ text: String) -> Bool {
+        let window = app.windows.firstMatch.frame
+        return app.staticTexts.matching(identifier: text).allElementsBoundByIndex.contains { $0.frame.intersects(window) }
+    }
+
     /// 填好邮箱，点「发送验证码」，等 6 格出来。
     private func send(_ app: XCUIApplication) {
-        app.textFields["邮箱"].typeText(Self.address)
+        fill(app, Self.address)
         app.buttons["发送验证码"].tap()
         onCode(app)
     }
@@ -161,6 +175,7 @@ final class SignUpUITests: XCTestCase {
         XCTAssertFalse(next.isEnabled, "空着不能点")
         XCTAssertTrue(app.buttons["用密码登录"].isHittable)
         email.typeText("anna")
+        wait("打进去了") { email.value as? String == "anna" }
         XCTAssertTrue(next.isEnabled, "有字就能点")
         XCTAssertFalse(app.staticTexts["这个邮箱不完整，检查一下"].exists, "还没点，不提前说")
         next.tap()
@@ -168,6 +183,7 @@ final class SignUpUITests: XCTestCase {
         shot(app, "signup-unfinished")
         XCTAssertNotEqual(mood(app), "耳朵掉了", "没写全不掉耳朵")
         email.typeText("@gmial.com")
+        wait("又打进去了") { email.value as? String == Self.typo }
         XCTAssertFalse(app.staticTexts["这个邮箱不完整，检查一下"].exists, "一改就收")
         let fix = app.buttons["是不是 \(Self.address)？"]
         XCTAssertTrue(fix.waitForExistence(timeout: 5))
@@ -178,11 +194,12 @@ final class SignUpUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists, "键盘还在")
         next.tap()
         onCode(app)
-        XCTAssertTrue(app.staticTexts["已发到 \(Self.address)"].exists)
+        XCTAssertTrue(isSeen(app, "已发到 \(Self.address)"))
         XCTAssertEqual(code(app).value as? String, "已填 0 位")
         XCTAssertFalse(app.buttons["重新发送"].exists, "还没到 60 秒")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '秒后可以重新发送'")).firstMatch.exists)
         code(app).typeText("48")
+        wait("打进去两位") { self.code(app).value as? String != "已填 0 位" && self.code(app).value as? String != "已填 1 位" }
         XCTAssertEqual(code(app).value as? String, "已填 2 位", "旁白只说填了几位")
         shot(app, "signup-code")
         code(app).typeText("1111")
@@ -192,6 +209,7 @@ final class SignUpUITests: XCTestCase {
         shot(app, "signup-wrong")
         XCTAssertEqual(Array(beats(app).dropFirst(before)), ["refused"], "只有不对那一下")
         code(app).typeText("4")
+        wait("又打了一位") { self.code(app).value as? String != "已填 6 位" }
         XCTAssertEqual(code(app).value as? String, "已填 1 位", "格子红着再填，先清空")
         XCTAssertFalse(app.staticTexts[isWrong].exists)
         code(app).typeText("81926")
@@ -309,7 +327,9 @@ final class SignUpUITests: XCTestCase {
         XCTAssertTrue(password.waitForExistence(timeout: 5), "看着的密码盖回去")
         shot(app, "signup-proof-wrong")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
+        // 先等框里真的少了一个字，再看那行收没收：刚按下去就看，字可能还没删，看到的是按之前的样子（53065189356）。
         password.typeText(XCUIKeyboardKey.delete.rawValue)
+        wait("删掉一个字") { (password.value as? String)?.count == "not-a-real-one".count - 1 }
         // 当场没收就记下来：之后几秒有没有自己收、框里的字变没变。记完照样算没过。
         let isStillWrong = app.staticTexts["密码不对"].exists
         if isStillWrong {
@@ -431,7 +451,7 @@ final class SignUpUITests: XCTestCase {
     func testNotSentStaysOnTheEmail() {
         for (way, reason) in [("offline", isOffline), ("limited", "尝试太频繁，请稍后再试"), ("busy", "验证码发送失败，请重试")] {
             let app = open(["-LTSend", way])
-            app.textFields["邮箱"].typeText(Self.address)
+            fill(app, Self.address)
             app.buttons["发送验证码"].tap()
             XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 15), way)
             XCTAssertTrue(isAt(app, "用邮箱继续"))
@@ -440,7 +460,7 @@ final class SignUpUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             XCTAssertFalse(isAt(app, "输入验证码"), "\(way)：没发出去就不去填验证码")
             XCTAssertFalse(code(app).exists && code(app).isHittable, way)
-            XCTAssertFalse(app.staticTexts["已发到 \(Self.address)"].exists, "\(way)：不能让人以为发出去了")
+            XCTAssertFalse(isSeen(app, "已发到 \(Self.address)"), "\(way)：不能让人以为发出去了")
             XCTAssertEqual(app.textFields["邮箱"].value as? String, Self.address, "\(way)：邮箱留着")
             XCTAssertTrue(app.buttons["发送验证码"].isEnabled)
             XCTAssertNotEqual(mood(app), "耳朵掉了")
@@ -450,13 +470,13 @@ final class SignUpUITests: XCTestCase {
     }
 
     /// 报错那句写得下：只占一行，左右不出屏，在邮箱框下面，没压着底下的键。
-    private func checkReason(_ app: XCUIApplication, _ reason: String, above key: XCUIElement) {
+    private func checkReason(_ app: XCUIApplication, _ reason: String, above key: XCUIElement, below box: XCUIElement? = nil) {
         let line = app.staticTexts[reason].frame, window = app.windows.firstMatch.frame
         print("SIGNUP 报错「\(reason)」 \(line) 屏 \(window.size) 底下的键 \(key.frame)")
         XCTAssertLessThan(line.height, 30, "\(reason)：只占一行")
         XCTAssertGreaterThanOrEqual(line.minX, 12, reason)
         XCTAssertLessThanOrEqual(line.maxX, window.maxX - 12, reason)
-        XCTAssertGreaterThanOrEqual(line.minY, app.textFields["邮箱"].frame.maxY - 0.5, reason)
+        XCTAssertGreaterThanOrEqual(line.minY, (box ?? app.textFields["邮箱"]).frame.maxY - 0.5, reason)
         XCTAssertLessThanOrEqual(line.maxY, key.frame.minY + 0.5, reason)
     }
 
@@ -464,12 +484,68 @@ final class SignUpUITests: XCTestCase {
     func testDeliveryFailureFitsWithLargeText() {
         let app = open(["-LTSend", "busy", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         let reason = "验证码发送失败，请重试"
-        app.textFields["邮箱"].typeText(Self.address)
+        fill(app, Self.address)
         app.buttons["发送验证码"].tap()
         XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 15))
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         checkReason(app, reason, above: app.buttons["用密码登录"])
         shot(app, "signup-not-sent-large-text")
+    }
+
+    /// 2027-01-01 Ralph 定的六句，真的一步一步走出来：每句都只占一行，不带英文码，不压着别的。
+    func testEveryReasonFits() { checkEveryReason() }
+
+    /// 系统大字体下也一样。小屏、大屏也跑这两条。
+    func testEveryReasonFitsWithLargeText() {
+        checkEveryReason(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"], "large-")
+    }
+
+    private func checkEveryReason(_ args: [String] = [], _ prefix: String = "") {
+        let busy = "服务暂时不可用，请稍后重试", closed = "邮箱注册暂未开放，请使用 Apple 账户登录", expired = "验证码已失效，请重新获取"
+        let app = open(["-LTSend", "internal,closed", "-LTConfirm", "http,closed,invalid,conflict,lost", "-LTAgain", "3"] + args)
+        let next = app.buttons["发送验证码"], retry = app.buttons["重试"], again = app.buttons["重新发送"]
+        func check(_ reason: String, _ name: String, above key: XCUIElement, below box: XCUIElement? = nil) {
+            XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 15), "\(name)：\(reason)")
+            XCTAssertTrue(key.waitForExistence(timeout: 10), "\(name)：底下的键在")
+            XCTAssertTrue(app.keyboards.firstMatch.exists, name)
+            checkReason(app, reason, above: key, below: box)
+            for code in ["internal_error", "http_502", "not_enabled", "invalid_request", "conflict", "invalid_email_code"] {
+                XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", code)).firstMatch.exists, "\(name)：\(code) 不露出来")
+            }
+            shot(app, "signup-reason-\(prefix)\(name)")
+        }
+        fill(app, Self.address)
+        next.tap()
+        check(busy, "send-busy", above: app.buttons["用密码登录"])
+        next.tap()
+        check(closed, "send-closed", above: app.buttons["用密码登录"])
+        next.tap()
+        onCode(app)
+        let box = code(app)
+        box.typeText(Self.right)
+        check(busy, "busy", above: retry, below: box)
+        retry.tap()
+        check(closed, "closed", above: again, below: box)
+        XCTAssertFalse(retry.exists, "没开放，再交一次没用")
+        box.typeText(Self.right)
+        check("输入信息有误，请检查后重新提交", "invalid", above: again, below: box)
+        XCTAssertFalse(retry.exists, "要改了才能再交")
+        box.typeText(Self.right)
+        check("操作未完成，请重试", "conflict", above: retry, below: box)
+        // 服务器收下了，回应丢在路上：再交同一个，它已经不认了。
+        retry.tap()
+        XCTAssertTrue(app.staticTexts[isOffline].waitForExistence(timeout: 15))
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        retry.tap()
+        check(expired, "expired", above: again, below: box)
+        XCTAssertFalse(retry.exists, "再交同一个没用，只能重新发送")
+        again.tap()
+        wait("重新发到了") { self.isSeen(app, "已发到 \(Self.address)") && box.value as? String == "已填 0 位" }
+        box.typeText(Self.wrong)
+        check(isWrong, "wrong", above: again, below: box)
+        XCTAssertFalse(app.staticTexts[expired].exists)
+        box.typeText(Self.right)
+        isHome(app)
     }
 
     // MARK: 位置
@@ -507,7 +583,7 @@ final class SignUpUITests: XCTestCase {
             shot(app, "signup-whole-\(prefix)\(name)")
         }
         let send = app.buttons["发送验证码"]
-        app.textFields["邮箱"].typeText(Self.typo)
+        fill(app, Self.typo)
         check("填邮箱", [app.textFields["邮箱"], app.buttons["是不是 \(Self.address)？"], app.buttons["用密码登录"], send])
         app.buttons["用密码登录"].tap()
         XCTAssertTrue(app.textFields["邮箱或用户名"].waitForExistence(timeout: 5))

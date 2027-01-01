@@ -57,8 +57,8 @@ final class JerboaUITests: XCTestCase {
     private func open(_ app: XCUIApplication) {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        waitForLoginPage(app, email, limit: 20)
-        email.tap()
+        // 和 login2 一样的判法：工具说点不到就用手指真的点一下，进了邮箱页才往下走，不再点第二下。
+        if loginPageIsReady(app, email, limit: 20) { email.tap() }
         XCTAssertTrue(app.textFields[page == .old ? "邮箱或用户名" : "邮箱"].waitForExistence(timeout: 10))
         waitForKeyboard(app)
         wait("橙点落到尾巴上") { self.pet(app).ball == "尾巴" }
@@ -85,6 +85,33 @@ final class JerboaUITests: XCTestCase {
         hidden(app).typeText("not-a-real-one")
     }
 
+    /// 打字框有多高，量屏幕上的像素：正中那一竖条里，上边线和下边线的中点隔多远。
+    /// 不用测试工具报的高度：它偶尔把 1.1 点的边线也算进去，报成 53.1，画面其实一个像素都没变（53065189356）。
+    private func drawnHeight(_ app: XCUIApplication, _ box: XCUIElement) -> CGFloat {
+        let image = app.screenshot().image, scale = image.scale, frame = box.frame
+        let strip = CGRect(x: (frame.midX * scale).rounded(), y: ((frame.minY - 4) * scale).rounded(), width: 1, height: ((frame.height + 8) * scale).rounded())
+        guard let part = image.cgImage?.cropping(to: strip), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 0 }
+        let height = part.height
+        var bytes = [UInt8](repeating: 0, count: height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: height))
+        }
+        let rows: [[Int]] = (0..<height).map { row in (0..<3).map { Int(bytes[row * 4 + $0]) } }
+        var count: [[Int]: Int] = [:]
+        for row in rows { count[row, default: 0] += 1 }
+        guard let ground = count.max(by: { $0.value < $1.value })?.key else { return 0 }
+        var lines: [(first: Int, last: Int)] = []
+        for (index, row) in rows.enumerated() {
+            let gap: Int = zip(row, ground).map { abs($0 - $1) }.reduce(0, +)
+            guard gap > 24 else { continue }
+            if let end = lines.last, end.last == index - 1 { lines[lines.count - 1].last = index } else { lines.append((index, index)) }
+        }
+        guard let top = lines.first, let bottom = lines.last else { return 0 }
+        return CGFloat(bottom.first + bottom.last - top.first - top.last) / 2 / scale
+    }
+
     /// 键盘弹着：返回键、两格、「登录」都完整，都点得到，谁也没压着谁。三种大小的手机都跑这一条。
     private func checkWhole(_ app: XCUIApplication, _ name: String) {
         let keyboard = app.keyboards.firstMatch.frame, window = app.windows.firstMatch.frame
@@ -102,7 +129,12 @@ final class JerboaUITests: XCTestCase {
         for (above, below) in zip(all, all.dropFirst()) {
             XCTAssertLessThanOrEqual(above.frame.maxY, below.frame.minY + 0.5, "\(name)：\(above.label)和\(below.label)没有叠在一起")
         }
-        for part in [account, password, key] { XCTAssertEqual(part.frame.height, 52, accuracy: 1, "\(name)：\(part.label)没被压扁") }
+        XCTAssertEqual(key.frame.height, 52, accuracy: 1, "\(name)：\(key.label)没被压扁")
+        for part in [account, password] {
+            let height = drawnHeight(app, part)
+            print("PET \(name)：\(part.label)画出来高 \(height)，工具说 \(part.frame.height)")
+            XCTAssertEqual(height, 52, accuracy: 1, "\(name)：\(part.label)没被压扁")
+        }
         if page == .old {
             XCTAssertTrue(app.staticTexts["用邮箱登录"].isHittable, "\(name)：标题看得见")
         } else {

@@ -12,6 +12,8 @@ import LiveTransCore
 /// `busy`：服务器忙（邮箱和 Apple 都是）；`fail` 用 Apple 时是验证没通过。
 /// `-LTSignUp YES`：打开注册页甲（`EmailSignUpSwitch`）。发验证码：`-LTLogin` 照上面的，`-LTSend busy|limited|offline|slow` 只管发这一步；`-LTAgain 3` 过几秒能重新发送，不写是 60。
 /// 对的验证码是 `481926`，别的都不对；错满 5 次、用过一次就没了。`-LTOldAccount YES`：这个邮箱以前用密码注册过，要补密码 `hello777`。
+/// `-LTSend`、`-LTConfirm` 还可以写几样用逗号隔开的，一次用一样，用完了照常：`internal`、`http`、`closed`、`invalid`、`conflict` 是服务器回的错；
+/// `lost` 是收下了、验证码也用掉了，回应丢在路上。
 /// `-LTDrops 2`：交验证码时头两次断网。`-LTConfirm slow`：过 `-LTSlow` 秒才回。
 /// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
@@ -32,6 +34,31 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     /// 还能用的验证码试了几次；nil 是没发过、用掉了、试满了。
     private var tries: Int?
     private var drops = 0
+    /// `-LTSend`、`-LTConfirm` 用到第几样了。
+    private var turns: [String: Int] = [:]
+
+    /// 这一次轮到哪一样；用完了、写的不是这几样就是 nil。
+    private func turn(_ name: String) -> String? {
+        let list = (Self.argument(name) ?? "").split(separator: ",").map(String.init)
+        return lock.withLock {
+            let number = turns[name, default: 0]
+            guard number < list.count else { return nil }
+            turns[name] = number + 1
+            return list[number]
+        }
+    }
+
+    private static func failure(_ name: String?) -> (Int, [String: Any])? {
+        switch name {
+        case "internal": return (500, ["error": "internal_error"])
+        // 前面的代理回的，不是我们的格式。
+        case "http": return (502, [:])
+        case "closed": return (503, ["error": "email_sign_in_not_enabled"])
+        case "invalid": return (400, ["error": "invalid_request"])
+        case "conflict": return (409, ["error": "conflict"])
+        default: return nil
+        }
+    }
 
     static func argument(_ name: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
@@ -128,11 +155,20 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
             }
             if isDropped { throw URLError(.networkConnectionLost) }
         }
+        let step = url.path.hasSuffix("auth/email-codes") ? turn("-LTSend") : url.path.hasSuffix("auth/email-codes/confirm") ? turn("-LTConfirm") : nil
+        if let failure = Self.failure(step) { return try Self.reply(url, failure) }
+        if step == "lost" {
+            _ = confirm(request.httpBody)
+            throw URLError(.networkConnectionLost)
+        }
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
         let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
-        let (status, body) = answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther, sent: request.httpBody)
-        return (try JSONSerialization.data(withJSONObject: body),
-                HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        return try Self.reply(url, answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther, sent: request.httpBody))
+    }
+
+    private static func reply(_ url: URL, _ answer: (Int, [String: Any])) throws -> (Data, HTTPURLResponse) {
+        (try JSONSerialization.data(withJSONObject: answer.1),
+         HTTPURLResponse(url: url, statusCode: answer.0, httpVersion: nil, headerFields: nil)!)
     }
 
     /// 验证码那一步，和后端的次序一样：先记一次，再比；要补密码的那次还回来，密码不对的算。

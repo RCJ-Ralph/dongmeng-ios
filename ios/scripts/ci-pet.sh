@@ -54,7 +54,7 @@ want=0
 case "$PART" in
 login) want=17; run login "$U" EmailArrivalUITests;;
 pet) want=18; run pet "$U" JerboaUITests;;
-signup) want=18; run signup "$U" SignUpUITests;;
+signup) want=20; run signup "$U" SignUpUITests;;
 solo|switch)
   # InteractionTests 拍图靠脚本在旁边代拍，和 ci-uitest.sh 的 watch_shots 一样；52920594901 漏了这个，第一张就等满 120 秒。
   q=screenshots/.requests-0; mkdir -p "$q"; rm -f "$q/stop"
@@ -77,13 +77,13 @@ late2|login2)  # 代替 late、login：只有「回到登录页」换成手指�
   if [ "$PART" = late2 ]; then want=1; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
   echo "== 工具说点不到、改用手指点的一共 $(grep -cE "^PAGE .*工具说点不到(；|（)" results/test.log) 次" >> results/test.log;;
 finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那一刻，手指点不点得动；只查原因，不进 13 份
-se|max) want=6; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
+se|max) want=8; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
   v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
   xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null; quiet
   run "$PART" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText \
     JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole SignUpUITests/testEveryStepStaysWholeWithLargeText \
-    SignUpUITests/testDeliveryFailureFitsWithLargeText;;
+    SignUpUITests/testDeliveryFailureFitsWithLargeText SignUpUITests/testEveryReasonFits SignUpUITests/testEveryReasonFitsWithLargeText;;
 esac
 # 先打印结果，再打印现场：52886402065 里 pet、signup、max 的日志在现场那一段就断了，后面的结果一行都没有。另存一份跟着截图走。
 { grep -hE "^== |^ECHO|^PET|^PAGE|^SIGNUP|^FELT|^ARRIVE|^KEYS|^等了|秒时：|^手指真的|Test Case.*(passed|failed)|error: -|Executed" results/test.log | cut -c1-1500
