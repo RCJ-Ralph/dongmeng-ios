@@ -908,10 +908,10 @@ final class InteractionTests: XCTestCase {
         save(app, "project-rename.png")
     }
 
-    /// 登录：键盘上的「下一项」到密码；键盘弹着也点得到登录键。
+    /// 登录（原来的邮箱页，`-LTScreen email` 直接画它）：键盘上的「下一项」到密码；键盘弹着也点得到登录键。现在的页面在 `SignUpUITests`。
     func testEmailLoginReturnKeyMovesToPassword() {
         let app = XCUIApplication()
-        app.launchArguments = ["-LTScreen", "email", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-LTScreen", "email", "-LTSignUp", "NO", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let identifier = app.textFields.firstMatch
         XCTAssertTrue(identifier.waitForExistence(timeout: 8))
@@ -2519,7 +2519,7 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["welcome.phrase"].label, "听懂每个人")
 
         email.tap()
-        XCTAssertTrue(app.staticTexts["用邮箱登录"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["用邮箱继续"].waitForExistence(timeout: 4))
         app.buttons["返回"].firstMatch.tap()
         XCTAssertTrue(apple.waitForExistence(timeout: 4))
         awaits(for: NSPredicate { _, _ in apple.isHittable }, evaluatedWith: nil)
@@ -3718,13 +3718,10 @@ final class InteractionTests: XCTestCase {
         let email = app.buttons["通过邮箱继续"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
         waitFor("登录页能点", timeout: 20) { email.isHittable }
-        email.tap()
-        let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
-        name.tap()
-        name.typeText("tester")
-        password.tap()
-        password.typeText("not-a-real-one\n")
+        openEmailPage(app)
+        app.textFields["邮箱"].tap()
+        app.textFields["邮箱"].typeText("tester@example.com")
+        signInByCode(app)
         // 系统可能问要不要存密码。
         for place in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
             for title in ["以后", "Not Now"] where place.buttons[title].exists { place.buttons[title].tap() }

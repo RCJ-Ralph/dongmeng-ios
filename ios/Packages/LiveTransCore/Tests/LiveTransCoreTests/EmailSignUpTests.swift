@@ -4,6 +4,8 @@ import XCTest
 /// 注册页甲（小样二，2026-12-31 Jason 定）走到哪、什么时候能重发、错几次、什么时候回到哪。
 final class EmailSignUpTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000_000)
+    private let late = "登录响应超时，请重试"
+    private let undelivered = CloudAPIError(statusCode: 503, code: "email_delivery_failed").userMessage
     private func error(_ status: Int, _ code: String) -> CloudAPIError { CloudAPIError(statusCode: status, code: code) }
 
     /// 发出去了，正在填验证码。
@@ -181,10 +183,167 @@ final class EmailSignUpTests: XCTestCase {
     func testResendFails() {
         var all = filling("12")
         XCTAssertNotNil(all.resend(at: start + 60))
-        all.notSent(to: "anna@gmail.com", URLError(.timedOut), saying: "")
+        var slow = all
+        all.notSent(to: "anna@gmail.com", URLError(.notConnectedToInternet), saying: "")
         XCTAssertEqual(all.problem, .offline)
+        slow.notSent(to: "anna@gmail.com", URLError(.timedOut), saying: late)
+        XCTAssertEqual(slow.problem, .said(late, canRetry: true))
+        for var one in [all, slow] {
+            XCTAssertFalse(one.canRetry, "没有码可以重交")
+            XCTAssertEqual(one.line(secondsLeft: one.secondsLeft(at: start + 61)), .resend, "马上可以再点")
+            // 服务器可能根本没收到，旧的那个也许还能用：一打字照旧收起来，照旧能交。
+            XCTAssertEqual(one.enter("123456"), .filled(from: 0))
+            XCTAssertNil(one.shown)
+            XCTAssertNotNil(one.submit())
+        }
+    }
+
+    /// 服务器一直不回和没网分开说，每一步都是；都能再试。
+    func testTimeoutIsNotOffline() {
+        let slow = EmailSignUp.Problem.said(late, canRetry: true)
+        var sending = EmailSignUp()
+        sending.type(email: "anna@gmail.com")
+        _ = sending.send(at: start)
+        sending.notSent(to: "anna@gmail.com", URLError(.timedOut), saying: late)
+        XCTAssertEqual(sending.problem, slow, "发验证码")
+        XCTAssertEqual(sending.send(at: start + 1), .ask("anna@gmail.com"))
+
+        var code = filling("123456")
+        _ = code.submit()
+        XCTAssertEqual(code.refused(URLError(.timedOut), saying: late), .other)
+        XCTAssertEqual(code.problem, slow, "交验证码")
+        XCTAssertTrue(code.canRetry)
+        XCTAssertEqual(code.tries, 0, "不算错")
+        XCTAssertEqual(code.submit()?.code, "123456")
+
+        var proof = proving()
+        _ = proof.submit(password: "pw")
+        XCTAssertEqual(proof.refused(URLError(.timedOut), saying: late), .other)
+        XCTAssertEqual(proof.step, .proof)
+        XCTAssertEqual(proof.problem, slow, "补密码")
+        XCTAssertNotNil(proof.submit(password: "pw"))
+
+        for error in [URLError(.notConnectedToInternet), URLError(.networkConnectionLost), URLError(.cannotConnectToHost)] {
+            var all = filling("123456")
+            _ = all.submit()
+            _ = all.refused(error, saying: "x")
+            XCTAssertEqual(all.problem, .offline)
+        }
+    }
+
+    /// 服务器发信没成（503 email_delivery_failed）：不算发出去，留在填邮箱那屏，马上能再点，再点是真的再发。
+    func testNotDelivered() {
+        var all = EmailSignUp()
+        all.type(email: "anna@gmail.com")
+        XCTAssertEqual(all.send(at: start), .ask("anna@gmail.com"))
+        let failure = error(503, "email_delivery_failed")
+        all.notSent(to: "anna@gmail.com", failure, saying: failure.userMessage)
+        XCTAssertEqual(all.step, .email)
+        XCTAssertNil(all.sentTo, "没有「已发到」")
+        XCTAssertNil(all.resendAt)
+        XCTAssertFalse(all.isBusy)
+        XCTAssertEqual(all.problem, .said("验证码发送失败，请重试", canRetry: true))
+        XCTAssertEqual(all.send(at: start + 1), .ask("anna@gmail.com"))
+    }
+
+    /// 重新发送时服务器发信没成：旧的那个服务器已经作废。打字、填错、没网、再发一次又没成，都不能再说「已发到」，
+    /// 也一直能重新发送，直到真的发成功。
+    func testResendNotDelivered() {
+        var all = filling("12")
+        XCTAssertNotNil(all.resend(at: start + 60))
+        all.notSent(to: "anna@gmail.com", error(503, "email_delivery_failed"), saying: undelivered)
+        XCTAssertEqual(all.step, .code)
+        XCTAssertEqual(all.problem, .said(undelivered, canRetry: true))
         XCTAssertFalse(all.canRetry, "没有码可以重交")
         XCTAssertEqual(all.line(secondsLeft: all.secondsLeft(at: start + 61)), .resend, "马上可以再点")
+        let reason = EmailSignUp.Problem.said(undelivered, canRetry: true)
+        func check(_ name: String, at seconds: Double) {
+            XCTAssertEqual(all.shown, reason, name)
+            XCTAssertEqual(all.line(secondsLeft: all.secondsLeft(at: start + seconds)), .resend, name)
+        }
+        check("刚没发出去", at: 61)
+        XCTAssertEqual(all.enter("1"), .typed)
+        XCTAssertEqual(all.enter("12"), .typed)
+        XCTAssertEqual(all.code, "12", "还能接着打")
+        check("打字", at: 61)
+        refuse(&all, 1)
+        XCTAssertEqual(all.problem, .wrong, "格子照样红")
+        check("填了旧的", at: 62)
+        _ = all.enter("")
+        _ = all.enter("123456")
+        XCTAssertNotNil(all.submit())
+        XCTAssertEqual(all.shown, reason, "正在登录")
+        _ = all.refused(URLError(.notConnectedToInternet), saying: "")
+        XCTAssertEqual(all.shown, .offline)
+        XCTAssertFalse(all.canRetry, "作废的再交一次没用")
+        XCTAssertEqual(all.line(secondsLeft: 0), .resend)
+        _ = all.enter("7")
+        check("没网以后再打字", at: 62)
+
+        XCTAssertEqual(all.resend(at: start + 62), "anna@gmail.com")
+        XCTAssertEqual(all.shown, reason, "正在再发，还没发成功")
+        XCTAssertNil(all.problem)
+        all.notSent(to: "anna@gmail.com", error(503, "email_delivery_failed"), saying: undelivered)
+        XCTAssertEqual(all.problem, reason, "又没成")
+        check("又没成", at: 63)
+
+        // 正在再发时退回去，再点「发送验证码」又回到这一屏。
+        XCTAssertEqual(all.resend(at: start + 64), "anna@gmail.com")
+        XCTAssertTrue(all.back())
+        XCTAssertNil(all.shown, "填邮箱那屏不提")
+        XCTAssertEqual(all.send(at: start + 65), .turn)
+        XCTAssertEqual(all.shown, reason)
+
+        all.sent(to: "anna@gmail.com", resendAfter: 60, at: start + 66)
+        XCTAssertNil(all.shown, "真的发成功了")
+        XCTAssertEqual(all.tries, 0)
+        XCTAssertEqual(all.line(secondsLeft: all.secondsLeft(at: start + 66)), .wait(60))
+        _ = all.enter("654321")
+        _ = all.submit()
+        _ = all.refused(URLError(.notConnectedToInternet), saying: "")
+        XCTAssertTrue(all.canRetry, "新的那个照旧能重试")
+    }
+
+    /// 重新发送还没回话，旧的已经交上去了：不打断，登不进去再说没发出去。
+    func testNotDeliveredWhileSigningIn() {
+        var all = filling()
+        XCTAssertNotNil(all.resend(at: start + 60))
+        _ = all.enter("123456")
+        XCTAssertNotNil(all.submit())
+        all.notSent(to: "anna@gmail.com", error(503, "email_delivery_failed"), saying: undelivered)
+        XCTAssertTrue(all.isBusy)
+        XCTAssertEqual(all.refused(error(400, "invalid_email_code"), saying: ""), .wrong)
+        XCTAssertEqual(all.shown, .said(undelivered, canRetry: true))
+        XCTAssertEqual(all.line(secondsLeft: all.secondsLeft(at: start + 61)), .resend)
+    }
+
+    /// 只认 email_delivery_failed：别的 503、太频繁时，旧的那个还能用，照旧一打字就收。
+    func testOnlyDeliveryFailureDropsTheCode() {
+        for failure in [error(503, "service_unavailable"), error(503, "email_sign_in_not_enabled"), error(429, "rate_limited")] {
+            var all = filling()
+            XCTAssertNotNil(all.resend(at: start + 60))
+            all.notSent(to: "anna@gmail.com", failure, saying: "x")
+            XCTAssertEqual(all.shown, .said("x", canRetry: true))
+            _ = all.enter("1")
+            XCTAssertNil(all.shown, failure.code)
+        }
+    }
+
+    /// 码过了 10 分钟才填：服务器和填错回的是同一个，说「不对，或者已经过期」；重新发一个就能接着填、接着交。
+    func testExpiredCode() {
+        var all = filling("123456")
+        let late = start + 601
+        XCTAssertNotNil(all.submit())
+        XCTAssertEqual(all.refused(error(400, "invalid_email_code"), saying: ""), .wrong)
+        XCTAssertEqual(all.step, .code)
+        XCTAssertEqual(all.problem, .wrong)
+        XCTAssertFalse(all.canRetry, "过期的码再交一次没用")
+        XCTAssertEqual(all.line(secondsLeft: all.secondsLeft(at: late)), .resend)
+        XCTAssertEqual(all.resend(at: late), "anna@gmail.com")
+        XCTAssertEqual(all.code, "")
+        all.sent(to: "anna@gmail.com", resendAfter: 60, at: late + 1)
+        XCTAssertEqual(all.enter("654321"), .filled(from: 0))
+        XCTAssertEqual(all.submit(), EmailSignUp.Ask(email: "anna@gmail.com", code: "654321", password: nil))
     }
 
     /// 点了「重新发送」就退回去改邮箱：晚到的那次结果不把人带走，也不算到新邮箱头上。
@@ -321,7 +480,10 @@ final class EmailSignUpTests: XCTestCase {
         all.type(email: "anna")
         XCTAssertNil(all.problem)
         XCTAssertEqual(all.signIn(password: "pw"), "anna", "用户名也行")
-        XCTAssertEqual(all.refused(URLError(.timedOut), saying: ""), .other)
+        XCTAssertEqual(all.refused(URLError(.timedOut), saying: late), .other)
+        XCTAssertEqual(all.problem, .said(late, canRetry: true), "超时不说成没网")
+        XCTAssertEqual(all.signIn(password: "pw"), "anna")
+        XCTAssertEqual(all.refused(URLError(.notConnectedToInternet), saying: "x"), .other)
         XCTAssertEqual(all.problem, .offline)
         XCTAssertTrue(all.back())
         XCTAssertEqual(all.step, .email)

@@ -42,8 +42,9 @@ public struct EmailSignUp: Equatable, Sendable {
         case unfinished
         /// 验证码不对；补密码那一屏是密码不对。
         case wrong
+        /// 没网、断线。服务器一直不回的不算，那是 `said`，和没网分开说。
         case offline
-        /// 服务器说的别的（账户停用、太频繁、服务忙），照现有的那几句写。
+        /// 别的（超时、账户停用、太频繁、服务忙），照现有的那几句写。
         case said(String, canRetry: Bool)
     }
 
@@ -58,6 +59,13 @@ public struct EmailSignUp: Equatable, Sendable {
     public private(set) var isBusy = false
     public private(set) var isResending = false
     public private(set) var problem: Problem?
+    /// 重新发送时服务器说信没发出去：它已经把旧的那个验证码作废了。记着这句，直到真的发成功。
+    private var undelivered: Problem?
+    /// 该写出来的那一句。旧验证码作废以后，填验证码那屏不打字、打字、填错都还是「没发出去」那句，不能再说「已发到」。
+    public var shown: Problem? {
+        guard step == .code, let undelivered, problem == nil || problem == .wrong else { return problem }
+        return undelivered
+    }
     /// 这个验证码错了几次，密码不对也算。
     public private(set) var tries = 0
     /// 验证码发到了哪。
@@ -72,9 +80,9 @@ public struct EmailSignUp: Equatable, Sendable {
 
     public var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var isSpent: Bool { tries >= Self.limit }
-    /// 没交上去的那个验证码可以原样再交一次。
+    /// 没交上去的那个验证码可以原样再交一次。已经作废的不行，只能重新发送。
     public var canRetry: Bool {
-        guard step == .code, !isBusy, code.count == Self.length, !isSpent else { return false }
+        guard step == .code, undelivered == nil, !isBusy, code.count == Self.length, !isSpent else { return false }
         switch problem {
         case .offline, .said(_, canRetry: true): return true
         default: return false
@@ -125,6 +133,7 @@ public struct EmailSignUp: Equatable, Sendable {
         let isAwaited = address == asked
         guard isAwaited || address == sentTo else { return }
         sentTo = address
+        undelivered = nil
         tries = 0
         wait = Double(max(0, seconds))
         resendAt = now.addingTimeInterval(wait)
@@ -142,6 +151,8 @@ public struct EmailSignUp: Equatable, Sendable {
     public mutating func notSent(to address: String, _ error: Error, saying message: String) {
         // 服务器看得更严：我们觉得写全了，它不认。
         let reason = (error as? CloudAPIError)?.statusCode == 400 ? Problem.unfinished : Self.problem(error, message)
+        // 只认这一个码：没网、超时的时候服务器可能根本没收到，旧的那个也许还能用。
+        if address == sentTo, (error as? CloudAPIError)?.code == "email_delivery_failed" { undelivered = reason }
         if address == asked {
             asked = nil
             isBusy = false
@@ -310,13 +321,14 @@ public struct EmailSignUp: Equatable, Sendable {
 
     private mutating func forgetCode() {
         sentTo = nil
+        undelivered = nil
         isResending = false
         resendAt = nil
         tries = 0
     }
 
     private static func problem(_ error: Error, _ message: String) -> Problem {
-        if error is URLError { return .offline }
+        if let error = error as? URLError, error.code != .timedOut { return .offline }
         guard let error = error as? CloudAPIError else { return .said(message, canRetry: true) }
         return .said(message, canRetry: CloudAPIError.isBusyOrOffline(error))
     }

@@ -336,7 +336,7 @@ import LiveTransCore
     static let offline = "网络断开，请重试"
 
     var message: String? {
-        switch flow.problem {
+        switch flow.shown {
         case nil: nil
         case .unfinished: "这个邮箱不完整，检查一下"
         case .offline: Self.offline
