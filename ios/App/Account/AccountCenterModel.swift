@@ -43,10 +43,20 @@ final class AccountCenterModel: ObservableObject, Identifiable {
     /// 首页：用户、权益卡。
     func refresh() async {
         guard let api else { return }
+        // 一起问：前一个卡住，不耽误后一个。
+        async let who: Void = refreshUser(api)
+        async let plan: Void = refreshPlan(api)
+        _ = await (who, plan)
+    }
+
+    private func refreshUser(_ api: CloudAPIClient) async {
         if user.value == nil { user = .loading }
-        if overview.value == nil { overview = .loading }
         let me = await Self.fetch { try await api.me() }
         user = Self.settle(user, me)
+    }
+
+    private func refreshPlan(_ api: CloudAPIClient) async {
+        if overview.value == nil { overview = .loading }
         overviewAsked += 1
         let ticket = overviewAsked
         if quota.value == nil { quota = .loading }

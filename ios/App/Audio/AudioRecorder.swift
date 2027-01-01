@@ -75,6 +75,13 @@ struct RecordingFiles: Sendable {
         }
     }
 
+    private static let half = ".part.m4a"
+
+    /// 上次压到一半、拼到一半 App 就关了，留下的半截文件：没有别处会用它，原来的声音都还在。
+    func removeHalves() {
+        for url in contents where url.lastPathComponent.hasSuffix(Self.half) { try? FileManager.default.removeItem(at: url) }
+    }
+
     private enum EncodeError: Error { case unreadable }
 
     /// 压成 m4a。失败时 `.pcm` 原样留着，下次打开 App 再压。
@@ -92,7 +99,7 @@ struct RecordingFiles: Sendable {
 
     /// 先写到旁边，确认能读再换上：中途出错，原来的文件还在。
     private func replace(_ fileName: String, by write: (URL) throws -> Void) throws {
-        let part = folder.appendingPathComponent(fileName + ".part.m4a")
+        let part = folder.appendingPathComponent(fileName + Self.half)
         try? FileManager.default.removeItem(at: part)
         do {
             try write(part)

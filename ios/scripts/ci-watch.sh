@@ -28,6 +28,21 @@ settle() {
   echo "等电脑稳下来用了 $((SECONDS - t0)) 秒，$(sysctl -n vm.loadavg)"
 }
 
+# 模拟器刚开起来那几分钟，后台一堆活挤在一起。52886402065 里开完马上就测的几份，开测时 1 分钟负载 247 到 408，
+# login 17 条一条都没连上，pet、signup 的头一两条 60 秒没连上；同一轮 extras 开完等稳了才测，开测时 61，12 条全过。
+# 所以开完模拟器再等到负载连着 30 秒低于 80。只是晚一点开始，测试里的等待时间和判断一个没动。
+# 最多等 25 分钟：52968126800 的 voice 等满 10 分钟时负载还有 262，照样开测，App 的进程一直没起来；那台 13:48 才低于 80，要等 16 分钟。
+quiet() {
+  local t0=$SECONDS calm=0 now
+  while [ $((SECONDS - t0)) -lt 1500 ]; do
+    now=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+    if [ "${now:-999}" -lt 80 ]; then calm=$((calm + 1)); else calm=0; fi
+    [ $calm -ge 6 ] && break
+    sleep 5
+  done
+  echo "开完模拟器又等了 $((SECONDS - t0)) 秒，$(sysctl -n vm.loadavg)"
+}
+
 watch_hang() {
   ( n=0; seen=0
     while [ ! -f results/watch-stop ] && [ $n -lt 4 ]; do
@@ -46,11 +61,31 @@ watch_hang() {
       sleep 0.5
     done ) &
   HANG_PID=$!
+  # 三、模拟器整个停住（52713243079 的界面 3/4：外面的截图命令 50 分钟没返回，一直等到两小时上限，后面的证据全没了）。
+  # 日志 LT_FROZEN 秒没多一个字就记下现场、停掉测试。照样算没过，不重跑。单条测试最长的也远不到这么久。
+  ( set +e; last=-1; since=$SECONDS
+    while [ ! -f results/watch-stop ]; do
+      sleep 5; size=$(cat "$1" 2>/dev/null | wc -c | tr -d ' ' || true)
+      [ "$size" != "$last" ] && { last=$size; since=$SECONDS; continue; }
+      [ $((SECONDS - since)) -ge "${LT_FROZEN:-900}" ] || continue
+      { date -u +%T; echo "日志 $((SECONDS - since)) 秒没动静"; tail -5 "$1"; sysctl -n vm.loadavg; ps -Ao pid,etime,pcpu,state,command | grep -E "simctl|xcodebuild|LiveTrans|SpringBoard|backboardd|SimRender|SimMetal" | grep -v grep | cut -c1-160; } > results/frozen.txt 2>&1
+      # App 的进程起没起来、模拟器自己记了什么。只放进加密的结果包，不打印。
+      { pgrep -x LiveTrans > /dev/null && echo "App 的进程在" || echo "没有 App 的进程"; ps -Ao pid,ppid,etime,pcpu,state,comm -r | head -40 | cut -c1-160
+        for l in "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$HOME"/Library/Logs/CoreSimulator/*/system.log; do [ -f "$l" ] && { echo "== ${l#$HOME/}"; tail -400 "$l" | cut -c1-400; }; done; } > results/frozen-sim.txt 2>&1
+      for n in SpringBoard backboardd LiveTrans SimRenderServer; do p=$(pgrep -x "$n" | tail -1 || true); [ -n "$p" ] || continue
+        sample "$p" 3 20 -mayDie -file "results/frozen-$n.sample" > /dev/null 2>&1 & k=$!; for _ in $(seq 1 60); do kill -0 $k 2>/dev/null || break; sleep 1; done; kill -9 $k 2>/dev/null || true; done
+      pkill -INT -x xcodebuild || true
+      for _ in $(seq 1 24); do pgrep -x xcodebuild > /dev/null || break; sleep 5; done
+      pkill -KILL -x xcodebuild || true; pkill -KILL -f "simctl io" || true
+      break
+    done ) &
+  FROZEN_PID=$!
 }
 
 watch_end() {
   touch results/watch-stop
-  wait "$BEAT_PID" "$LOAD_PID" ${HANG_PID:-} 2>/dev/null || true
+  wait "$BEAT_PID" "$LOAD_PID" ${HANG_PID:-} ${FROZEN_PID:-} 2>/dev/null || true
+  if [ -f results/frozen.txt ]; then echo "== 模拟器停住了，测试是看守停掉的"; cat results/frozen.txt; fi
   echo "== 电脑停过"; grep '^停' "$BEAT" | cut -d' ' -f3- || true
   for f in results/stuck-*.txt; do [ -e "$f" ] || continue
     echo "== $f"; sed -n 1,45p "$f"

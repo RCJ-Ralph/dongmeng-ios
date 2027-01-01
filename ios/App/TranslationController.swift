@@ -138,6 +138,9 @@ final class TranslationController: ObservableObject {
     /// 单向翻译断线以后自己接回来，见 `reconnect()`。
     /// 这次连上翻译服务的时间；断着时是 nil。
     private var linkedAt: Date?
+    /// 只在「正在连接」时看着有没有切走。
+    private var leavingObservers: [NSObjectProtocol] = []
+    private var connectsOnReturn = false
     /// 正在接的那条新连接。
     private var linking: URLSessionWebSocketTask?
     /// 刚接上、正在补发的那条连接；补完是 nil。
@@ -885,6 +888,11 @@ final class TranslationController: ObservableObject {
         transcript.beginSession()
         soloLanguages = (source, target)
         startRetry = TurnRetry()
+        watchLeaving()
+        await connect(attempt)
+    }
+
+    private func connect(_ attempt: Int) async {
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
@@ -895,6 +903,49 @@ final class TranslationController: ObservableObject {
         guard attempt == self.attempt else { return }
         limitConnecting()
         await openFirst(attempt)
+    }
+
+    /// 还在「正在连接」就切走了：系统不让在后台开始收音，连上也开不了话筒。先停下这一次，回来再从头连。
+    private func watchLeaving() {
+        stopWatchingLeaving()
+        let center = NotificationCenter.default
+        leavingObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.leftWhileConnecting() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.returnedWhileConnecting() }
+            },
+        ]
+    }
+
+    private func stopWatchingLeaving() {
+        leavingObservers.forEach(NotificationCenter.default.removeObserver)
+        leavingObservers = []
+        connectsOnReturn = false
+    }
+
+    private func leftWhileConnecting() {
+        guard phase == .connecting, !connectsOnReturn else { return }
+        connectsOnReturn = true
+        // 正在等的那几步回来后看到号变了，就不会再接着连。
+        attempt += 1
+        connectLimit?.cancel()
+        connectLimit = nil
+        microphone?.stop()
+        microphone = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        releaseSession()
+    }
+
+    private func returnedWhileConnecting() {
+        guard connectsOnReturn, phase == .connecting else { return }
+        connectsOnReturn = false
+        attempt += 1
+        startRetry = TurnRetry()
+        let attempt = self.attempt
+        Task { [weak self] in await self?.connect(attempt) }
     }
 
     /// 要开新的一段，上一段的最后一句可能还在等。同一账户最多两个会话，再多服务器会结束最早的：
@@ -1550,6 +1601,7 @@ final class TranslationController: ObservableObject {
         status.begin(at: Date())
         linkedAt = Date()
         connectLimit?.cancel()
+        stopWatchingLeaving()
         renewBeforeExpiry()
         watchLink()
         counted = Usage(seconds: 0, characters: 0)
@@ -1648,6 +1700,7 @@ final class TranslationController: ObservableObject {
         attempt += 1
         connectLimit?.cancel()
         connectLimit = nil
+        stopWatchingLeaving()
         dropLink()
         if let cut = cutSession {
             cutSession = nil

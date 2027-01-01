@@ -197,6 +197,10 @@ final class ConversationMicrophone {
         return avoidsEchoCancelling || EchoFix.neverCancels || !AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
     }
     var onOpen: (() -> Void)?
+    #if DEBUG || PREVIEW_BYPASS
+    /// 已经去开了，不一定开好了。
+    var hasStartedForTest: Bool { capture != nil }
+    #endif
 
     init(recorder: AudioRecorder, player: TTSPlayer) {
         self.recorder = recorder
@@ -232,7 +236,13 @@ final class ConversationMicrophone {
         let receive: @Sendable (UUID, [Int16], Bool) -> Void = { id, samples, last in
             DispatchQueue.main.async { onAudio(id, samples, last) }
         }
+        #if PERF_PANEL
+        let steps = MicTiming.Steps()
+        #endif
         let start = DispatchWorkItem { @Sendable [weak self] in
+            #if PERF_PANEL
+            steps.began = MicTiming.now
+            #endif
             do {
                 // 还是照外放消回声开着的：原样接着用。换回平时的模式再换过来，路线要变两次，刚开的引擎又会被停。
                 var cancels = mayCancel && EchoFix.keepsMode && AudioSessionSetup.isReadyForEcho(sharesSpeaker: sharesSpeaker)
@@ -242,10 +252,19 @@ final class ConversationMicrophone {
                     cancels = mayCancel && AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
                     if cancels { AudioSessionSetup.beginEchoCancelling() }
                 }
+                #if PERF_PANEL
+                steps.ready = MicTiming.now
+                #endif
                 try capture.start(turns: turns, recorder: recorder, cancelsEcho: cancels, onAudio: receive)
+                #if PERF_PANEL
+                steps.opened = MicTiming.now
+                #endif
                 DispatchQueue.main.async {
                     guard let self, self.capture === capture else { return }
                     self.hasOpened = true
+                    #if PERF_PANEL
+                    MicTiming.opened(steps)
+                    #endif
                     self.isInterrupted = false
                     self.isCancelling = capture.line != nil
                     if capture.line != nil {
@@ -1087,6 +1106,9 @@ enum AudioSessionSetup {
 
     /// 用户关掉了麦克风权限；还没问过不算。
     static var isMicrophoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
+
+    /// 早就给过权限了，不用再问。
+    static var isMicrophoneAllowed: Bool { AVAudioApplication.shared.recordPermission == .granted }
 
     static func requestMicrophone() async -> Bool {
         await AVAudioApplication.requestRecordPermission()

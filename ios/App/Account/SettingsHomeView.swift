@@ -124,6 +124,7 @@ struct SettingsHomeView: View {
         }
         // 整个设置全屏打开，下级页在里面往左推（2026-12-28 Ralph：「每一个下级界面都弄成全屏显示」）。
         .task { await model.refresh() }
+        .retriesWhenBack(model.user.isFailed || model.overview.isFailed) { await model.refresh() }
         .onChange(of: speaksSolo) { _, speaks in app.translator.soloVoiceChanged(speaks: speaks) }
         #if DEBUG
         .overlay(alignment: .topLeading) { VoiceProbe(translator: app.translator) }

@@ -152,6 +152,9 @@ public struct CloudAPIError: Error, Equatable, CustomStringConvertible {
 
     /// 需要重新登录（refresh token 也失效了）。
     public var requiresLogin: Bool { statusCode == 401 }
+
+    /// 请求还没发、或者在路上的时候，登录的已经不是原来那一次了。
+    public static let signInChanged = CloudAPIError(statusCode: 401, code: "sign_in_changed")
 }
 
 /// 验证码发出去了：多久失效，多久以后能重新发。单位是秒。
@@ -229,6 +232,8 @@ public actor CloudAPIClient {
     public nonisolated var signedInUserID: String? { tokens.read()?.userID }
 
     private var refreshing: Task<Void, Error>?
+    /// 第几次登录。`keep` 一回加一，同一个人重新登录也算；换令牌还是同一次。
+    private(set) var signIns = 0
     /// 后端是旧版，开始翻译时不认语言这两个字段。
     private var rejectsLanguages = false
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
@@ -302,7 +307,23 @@ public actor CloudAPIClient {
     }
 
     /// 从这里起，这台手机才算登录着。
-    public func keep(_ fresh: AuthTokens) { tokens.write(fresh) }
+    public func keep(_ fresh: AuthTokens) {
+        signIns += 1
+        tokens.write(fresh)
+    }
+
+    /// 和云端对记录之前拿一次，这一趟都用它：只替现在这次登录收发。
+    /// `owner`：本机的记录是谁的。登录着的是另一个人时是 nil，一条都不能送。两样在同一步里看，中间插不进别的登录。
+    public func history(ownedBy owner: String?) -> SignedInHistory? {
+        if let owner, let user = signedInUserID, owner.lowercased() != user { return nil }
+        return SignedInHistory(api: self, signIn: signIns)
+    }
+
+    /// 翻译卡也一样：对一次之前拿一份，只替现在这次登录收发。
+    public func preferences(ownedBy owner: String?) -> PreferencesCloud? {
+        if let owner, let user = signedInUserID, user != owner.lowercased() { return nil }
+        return SignedInPreferences(api: self, signIn: signIns)
+    }
 
     /// 这组还没存的令牌是谁的。
     public func me(as fresh: AuthTokens) async throws -> CloudUser {
@@ -413,10 +434,17 @@ public actor CloudAPIClient {
         try await send("users/me", method: "GET", body: Optional<String>.none)
     }
 
+    /// 只问现在登录着的这个人：回答来时已经换了人登录就不算。认记录归谁时用，认错了会动到下一个人的登录。
+    public func meInThisSignIn() async throws -> CloudUser {
+        try await send("users/me", method: "GET", body: Optional<String>.none, during: signIns)
+    }
+
     // 订阅
 
     /// 把 StoreKit 2 交易（jwsRepresentation）交给后端校验并开通权益；购买和恢复购买都用它。
-    public func submitPurchases(signedTransactions: [String]) async throws -> PurchaseSubmission {
+    /// `person`：是谁买的。登录着的已经是别人就不交，不然会记到那个人名下。
+    public func submitPurchases(signedTransactions: [String], for person: String? = nil) async throws -> PurchaseSubmission {
+        if let person, let user = signedInUserID, person != user { throw CloudAPIError.signInChanged }
         struct Body: Encodable { let signedTransactions: [String] }
         return try await send("purchases/apple", method: "POST", body: Body(signedTransactions: signedTransactions))
     }
@@ -502,8 +530,9 @@ public actor CloudAPIClient {
     /// 同一模块里的分文件扩展（账户、历史）也走这里，所以不是 private。
     func send<Body: Encodable, Result: Decodable>(_ path: String, method: String, body: Body?, authorized: Bool = true,
                                                   query: [URLQueryItem] = [], headers: [String: String] = [:],
-                                                  timeout: TimeInterval? = nil) async throws -> Result {
-        let reply = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers, timeout: timeout)
+                                                  timeout: TimeInterval? = nil, during signIn: Int? = nil) async throws -> Result {
+        let reply = try await perform(path, method: method, body: body, authorized: authorized, query: query, headers: headers,
+                                      timeout: timeout, during: signIn)
         return try decoder.decode(Result.self, from: reply.data)
     }
 
@@ -517,17 +546,27 @@ public actor CloudAPIClient {
     /// 当前的 refresh token（「退出所有其他设备」要用它告诉后端保留哪一组）。
     func currentRefreshToken() -> String? { tokens.read()?.refreshToken }
 
+    /// `signIn`：只替这一次登录发（`signIns`）。发之前已经换了就不发，回来时换了就不算。
     private func perform<Body: Encodable>(_ path: String, method: String, body: Body?, authorized: Bool,
-                                          query: [URLQueryItem], headers: [String: String], timeout: TimeInterval? = nil) async throws -> Reply {
-        let token = authorized ? tokens.read()?.accessToken : nil
+                                          query: [URLQueryItem], headers: [String: String], timeout: TimeInterval? = nil,
+                                          during signIn: Int? = nil) async throws -> Reply {
+        let started = signIn ?? signIns
+        guard started == signIns else { throw CloudAPIError.signInChanged }
+        let mine = authorized ? tokens.read() : nil
+        let reply: Reply
         do {
-            return try await raw(path, method: method, body: body, token: token,
-                                 authorized: authorized, query: query, headers: headers, timeout: timeout)
+            reply = try await raw(path, method: method, body: body, token: mine?.accessToken,
+                                  authorized: authorized, query: query, headers: headers, timeout: timeout)
         } catch let error as CloudAPIError where authorized && error.statusCode == 401 {
-            try await refreshTokens(replacing: token)
-            return try await raw(path, method: method, body: body, token: tokens.read()?.accessToken,
-                                 authorized: true, query: query, headers: headers, timeout: timeout)
+            try await refreshTokens(replacing: mine?.accessToken)
+            // 路上等着的时候别人登录进来了：现在的令牌是那个人的，不能拿来再发这一次的内容。同一个人重新登录的，平常的请求照旧再发。
+            let isSamePerson = signIn == nil && mine?.userID != nil && mine?.userID == signedInUserID
+            guard started == signIns || isSamePerson else { throw CloudAPIError.signInChanged }
+            reply = try await raw(path, method: method, body: body, token: tokens.read()?.accessToken,
+                                  authorized: true, query: query, headers: headers, timeout: timeout)
         }
+        if signIn != nil, started != signIns { throw CloudAPIError.signInChanged }
+        return reply
     }
 
     /// 人在登录页上等着：没有这一条要等系统默认的一分钟。

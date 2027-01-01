@@ -74,6 +74,10 @@ struct UsageLangDetailPage: View {
             await store.loadWeek(weekStart)
             await store.loadSessions(week: weekStart, pair: pair)
         }
+        .retriesWhenBack(store.weeks[weekStart]?.isFailed == true || store.sessions[UsageStatsStore.sessionsKey(weekStart, pair)]?.isFailed == true) {
+            await store.loadWeek(weekStart)
+            await store.loadSessions(week: weekStart, pair: pair)
+        }
     }
 
     // MARK: - 名字

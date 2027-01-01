@@ -163,10 +163,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
 
     deinit { network.cancel() }
 
+    /// 断过网，刚连上。没取到内容的页面听到了再取一次。
+    nonisolated static let cameOnline = Notification.Name("lt.cameOnline")
+
     private func networkChanged(_ isOnline: Bool) {
         defer { wasOnline = isOnline }
         guard isOnline, !wasOnline else { return }
         scheduleSync()
+        NotificationCenter.default.post(name: Self.cameOnline, object: nil)
     }
 
     private func unlock() {
@@ -525,6 +529,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// 上次录到一半、压到一半 App 就关了：放回存档，接着压。
     private func recoverRecordings() {
         guard let recordings else { return }
+        // 和压录音排同一个队，不会碰到正在写的。
+        encoder.async { recordings.removeHalves() }
         for name in recordings.unfinished() where !isLive(name) {
             let seconds = recordings.seconds(ofRaw: name)
             if seconds < 1 { recordings.discard(name) } else { saveRecording(name, seconds: seconds) }
@@ -665,11 +671,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             return
         }
         // 刚换人登录、上一个人的记录还没清完：不能用新令牌推旧记录。
-        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), let user = api.signedInUserID,
-           owner.lowercased() != user { return }
+        let owner = UserDefaults.standard.string(forKey: Self.ownerKey)
+        if let owner, let user = api.signedInUserID, owner.lowercased() != user { return }
         let epoch = self.epoch
         syncState = .syncing
-        let state = await exchange(api, epoch: epoch)
+        let state = await exchange(api, owner: owner, epoch: epoch)
         guard epoch == self.epoch else { return }
         syncState = state
         if needsSync {
@@ -678,7 +684,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         }
     }
 
-    private func exchange(_ api: CloudAPIClient, epoch: Int) async -> SyncState {
+    /// `owner`：开始时本机的记录是谁的。这一趟只替那时的登录收发，中途换了人、重新登录了就停（`SignedInHistory`）。
+    private func exchange(_ api: CloudAPIClient, owner: String?, epoch: Int) async -> SyncState {
         defer {
             // 在别的设备上删掉的，这里的录音也删。
             if epoch == self.epoch, !library.tombstones.isEmpty {
@@ -686,9 +693,15 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
                 recordings?.delete { deleted.contains($0) && $0 != liveRecording }
             }
         }
+        // 看完上面那一眼到这里，别人可能刚好登录进来：记录还没清，一条都不能送。
+        guard let cloud = await api.history(ownedBy: owner), epoch == self.epoch else { return .idle }
         do {
-            try await syncer.exchange(with: api, host: self) { epoch == self.epoch }
+            try await syncer.exchange(with: cloud, host: self) { epoch == self.epoch }
             return library.quotaExceeded ? .full : .synced
+        } catch let error as CloudAPIError where error == .signInChanged {
+            // 重新登录的是同一个人：剩下的再来一趟。换了人的，清记录时会把这一趟取消。
+            if epoch == self.epoch { needsSync = true }
+            return .idle
         } catch let error as CloudAPIError where error.statusCode == 404 {
             return .unavailable
         } catch {

@@ -195,6 +195,55 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
+    /// 面对面第一次按下：界面马上显示在听，话筒也要在这一下就去开，晚开多久就少收多久。没按之前不开，橙点不提前亮。
+    func testTheFirstPressOpensTheMicrophoneAtOnce() {
+        let text = check(["-LTEchoCall", "press"])
+        print("ECHO 第一次按下 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["没按不开话筒", "一按下就去开话筒", "第一次收到声音", "开着时再按收到声音", "离开就关", "回来就去开", "回来马上按收到声音"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+        XCTAssertEqual(text.components(separatedBy: "按下到第一段声音").count - 1, 3, "三次按下各记一行。实际：\(text)")
+    }
+
+    /// 单向还在「正在连接」就按回主页，25 秒后回来：接着连，不能说失败，也不能说麦克风被占用。
+    func testLeavingWhileConnectingGoesOnAfterwards() {
+        let text = check(["-LTEchoCall", "leave"]) { app, report in
+            self.expectation(for: NSPredicate(format: "label == %@", "可以离开了"), evaluatedWith: report)
+            self.waitForExpectations(timeout: 30)
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15) || app.state == .runningBackgroundSuspended, "没离开：\(app.state.rawValue)")
+            Thread.sleep(forTimeInterval: 25)
+            app.activate()
+        }
+        print("ECHO 正在连接时离开 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["回来还在连，没说失败", "重新去连了一次", "回来 16 秒还在连", "一直连不上还是会停"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
+    /// 甲点了「恢复购买」还没好就换成乙登录：甲的购买不能交到乙的名下，提示也不能弹给乙。
+    func testRestoringStaysWithWhoeverAsked() {
+        let text = check(["-LTEchoCall", "plans"])
+        print("ECHO 恢复购买时换人 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["没换人照旧恢复", "换人后键马上能点", "甲的购买没有交给乙", "等 App Store 时换人，没有提示", "甲的收尾不动乙的", "乙自己恢复照旧",
+                     "甲没买过也不跟乙说", "等服务器时换人，没有替乙交", "等服务器时换人，没有提示"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
+    /// 账户那份数据，一个接口卡住时别的照样出来；上次没写完的半截录音文件，打开 App 时清掉。
+    func testOneStuckAnswerDoesNotHoldTheRest() {
+        let text = check(["-LTEchoCall", "pages"])
+        print("ECHO 一个接口卡住 \(text)")
+        XCTAssertTrue(text.hasPrefix("查完了"), text)
+        for name in ["一个卡住，套餐照样出来", "用量也照样出来", "半截的清掉了", "别的录音都在"] {
+            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
+        }
+    }
+
     /// 一段对话只存一条记录，录音是里面的分段；换了语言另起一条（2026-12-30 Ralph 定）。
     func testOneTalkIsOneRecord() {
         let text = check(["-LTEchoCall", "record"], within: 240)
@@ -236,7 +285,8 @@ final class EchoCheckUITests: XCTestCase {
     }
 
     /// `within`：一整套要查多久，不是某一步的宽限。
-    private func check(_ extra: [String] = [], within limit: TimeInterval = 120) -> String {
+    private func check(_ extra: [String] = [], within limit: TimeInterval = 120,
+                       during: ((XCUIApplication, XCUIElement) -> Void)? = nil) -> String {
         let app = XCUIApplication()
         app.launchArguments = ["-LTEchoCheck", "YES", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
         app.launch()
@@ -245,6 +295,7 @@ final class EchoCheckUITests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
         let report = app.staticTexts["debug.echo"]
         XCTAssertTrue(report.waitForExistence(timeout: 30))
+        during?(app, report)
         let ended = NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "查完了", "没查成")
         expectation(for: ended, evaluatedWith: report)
         waitForExpectations(timeout: limit)

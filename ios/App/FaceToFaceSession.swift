@@ -125,6 +125,10 @@ final class FaceToFaceSession {
     private var enabled = false
     private(set) var stopped = false
     private var inputVisible = true
+    #if PERF_PANEL
+    /// 刚按下、还没收到声音：什么时候按的，那时话筒开没开着。
+    private var pressedAt: (at: Double, wasOpen: Bool)?
+    #endif
     private var authorization: Authorization?
     private var languages: Languages?
     private var changing: Task<Void, Never>?
@@ -204,6 +208,8 @@ final class FaceToFaceSession {
 
     func prepare(source: String, target: String) {
         languages = Languages(near: source, far: target)
+        // 平时都给过权限了：这一下就去开话筒。界面马上显示在听，再绕一圈去问，开头就多少收一截。
+        if AudioSessionSetup.isMicrophoneAllowed { return begin(source: source, target: target) }
         Task { [weak self] in
             let granted = await AudioSessionSetup.requestMicrophone()
             guard let self, !stopped else { return }
@@ -212,14 +218,18 @@ final class FaceToFaceSession {
                 onError?(TranslationController.microphoneDenied)
                 return
             }
-            enabled = true
-            if inputVisible || recorder.isOn { startInput() }
-            restIfQuiet()
-            guard !stopped else { return }
-            // 在进入面对面时预取授权。按下话筒时不等这个请求。
-            requestAuthorization()
-            if let held { record(held, source: source, target: target) }
+            begin(source: source, target: target)
         }
+    }
+
+    private func begin(source: String, target: String) {
+        enabled = true
+        if inputVisible || recorder.isOn { startInput() }
+        restIfQuiet()
+        guard !stopped else { return }
+        // 在进入面对面时预取授权。按下话筒时不等这个请求。
+        requestAuthorization()
+        if let held { record(held, source: source, target: target) }
     }
 
     /// 转盘拨动时会连着变，停下半秒再换授权。
@@ -272,6 +282,12 @@ final class FaceToFaceSession {
 
     private func take(_ samples: [Int16], for turn: Turn) {
         guard !samples.isEmpty else { return }
+        #if PERF_PANEL
+        if let pressed = pressedAt, turn === recording {
+            pressedAt = nil
+            MicTiming.heard(since: pressed.at, wasOpen: pressed.wasOpen, samples: samples.count)
+        }
+        #endif
         turn.samples += samples.count
         turn.socket.append(samples)
         follow(turn, samples)
@@ -380,6 +396,9 @@ final class FaceToFaceSession {
 
     func press(_ side: Side, source: String, target: String, isDuo: Bool = false) {
         guard !stopped, inputVisible, held == nil else { return }
+        #if PERF_PANEL
+        pressedAt = (MicTiming.now, microphone.isCancelling != nil)
+        #endif
         held = side
         self.isDuo = isDuo
         isLocked = false
@@ -890,6 +909,12 @@ final class FaceToFaceSession {
         isUnlinked = true
         startInput()
     }
+    /// 界面测试用：`prepare`、`press` 走真的，连接只记下来。
+    func unlinkForTest() {
+        countsLinks = true
+        isUnlinked = true
+    }
+    var hasStartedForTest: Bool { microphone.hasStartedForTest }
     func turnForTest(_ side: Side) -> UUID { makeTurn(side, source: "zh", target: "en").id }
     func textForTest(_ text: String, id: UUID) {
         handle(.subtitle(kind: .sourceFinal, text: text, segmentId: nil, targetLanguage: nil), id: id)

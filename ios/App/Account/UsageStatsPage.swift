@@ -99,6 +99,8 @@ struct UsageStatsPage: View {
             selected = store.today
             monday = store.monday(of: store.today)
         }
+        .retriesWhenBack(store.weeks[weekStart]?.isFailed == true) { await store.loadWeek(weekStart) }
+        .retriesWhenBack(isDay && store.dayHours[selected]?.isFailed == true) { await store.loadDay(selected) }
         .onChange(of: moment, initial: true) { last.see(moment.scope, moment.state) }
         .onChange(of: dayMoment, initial: true) { _, now in
             // 看「周」的时候没有 24 小时图，再进来不留更早那天的。

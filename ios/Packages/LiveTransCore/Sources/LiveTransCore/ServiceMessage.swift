@@ -18,7 +18,7 @@ extension CloudAPIError {
         case "apple_sign_in_not_enabled": return "服务器还没开启 Apple 登录"
         case "rate_limited": return "尝试太频繁，请稍后再试"
         case "email_delivery_failed": return "验证码发送失败，请重试"
-        case "session_expired", "not_logged_in": return "登录已过期，请重新登录"
+        case "session_expired", "not_logged_in", "sign_in_changed": return "登录已过期，请重新登录"
         // 后端现在只看有效期，没有权益就是到期了。
         case "no_entitlement", "no_active_entitlement", "entitlement_required":
             return "套餐已到期，续订后可以继续翻译"

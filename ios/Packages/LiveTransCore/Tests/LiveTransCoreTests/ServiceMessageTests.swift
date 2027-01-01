@@ -16,6 +16,7 @@ final class ServiceMessageTests: XCTestCase {
             (401, "unauthorized", "登录已过期", .danger),
             (401, "session_expired", "登录已过期", .danger),
             (401, "not_logged_in", "登录已过期", .danger),
+            (401, "sign_in_changed", "登录已过期", .danger),
             (403, "account_disabled", "账户已停用", .danger),
             (403, "no_entitlement", "套餐已到期", .danger),
             (403, "quota_exhausted", "用量已用完", .danger),
@@ -29,6 +30,11 @@ final class ServiceMessageTests: XCTestCase {
             XCTAssertEqual(notice.text, text, code)
             XCTAssertEqual(notice.tone, tone, code)
         }
+    }
+
+    /// 路上换了人登录：多数地方不显示，真要显示也不带英文码，用已有的那句。
+    func testSignInChangedHasNoCode() {
+        XCTAssertEqual(CloudAPIError.signInChanged.userMessage, "登录已过期，请重新登录")
     }
 
     /// 邮箱验证码那几屏直接写这一句，不带英文码（2027-01-01 Ralph 定）。

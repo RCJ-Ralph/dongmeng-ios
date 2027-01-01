@@ -111,7 +111,8 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.session("r")?.createdAt, t0.addingTimeInterval(-300))
     }
 
-    /// 别的设备删掉的会话和项目：本机还没推的修改一起丢掉，不然服务器一直拒绝，后面的都推不上去。
+    /// 别的设备删掉的会话和项目：本机还没推的修改不能再提到它们，不然服务器一直拒绝，后面的都推不上去。
+    /// 正要移进那个项目的记录改成移出来：云端可能还把它算在更早的项目里（2027-01-02）。
     func testRemoteDeleteDropsPendingEdits() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
@@ -125,8 +126,9 @@ final class HistoryLibraryTests: XCTestCase {
         library.move("keep", to: project.id)
         library.apply(try page(#"{"changes":[{"cursor":6,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}},{"cursor":7,"project":{"id":"\#(project.id)","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-07T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}}],"next_cursor":7,"has_more":false}"#), includesProjects: true)
         XCTAssertNil(library.session("s"))
-        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch])
-        XCTAssertEqual(library.outbox.first?.sessionId, "keep")
+        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch, .sessionProject])
+        XCTAssertEqual(library.outbox.map(\.sessionId), ["keep", "keep"])
+        XCTAssertEqual(library.outbox.map(\.projectId), [nil, nil], "删掉的项目一处都不提")
     }
 
     /// 改了还没推上去时以本机为准；推上去以后听云端的，手机的钟快了也一样。

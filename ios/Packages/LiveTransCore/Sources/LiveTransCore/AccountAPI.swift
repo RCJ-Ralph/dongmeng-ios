@@ -254,11 +254,15 @@ extension CloudAPIClient {
     /// 只保留本机这一组登录令牌，其他设备全部退出。
     public func signOutOtherDevices() async throws {
         guard let device else { throw CloudAPIError(statusCode: 401, code: "not_logged_in") }
+        let asked = signIns, person = signedInUserID
         do {
             try await sendSignOutOthers(installId: device.installId)
         } catch let error as CloudAPIError where error.statusCode == 401 && currentRefreshToken() != nil {
             // access token 过期时底层会先换令牌再重发，但重发的请求体还是换之前那个 refresh token，
             // 后端认为它已作废而回 401。用换好的新令牌再发一次。
+            // 路上换了人登录的不发：现在的令牌是那个人的，会把他的设备退掉。
+            let isSamePerson = person != nil && person == signedInUserID
+            guard asked == signIns || isSamePerson else { throw CloudAPIError.signInChanged }
             try await sendSignOutOthers(installId: device.installId)
         }
     }
@@ -338,9 +342,12 @@ extension CloudAPIClient {
 
     /// 注销账户：DELETE /account，正文带当前用户名做确认，成功 204。
     /// 用户名不对返回 409 `conflict`；管理员账户 403 `forbidden`。成功后本机令牌一起清掉。
+    /// 等的时候已经重新登录过（多半是换了人）：删是删好了，现在的登录不动，抛 `signInChanged`。
     public func deleteAccount(confirmingUsername username: String) async throws {
         struct Body: Encodable { let username: String }
+        let asked = signIns
         try await sendNoContent("account", method: "DELETE", body: Body(username: username))
+        guard asked == signIns else { throw CloudAPIError.signInChanged }
         clearTokens()
     }
 }

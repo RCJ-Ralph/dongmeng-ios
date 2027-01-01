@@ -353,4 +353,23 @@ final class SwitchAccountUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    /// 网很慢：甲的推送还在路上，乙就登录进来了，这时服务器才说甲的登录过期。不能拿乙的登录再发一遍。
+    func testALateAnswerDoesNotSendTheOldSentencesToTheNewAccount() {
+        openLogin(["-LTLogin", "other", "-LTLeaves", "3", "-LTHistory", "late"])
+        let cloud = part("debug.history")
+        XCTAssertTrue(cloud.waitForExistence(timeout: 10))
+        wait("甲的推送已经发出去，还没回") { cloud.label == "推1 删掉0 过期0 乙收到0句" }
+        signIn(.password)
+        XCTAssertTrue(dialog.waitForExistence(timeout: 20), "先问")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(cloud.label, "推1 删掉0 过期0 乙收到0句", "没回答之前还在路上")
+        answer("仍然登录")
+        checkHome()
+        wait("乙登录进来以后才回过期") { cloud.label.contains("过期1") }
+        // 再发一遍的话马上就发了；平常那次推送是攒 2 秒。
+        Thread.sleep(forTimeInterval: 6)
+        XCTAssertEqual(cloud.label, "推1 删掉0 过期1 乙收到0句", "甲的句子没有送到乙的名下")
+        XCTAssertEqual(ledger, "归乙 登录乙 没同步0 录音无 文件无")
+    }
 }

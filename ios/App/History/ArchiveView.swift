@@ -1348,7 +1348,7 @@ struct ArchiveRecordView: View {
                 renaming = true
             }
             Button("移到项目", systemImage: "folder") { moving = true }
-            ShareLink(item: HistoryExport.text(session)) { Label("分享会话", systemImage: "square.and.arrow.up") }
+            HistoryShare(title: "分享会话") { HistoryExport.text(session) }
             Button(store.isRecording(sessionId) ? "正在录音，停下后再删" : "删除会话", systemImage: "trash", role: .destructive) {
                 Feel.readyToDelete()
                 confirmDelete = true

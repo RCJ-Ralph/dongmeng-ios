@@ -2,6 +2,7 @@
 import AuthenticationServices
 import Foundation
 import LiveTransCore
+import UIKit
 
 /// 界面测试用的假服务器（`-LTServer YES`，正式包里没有）：不联网、不碰钥匙串和存档文件，登录、重新登录、买套餐走的都是真的那条路。
 /// `-LTPlan expired|ending`：试用已经到期、还剩 5 小时；买了以后变成订阅。
@@ -19,6 +20,8 @@ import LiveTransCore
 /// `-LTLeaves 3`：存档里有这么多句没同步。`-LTLeavesAudio YES`：还有一条带录音的，文字同步过。
 /// `-LTKeeps new|again|half`：令牌和存档存到临时文件夹里。`new` 从头来，`again` 是关掉以后再打开，`half` 是另一个人的令牌已经存下、记录还没清。
 /// `-LTHistory stuck`：往云端推存档，头一次一直没回音（网很慢），后面的都收下；推了几次、收到几条删除写在 debug.history 上。
+/// `-LTHistory late`：头一次推送一直等到另一个账户登录进来，才回「登录过期」；有几句送到了乙的名下，也写在 debug.history 上。
+/// `-LTAccount away`：离开过 App 以前，账户那几个接口都当作没网；回来以后都答，用量是每天 10 分钟。
 /// `-LTLedger YES`：把记录归谁、还剩什么写在 debug.ledger 上；value 是留底和存档里各有哪几段。
 final class TestServer: HTTPTransport, @unchecked Sendable {
     static let shared = TestServer()
@@ -40,10 +43,36 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     /// 往云端推存档推了几次，收下的里面有几条删除。
     private var pushes = 0
     private var deletions = 0
+    /// 另一个账户的令牌来过了；回过几次「登录过期」；送到另一个账户名下的有几句。
+    private var seesOther = false
+    private var lapses = 0
+    private var strays = 0
     /// 发出去了、回应丢在路上的那封是什么时候发的。
     private var lostAt: Date?
     /// `-LTSend`、`-LTConfirm` 用到第几样了。
     private var turns: [String: Int] = [:]
+    /// 离开过 App 了。
+    private var wasAway = false
+
+    private init() {
+        guard Self.argument("-LTAccount") == "away" else { return }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { self.wasAway = true }
+        }
+    }
+
+    /// 每天用 10 分钟，都是中文翻英语。
+    private static func usage(_ url: URL) -> (Int, [String: Any]) {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let count = query.first { $0.name == "days" }?.value.flatMap(Int.init) ?? 1
+        let days = Array(repeating: 600, count: count), hours = [600 * count] + Array(repeating: 0, count: 23)
+        let pair: [String: Any] = ["source_language": "zh", "target_language": "en", "seconds": 600 * count, "sessions": count, "days": days, "hours": hours]
+        let totals: [String: Any] = ["seconds": 600 * count, "sessions": count, "active_days": count, "longest_streak_days": count, "current_streak_days": count]
+        return (200, ["time_zone": "UTC", "from": "2027-01-01", "to": "2027-01-01", "totals": totals,
+                      "days": days.map { ["date": "2027-01-01", "seconds": $0, "sessions": 1] as [String: Any] },
+                      "hours": hours, "languages": [pair], "unknown_language_seconds": 0, "truncated": false])
+    }
 
     /// 这一次轮到哪一样；用完了、写的不是这几样就是 nil。
     private func turn(_ name: String) -> String? {
@@ -101,13 +130,22 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
     }
 
     static var showsHistory: Bool { isOn && argument("-LTHistory") != nil }
-    var historyLedger: String { lock.withLock { "推\(pushes) 删掉\(deletions)" } }
+    private static var isLate: Bool { argument("-LTHistory") == "late" }
+    var historyLedger: String {
+        lock.withLock { "推\(pushes) 删掉\(deletions)" + (Self.isLate ? " 过期\(lapses) 乙收到\(strays)句" : "") }
+    }
 
     /// 收下一次推送；头一次卡住，等到测试结束也没回音。
-    private func takeHistory(_ sent: Data?) async throws -> (Int, [String: Any]) {
+    private func takeHistory(_ sent: Data?, isOther: Bool) async throws -> (Int, [String: Any]) {
         let isFirst = lock.withLock {
             pushes += 1
             return pushes == 1
+        }
+        if isFirst, Self.isLate {
+            while !lock.withLock({ seesOther }) { try await Task.sleep(for: .milliseconds(100)) }
+            try await Task.sleep(for: .milliseconds(500))
+            lock.withLock { lapses += 1 }
+            return (401, ["error": "unauthorized"])
         }
         if isFirst {
             try await Task.sleep(for: .seconds(900))
@@ -116,7 +154,11 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         let body = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
         let operations = body["operations"] as? [[String: Any]] ?? []
         let deleted = operations.filter { $0["kind"] as? String == "session.delete" }.count
-        lock.withLock { deletions += deleted }
+        let said = operations.filter { $0["kind"] as? String == "turn.upsert" }.count
+        lock.withLock {
+            deletions += deleted
+            if isOther { strays += said }
+        }
         return (200, ["cursors": operations.map { _ in 1 }])
     }
 
@@ -162,7 +204,17 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
-        if Self.showsHistory, url.path.hasSuffix("history/sync/push") { return try Self.reply(url, try await takeHistory(request.httpBody)) }
+        let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
+        if isOther { lock.withLock { seesOther = true } }
+        if Self.showsHistory, url.path.hasSuffix("history/sync/push") {
+            return try Self.reply(url, try await takeHistory(request.httpBody, isOther: isOther))
+        }
+        if Self.argument("-LTAccount") == "away", url.path.contains("/account/") {
+            guard lock.withLock({ wasAway }) else { throw URLError(.notConnectedToInternet) }
+            if url.path.hasSuffix("account/usage/stats") { return try Self.reply(url, Self.usage(url)) }
+            if url.path.hasSuffix("account/usage") { return try Self.reply(url, (200, ["usage": [Any]()])) }
+        }
         if url.path.hasSuffix("auth/login"), Self.argument("-LTLogin") == "slow" {
             try await Task.sleep(for: .seconds(Self.argument("-LTSlow").flatMap(Double.init) ?? 4))
         }
@@ -199,8 +251,6 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
             let left = Int((60 - Date().timeIntervalSince(lost)).rounded(.up))
             if left > 0 { return try Self.reply(url, (429, ["error": "rate_limited"]), headers: ["Retry-After": "\(left)"]) }
         }
-        let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        let isOther = [Self.forged(for: Self.otherID).accessToken, "opaque-other"].contains { bearer.hasSuffix($0) }
         return try Self.reply(url, answer(url.path.components(separatedBy: "/api/v1/").last ?? "", isOther: isOther, sent: request.httpBody))
     }
 

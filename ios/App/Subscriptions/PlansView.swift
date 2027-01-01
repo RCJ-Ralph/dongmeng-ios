@@ -43,6 +43,11 @@ struct PlansView: View {
         .onChange(of: store.status.productId) { _, _ in showOwnedPeriod() }
         .task { await store.loadProductsIfNeeded() }
         .task { await app.refreshPlanTable() }
+        // 没网时打开的：价格和当前方案补上。
+        .retriesWhenBack(store.products.isEmpty || !store.isKnown) {
+            await store.loadProductsIfNeeded()
+            if !store.isKnown { await store.refreshStatus() }
+        }
         .task {
             await store.refreshStatus()
             await store.submitUnfinished()

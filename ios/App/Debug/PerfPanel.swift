@@ -189,7 +189,7 @@ final class PerfPanel: NSObject {
         clock.dateFormat = "HH:mm:ss"
         let head = "LiveTrans \(version)（\(build)） \(model) iOS \(UIDevice.current.systemVersion) 最高 \(UIScreen.main.maximumFramesPerSecond) 帧"
         let rows = seconds.map { "\(clock.string(from: $0.at)) \($0.frames) \($0.missed) \($0.cpu)% \($0.heat)\($0.isSaving ? " 省电" : "")" }
-        return ([head, "时间 帧 掉帧 CPU 发热"] + rows).joined(separator: "\n")
+        return ([head, "时间 帧 掉帧 CPU 发热"] + rows + MicTiming.lines).joined(separator: "\n")
     }
 }
 
