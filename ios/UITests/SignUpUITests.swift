@@ -509,7 +509,8 @@ final class SignUpUITests: XCTestCase {
         let early = Date(), before = left(app), start = Date()
         XCTAssertGreaterThan(before, 0)
         XCUIDevice.shared.press(.home)
-        wait("切走了") { app.state == .runningBackground || app.state == .runningBackgroundSuspended }
+        // 要用工具自己的等法：干等着只读状态，读到的一直是旧的（53165386248）。
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20) || app.state == .runningBackgroundSuspended, "切走了：\(app.state.rawValue)")
         Thread.sleep(forTimeInterval: 12)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))

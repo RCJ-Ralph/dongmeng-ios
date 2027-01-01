@@ -506,6 +506,30 @@ final class CallCheck {
         session.onError = { messages.append($0) }
         session.soundForTest = { samples in samples.indices.map { $0 / 20 % 2 == 0 ? 6_000 : -6_000 } }
         func count(_ id: UUID) -> Int { session.linksForTest.filter { $0.id == id }.count }
+        var waits: [Bool] = []
+        session.onWaiting = { if waits.last != $0 { waits.append($0) } }
+        /// 每次去连都报 `code`（不写就一直没有回音），直到过了 `seconds` 秒、或者这一轮没了。返回一共过了几秒。
+        func refuse(_ id: UUID, _ code: URLError.Code?, since began: Date, for seconds: Double = 16) async -> Double {
+            var seen = count(id)
+            while Date().timeIntervalSince(began) < seconds, !session.isGoneForTest(id) {
+                if let code, count(id) > seen {
+                    seen = count(id)
+                    session.failForTest(id, code)
+                }
+                await pause(0.05)
+            }
+            return Date().timeIntervalSince(began)
+        }
+        /// 说一句，连上了，松手。
+        func speakOnce() async -> UUID? {
+            session.press(.near, source: "zh", target: "en")
+            await pause(1)
+            guard let id = session.recordingForTest else { return nil }
+            session.readyForTest(id)
+            session.release(.near)
+            await pause(0.5)
+            return id
+        }
 
         // 按着说到一半。
         session.press(.near, source: "zh", target: "en")
@@ -521,12 +545,14 @@ final class CallCheck {
         check("还没接上：话筒不停", session.recordingForTest == said && messages.isEmpty)
         session.failForTest(said, .notConnectedToInternet)
         session.release(.near)
-        // 第二次起隔 3 到 5 秒。
-        await pause(5.5)
+        // 第二次起大约隔 1 秒。
+        await pause(1.8)
         check("松手以后：接着试", count(said) == 4 && messages.isEmpty)
         let sounds = session.soundsForTest[said] ?? []
         check("接上了：声音一个不少", !sounds.isEmpty && session.packetsForTest(said).starts(with: PCMPacketizer.encode(sounds)))
         session.readyForTest(said)
+        await pause(9)
+        check("接上以后等译文不算在内", !session.isGoneForTest(said) && messages.isEmpty)
         session.textForTest("换网前后说的", id: said)
         check("接上了：出字", shown.map(\.source).contains("换网前后说的"))
         await rest(session)
@@ -538,6 +564,7 @@ final class CallCheck {
         guard let first = session.recordingForTest else { report = "没查成：第二次没在收音"; return }
         session.readyForTest(first)
         session.textForTest("前面说的", id: first)
+        let cutAt = Date()
         session.failForTest(first, .networkConnectionLost)
         await pause(0.5)
         guard let next = session.recordingForTest, next != first else { report = "没查成：没接着收音"; return }
@@ -545,6 +572,9 @@ final class CallCheck {
         await pause(0.8)
         check("长谈：接着收、接着试", session.recordingForTest == next && count(next) == 2 && messages.isEmpty)
         session.release(.near)
+        let took = await refuse(next, nil, since: cutAt)
+        check("长谈：从断的那一刻算 10 秒", (9.8...12).contains(took) && messages.count == 1)
+        messages = []
         await rest(session)
 
         // 从头就没有网：照旧马上提示。
@@ -553,6 +583,57 @@ final class CallCheck {
         guard let none = session.recordingForTest else { report = "没查成：第三次没在收音"; return }
         session.failForTest(none, .notConnectedToInternet)
         check("从头没网：马上提示", messages.count == 1 && session.recordingForTest == nil && count(none) == 1)
+        await rest(session)
+
+        // 连上过，后来一直没网。
+        messages = []
+        guard let offline = await speakOnce() else { report = "没查成：第四次没在收音"; return }
+        waits = []
+        var began = Date()
+        session.failForTest(offline, .networkConnectionLost)
+        var spent = await refuse(offline, .notConnectedToInternet, since: began)
+        check("一直没网：10 秒到点就停", (8.9...12).contains(spent) && session.isGoneForTest(offline))
+        check("一直没网：大约每秒一次", (9...13).contains(count(offline)))
+        check("一直写着正在连接", waits == [false, true, false] || waits == [true, false])
+        lines.append("一共连了 \(count(offline)) 次，\(Int(spent * 10)) 个 0.1 秒停下，显示 \(waits)")
+        var isToldOnce = messages.count == 1
+        await rest(session)
+
+        // 再去连的那一次一直没有回音。
+        messages = []
+        guard let stuck = await speakOnce() else { report = "没查成：第五次没在收音"; return }
+        began = Date()
+        session.failForTest(stuck, .networkConnectionLost)
+        spent = await refuse(stuck, nil, since: began)
+        check("卡在握手里：10 秒到点就停", (9.8...12).contains(spent) && count(stuck) == 2)
+        isToldOnce = isToldOnce && messages.count == 1
+        await rest(session)
+
+        // 授权不认了，再申请的那一次一直没有回音。
+        messages = []
+        guard let asking = await speakOnce() else { report = "没查成：第六次没在收音"; return }
+        grants.delay = 30
+        began = Date()
+        session.errorForTest(asking, AgentProtocol.invalidAuthorization)
+        spent = await refuse(asking, nil, since: began)
+        check("卡在申请会话里：10 秒到点就停", (9.8...12).contains(spent) && count(asking) == 1)
+        await pause(2)
+        check("到点只提示一次", isToldOnce && messages.count == 1)
+        grants.delay = 0
+        await rest(session)
+
+        // 服务说它正在重启：照旧最多 20 秒。
+        messages = []
+        guard let restarting = await speakOnce() else { report = "没查成：第七次没在收音"; return }
+        began = Date()
+        session.errorForTest(restarting, AgentProtocol.serviceRestarting)
+        _ = await refuse(restarting, .badServerResponse, since: began, for: 11.5)
+        check("服务重启：过了 10 秒还在等", !session.isGoneForTest(restarting) && messages.isEmpty)
+        let tries = count(restarting)
+        while count(restarting) == tries, !session.isGoneForTest(restarting), Date().timeIntervalSince(began) < 22 { await pause(0.05) }
+        session.readyForTest(restarting)
+        session.textForTest("重启前说的", id: restarting)
+        check("服务重启：起来了接着翻", shown.map(\.source).contains("重启前说的") && messages.isEmpty)
         await rest(session)
 
         session.stop()

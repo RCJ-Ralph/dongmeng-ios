@@ -31,11 +31,11 @@ struct HistoryView: View {
         var entries: [ArchiveEntry]
     }
 
-    /// 新的在前，按天分好；等着删的那条先不画。
+    /// 新的在前，按天分好；等着删的那条 `archive` 里就没有。
     private var days: [Day] {
-        let calendar = ArchiveData.calendar, hidden = store.pendingDeletion?.id
+        let calendar = ArchiveData.calendar
         var days: [Day] = []
-        for entry in store.archive.entries where entry.id != hidden {
+        for entry in store.archive.entries {
             let day = calendar.startOfDay(for: entry.start)
             if days.last?.id == day { days[days.count - 1].entries.append(entry) } else { days.append(Day(id: day, entries: [entry])) }
         }
@@ -247,7 +247,14 @@ struct HistoryView: View {
     }
 
     /// 能反悔多久。开着旁白时要先听完、再找到「撤销」，多留一些。
-    private var undoSeconds: Int { UIAccessibility.isVoiceOverRunning ? 20 : 5 }
+    private var undoSeconds: Int {
+        #if DEBUG
+        // 界面测试用：`-LTUndoSeconds 90`，测试机慢，5 秒里走不到搜索页。
+        let asked = PreviewWait.seconds("LTUndoSeconds")
+        if asked > 0 { return Int(asked) }
+        #endif
+        return UIAccessibility.isVoiceOverRunning ? 20 : 5
+    }
 
     private func startRenaming(_ id: String) {
         guard let session = store.library.session(id) else { return }

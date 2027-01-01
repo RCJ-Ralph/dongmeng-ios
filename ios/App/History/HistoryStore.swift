@@ -38,12 +38,13 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         didSet {
             revision += 1
             projectPrep.clear()
+            cachedEntries = nil
             cachedArchive = nil
             cachedText = nil
             if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice }
         }
     }
-    /// 记录改过几回。搜索页看它变了就再搜一遍，不用把整份记录比一遍。
+    /// 看得到的记录改过几回。搜索页看它变了就再搜一遍，不用把整份记录比一遍。
     private(set) var revision = 0
     /// 翻译界面要不要提示「云端历史已满」。
     @Published private(set) var showsCloudFull = false
@@ -54,13 +55,16 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
-    /// 存档几页共用的一份：记录变了才重排，左右滑的每一帧不再从头算。
+    /// 存档几页共用的一份：记录变了才重排，左右滑的每一帧不再从头算。刚移除、还能撤销的那一条不在里面。
     var archive: ArchiveIndex {
         if let cachedArchive { return cachedArchive }
-        let index = ArchiveIndex(ArchiveData.entries(library))
+        let entries = cachedEntries ?? ArchiveData.entries(library), hidden = pendingDeletion?.id
+        cachedEntries = entries
+        let index = ArchiveIndex(hidden == nil ? entries : entries.filter { $0.id != hidden })
         cachedArchive = index
         return index
     }
+    private var cachedEntries: [ArchiveEntry]?
     private var cachedArchive: ArchiveIndex?
     private var cachedText: String?
 
@@ -134,6 +138,7 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.cachedEntries = nil
                     self?.cachedArchive = nil
                     self?.cachedText = nil
                     self?.objectWillChange.send()
@@ -459,6 +464,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         for id in kept.union([liveRecording].compactMap { $0 }) where library.tombstones.contains(library.current(id)) {
             library.renew(id)
         }
+        // 声音文件马上跟着改名：新旧编号不存盘，这时 App 被关掉，下次打开还认旧名字的话，会当成删掉的录音清掉。
+        guard let take = liveTake else { return }
+        var name = take
+        name.sessionId = library.current(take.sessionId)
+        if name != take, recordings?.rename(take, to: name) == true { liveTake = name }
     }
 
     /// 录音停了：记进存档，再在后台压小。录的时候这一条被删掉了就不存，返回 false。
@@ -569,7 +579,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     /// 刚从「历史」列表里拿掉、还能撤销的那一条。放在这里：这几秒里点开别的记录看，不算放弃撤销。
-    @Published private(set) var pendingDeletion: HistorySessionRecord? { didSet { cachedText = nil } }
+    @Published private(set) var pendingDeletion: HistorySessionRecord? {
+        didSet {
+            guard pendingDeletion?.id != oldValue?.id else { return }
+            revision += 1
+            cachedArchive = nil
+            cachedText = nil
+        }
+    }
     private var deletionTask: Task<Void, Never>?
 
     /// 先从列表里拿掉，过几秒真删。再删别的会话时，上一条立刻删掉。

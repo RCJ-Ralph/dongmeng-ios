@@ -54,9 +54,10 @@ struct RecordingFiles: Sendable {
         }
     }
 
-    /// 这一段换到另一条记录名下。
-    func rename(_ name: RecordingName, to other: RecordingName) {
-        try? FileManager.default.moveItem(at: raw(name), to: raw(other))
+    /// 这一段换到另一条记录名下。正在写的也能换：写的还是那个文件，只是名字变了。没换成返回 false。
+    @discardableResult
+    func rename(_ name: RecordingName, to other: RecordingName) -> Bool {
+        (try? FileManager.default.moveItem(at: raw(name), to: raw(other))) != nil
     }
 
     /// 只丢掉这一段没压的声音，已经存好的不动。

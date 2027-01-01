@@ -23,13 +23,28 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  seven:
-    name: 放录音和连点删除 ${{ matrix.part }}
+  core:
+    name: 核心包单元测试
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 选用最新的 Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: 单元测试
+        run: scripts/ci-eight-core.sh
+
+  eight:
+    name: 接着试十秒和等着删的 ${{ matrix.part }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        part: [seven, sevenbad]
+        part: [ten, tenbad, eight, eightbad]
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -61,7 +76,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-seven.sh
+        run: scripts/ci-eight.sh
       - name: 加密截图和日志
         if: always()
         run: |

@@ -129,12 +129,14 @@ final class EchoCheckUITests: XCTestCase {
 
     /// 说到一半从 Wi-Fi 换到蜂窝：中间有一会儿没有网，这句不丢、话筒不停；从头就没有网照旧马上提示（2027-01-02）。
     func testChangingNetworksKeepsTheSentence() {
-        let text = check(["-LTEchoCall", "move"], within: 120)
+        let text = check(["-LTEchoCall", "move"], within: 240)
         print("ECHO 说到一半换网络 \(text)")
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         XCTAssertFalse(text.contains(" 错"), text)
         for name in ["断了：马上重接", "还没接上：接着试", "还没接上：话筒不停", "松手以后：接着试", "接上了：声音一个不少", "接上了：出字",
-                     "长谈：接着收、接着试", "从头没网：马上提示"] {
+                     "长谈：接着收、接着试", "长谈：从断的那一刻算 10 秒", "从头没网：马上提示",
+                     "一直写着正在连接", "一直没网：10 秒到点就停", "一直没网：大约每秒一次", "卡在握手里：10 秒到点就停", "卡在申请会话里：10 秒到点就停",
+                     "到点只提示一次", "接上以后等译文不算在内", "服务重启：过了 10 秒还在等", "服务重启：起来了接着翻"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
     }
@@ -285,7 +287,8 @@ final class EchoCheckUITests: XCTestCase {
         print("ECHO 一条记录 \(text)")
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         for name in ["录完就有一条", "第二段录音还是这一条", "录音前后的都在，按说的先后", "从第一句算起", "换了语言另起一条", "结束时存回这一条",
-                     "存了就清屏", "删了以后再说的另起一条"] {
+                     "存了就清屏", "删了以后再说的另起一条",
+                     "录着时在别处删了，声音换到新的一条", "再录一段，也存进新的一条", "这时被关掉，再打开两段都在", "再打开时长也对"] {
             XCTAssertTrue(text.contains("单向：\(name) 对"), "\(name)。实际：\(text)")
         }
     }
@@ -308,13 +311,14 @@ final class EchoCheckUITests: XCTestCase {
         }
     }
 
-    /// 单向翻译断网：录着音就一直接、不停录音，间隔慢慢拉开；没录音还是 20 秒（2026-12-30 Ralph 定）。
+    /// 单向翻译断网：录着音就一直接、不停录音，间隔慢慢拉开；没录音还是 20 秒（2026-12-30 Ralph 定）；刚接上又断的最多再试 10 秒（2027-01-02）。
     func testRecordingGoesOnWhileOffline() {
         let text = check(["-LTEchoCall", "link"], within: 240)
         print("ECHO 断网 \(text)")
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         XCTAssertFalse(text.contains(" 错"), text)
-        for name in ["没录音：20 秒后停下", "没录音刚接上又断：停下", "录着音：没停", "录着音：还没停", "停录音 20 秒后停下"] {
+        for name in ["没录音：20 秒后停下", "刚接上又断：先不提示", "刚接上又断：写着正在连接", "刚接上又断：大约每秒一次", "刚接上又断：10 秒到点就停",
+                     "又断一次还是同一个 10 秒", "没配好：马上提示", "录着音：没停", "录着音：还没停", "停录音 20 秒后停下"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
     }

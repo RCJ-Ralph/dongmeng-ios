@@ -80,7 +80,7 @@ final class BusyWaitTests: XCTestCase {
             retry.linked()
             XCTAssertEqual(wait(&retry, after: .networkConnectionLost), 0.4)
             XCTAssertEqual(wait(&retry, after: code), 0.4, "\(code.rawValue)")
-            XCTAssertEqual(wait(&retry, after: code), 3, "不止等一次：\(code.rawValue)")
+            for _ in 0..<5 { XCTAssertEqual(wait(&retry, after: code), 1, "大约每秒一次：\(code.rawValue)") }
         }
     }
 
@@ -91,7 +91,7 @@ final class BusyWaitTests: XCTestCase {
         XCTAssertEqual(wait(&retry, after: .notConnectedToInternet), 0.4)
     }
 
-    /// 一直没有网：最多等 20 秒，照常提示。
+    /// 一直没有网：从断的那一刻算，最多等 10 秒，照常提示。
     func testStayingOfflineStillGivesUp() {
         var retry = TurnRetry()
         retry.linked()
@@ -102,8 +102,66 @@ final class BusyWaitTests: XCTestCase {
             now += delay
             tries += 1
         }
-        XCTAssertGreaterThan(now.timeIntervalSince(start), 15)
-        XCTAssertLessThanOrEqual(now.timeIntervalSince(start), 20)
+        XCTAssertGreaterThan(now.timeIntervalSince(start), 8)
+        XCTAssertLessThanOrEqual(now.timeIntervalSince(start), 10)
+        XCTAssertTrue((8...11).contains(tries), "试了 \(tries) 次")
+    }
+
+    /// 卡在握手、申请会话里不报错：10 秒到点一样停。接上了就不算在内，补发声音、等译文多久都行。
+    func testTenSecondsIsTheEndEvenWhenStuck() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        for code in offline {
+            var retry = TurnRetry()
+            XCTAssertNil(retry.deadline, "还没断")
+            retry.linked()
+            XCTAssertNil(retry.deadline)
+            XCTAssertNotNil(wait(&retry, after: code, at: start))
+            XCTAssertEqual(retry.deadline, start + 10, "\(code.rawValue)")
+            XCTAssertNotNil(wait(&retry, after: code, at: start + 3))
+            XCTAssertEqual(retry.deadline, start + 10, "再断不重新算")
+            XCTAssertFalse(retry.isOver(at: start + 9.9))
+            XCTAssertTrue(retry.isOver(at: start + 10))
+            XCTAssertTrue(retry.isLost)
+            retry.linked()
+            XCTAssertNil(retry.deadline, "接上了")
+            XCTAssertFalse(retry.isOver(at: start + 60))
+            XCTAssertFalse(retry.isLost)
+        }
+    }
+
+    /// 连上过、断了以后服务说正在重启，或者用的人太多：照旧 20 秒，不在 10 秒就停。
+    func testARestartStillHasTwentySeconds() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        for first in [TurnRetry.Cause.startingUp, .busy, .unreachable] {
+            var retry = TurnRetry()
+            retry.linked()
+            var now = start, tries = 0
+            while tries < 50, let delay = retry.next(tries == 0 ? first : .unreachable, at: now, delay: 3) {
+                XCTAssertNil(retry.deadline)
+                now += delay
+                tries += 1
+            }
+            XCTAssertGreaterThan(now.timeIntervalSince(start), 16)
+            XCTAssertLessThanOrEqual(now.timeIntervalSince(start), 20)
+        }
+        // 先没网，网回来了服务正在重启：从断的那一刻起一共 20 秒。
+        var retry = TurnRetry()
+        retry.linked()
+        XCTAssertNotNil(wait(&retry, after: .networkConnectionLost, at: start))
+        XCTAssertNotNil(wait(&retry, after: .notConnectedToInternet, at: start + 1))
+        XCTAssertNotNil(wait(&retry, after: .badServerResponse, at: start + 8))
+        XCTAssertNil(retry.deadline)
+        XCTAssertNotNil(wait(&retry, after: .badServerResponse, at: start + 16))
+        XCTAssertNil(wait(&retry, after: .badServerResponse, at: start + 18))
+    }
+
+    /// 没连上过的：没有 10 秒这条线。
+    func testNeverLinkedHasNoDeadline() {
+        for cause in [TurnRetry.Cause.dropped, .busy, .startingUp, .unreachable] {
+            var retry = TurnRetry()
+            XCTAssertNotNil(retry.next(cause, at: Date(), delay: 3))
+            XCTAssertNil(retry.deadline)
+        }
     }
 
     /// 锁着长谈时换了网：接着说的那一段是新的一条连接，也一样等。
@@ -111,7 +169,23 @@ final class BusyWaitTests: XCTestCase {
         var first = TurnRetry()
         first.linked()
         var next = first.carriedOn()
+        XCTAssertNil(next.deadline, "前一段还通着")
         XCTAssertEqual(wait(&next, after: .notConnectedToInternet), 0.4)
+        // 正断着的时候接着说：和前一段算同一个 10 秒。
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertNotNil(wait(&first, after: .networkConnectionLost, at: start))
+        var later = first.carriedOn()
+        XCTAssertEqual(later.deadline, start + 10)
+        XCTAssertNil(wait(&later, after: .notConnectedToInternet, at: start + 9.8))
+        // 前一段已经翻出了字、不再重来：接着说的那段从断的那一刻算，握手卡着也到点就停。
+        var translated = TurnRetry()
+        translated.broke(at: start)
+        XCTAssertNil(translated.carriedOn().deadline, "没连上过")
+        translated.linked()
+        translated.broke(at: start)
+        XCTAssertEqual(translated.carriedOn().deadline, start + 10)
+        translated.broke(at: start + 5)
+        XCTAssertEqual(translated.carriedOn().deadline, start + 10, "不重新算")
         var unlinked = TurnRetry().carriedOn()
         XCTAssertNil(wait(&unlinked, after: .notConnectedToInternet), "前面也没连上过")
     }
@@ -120,8 +194,12 @@ final class BusyWaitTests: XCTestCase {
     func testChangingNetworksWhileAskingForASession() {
         var retry = TurnRetry()
         retry.linked()
-        for code in offline { XCTAssertTrue(retry.comesBack(URLError(code)), "\(code.rawValue)") }
-        XCTAssertFalse(retry.comesBack(CloudAPIError(statusCode: 402, code: "x")))
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertNotNil(wait(&retry, after: .networkConnectionLost, at: start))
+        for code in offline + [.cannotConnectToHost] { XCTAssertEqual(retry.sessionCause(of: URLError(code)), .lost, "\(code.rawValue)") }
+        for status in [402, 429] { XCTAssertNil(retry.sessionCause(of: CloudAPIError(statusCode: status, code: "x"))) }
+        XCTAssertEqual(retry.sessionCause(of: CloudAPIError(statusCode: 503, code: "x")), .unreachable)
+        XCTAssertEqual(TurnRetry().sessionCause(of: URLError(.cannotConnectToHost)), .unreachable, "从头就连不上")
     }
 
     /// 一开始就没有网、关了蜂窝数据、等超时了：照旧马上提示。接回来又断的也照旧只试一次。
@@ -129,7 +207,7 @@ final class BusyWaitTests: XCTestCase {
         for code in [URLError.Code.notConnectedToInternet, .dataNotAllowed, .timedOut] {
             var fresh = TurnRetry()
             XCTAssertNil(wait(&fresh, after: code), "\(code.rawValue)")
-            XCTAssertFalse(fresh.comesBack(URLError(code)), "\(code.rawValue)")
+            XCTAssertNil(fresh.sessionCause(of: URLError(code)), "\(code.rawValue)")
         }
         var retry = TurnRetry()
         retry.linked()
@@ -161,6 +239,48 @@ final class BusyWaitTests: XCTestCase {
 
 final class RelinkPaceTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000)
+
+    /// 刚接上又断、没在录音：大约每秒接一次，10 秒到点就停。
+    func testAShortLinkIsTriedForTenSeconds() {
+        var pace = RelinkPace(at: start, isShort: true), now = start, delays: [TimeInterval] = []
+        while !pace.isOver(at: now, isRecording: false) {
+            let delay = pace.next(at: now)
+            delays.append(delay)
+            now += delay
+        }
+        for (got, want) in zip(delays, [0.3, 0.6, 1, 1, 1]) { XCTAssertEqual(got, want, accuracy: 0.001) }
+        XCTAssertEqual(delays.max(), 1)
+        XCTAssertTrue((10...12).contains(delays.count), "试了 \(delays.count) 次")
+        XCTAssertFalse(pace.isOver(at: start + 9.9, isRecording: false))
+        XCTAssertTrue(pace.isOver(at: start + 10, isRecording: false))
+    }
+
+    /// 这 10 秒里开始录音：照录音的规则，不停；停了录音再给 20 秒。
+    func testRecordingDuringAShortLinkKeepsGoing() {
+        var pace = RelinkPace(at: start, isShort: true)
+        for second in 5...60 { XCTAssertFalse(pace.isOver(at: start + Double(second), isRecording: true)) }
+        XCTAssertFalse(pace.isOver(at: start + 79, isRecording: false))
+        XCTAssertTrue(pace.isOver(at: start + 80, isRecording: false))
+    }
+
+    /// 接上又断、再接上又断，都算同一个 10 秒；稳稳接上超过 10 秒再断，才算新的一次。
+    func testFlappingDoesNotGoOnForever() {
+        XCTAssertTrue(ShortLinks.isShort(10))
+        XCTAssertFalse(ShortLinks.isShort(10.1))
+        var links = ShortLinks()
+        XCTAssertEqual(links.dropped(at: start), start)
+        XCTAssertEqual(links.dropped(at: start + 4), start)
+        XCTAssertEqual(links.dropped(at: start + 9.9), start)
+        XCTAssertNil(links.dropped(at: start + 12), "10 秒过了，不再试")
+        XCTAssertNil(links.dropped(at: start + 40), "还是没稳过")
+        links.reset()
+        XCTAssertEqual(links.dropped(at: start + 60), start + 60)
+        // 每次接上 1 秒就断，一直这样：10 秒以后就停。
+        links = ShortLinks()
+        var now = start, drops = 0
+        while drops < 100, links.dropped(at: now) != nil { now += 1.5; drops += 1 }
+        XCTAssertTrue((6...7).contains(drops), "来回了 \(drops) 次")
+    }
 
     /// 头 20 秒和以前一样，催得紧；之后慢慢拉开，最多隔 15 秒。
     func testSlowsDownAfterTwentySeconds() {

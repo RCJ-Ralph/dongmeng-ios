@@ -62,6 +62,47 @@ final class ArchiveSearchUITests: XCTestCase {
         XCTAssertFalse(count.exists, "晚到的结果没冒出来")
     }
 
+    /// 在「历史」里刚删、还能撤销的一条：搜索页的月历和搜索结果里都不该有。撤销以后又搜得到。
+    func testARecordWaitingToBeDeletedIsNotFound() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-LTScreen", "history", "-LTUndoSeconds", "240", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let list = app.buttons["archive.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 30))
+        list.tap()
+        let row = app.buttons.matching(identifier: "history.row").matching(NSPredicate(format: "label == %@", "港口提货")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.swipeLeft()
+        XCTAssertTrue(app.buttons["删除会话"].waitForExistence(timeout: 20))
+        app.buttons["删除会话"].tap()
+        let undo = app.buttons["history.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 20))
+        wait("列表里没有了", 10) { !row.exists }
+
+        app.buttons["archive.search"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(month.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["港口提货"].exists, "还在等着删：搜索页的月历里没有")
+        field.tap()
+        field.typeText("港口")
+        wait("只搜到另外一条", 20) { found(1) }
+        XCTAssertFalse(app.buttons["港口提货"].exists, "还在等着删：搜不到")
+        XCTAssertTrue(app.buttons["港口到货时间确认"].exists)
+
+        app.buttons["archive.search.close"].tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 20), "看一眼搜索不算放弃撤销")
+        wait("撤销能点") { undo.isHittable }
+        undo.tap()
+        wait("撤销后列表里马上回来", 10) { row.exists }
+        app.buttons["archive.search"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("港口")
+        wait("撤销后又搜得到两条", 20) { found(2) }
+        XCTAssertTrue(app.buttons["港口提货"].exists)
+    }
+
     /// 从结果点进一条、删掉它，回来时它就不在了，不等重新搜完。
     func testADeletedRecordIsGoneAtOnce() {
         open()
