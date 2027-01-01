@@ -107,6 +107,38 @@ final class SlideFocusTests: XCTestCase {
         }
     }
 
+    /// 单向：底栏先走，录音键和话筒晚半拍跟上，不冲过头。
+    func testSoloKeysTrailTheBar() {
+        var fan = KeyFan()
+        var barHalf = 0, keysHalf = 0, frames = 0
+        while fan.step(1.0 / 60, to: .init(isFocused: true, trails: true)), frames < 200 {
+            frames += 1
+            XCTAssertLessThanOrEqual(fan.focus, fan.sink + 0.001, "第 \(frames) 帧")
+            XCTAssertLessThanOrEqual(fan.sink, 1.001)
+            if barHalf == 0, fan.sink > 0.5 { barHalf = frames }
+            if keysHalf == 0, fan.focus > 0.5 { keysHalf = frames }
+        }
+        XCTAssertEqual(barHalf, 8)
+        XCTAssertEqual(keysHalf, 13)
+        XCTAssertEqual(fan.sink, 1)
+        XCTAssertEqual(fan.focus, 1)
+        XCTAssertLessThan(frames, 90)
+    }
+
+    /// 单向：手指停在半路，底栏、录音键、话筒都停在那儿。
+    func testSoloKeysFollowTheFinger() {
+        var fan = KeyFan()
+        var moves = true
+        for _ in 0..<120 { moves = fan.step(1.0 / 60, to: .init(pushed: 0.4, trails: true)) }
+        XCTAssertEqual(fan.sink, 0.4)
+        XCTAssertEqual(fan.focus, 0.4)
+        XCTAssertFalse(moves, "停稳就歇")
+        for _ in 0..<120 { moves = fan.step(1.0 / 60, to: .init(trails: true)) }
+        XCTAssertEqual(fan.sink, 0)
+        XCTAssertEqual(fan.focus, 0)
+        XCTAssertFalse(moves)
+    }
+
     func testReduceMotionFollowsAtOnce() {
         var fan = KeyFan()
         _ = fan.step(1.0 / 60, to: .init(pushed: 0.4), isCalm: true)

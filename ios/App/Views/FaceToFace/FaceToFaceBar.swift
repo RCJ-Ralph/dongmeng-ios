@@ -226,8 +226,9 @@ struct FaceToFaceBar: View {
                 .modifier(FocusSink(keys: keys, unit: u))
             if !isRound, !keys.isFocused {
                 expandArea(u, board: board)
+                    .allowsHitTesting(!keys.isFresh)
             }
-            if isFace, keys.isFocused { raiseSpot(u) }
+            if keys.isFocused { if isFace { raiseSpot(u) } else { soloRaise(u, board: board) } }
             modeKeys(u, board: board)
                 .modifier(DuoShift(duo: duo, part: .modes, dial: panelProgress, unit: u))
                 .modifier(FocusSink(keys: keys, unit: u))
@@ -328,6 +329,35 @@ struct FaceToFaceBar: View {
             .accessibilityAction { keys.setFocus(false) }
             .allowsHitTesting(false)
             .offset(x: inset * u, y: (L.archive.y - key / 2) * u)
+    }
+
+    /// 单向：底栏收着时，点一下底下空着的地方它就回来；开着旁白是双击（2026-12-31 Ralph 定）。
+    /// 录音键、话筒画在它上面，点它们照旧。旁白只框住两枚键中间那截。
+    private func soloRaise(_ u: CGFloat, board: CGSize) -> some View {
+        let key = ArchiveTopBarMetrics.key, left = ArchiveTopBarMetrics.inset + key + 16
+        let right: CGFloat = L.pageWidth - ArchiveTopBarMetrics.inset - L.farMicWidth - 16
+        let height: CGFloat = (L.pageHeight - L.raiseTop) * u
+        let gap = CGRect(x: left * u, y: (L.archive.y - key / 2 - L.raiseTop) * u, width: (right - left) * u, height: key * u)
+        return Color.clear
+            .frame(width: board.width, height: height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                guard hypot(value.translation.width, value.translation.height) < 8 else { return }
+                raiseBar()
+            })
+            .contentShape(.accessibility, Path(gap))
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("显示底部面板")
+            .accessibilityIdentifier("solo.raise")
+            .accessibilityAction { raiseBar() }
+            .offset(y: L.raiseTop * u)
+    }
+
+    private func raiseBar() {
+        guard keys.isFocused else { return }
+        Hand.play(.barUp)
+        keys.setFocus(false)
     }
 
     /// 只有点一下：展开转盘。往哪边划都不做事（2026-12-27 Ralph 把往下划进专注、左右划换卡都去掉了）。

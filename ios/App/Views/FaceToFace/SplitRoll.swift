@@ -23,6 +23,9 @@ import LiveTransCore
     /// 上次滑到位时，这一句放不下的部分有多少；比它多了就是又变长了。
     @ObservationIgnored var aimed: CGFloat = 0
 
+    /// 单向：各句停在哪另有算法（`SoloStops`），每次排版变了算一次。nil 是面对面，每句都停在自己的开头。
+    @ObservationIgnored private(set) var stops: SoloStops?
+
     /// 系统量停靠位置时，比从第一句顶上量少多少，见 `SplitSnap`。
     @ObservationIgnored var snapShift: CGFloat = 0
 
@@ -44,6 +47,27 @@ import LiveTransCore
     @ObservationIgnored private var pinned: UUID?
     @ObservationIgnored private var glideEnd: Task<Void, Never>?
     @ObservationIgnored private var rest: Task<Void, Never>?
+
+    /// 单向：自己一帧一帧滑过去，见 `run`。没有是 nil。
+    private struct Run {
+        let goal: @MainActor () -> CGFloat?
+        let duration: Double
+        /// 去的是最新一句。
+        let isHome: Bool
+        /// 半路被打断。
+        let lost: () -> Void
+        let ended: @MainActor () -> Void
+        var start: CGFloat
+        /// 这一帧滑到哪了。
+        var now: CGFloat
+        var time: Double = 0
+    }
+    @ObservationIgnored private var running: Run?
+    @ObservationIgnored private var runner: FrameTicker?
+    /// 第几次滑。上一次的帧可能还会再来一下，认出来就不理它。
+    @ObservationIgnored private var runs = 0
+    /// 和 `LT.Motion.settle` 同一条曲线。
+    private static let settling = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.22, y: 1), endControlPoint: UnitPoint(x: 0.36, y: 1))
 
     /// 手指拖着字幕每走一步都来一次，松手、取消也来。
     @ObservationIgnored var onPan: (@MainActor (UIPanGestureRecognizer) -> Void)?
@@ -85,6 +109,110 @@ import LiveTransCore
     func beginHold() {
         owed = 0
         cancelCarry()
+        cancelRun()
+    }
+
+    // MARK: - 单向：停在哪、自己滑过去
+
+    /// 排版变了：重新算各句停在哪。只是滚动，各句的位置不变，不重算。
+    func layStops(from before: [SplitRowSpot], unit: CGFloat, isWhole: Bool) {
+        let isSame = stops?.stops.count == rows.count && before.elementsEqual(rows) { (one: SplitRowSpot, two: SplitRowSpot) -> Bool in
+            one.id == two.id && one.y == two.y && one.height == two.height && one.line == two.line
+        }
+        guard !isSame || isWhole != wasWhole else { return }
+        wasWhole = isWhole
+        let all: [SoloStops.Row] = rows.map { (row: SplitRowSpot) -> SoloStops.Row in
+            SoloStops.Row(y: Double(row.y), height: Double(row.height), overflow: Double(overflow(row)))
+        }
+        stops = SoloStops(rows: all, unit: Double(unit), isWhole: isWhole)
+    }
+    @ObservationIgnored private var wasWhole = false
+
+    /// 滚到哪了，从最新一句量起，往旧的是正。
+    private func here(_ inset: CGFloat) -> CGFloat? { rows.first.map { $0.y - $0.top + inset } }
+
+    /// 离最新一句多远。
+    func away(inset: CGFloat) -> CGFloat { stops == nil ? 0 : max(0, (here(inset) ?? 0) - (rows.first?.y ?? 0)) }
+
+    /// 第几句停在哪；排不到是 nil。
+    private func stop(_ index: Int) -> CGFloat? {
+        if let stops { return stops.stops.indices.contains(index) ? CGFloat(stops.stops[index]) : nil }
+        return rows.indices.contains(index) ? rows[index].y : nil
+    }
+
+    /// 这一句停下以后，还能往旧的那头翻多远。
+    private func extra(_ index: Int) -> CGFloat {
+        if let stops { return stops.ends.indices.contains(index) ? CGFloat(stops.ends[index] - stops.stops[index]) : 0 }
+        return rows.indices.contains(index) ? overflow(rows[index]) : 0
+    }
+
+    func stop(of id: UUID) -> CGFloat? { rows.firstIndex { $0.id == id }.flatMap { stop($0) } }
+
+    /// 一帧一帧滑到 `goal`。途中刻度、深浅照样看字滑到了哪；排版变了，去的地方跟着变。手一按上来就停。
+    @MainActor func run(duration: Double, isHome: Bool, to goal: @escaping @MainActor () -> CGFloat?, lost: @escaping () -> Void,
+                        ended: @escaping @MainActor () -> Void) {
+        cancelCarry()
+        cancelRun()
+        cancelGlide()
+        rest?.cancel()
+        guard let scrollView else { return }
+        // 惯性还在滑的，先停住。
+        if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
+        let from: CGFloat = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        running = Run(goal: goal, duration: duration, isHome: isHome, lost: lost, ended: ended, start: from, now: from)
+        runs += 1
+        let turn = runs
+        runner = FrameTicker { [weak self] dt in
+            guard let self, self.runs == turn else { return false }
+            return MainActor.assumeIsolated { self.stepRun(dt) }
+        }
+    }
+
+    @MainActor private func stepRun(_ dt: Double) -> Bool {
+        guard var next = running, let scrollView else { return false }
+        guard !scrollView.isTracking else {
+            cancelRun()
+            return false
+        }
+        next.time += dt
+        guard let goal = next.goal() else {
+            // 那一句还没排出来，等一下。
+            running = next
+            guard next.time > 0.3 else { return true }
+            cancelRun()
+            return false
+        }
+        let share: Double = next.duration > 0 ? min(1, next.time / next.duration) : 1
+        let y: CGFloat = next.start + (goal - next.start) * CGFloat(share < 1 ? Self.settling.value(at: share) : 1)
+        scrollView.contentOffset.y = y - scrollView.adjustedContentInset.top
+        next.now = y
+        running = next
+        guard share >= 1 else { return true }
+        running = nil
+        runner = nil
+        next.ended()
+        return false
+    }
+
+    func cancelRun() {
+        let lost = running?.lost
+        running = nil
+        runner = nil
+        lost?()
+    }
+
+    var isRunning: Bool { running != nil }
+    /// 正往最新一句滑：途中又来新句子，也算停在最新。
+    var headsHome: Bool { running?.isHome ?? false }
+    /// 手指动过、自己滑过：停下以后要对准一句。只是上面多出句子、挪了一下补回来的，不算。
+    @ObservationIgnored var isLoose = false
+
+    /// 一屏放得下：手指往哪边拉都只挪一点点就拉不动了。`place`：手指往旧的那边走了多少，`unit`：画布 1 点多长。
+    @MainActor func stretch(to place: Double, unit: CGFloat) {
+        guard let scrollView, scrollView.isDragging else { return }
+        let most = 30.0, pull = abs(place)
+        let shift: Double = (1 - 1 / (pull * 0.55 / most + 1)) * most
+        scrollView.contentOffset.y = CGFloat(place < 0 ? -shift : shift) * unit - scrollView.adjustedContentInset.top
     }
 
     /// 松手了，中线还要走 `fall`（往下是正）。惯性和它方向相反、又滑不远时，不让系统自己滑：
@@ -97,7 +225,8 @@ import LiveTransCore
         defer { if SlideTrial.asked != nil { SlideTrace.shared.release(speed: speed, ahead: ahead, fall: fall, isCarried: carry != nil) } }
         #endif
         // 拉过了头，让系统弹回来。
-        guard now >= first.y, now <= last.y + overflow(last) else { return }
+        let far: CGFloat = stops.map { first.y + CGFloat($0.room) } ?? last.y + overflow(last)
+        guard now >= first.y, now <= far else { return }
         let reading = rows.contains { $0.id == large } ? large : first.id
         let goal: CGFloat = now + ahead
         // 分开写，编译器才推得快。
@@ -114,8 +243,9 @@ import LiveTransCore
         }
     }
 
-    /// 字正由 `carry` 带着走时，它现在该在哪，从第一句顶上量；没带着是 nil。
+    /// 字正由 `carry` 带着走、或者自己一帧一帧滑过去（`run`）时，它现在该在哪，从第一句顶上量；都没有是 nil。
     var carriedTo: CGFloat? {
+        if let running { return running.now }
         guard carry != nil, let scrollView else { return nil }
         return spot + scrollView.adjustedContentInset.top
     }
@@ -185,12 +315,16 @@ import LiveTransCore
 
     /// 再往旧的走 `ahead`，停下来的是不是最新一句。
     func isLatest(ahead: CGFloat, inset: CGFloat) -> Bool {
+        if let stops, let now = here(inset) {
+            let place = stops.place(at: Double(now + ahead))
+            return Double(place.index) + place.fraction < 0.5
+        }
         let place = PositionBar.place(tops: rows.map { Double($0.top) }, overflows: rows.map { Double(overflow($0)) }, at: Double(inset + ahead))
         return Double(place.index) + place.fraction < 0.5
     }
 
     var isTouched: Bool { scrollView?.isTracking ?? false }
-    var isMoving: Bool { isTouched || carry != nil || scrollView?.isDecelerating ?? false }
+    var isMoving: Bool { isTouched || carry != nil || running != nil || scrollView?.isDecelerating ?? false }
 
     private func overflow(_ row: SplitRowSpot) -> CGFloat { CGFloat(long.overflow(row.height, line: row.line)) }
 
@@ -202,6 +336,11 @@ import LiveTransCore
 
     /// 屏幕上现在是第几句。`slid` 是放不下半页的一句已经滑出去多少。
     func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat, slid: CGFloat)? {
+        if let stops, let now = here(inset) {
+            let spot = stops.place(at: Double(now))
+            guard let start = stop(spot.index), rows.indices.contains(spot.index) else { return nil }
+            return (rows[spot.index].id, spot.fraction, 0, min(max(0, now - start), extra(spot.index)))
+        }
         let place = PositionBar.place(tops: rows.map { Double($0.top) }, overflows: rows.map { Double(overflow($0)) }, at: Double(inset))
         guard rows.indices.contains(place.index) else { return nil }
         let row = rows[place.index]
@@ -215,8 +354,17 @@ import LiveTransCore
     /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句；`now`：现在滚到哪，不给就看上次排版的。
     func settle(at proposed: CGFloat, from now: CGFloat? = nil, inset: CGFloat, large: UUID?) -> CGFloat? {
         guard let first = rows.first else { return nil }
+        // 单向、面对面都从同一个数算起，别各写各的：单向漏过一次 `now`，快甩长句会停偏（2027-01-02）。
+        let current: Double = Double(now ?? first.y - first.top + inset)
+        if let stops {
+            let spots = zip(stops.stops, stops.ends).map { LongSentence.Row(top: $0, end: $1) }
+            let reading = rows.firstIndex { $0.id == large }
+            if let y = LongSentence.rest(at: Double(proposed), from: current, rows: spots, reading: reading) { return CGFloat(y) }
+            let goal = Double(proposed)
+            return stops.stops.min { (one: Double, two: Double) -> Bool in abs(one - goal) < abs(two - goal) }.map { CGFloat($0) }
+        }
         let spots = rows.map { LongSentence.Row(top: Double($0.y), end: Double($0.y + overflow($0))) }
-        guard let y = LongSentence.rest(at: Double(proposed), from: Double(now ?? first.y - first.top + inset), rows: spots,
+        guard let y = LongSentence.rest(at: Double(proposed), from: current, rows: spots,
                                         reading: rows.firstIndex(where: { $0.id == large })) else { return nil }
         return CGFloat(y)
     }
@@ -239,6 +387,8 @@ import LiveTransCore
         guard pinned == id, let scrollView, let old = before.first(where: { $0.id == id }),
               let new = rows.first(where: { $0.id == id }), abs(new.y - old.y) > 0.3 else { return false }
         if carry != nil { spot += new.y - old.y }
+        running?.start += new.y - old.y
+        running?.now += new.y - old.y
         scrollView.contentOffset.y += new.y - old.y
         return true
     }
@@ -260,6 +410,7 @@ import LiveTransCore
 
     func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
         cancelCarry()
+        cancelRun()
         rest?.cancel()
         glideEnd?.cancel()
         glide = animation
@@ -292,11 +443,11 @@ import LiveTransCore
     @discardableResult
     func scroll(to id: UUID, fraction: Double = 0, slid: CGFloat = 0, animated: Bool = false) -> Bool {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return false }
-        let row = rows[index]
-        guard fraction > 0 else { return scroll(to: row.y + min(slid, overflow(row)), animated: animated) }
-        guard rows.indices.contains(index + 1) else { return false }
-        let end = row.y + overflow(row)
-        return scroll(to: end + (rows[index + 1].y - end) * fraction, animated: animated)
+        guard let start = stop(index) else { return false }
+        guard fraction > 0 else { return scroll(to: start + min(slid, extra(index)), animated: animated) }
+        guard let next = stop(index + 1) else { return false }
+        let end = start + extra(index)
+        return scroll(to: end + (next - end) * fraction, animated: animated)
     }
 
     /// 拖定位条时整句按比例走，长的句子也连续滑过去。`lead` 是开始拖时正文比这个比例多走的一段，拖满一句就补平。
@@ -314,10 +465,10 @@ import LiveTransCore
 
     private func even(_ id: UUID, _ fraction: Double) -> CGFloat? {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
-        let y = rows[index].y
+        guard let y = stop(index) else { return nil }
         guard fraction > 0 else { return y }
-        guard rows.indices.contains(index + 1) else { return nil }
-        return y + (rows[index + 1].y - y) * fraction
+        guard let next = stop(index + 1) else { return nil }
+        return y + (next - y) * fraction
     }
 
     private func scroll(to y: CGFloat, animated: Bool) -> Bool {
@@ -384,7 +535,7 @@ struct SplitSnap: ScrollTargetBehavior {
             }
         }
         let shift = roll.snapShift
-        // 松手以后半页还在跟着底栏变高变矮，每变一次系统都来问停在哪，答了就马上摆过去。字正由 `carry` 带着走，就答它现在的位置；
+        // 松手以后半页还在跟着底栏变高变矮，每变一次系统都来问停在哪，答了就马上摆过去。字正由 App 带着走，就答它现在的位置；
         // 照常答某一句的开头，字会一格一格地跳（53159151642：滚动位置停在 42.5、75.4、108.5，正好是各句的开头）。带完了再照常对齐。
         if let y = roll.carriedTo {
             target.rect.origin.y = y - shift

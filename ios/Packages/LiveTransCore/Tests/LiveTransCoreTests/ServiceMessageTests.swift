@@ -20,6 +20,7 @@ final class ServiceMessageTests: XCTestCase {
             (403, "no_entitlement", "套餐已到期", .danger),
             (403, "quota_exhausted", "用量已用完", .danger),
             (429, "rate_limited", "操作过于频繁", .warning),
+            (503, "email_delivery_failed", "验证码发送失败", .warning),
             (500, "internal_error", "翻译服务暂不可用", .warning),
             (502, "http_502", "翻译服务暂不可用", .warning),
         ]
@@ -28,6 +29,11 @@ final class ServiceMessageTests: XCTestCase {
             XCTAssertEqual(notice.text, text, code)
             XCTAssertEqual(notice.tone, tone, code)
         }
+    }
+
+    /// 邮箱验证码那几屏直接写这一句，不带英文码（2027-01-01 Ralph 定）。
+    func testEmailCodeNotDelivered() {
+        XCTAssertEqual(CloudAPIError(statusCode: 503, code: "email_delivery_failed").userMessage, "验证码发送失败，请重试")
     }
 
     func testAgentCodes() throws {

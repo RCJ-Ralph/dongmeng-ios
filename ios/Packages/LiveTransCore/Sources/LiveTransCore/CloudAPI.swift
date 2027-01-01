@@ -230,6 +230,8 @@ public actor CloudAPIClient {
     private var rejectsLanguages = false
     /// 登录、换令牌、退出其他设备时带上的设备请求头；nil 时不带（旧行为）。
     let device: DeviceReport?
+    /// 每个请求都带的 User-Agent，见 `AppAgent`；nil 时用系统自己的。
+    private let userAgent: String?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
@@ -248,11 +250,13 @@ public actor CloudAPIClient {
         return d
     }()
 
-    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport(), device: DeviceReport? = nil) {
+    public init(baseURL: URL, tokens: TokenStore, transport: HTTPTransport = URLSessionTransport(), device: DeviceReport? = nil,
+                userAgent: String? = nil) {
         self.baseURL = baseURL
         self.tokens = tokens
         self.transport = transport
         self.device = device
+        self.userAgent = userAgent
     }
 
     /// 翻译服务的 WebSocket 地址：同一主机的 `/ws/translate`。
@@ -275,6 +279,7 @@ public actor CloudAPIClient {
         request.setValue(origin?.string, forHTTPHeaderField: "Origin")
         request.setValue(AgentProtocol.subprotocols(token: token).joined(separator: ", "),
                          forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         return request
     }
 
@@ -547,6 +552,7 @@ public actor CloudAPIClient {
         if let timeout { request.timeoutInterval = timeout }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)

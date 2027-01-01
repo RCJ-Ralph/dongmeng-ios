@@ -77,7 +77,8 @@ final class HandUITests: XCTestCase {
     /// 震在按下那一刻，不是松手：按住 0.8 秒，那一下在松手前早就来了。
     func testKeyIsFeltOnPressNotOnRelease() {
         open(["-LTScreen", "main"])
-        for name in ["solo.zoom", "solo.menu"] {
+        // 模式键排在后面：按完就到面对面去了。
+        for name in ["solo.menu", "dial.mode.facetoface"] {
             let before = beats().count
             middle(app.buttons[name]).press(forDuration: 1.2)
             let lifted = Int(ProcessInfo.processInfo.systemUptime * 1000)
@@ -95,9 +96,9 @@ final class HandUITests: XCTestCase {
     /// 滑出键外又滑回来松手：还是一下。
     func testSlidingBackDoesNotRepeat() {
         open(["-LTScreen", "main"])
-        let key = middle(app.buttons["solo.zoom"])
+        let key = middle(app.buttons["solo.menu"])
         XCTAssertEqual(felt("滑出去松手", wait: 2) {
-            key.press(forDuration: 0.3, thenDragTo: key.withOffset(CGVector(dx: -120, dy: 160)))
+            key.press(forDuration: 0.3, thenDragTo: key.withOffset(CGVector(dx: 0, dy: 200)))
         }, ["key"])
     }
 
@@ -190,6 +191,16 @@ final class HandUITests: XCTestCase {
         open(["-LTScreen", "main"])
         XCTAssertEqual(felt("单向开始") { app.buttons["solo.mic"].tap() }, ["talk"])
         XCTAssertEqual(felt("单向停下") { app.buttons["solo.mic"].tap() }, ["up"])
+    }
+
+    /// 单向往回翻（2026-12-31 定）：底栏收过一半震一下，点空处回来一下，点回到最新的键一下；话筒开了自己沉的那次不震。
+    func testSoloSlidingIsFelt() {
+        open(["-LTScreen", "solo-lines-24"])
+        XCTAssertEqual(felt("往回翻，底栏收", wait: 2) { app.pullSolo() }, ["barDown"])
+        XCTAssertEqual(felt("点空处，底栏回来", wait: 2) { app.tapToRaise() }, ["barUp"])
+        XCTAssertEqual(felt("再翻", wait: 2) { app.pullSolo() }, ["barDown"])
+        XCTAssertEqual(felt("回到最新", wait: 2) { app.buttons["solo.down"].tap() }, ["dial"])
+        XCTAssertEqual(felt("开话筒，底栏自己沉", wait: 3) { app.buttons["solo.mic"].tap() }, ["talk"])
     }
 
     // MARK: - 转盘

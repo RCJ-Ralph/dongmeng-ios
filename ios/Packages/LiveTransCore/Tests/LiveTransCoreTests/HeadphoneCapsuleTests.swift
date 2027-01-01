@@ -265,4 +265,57 @@ final class HeadphoneCapsuleTests: XCTestCase {
         XCTAssertEqual(slide(from: 200, to: 175, steps: 4, knob: 1, rest: 0.2), .onlyMe, "停住再松手不算拨")
         XCTAssertEqual(slide(from: 200, to: 120, steps: 4, knob: 1, isCancelled: true), .onlyMe, "被系统打断的按原来的")
     }
+
+    // MARK: - 单向：提醒在右，耳机在左
+
+    /// 红的、黄的来了，耳机收成小圆，留在旁边。
+    func testSoloKeepsTheEarBesideTheNotice() {
+        var capsule = connected(.solo)
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, false, "刚连上说一句")
+        XCTAssertNil(capsule.soloNotice(nil))
+        capsule.update(front: open(red), isHeld: false, isBusy: false)
+        XCTAssertEqual(capsule.soloNotice(open(red)), open(red))
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, true)
+        capsule.update(front: circle(red), isHeld: false, isBusy: false)
+        XCTAssertEqual(capsule.soloNotice(circle(red)), circle(red))
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, true)
+        capsule.disconnect()
+        XCTAssertEqual(capsule.soloNotice(circle(red)), circle(red))
+        XCTAssertNil(capsule.soloEar(use: .onlyMe))
+    }
+
+    /// 灰的等耳机那句说完；绿的这一次不说。
+    func testSoloGreyWaitsForTheEar() {
+        var capsule = connected(.solo)
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertNil(capsule.soloNotice(open(grey)))
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, false)
+        capsule.rest()
+        XCTAssertTrue(capsule.isNext(isBusy: false, isHeld: false))
+        capsule.update(front: open(grey), isHeld: false, isBusy: false)
+        XCTAssertEqual(capsule.soloNotice(open(grey)), open(grey))
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, true)
+
+        var skips = connected(.solo)
+        skips.update(front: open(.saved), isHeld: false, isBusy: false)
+        XCTAssertNil(skips.soloNotice(open(.saved)))
+    }
+
+    /// 点右边的提醒圆：耳机那句马上收。
+    func testSoloNoticeOpensOverTheEar() {
+        var capsule = connected(.solo)
+        XCTAssertEqual(capsule.soloNotice(circle(yellow)), circle(yellow), "收成圆的不挡耳机那句")
+        capsule.yield()
+        XCTAssertEqual(capsule.soloNotice(open(yellow)), open(yellow))
+        XCTAssertEqual(capsule.soloEar(use: .onlyMe)?.isCircle, true)
+    }
+
+    /// 单向的图标不分哪只在出声；面对面没有这一行。
+    func testSoloEarIsNeverLit() {
+        let face = connected(.solo).soloEar(use: .onlyMe)?.notice.headphones
+        XCTAssertEqual(face?.layout, .solo)
+        XCTAssertEqual(face?.isLeftLit, false)
+        XCTAssertEqual(face?.isRightLit, false)
+        XCTAssertNil(connected().soloEar(use: .onlyMe))
+    }
 }

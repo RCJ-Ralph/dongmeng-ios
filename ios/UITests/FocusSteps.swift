@@ -11,4 +11,9 @@ extension XCUIApplication {
 
     func slideIntoFocus() { slideNear(from: 640, by: -170) }
     func tapToRaise() { board(170, 799).tap() }
+
+    /// 单向：往下拉字幕看旧的，底栏跟着收；拉 `dy`（画布上的），停半秒再抬手。
+    func pullSolo(from y: CGFloat = 300, by dy: CGFloat = 170) {
+        board(157, y).press(forDuration: 0.05, thenDragTo: board(157, y + dy), withVelocity: 200, thenHoldForDuration: 0.5)
+    }
 }

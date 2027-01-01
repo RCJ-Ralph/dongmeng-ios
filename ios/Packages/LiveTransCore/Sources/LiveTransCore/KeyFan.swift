@@ -36,10 +36,12 @@ public struct KeyFan: Equatable, Sendable {
         public var hasTop: Bool
         /// 手指正推着字幕，把底栏带到了几分；没在推是 nil。
         public var pushed: CGFloat?
+        /// 单向：没有中线、没有商标键，录音键和话筒就跟在底栏后面，晚半拍（单向滑动专注，2026-12-31）。
+        public var trails: Bool
 
         public init(isOpen: Bool = false, isHolding: Bool = false, isPushed: Bool = false, held: Petal? = nil,
                     isFocused: Bool = false, waits: Bool = false, menuFold: CGFloat = 0, isHurried: Bool = false,
-                    hasSwitch: Bool = false, hasTop: Bool = true, pushed: CGFloat? = nil) {
+                    hasSwitch: Bool = false, hasTop: Bool = true, pushed: CGFloat? = nil, trails: Bool = false) {
             self.isOpen = isOpen
             self.isHolding = isHolding
             self.isPushed = isPushed
@@ -51,11 +53,15 @@ public struct KeyFan: Equatable, Sendable {
             self.hasSwitch = hasSwitch
             self.hasTop = hasTop
             self.pushed = pushed
+            self.trails = trails
         }
 
         fileprivate var fold: CGFloat { isOpen && !isHolding ? 1 : menuFold }
 
         fileprivate var count: Int { isHolding ? 1 : isFocused || hasSwitch ? 3 : 2 }
+
+        /// `focus` 停下来在哪。
+        fileprivate var focusRest: CGFloat { trails ? pushed ?? (isFocused ? 1 : 0) : isFocused ? 1 : 0 }
     }
 
     private struct Spring: Equatable, Sendable {
@@ -167,15 +173,17 @@ public struct KeyFan: Equatable, Sendable {
             for i in 0..<3 { outs[i] = Spring(value: fade > 0 && has(i) ? 1 : 0) }
             foldSpring = Spring(value: foldTo)
             linkSpring = Spring(value: isLinked ? 1 : 0)
-            focusSpring = Spring(value: focusTo)
+            focusSpring = Spring(value: goal.focusRest)
             trailSpring = focusSpring
             sinkSpring = Spring(value: goal.pushed ?? focusTo)
             swellSpring = Spring()
         } else {
             fade = 1
             isFading = false
-            move(time, goal, waits: waits, isLinked: isLinked, foldTo: foldTo, focusTo: focusTo)
-            moveSink(time, pushed: goal.pushed, focusTo: focusTo)
+            // 单向是底栏先走，别的追着它。
+            if goal.trails { moveSink(time, goal, focusTo: focusTo) }
+            move(time, goal, waits: waits, isLinked: isLinked, foldTo: foldTo, focusTo: goal.trails ? sinkSpring.value : focusTo)
+            if !goal.trails { moveSink(time, goal, focusTo: focusTo) }
         }
         var rest = time
         while rest > 0 {
@@ -223,7 +231,7 @@ public struct KeyFan: Equatable, Sendable {
             foldSpring.pull(to: foldTo, response: foldResponse, damping: foldDamping, h)
             linkSpring.pull(to: linkTo, response: linkResponse, damping: 1, h)
             swellSpring.pull(to: 0, response: 0.36, damping: 0.5, h)
-            focusSpring.pull(to: focusTo, response: 0.56, damping: 1, h)
+            focusSpring.pull(to: focusTo, response: goal.trails ? 0.3 : 0.56, damping: goal.trails ? 0.8 : 1, h)
             trailSpring.pull(to: focusSpring.value, response: 0.11, damping: 1, h)
             rest -= 0.004
         }
@@ -236,27 +244,27 @@ public struct KeyFan: Equatable, Sendable {
     }
 
     /// 手指推着：紧跟着手指，只抹掉一点点抖。松手：带着手指的快慢走完，不冲过头。
-    private mutating func moveSink(_ time: CGFloat, pushed: CGFloat?, focusTo: CGFloat) {
-        if let pushed {
+    private mutating func moveSink(_ time: CGFloat, _ goal: Goal, focusTo: CGFloat) {
+        if let pushed = goal.pushed {
             let before = sinkSpring.value
             var next = before + (pushed - before) * (1 - exp(-time / 0.038))
             if abs(next - pushed) < 0.0005 { next = pushed }
             sinkSpring = Spring(value: next, velocity: (sinkSpring.velocity + (next - before) / max(time, 0.001)) / 2)
             isSinkFree = true
-        } else if isSinkFree {
+        } else if isSinkFree || goal.trails {
             if wasPushed {
                 let most = 12.5 * abs(focusTo - sinkSpring.value)
                 sinkSpring.velocity = max(-most, min(most, sinkSpring.velocity))
             }
             var rest = time
             while rest > 0 {
-                sinkSpring.pull(to: focusTo, response: 0.46, damping: 1, min(rest, 0.004))
+                sinkSpring.pull(to: focusTo, response: goal.trails ? 0.5 : 0.46, damping: 1, min(rest, 0.004))
                 rest -= 0.004
             }
         } else {
             sinkSpring = focusSpring
         }
-        wasPushed = pushed != nil
+        wasPushed = goal.pushed != nil
     }
 
     private func isAtRest(_ goal: Goal, isCalm: Bool, foldTo: CGFloat, focusTo: CGFloat) -> Bool {
@@ -269,8 +277,8 @@ public struct KeyFan: Equatable, Sendable {
         } else if !sinkSpring.isStill(at: focusTo, within: 0.0008, speed: 0.01) {
             return false
         }
-        return abs(trailSpring.value - focusTo) < 0.002 && foldSpring.isStill(at: foldTo) && swellSpring.isStill(at: 0, within: 0.001)
-            && focusSpring.isStill(at: focusTo, within: 0.0008, speed: 0.01)
+        return abs(trailSpring.value - goal.focusRest) < 0.002 && foldSpring.isStill(at: foldTo) && swellSpring.isStill(at: 0, within: 0.001)
+            && focusSpring.isStill(at: goal.focusRest, within: 0.0008, speed: 0.01)
     }
 
     private mutating func settle(_ goal: Goal, isCalm: Bool = false) {
@@ -285,9 +293,9 @@ public struct KeyFan: Equatable, Sendable {
         foldSpring = Spring(value: goal.fold)
         linkSpring = Spring(value: goal.isOpen && goal.isHolding && !goal.isPushed ? 1 : 0)
         swellSpring = Spring()
-        focusSpring = Spring(value: goal.isFocused ? 1 : 0)
+        focusSpring = Spring(value: goal.focusRest)
         trailSpring = focusSpring
-        sinkSpring = Spring(value: goal.pushed ?? focusSpring.value)
+        sinkSpring = Spring(value: goal.pushed ?? (goal.isFocused ? 1 : 0))
         isSinkFree = goal.pushed != nil
         wasPushed = isSinkFree
         isOut = goal.isOpen

@@ -67,12 +67,13 @@ struct LoginField: UIViewRepresentable {
         guard wants != coordinator.wants else { return }
         coordinator.wants = wants
         view.focusesOnArrival = false
+        view.stopAsking()
         if !wants {
             if focused == nil, view.isFirstResponder { view.resignFirstResponder() }
         } else if view.window == nil {
             view.focusesOnArrival = true
-        } else if !view.isFirstResponder, view.becomeFirstResponder(), isCovered {
-            view.keepText()
+        } else if !view.isFirstResponder {
+            view.takeFocus(keepsText: isCovered)
         }
     }
 
@@ -147,6 +148,10 @@ final class LoginTextField: UITextField {
     /// 刚放上屏幕就要打字。
     var focusesOnArrival = false
     var onCover: () -> Void = {}
+    /// 要打字，系统还没答应，隔一会儿再要一次。
+    private var asking: Task<Void, Never>?
+    /// 系统没答应过几次，给界面测试看。
+    private(set) var refusals = 0
     /// 正在把原来的字重新放一遍，不是在打字。
     private(set) var isKeeping = false
 
@@ -161,7 +166,34 @@ final class LoginTextField: UITextField {
         super.didMoveToWindow()
         guard window != nil, focusesOnArrival else { return }
         focusesOnArrival = false
-        becomeFirstResponder()
+        takeFocus(keepsText: false)
+    }
+
+    /// 弹键盘。系统有时候这一刻不答应（`becomeFirstResponder` 回 false）：每 0.1 秒再要一次，最多 2 秒；
+    /// 途中不要了、离开屏幕了就停。
+    func takeFocus(keepsText: Bool) {
+        stopAsking()
+        if becomeFirstResponder() {
+            if keepsText { keepText() }
+            return
+        }
+        refusals += 1
+        asking = Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, !Task.isCancelled, let self, self.window != nil else { return }
+                if isFirstResponder { return }
+                if becomeFirstResponder() {
+                    if keepsText { keepText() }
+                    return
+                }
+                refusals += 1
+            }
+        }
+    }
+
+    func stopAsking() {
+        asking?.cancel()
+        asking = nil
     }
 
     private func inner(_ bounds: CGRect) -> CGRect { bounds.inset(by: UIEdgeInsets(top: 0, left: 18, bottom: 0, right: trailing)) }
