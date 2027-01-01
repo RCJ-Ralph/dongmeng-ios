@@ -256,6 +256,8 @@ import LiveTransCore
         feel.prepare()
         change { $0.beginSignIn() }
         // 别等下一帧：手机很忙时服务器可能比下一帧还快，`LaunchFlow` 会当成没人在登录，动画和震动就全跳过了（53105946076）。
+        let isSigning = show.isSigningIn
+        if isSigningIn != isSigning { isSigningIn = isSigning }
         #if DEBUG
         heldUntil = CACurrentMediaTime() + UserDefaults.standard.double(forKey: "LTSignInHold")
         #endif

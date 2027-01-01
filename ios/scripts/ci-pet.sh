@@ -76,7 +76,6 @@ late2|login2)  # 代替 late、login：只有「回到登录页」换成手指�
   perl -pe 's/^final class EmailArrivalUITests/final class EmailArrival2UITests/; s/^        waitForLoginPage\(app, email, limit: 30\)$/        guard loginPageIsReady(app, email, limit: 30) else { return loginPage(args, mode: mode) }/' UITests/EmailArrivalUITests.swift | diff - UITests/EmailArrival2UITests.swift || { echo "login2 和原来的 login 对不上"; exit 1; }
   if [ "$PART" = late2 ]; then want=2; run late2 "$U" LoginPageProbe2UITests; else want=17; run login2 "$U" EmailArrival2UITests; fi
   echo "== 工具说点不到、改用手指点的一共 $(grep -cE "^PAGE .*工具说点不到(；|（)" results/test.log) 次" >> results/test.log;;
-ctl) want=1; run ctl "$U" EmailArrival2UITests/testAppleSignInIsFelt;;
 finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那一刻，手指点不点得动；只查原因，不进 13 份
 se|max) want=8; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
