@@ -599,6 +599,45 @@ final class CallCheck {
         var isToldOnce = messages.count == 1
         await rest(session)
 
+        // 前一句断着、还在接着试，另一边接着说：网是断的，不是从头就没有，两句都不丢。
+        messages = []
+        guard let mine = await speakOnce() else { report = "没查成：换人说没在收音"; return }
+        session.failForTest(mine, .networkConnectionLost)
+        session.press(.far, source: "zh", target: "en")
+        await pause(1)
+        guard let theirs = session.recordingForTest, theirs != mine else { report = "没查成：对方没在收音"; return }
+        session.failForTest(theirs, .notConnectedToInternet)
+        await pause(0.8)
+        check("断着时换人说：接着收、接着试", session.recordingForTest == theirs && count(theirs) == 2 && messages.isEmpty)
+        session.release(.far)
+        await pause(0.5)
+        for (id, text) in [(mine, "断网前说的"), (theirs, "断网时说的")] {
+            session.readyForTest(id)
+            session.textForTest(text, id: id)
+        }
+        check("断着时换人说：接上了两句都在", ["断网前说的", "断网时说的"].allSatisfy { shown.map(\.source).contains($0) } && messages.isEmpty)
+        await rest(session)
+
+        // 短频快滑过去说也一样；一直没接上，两句一起停，只提示一次。
+        messages = []
+        session.press(.near, source: "zh", target: "en", isDuo: true)
+        await pause(1)
+        guard let before = session.recordingForTest else { report = "没查成：滑之前没在收音"; return }
+        session.readyForTest(before)
+        began = Date()
+        session.failForTest(before, .networkConnectionLost)
+        session.turn(to: .far, source: "zh", target: "en")
+        await pause(1.5)
+        guard let after = session.recordingForTest, after != before else { report = "没查成：滑过去没在收音"; return }
+        session.failForTest(after, .notConnectedToInternet)
+        await pause(0.8)
+        check("断着时滑过去说：接着收、接着试", session.recordingForTest == after && count(after) == 2 && messages.isEmpty)
+        session.release(.far)
+        spent = await refuse(before, nil, since: began)
+        await pause(1)
+        check("断着时滑过去说：一起停、只提示一次", (9.8...12).contains(spent) && session.isGoneForTest(after) && messages.count == 1)
+        await rest(session)
+
         // 再去连的那一次一直没有回音。
         messages = []
         guard let stuck = await speakOnce() else { report = "没查成：第五次没在收音"; return }

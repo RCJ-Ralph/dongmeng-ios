@@ -305,6 +305,7 @@ final class FaceToFaceSession {
         guard turn.waitsForSpeech, turns[turn.id] === turn,
               TalkTurn.isWorthLinking(heard: (turn.ear ?? pace).hasSpeech, samples: turn.samples) else { return }
         turn.waitsForSpeech = false
+        joinLoss(turn)
         link(turn)
     }
 
@@ -431,6 +432,7 @@ final class FaceToFaceSession {
         recording = turn
         onCapture?(side)
         revealSoon(id)
+        joinLoss(turn)
         link(turn)
         if lockEnd.isOn { endLockSoon() }
     }
@@ -1013,6 +1015,17 @@ final class FaceToFaceSession {
             // 手机的时间刚往回调过：还没到，再等。
             if turn.retry.isOver(at: Date()) { endLost() } else { limitLoss(turn) }
         }
+    }
+
+    /// 前一句连上过、断了还在接着试，这时又有人接着说：网是断的，不是从头就没有。
+    /// 新的这句和它从同一刻算起，一起接着试；到点一起停，只提示一次。
+    private func joinLoss(_ turn: Turn) {
+        let others = turns.values.filter { $0 !== turn && $0.retry.deadline != nil }
+        guard let lost = others.max(by: { ($0.retry.deadline ?? .distantPast) < ($1.retry.deadline ?? .distantPast) }) else { return }
+        turn.retry = lost.retry.carriedOn()
+        turn.loss = lost.loss
+        turn.refusal = lost.refusal
+        limitLoss(turn)
     }
 
     /// 前后两段一起断着的，一起停，只提示一次。

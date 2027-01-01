@@ -1104,6 +1104,8 @@ final class TranslationController: ObservableObject {
     /// 后端会话不支持暂停 / 恢复，所以只在 App 端停麦克风。正在播的译文照常播完。
     private func pause() {
         guard phase == .listening, status.pause(at: Date()) else { return }
+        // 打电话的时间不算在「刚接上又断」的那 10 秒里：停着时又断了、挂断以后再接，都重新算。
+        shortLinks.reset()
         stopReopening()
         microphone?.suspend()
         closeSentence()
@@ -1152,6 +1154,7 @@ final class TranslationController: ObservableObject {
         // 停下前听到有人在说、一直没出字：不占着了。
         if waitingID != nil { waitingID = nil }
         // 暂停的时候断了，或者还没接上：现在重新接。
+        shortLinks.reset()
         if linkedAt == nil { relink() }
     }
 
