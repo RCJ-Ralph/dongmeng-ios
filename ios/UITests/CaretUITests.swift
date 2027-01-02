@@ -86,7 +86,7 @@ final class CaretUITests: XCTestCase {
         let account = app.textFields["邮箱或用户名"], password = app.secureTextFields["signup.password"]
         if holder(beats(app)) != "账户" {
             account.tap()
-            guard comes({ self.holder(self.beats(app)) == "账户" }) else {
+            guard comes(20, { self.holder(self.beats(app)) == "账户" }) else {
                 let all = Array(beats(app).suffix(20))
                 keep(app, "caret-\(name)-account", all)
                 return "\(name)：点了账户格，光标没到。\(all.map(\.line))"

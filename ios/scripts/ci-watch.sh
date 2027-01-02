@@ -121,31 +121,47 @@ within() {
   wait "$p"
 }
 
-# 代替测试脚本里的 xcodebuild：别的用法原样交过去。只有四样都对才重来一次：在跑测试、是看守因为停住停掉的、一条测试都还没开始、这台还没重来过。
+# 代替测试脚本里的 xcodebuild：别的用法原样交过去。只有四样都对才重来一次：在跑测试、是下面两种原因之一、一条测试都还没开始、这台还没重来过。
+# 一、看守因为停住停掉的。二、测试机没准备好：测试程序起来了，系统没把界面测试准备好就退出（53243783872 的 late2、53200629887 的 midline），
+# 日志里是「The test runner failed to initialize for UI testing」。第二种 2027-01-02 加的；重来以前 App 的进程在不在，写进 again.txt。
 # 53185779420 的 pressbad、53197497918 的 eightbad、2027-01-01 的 busy 三份都是这样：xcodebuild 起来了，测试程序 15 分钟没在模拟器里打开，
 # 这时 App 和测试一行都没跑，重来不会盖住它们的毛病。好的几份从这里到第一条开始是 45 到 90 秒。
+UNREADY="failed to initialize for UI testing"
 xcodebuild() {
-  local code=0 u="" bundle="" last="" a t
+  local code=0 u="" bundle="" last="" a t why=""
   command xcodebuild "$@" || code=$?
   case " $* " in *" test-without-building "*) ;; *) return $code;; esac
-  if [ $code = 0 ] || [ ! -f results/frozen.txt ] || [ -f results/watch-stop ] || [ -f results/again.txt ]; then return $code; fi
-  # 看守还在收尾，它最后会再停一次 xcodebuild，等它做完。
+  if [ $code = 0 ] || [ -f results/watch-stop ] || [ -f results/again.txt ]; then return $code; fi
+  if [ -f results/frozen.txt ]; then why="模拟器停住"
+  elif grep -qa "$UNREADY" "$LT_LOG"; then why="测试机没准备好界面测试（$UNREADY）"
+  else return $code; fi
+  if grep -qaE "Test (Case|Suite) .*started" "$LT_LOG"; then
+    if [ -f results/frozen.txt ]; then wait "$FROZEN_PID" 2>/dev/null || true; fi
+    echo "== 没有重来：$why，以前已经有测试开始了，照旧算没过"; return $code
+  fi
+  # 停住的那种：看守还在收尾，它最后会再停一次 xcodebuild，等它做完。没准备好的那种：看守还在看，先停掉，不然重启那段没有新日志，会被当成停住。
+  [ -f results/frozen.txt ] || kill "$FROZEN_PID" 2>/dev/null || true
   wait "$FROZEN_PID" 2>/dev/null || true
-  if grep -qaE "Test (Case|Suite) .*started" "$LT_LOG"; then echo "== 没有重来：停住以前已经有测试开始了，照旧算没过"; return $code; fi
   for a in "$@"; do
     case "$last" in -destination) u=${a#*id=}; u=${u%%,*};; -resultBundlePath) bundle=$a;; esac
     last=$a
   done
   t=$SECONDS
-  echo "== 重来过：模拟器停住，一条测试都还没开始，重启模拟器再跑一次（只这一次）" | tee results/again.txt
+  echo "== 重来过：$why，一条测试都还没开始，重启模拟器再跑一次（只这一次）" | tee results/again.txt
+  { date -u +%T; sysctl -n vm.loadavg; pgrep -x LiveTrans > /dev/null && echo "重来以前 App 的进程在" || echo "重来以前没有 App 的进程"; } >> results/again.txt
   within 180 xcrun simctl shutdown "$u" || echo "关模拟器没成：$?" >> results/again.txt
   within 900 xcrun simctl bootstatus "$u" -b > /dev/null || { echo "== 模拟器没能重启，没有再跑，算没过" | tee -a results/again.txt; return $code; }
   quiet >> results/again.txt
+  # 重启以后键盘又是没起来的。开跑前叫醒过的那几份，再叫醒一次。
+  if [ -f results/wake.txt ]; then wake "$u" >> results/again.txt; fi
   if [ -n "$bundle" ] && [ -e "$bundle" ]; then mv "$bundle" "${bundle%.xcresult}-first.xcresult"; fi
   echo "重启和等稳一共 $((SECONDS - t)) 秒" >> results/again.txt
   watch_frozen "$LT_LOG" -2
+  # 第一次的字留一份，第二次说没说「没准备好」只看后来多出来的。
+  a=$(wc -c < "$LT_LOG" | tr -d ' ')
   code=0; command xcodebuild "$@" || code=$?
-  if [ -f results/frozen-2.txt ]; then echo "== 第二次又停住了，不再重来，算没过" | tee -a results/again.txt; fi
+  if [ -f results/frozen-2.txt ]; then echo "== 第二次又停住了，不再重来，算没过" | tee -a results/again.txt
+  elif [ $code != 0 ] && tail -c +$((a + 1)) "$LT_LOG" | grep -qa "$UNREADY"; then echo "== 第二次还是没准备好，不再重来，算没过" | tee -a results/again.txt; fi
   return $code
 }
 
