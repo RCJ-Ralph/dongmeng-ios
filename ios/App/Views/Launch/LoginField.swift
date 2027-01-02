@@ -66,10 +66,13 @@ struct LoginField: UIViewRepresentable {
         let wants = focused == field
         guard wants != coordinator.wants else { return }
         coordinator.wants = wants
+        #if DEBUG
+        CaretTrace.note(wants ? "更要" : "更不要", view, CaretTrace.name(focused))
+        #endif
         view.focusesOnArrival = false
         view.stopAsking()
         if !wants {
-            if focused == nil, view.isFirstResponder { view.resignFirstResponder() }
+            if focused == nil, view.isFirstResponder { CaretTrace.by("更新收") { view.resignFirstResponder() } }
         } else if view.window == nil {
             view.focusesOnArrival = true
         } else if !view.isFirstResponder {
@@ -112,11 +115,17 @@ struct LoginField: UIViewRepresentable {
         }
 
         func textFieldDidBeginEditing(_ view: UITextField) {
+            #if DEBUG
+            CaretTrace.note("写有", view, parent.focused != parent.field ? "写了" : "没写")
+            #endif
             if parent.focused != parent.field { parent.focused = parent.field }
             report(view)
         }
 
         func textFieldDidEndEditing(_ view: UITextField) {
+            #if DEBUG
+            CaretTrace.note("写空", view, parent.focused == parent.field ? "写了" : "没写")
+            #endif
             if parent.focused == parent.field { parent.focused = nil }
         }
 
@@ -173,7 +182,7 @@ final class LoginTextField: UITextField {
     /// 途中不要了、离开屏幕了就停。
     func takeFocus(keepsText: Bool) {
         stopAsking()
-        if becomeFirstResponder() {
+        if CaretTrace.by("要光标", { becomeFirstResponder() }) {
             if keepsText { keepText() }
             return
         }
@@ -182,7 +191,7 @@ final class LoginTextField: UITextField {
             for _ in 0..<20 {
                 guard (try? await Task.sleep(for: .milliseconds(100))) != nil, !Task.isCancelled, let self, self.window != nil else { return }
                 if isFirstResponder { return }
-                if becomeFirstResponder() {
+                if CaretTrace.by("要光标", { self.becomeFirstResponder() }) {
                     if keepsText { keepText() }
                     return
                 }
@@ -195,6 +204,12 @@ final class LoginTextField: UITextField {
         asking?.cancel()
         asking = nil
     }
+
+    #if DEBUG
+    // 谁来要光标、谁把它收走，都从这两处过。只记一笔，要不要、给不给还是系统说了算。
+    @discardableResult override func becomeFirstResponder() -> Bool { CaretTrace.takes(self) { super.becomeFirstResponder() } }
+    @discardableResult override func resignFirstResponder() -> Bool { CaretTrace.gives(self) { super.resignFirstResponder() } }
+    #endif
 
     private func inner(_ bounds: CGRect) -> CGRect { bounds.inset(by: UIEdgeInsets(top: 0, left: 18, bottom: 0, right: trailing)) }
     override func textRect(forBounds bounds: CGRect) -> CGRect { inner(bounds) }
@@ -262,7 +277,11 @@ struct CodeField: UIViewRepresentable {
         let wants = focused == .code
         guard wants != coordinator.wants else { return }
         coordinator.wants = wants
-        if wants { view.becomeFirstResponder() } else if focused == nil, view.isFirstResponder { view.resignFirstResponder() }
+        if wants {
+            CaretTrace.by("要光标") { view.becomeFirstResponder() }
+        } else if focused == nil, view.isFirstResponder {
+            CaretTrace.by("更新收") { view.resignFirstResponder() }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: CodeTextField, context: Context) -> CGSize? {
@@ -296,6 +315,11 @@ final class CodeTextField: UITextField {
         get { "已填 \(text?.count ?? 0) 位" }
         set {}
     }
+
+    #if DEBUG
+    @discardableResult override func becomeFirstResponder() -> Bool { CaretTrace.takes(self) { super.becomeFirstResponder() } }
+    @discardableResult override func resignFirstResponder() -> Bool { CaretTrace.gives(self) { super.resignFirstResponder() } }
+    #endif
 
     // 光标总在最后一位后面，点哪格都一样。
     override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }

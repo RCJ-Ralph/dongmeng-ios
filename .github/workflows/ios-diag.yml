@@ -39,12 +39,12 @@ jobs:
         run: swift test --package-path Packages/LiveTransCore
 
   pet:
-    name: 整轮 ${{ matrix.part }}
+    name: 三件 ${{ matrix.part }}
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 4
       matrix:
-        part: [signup, switch, login2, voice, pet, solo, late2, extras, se, max, cards, signshots, shots]
+        part: [pet, signup, login2, press, pressbad]
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -76,7 +76,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/${{ matrix.part == 'extras' && 'ci-n14.sh' || matrix.part == 'cards' && 'ci-cards.sh' || 'ci-pet.sh' }}
+        run: scripts/${{ startsWith(matrix.part, 'press') && 'ci-press.sh' || 'ci-pet.sh' }}
       - name: 加密截图和日志
         if: always()
         run: |

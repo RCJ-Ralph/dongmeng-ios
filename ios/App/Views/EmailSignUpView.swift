@@ -432,6 +432,7 @@ private struct BigKey: View {
     var body: some View {
         Button {
             // 旁白激活时没有「按下」。
+            if isFelt { PressOrder.action() }
             if isFelt, isLit, !isBusy { Hand.press() }
             action()
         } label: {
@@ -447,9 +448,8 @@ private struct BigKey: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isPressed) { _, isDown, _ in isDown = true })
         .onChange(of: isPressed) { _, isDown in
             guard isFelt, isDown, isLit, !isBusy else { return }
-            // 认手指的那一层在主页上，登录页要自己报：这是新的一次触摸。
-            Hand.touched(at: ProcessInfo.processInfo.systemUptime)
-            Hand.press()
+            // 是哪一次触摸由最外面那层报（`TapGuard`），这里不报：手机卡的时候这里会比动作晚到，再报就成了新的一次，多震一下（53243783872）。
+            PressOrder.down { Hand.press() }
         }
         .disabled(!isLit && !isBusy)
         // 转圈时字没了，旁白照样知道这是哪枚键、在做什么。

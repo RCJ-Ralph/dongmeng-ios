@@ -6,7 +6,7 @@ import UIKit.UIGestureRecognizerSubclass
 @MainActor enum Keyboard {
     /// 马上收起来。页面正在淡走时只清焦点不够：输入框要等这一页真的拿掉才放手，键盘就晚半拍才落。
     static func drop() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        CaretTrace.by("收键盘") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     }
 
     /// 关掉带输入框的一页：键盘先开始落，页面紧跟着走，两样一起。

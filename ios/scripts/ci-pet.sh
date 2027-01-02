@@ -49,6 +49,7 @@ run() { # 名字 手机 哪几条
   xcodebuild test-without-building -project LiveTrans.xcodeproj -scheme LiveTrans -configuration Debug -destination "id=$u" -derivedDataPath build -resultBundlePath "results/$name.xcresult" "${o[@]}" CODE_SIGNING_ALLOWED=NO >> results/test.log 2>&1 || bad=1
   xcrun xcresulttool export attachments --path "results/$name.xcresult" --output-path "screenshots/shots-$name" > /dev/null 2>&1
 }
+case "$PART" in se|max) ;; *) wake "$U";; esac
 : > results/test.log; watch_hang results/test.log
 want=0
 case "$PART" in
@@ -81,7 +82,7 @@ finger) want=1; run finger "$U" LoginFingerUITests;;  # 工具说点不到的那
 se|max) want=8; k="iPhone SE (3rd generation)"; [ "$PART" = max ] && k="iPhone 16 Pro Max"
   RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['isAvailable'] and 'iOS' in r['name']][-1])")
   v=$(xcrun simctl create "pet-$PART" "$k" "$RT") || { echo "没有 $k"; exit 1; }
-  xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null; quiet
+  xcrun simctl boot "$v"; xcrun simctl bootstatus "$v" -b >/dev/null; quiet; wake "$v"
   run "$PART" "$v" JerboaUITests/testFormStaysWholeAboveTheKeyboard JerboaUITests/testFormStaysWholeWithLargeText \
     JerboaUITests/testErrorKeepsItsDistance SignUpUITests/testEveryStepStaysWhole SignUpUITests/testEveryStepStaysWholeWithLargeText \
     SignUpUITests/testDeliveryFailureFitsWithLargeText SignUpUITests/testEveryReasonFits SignUpUITests/testEveryReasonFitsWithLargeText;;
