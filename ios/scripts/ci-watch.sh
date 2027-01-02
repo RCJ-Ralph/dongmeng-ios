@@ -2,12 +2,13 @@
 # 只在外面看，不碰 App、测试和等待时间。用法：source 进来，开测前 `settle`，开测时 `watch_hang <日志>`，测完 `watch_end`。
 # 一、电脑自己有没有停：一个什么都不做的小程序每 0.2 秒看一次钟，隔了 1.5 秒以上就是整台电脑停了（52653572998：开关模拟器那一两分钟里停过 48 秒）。
 # 二、测试框架说「没等到 App 空下来」时，马上记 App 停在哪一行（平时一次都没有，52633104538 里只有没过的那两份各一次）。
+# 三、模拟器整个停住就停掉测试；一条都还没开始的，把模拟器重启再跑一次，只许一次，结果里写明「重来过」（见下面的 xcodebuild）。
 mkdir -p results
 BEAT=results/beat.txt
 rm -f results/watch-stop
 perl -MTime::HiRes=time,sleep -e '$|=1; my $t=time; print "开始 ".int($t)."\n"; while (! -e "results/watch-stop") { sleep 0.2; my $n=time; if ($n-$t>1.5) { my @g=gmtime($n); printf "停 %d %.1f 秒，到 %02d:%02d:%02d\n",$n,$n-$t,@g[2,1,0] } $t=$n }' > "$BEAT" 2>&1 &
 BEAT_PID=$!
-( while [ ! -f results/watch-stop ]; do echo "$(date -u +%T) $(sysctl -n vm.loadavg) $(sysctl -n vm.swapusage | cut -c1-60)"; sleep 10; done ) > results/load.txt 2>&1 &
+( while [ ! -f results/watch-stop ]; do echo "$(date -u +%T) $(sysctl -n vm.loadavg) $(sysctl -n vm.swapusage | cut -c1-60) 显卡重启 $(pgrep -x DumpGPURestart | wc -l | tr -d ' ')"; sleep 10; done ) > results/load.txt 2>&1 &
 LOAD_PID=$!
 
 # 等到连着 60 秒没停过再开测，最多等 10 分钟。
@@ -44,6 +45,7 @@ quiet() {
 }
 
 watch_hang() {
+  LT_LOG=$1
   ( n=0; seen=0
     while [ ! -f results/watch-stop ] && [ $n -lt 4 ]; do
       now=$(cat "$1" 2>/dev/null | grep -cE "idle notification not received|Unable to monitor event loop|Timed out while synthesizing|main thread busy" || true)
@@ -61,19 +63,26 @@ watch_hang() {
       sleep 0.5
     done ) &
   HANG_PID=$!
+  watch_frozen "$1" ""
+}
+
+# 第二个参数：重来的那一次写 -2，两次的现场各存各的。
+watch_frozen() {
   # 三、模拟器整个停住（52713243079 的界面 3/4：外面的截图命令 50 分钟没返回，一直等到两小时上限，后面的证据全没了）。
-  # 日志 LT_FROZEN 秒没多一个字就记下现场、停掉测试。照样算没过，不重跑。单条测试最长的也远不到这么久。
+  # 日志 LT_FROZEN 秒没多一个字就记下现场、停掉测试。已经有测试开始的照样算没过，不重跑。单条测试最长的也远不到这么久。
   ( set +e; last=-1; since=$SECONDS
     while [ ! -f results/watch-stop ]; do
       sleep 5; size=$(cat "$1" 2>/dev/null | wc -c | tr -d ' ' || true)
       [ "$size" != "$last" ] && { last=$size; since=$SECONDS; continue; }
       [ $((SECONDS - since)) -ge "${LT_FROZEN:-900}" ] || continue
-      { date -u +%T; echo "日志 $((SECONDS - since)) 秒没动静"; tail -5 "$1"; sysctl -n vm.loadavg; ps -Ao pid,etime,pcpu,state,command | grep -E "simctl|xcodebuild|LiveTrans|SpringBoard|backboardd|SimRender|SimMetal" | grep -v grep | cut -c1-160; } > results/frozen.txt 2>&1
+      { date -u +%T; echo "日志 $((SECONDS - since)) 秒没动静"; tail -5 "$1"; sysctl -n vm.loadavg; ps -Ao pid,etime,pcpu,state,command | grep -E "simctl|xcodebuild|LiveTrans|SpringBoard|backboardd|SimRender|SimMetal" | grep -v grep | cut -c1-160; } > "results/frozen$2.txt" 2>&1
       # App 的进程起没起来、模拟器自己记了什么。只放进加密的结果包，不打印。
-      { pgrep -x LiveTrans > /dev/null && echo "App 的进程在" || echo "没有 App 的进程"; ps -Ao pid,ppid,etime,pcpu,state,comm -r | head -40 | cut -c1-160
-        for l in "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$HOME"/Library/Logs/CoreSimulator/*/system.log; do [ -f "$l" ] && { echo "== ${l#$HOME/}"; tail -400 "$l" | cut -c1-400; }; done; } > results/frozen-sim.txt 2>&1
+      { pgrep -x LiveTrans > /dev/null && echo "App 的进程在" || echo "没有 App 的进程"
+        pgrep -f LiveTransUITests-Runner.app > /dev/null && echo "测试程序的进程在" || echo "没有测试程序的进程"
+        echo "== 模拟器里有哪些"; ps -Ao etime,pcpu,comm | grep -E "CoreSimulator/(Volumes|Devices)" | sed -E 's#^ *([^ ]+) +([^ ]+) .*/#\1 \2 #' || true; echo "== 最忙的"; ps -Ao pid,ppid,etime,pcpu,state,comm -r | head -40 | cut -c1-160
+        for l in "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$HOME"/Library/Logs/CoreSimulator/*/system.log; do [ -f "$l" ] && { echo "== ${l#$HOME/}"; tail -400 "$l" | cut -c1-400; }; done; } > "results/frozen-sim$2.txt" 2>&1
       for n in SpringBoard backboardd LiveTrans SimRenderServer; do p=$(pgrep -x "$n" | tail -1 || true); [ -n "$p" ] || continue
-        sample "$p" 3 20 -mayDie -file "results/frozen-$n.sample" > /dev/null 2>&1 & k=$!; for _ in $(seq 1 60); do kill -0 $k 2>/dev/null || break; sleep 1; done; kill -9 $k 2>/dev/null || true; done
+        sample "$p" 3 20 -mayDie -file "results/frozen-$n$2.sample" > /dev/null 2>&1 & k=$!; for _ in $(seq 1 60); do kill -0 $k 2>/dev/null || break; sleep 1; done; kill -9 $k 2>/dev/null || true; done
       pkill -INT -x xcodebuild || true
       for _ in $(seq 1 24); do pgrep -x xcodebuild > /dev/null || break; sleep 5; done
       pkill -KILL -x xcodebuild || true; pkill -KILL -f "simctl io" || true
@@ -82,10 +91,48 @@ watch_hang() {
   FROZEN_PID=$!
 }
 
+# 最多等这么多秒，过了就不等了。
+within() {
+  local s=$1 p i; shift
+  "$@" & p=$!
+  for ((i = 0; i < s; i++)); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$p" 2>/dev/null; then kill -9 "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; return 124; fi
+  wait "$p"
+}
+
+# 代替测试脚本里的 xcodebuild：别的用法原样交过去。只有四样都对才重来一次：在跑测试、是看守因为停住停掉的、一条测试都还没开始、这台还没重来过。
+# 53185779420 的 pressbad、53197497918 的 eightbad、2027-01-01 的 busy 三份都是这样：xcodebuild 起来了，测试程序 15 分钟没在模拟器里打开，
+# 这时 App 和测试一行都没跑，重来不会盖住它们的毛病。好的几份从这里到第一条开始是 45 到 90 秒。
+xcodebuild() {
+  local code=0 u="" bundle="" last="" a t
+  command xcodebuild "$@" || code=$?
+  case " $* " in *" test-without-building "*) ;; *) return $code;; esac
+  if [ $code = 0 ] || [ ! -f results/frozen.txt ] || [ -f results/watch-stop ] || [ -f results/again.txt ]; then return $code; fi
+  # 看守还在收尾，它最后会再停一次 xcodebuild，等它做完。
+  wait "$FROZEN_PID" 2>/dev/null || true
+  if grep -qaE "Test (Case|Suite) .*started" "$LT_LOG"; then echo "== 没有重来：停住以前已经有测试开始了，照旧算没过"; return $code; fi
+  for a in "$@"; do
+    case "$last" in -destination) u=${a#*id=}; u=${u%%,*};; -resultBundlePath) bundle=$a;; esac
+    last=$a
+  done
+  t=$SECONDS
+  echo "== 重来过：模拟器停住，一条测试都还没开始，重启模拟器再跑一次（只这一次）" | tee results/again.txt
+  within 180 xcrun simctl shutdown "$u" || echo "关模拟器没成：$?" >> results/again.txt
+  within 900 xcrun simctl bootstatus "$u" -b > /dev/null || { echo "== 模拟器没能重启，没有再跑，算没过" | tee -a results/again.txt; return $code; }
+  quiet >> results/again.txt
+  if [ -n "$bundle" ] && [ -e "$bundle" ]; then mv "$bundle" "${bundle%.xcresult}-first.xcresult"; fi
+  echo "重启和等稳一共 $((SECONDS - t)) 秒" >> results/again.txt
+  watch_frozen "$LT_LOG" -2
+  code=0; command xcodebuild "$@" || code=$?
+  if [ -f results/frozen-2.txt ]; then echo "== 第二次又停住了，不再重来，算没过" | tee -a results/again.txt; fi
+  return $code
+}
+
 watch_end() {
   touch results/watch-stop
   wait "$BEAT_PID" "$LOAD_PID" ${HANG_PID:-} ${FROZEN_PID:-} 2>/dev/null || true
-  if [ -f results/frozen.txt ]; then echo "== 模拟器停住了，测试是看守停掉的"; cat results/frozen.txt; fi
+  if [ -f results/again.txt ]; then cat results/again.txt; fi
+  for f in results/frozen.txt results/frozen-2.txt; do [ -f "$f" ] || continue; echo "== 模拟器停住了，测试是看守停掉的（${f#results/}）"; cat "$f"; done
   echo "== 电脑停过"; grep '^停' "$BEAT" | cut -d' ' -f3- || true
   for f in results/stuck-*.txt; do [ -e "$f" ] || continue
     echo "== $f"; sed -n 1,45p "$f"

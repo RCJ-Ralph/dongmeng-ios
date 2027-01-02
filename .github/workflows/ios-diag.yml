@@ -23,15 +23,15 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  both:
-    name: 八批合在一起 ${{ matrix.part }}
+  card:
+    name: 左滑删卡松手丢了 重测 ${{ matrix.part }}
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
-        part: [both, bothbad, sidesbad]
+        part: [card, cardbad]
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-both.sh
+        run: scripts/ci-card.sh
       - name: 加密截图和日志
         if: always()
         run: |
