@@ -9,9 +9,49 @@ final class GlideFinishUITests: XCTestCase {
         check(screen: "f2f-lines-24", bar: "f2f.near.bar", older: (0.72, 0.58), newer: (0.58, 0.72))
     }
 
+    /// 单向停下时已经正好停在一句上，不再另外对齐；自己滑的是点圆键回最新。往回滑的途中又往旧的甩一下，字不能接着滑回最新。
+    /// 单向最新一句在底下，往下甩是看更早的。
     func testSoloFlickIsNotPulledBack() {
-        // 单向最新一句在底下，方向反过来。
-        check(screen: "solo-lines-24", bar: "solo.bar", older: (0.35, 0.5), newer: (0.5, 0.35))
+        let app = XCUIApplication()
+        // 点圆键以后滑 12 秒，甩第二下赶得上；每次按下 App 先卡 0.6 秒。
+        app.launchArguments = ["-LTScreen", "solo-lines-24", "-LTHomeWait", "120", "-LTGlideLong", "12", "-LTSlideStall", "0.6",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.descendants(matching: .any)["solo.bar"].firstMatch, down = app.buttons["solo.down"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["debug.glide"].firstMatch.waitForExistence(timeout: 5))
+        for round in 1...6 {
+            for _ in 0..<3 { flick(app, (0.35, 0.5)) }
+            XCTAssertTrue(down.waitForExistence(timeout: 5), "翻到旧的，圆键出来")
+            // 等它停稳，免得把停下时补的那一点也数进去。
+            Thread.sleep(forTimeInterval: 3)
+            let old = bar.value as? String ?? "", before = counts(app)
+            XCTAssertFalse(old.hasPrefix("从新到旧第 1 句"), "先翻到了更早的")
+            down.tap()
+            let limit = Date().addingTimeInterval(5)
+            while counts(app).began == before.began, Date() < limit { Thread.sleep(forTimeInterval: 0.1) }
+            XCTAssertGreaterThan(counts(app).began, before.began, "点了圆键，字自己往最新滑")
+            flick(app, (0.35, 0.5))
+            Thread.sleep(forTimeInterval: 15)
+            let landed = bar.value as? String ?? "", after = counts(app)
+            print("GLIDE solo-lines-24 第 \(round) 轮：\(old) → \(landed)，手来过 \(after.reread - before.reread) 次")
+            XCTAssertFalse(landed.hasPrefix("从新到旧第 1 句"), "途中又往旧的甩走了，不能再滑回最新")
+            if after.reread > before.reread { return }
+        }
+        XCTFail("六轮都没赶上它自己滑的途中，这条什么也没验到")
+    }
+
+    /// 自己滑了几次，途中手来过几次。
+    private func counts(_ app: XCUIApplication) -> (began: Int, reread: Int) {
+        let trace = app.descendants(matching: .any)["debug.glide"].firstMatch
+        let parts = (trace.value as? String ?? "").split(separator: " ").compactMap { Int($0) }
+        return parts.count == 2 ? (parts[0], parts[1]) : (0, 0)
+    }
+
+    private func flick(_ app: XCUIApplication, _ way: (CGFloat, CGFloat)) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: way.0))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: way.1)),
+                   withVelocity: 900, thenHoldForDuration: 0)
     }
 
     private func check(screen: String, bar id: String, older: (CGFloat, CGFloat), newer: (CGFloat, CGFloat)) {

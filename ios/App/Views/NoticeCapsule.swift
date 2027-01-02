@@ -74,8 +74,16 @@ struct PanelBending<Content: View>: View {
     private(set) var isJoined = false
     /// 专注时商标键已经变成了胶囊，这时点的是胶囊。
     private(set) var isCovering = false
+    /// 单向右上角那一行走到哪了；这时 `motion` 是空的。
+    private(set) var solo = SoloNoticeMotion()
+    /// 单向正画着的提醒和耳机，换的时候才变。
+    private(set) var soloNotice: CapsuleNotice?
+    private(set) var soloEar: CapsuleNotice?
     @ObservationIgnored private var goal = NoticeMotion.Goal()
     @ObservationIgnored private var style = NoticeMotion.Style.split
+    /// 单向要去哪；nil 是在面对面。
+    @ObservationIgnored private var soloGoal: SoloNoticeMotion.Goal?
+    @ObservationIgnored private var isCalm = false
     @ObservationIgnored private var ticker: FrameTicker?
     @ObservationIgnored private var firstShown: CFTimeInterval?
 
@@ -101,12 +109,17 @@ struct PanelBending<Content: View>: View {
 
     func show(_ goal: NoticeMotion.Goal, style: NoticeMotion.Style) {
         let isFirst = firstShown == nil
-        guard isFirst || goal != self.goal || style != self.style else { return }
+        let wasSolo = soloGoal != nil
+        guard isFirst || wasSolo || goal != self.goal || style != self.style else { return }
         let now = CACurrentMediaTime()
         firstShown = firstShown ?? now
-        let changesPlace = style != self.style
+        let changesPlace = wasSolo || style != self.style
         self.goal = goal
         self.style = style
+        if wasSolo {
+            soloGoal = nil
+            applySolo(SoloNoticeMotion())
+        }
         if let still {
             guard goal.notice != nil else { return }
             var motion = NoticeMotion(), next = goal
@@ -145,6 +158,50 @@ struct PanelBending<Content: View>: View {
         if next.isComing, goal.notice?.text == facing?.text, isCircle == goal.isOpen { isCircle = !goal.isOpen }
     }
 
+    /// 单向右上角那一行。
+    func show(solo goal: SoloNoticeMotion.Goal, isCalm: Bool) {
+        guard goal != soloGoal || isCalm != self.isCalm else { return }
+        let now = CACurrentMediaTime(), isNew = soloGoal == nil
+        firstShown = firstShown ?? now
+        if isNew {
+            // 面对面那一份先清掉，切回去时按那时候的来。
+            self.goal = .init()
+            style = .split
+            apply(NoticeMotion())
+        }
+        soloGoal = goal
+        self.isCalm = isCalm
+        if let still {
+            guard goal.notice != nil else { return }
+            var motion = SoloNoticeMotion(settled: goal, isCalm: isCalm), next = goal
+            switch still.moment {
+            case .split: motion = SoloNoticeMotion()
+            case .melt: next = .init()
+            case .fold: next.isOpen = false
+            }
+            for _ in 0..<still.frames { _ = motion.step(1.0 / 60, to: next, isCalm: isCalm) }
+            applySolo(motion)
+            return
+        }
+        // 一进来就有的、刚换到单向的，直接在，不演出来的过程。
+        if isNew || now - (firstShown ?? now) < 0.4 {
+            applySolo(SoloNoticeMotion(settled: goal, isCalm: isCalm))
+        } else {
+            start()
+        }
+    }
+
+    private func applySolo(_ next: SoloNoticeMotion) {
+        if solo != next { solo = next }
+        if soloNotice != next.notice { soloNotice = next.notice }
+        if soloEar != next.ear { soloEar = next.ear }
+        let facing = next.notice ?? next.ear
+        if notice != facing { notice = facing }
+        guard let soloGoal, soloGoal.notice != nil || soloGoal.ear != nil else { return }
+        let isRound = soloGoal.notice != nil ? !soloGoal.isOpen : !soloGoal.isEarOpen
+        if isCircle != isRound { isCircle = isRound }
+    }
+
     /// 手指推着耳机那枚白键，1:1 跟手。
     func grab(_ knob: CGFloat, speed: CGFloat) {
         var next = motion
@@ -166,9 +223,16 @@ struct PanelBending<Content: View>: View {
         guard ticker == nil else { return }
         ticker = FrameTicker { [weak self] dt in
             guard let self else { return false }
-            var next = motion
-            let moves = next.step(dt, to: goal, style: style)
-            apply(next)
+            let moves: Bool
+            if let soloGoal {
+                var next = solo
+                moves = next.step(dt, to: soloGoal, isCalm: isCalm)
+                applySolo(next)
+            } else {
+                var next = motion
+                moves = next.step(dt, to: goal, style: style)
+                apply(next)
+            }
             if !moves { ticker = nil }
             return moves
         }
@@ -183,8 +247,16 @@ struct NoticeMoving<Content: View>: View {
     var body: some View { content(stage.motion) }
 }
 
+/// 单向那一行每动一帧，只重画里面这一小块。
+struct SoloNoticeMoving<Content: View>: View {
+    let stage: NoticeStage
+    @ViewBuilder let content: (SoloNoticeMotion) -> Content
+
+    var body: some View { content(stage.solo) }
+}
+
 /// 菜单键、商标键的玻璃底。给了 `stage` 的（面对面的商标键）和胶囊连着的时候由那一团来画，它自己先收起来；
-/// 单向的菜单键不给：那边胶囊是从右上角缩放键里出来的，和它不相干。
+/// 单向的菜单键不给：那边胶囊在右上角原地出来，和它不相干。
 struct MenuKeyFace: View {
     var stage: NoticeStage?
 
@@ -251,6 +323,8 @@ struct NoticeFeed: ViewModifier {
 ///
 /// 出来时从菜单键里分裂出来，还连着就开始拉长，收回时倒过来融回去（2026-12-26 Ralph 定）；4 秒没人碰、或者点了别处，就收成圆，
 /// 点圆再展开。手指按着不计时。全是弹簧，半路改主意也从当下的样子接着走。用旁白时不自己收。同时有几种时先说哪个见 `NoticeQueue`。
+///
+/// 这是面对面的；单向右上角那一行是 `SoloNoticeCapsule`。
 struct NoticeCapsule: View {
     /// nil 就是现在没有要说的。
     var front: NoticeQueue.Front?
@@ -261,8 +335,6 @@ struct NoticeCapsule: View {
     let size: CGSize
     /// 最多多长。
     let maxLength: CGFloat
-    /// 从商标键里分裂出来（面对面）；单向翻译从右上角的缩放键左边分裂出来。
-    let slides: Bool
     /// 排在耳机小圆左边、收成圆的那条提醒。
     var side: CapsuleNotice?
     /// 说明弹窗开着：点弹窗里的键不算点了别处，也不计时。
@@ -330,7 +402,7 @@ struct NoticeCapsule: View {
             if let shown = stage.notice {
                 let face = layout(shown), main = stage.main.map { layout($0) } ?? face, side = stage.side.map { layout($0) }
                 NoticeMoving(stage: stage) { motion in
-                    NoticeArt(motion: motion, face: main, side: side, row: row, size: size, pill: slides ? clocks.clock.pill(focus: row.focus) : 0)
+                    NoticeArt(motion: motion, face: main, side: side, row: row, size: size, pill: clocks.clock.pill(focus: row.focus))
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -355,7 +427,7 @@ struct NoticeCapsule: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: goal, initial: true) { _, goal in
-            stage.show(goal, style: reduceMotion ? .calm : slides ? .split : .beside)
+            stage.show(goal, style: reduceMotion ? .calm : .split)
         }
         .onChange(of: isPressed) { _, isPressed in onHold(isPressed) }
         .onChange(of: front?.turn) { _, turn in
@@ -572,7 +644,7 @@ struct NoticeCapsule: View {
 }
 
 /// 这一下算不算点见核心包的 `NoticeTouch`。只给动作用，不影响画面，所以不用观察。
-@MainActor private final class NoticeTouchBox {
+@MainActor final class NoticeTouchBox {
     var state = NoticeTouch()
     /// 刚点了圆，接下来那次展开是自己要的。
     var opens = false
@@ -597,7 +669,7 @@ struct NoticeCapsule: View {
 }
 
 /// 测试用：`-LTNoticeLog YES` 记下手指什么时候按下、离开，系统什么时候叫到按键。括号里是手指自己的时刻。正式包里什么都不做。
-@MainActor @Observable private final class NoticeLog {
+@MainActor @Observable final class NoticeLog {
     static let isOn = UserDefaults.standard.bool(forKey: "LTNoticeLog")
     private(set) var text = ""
 
@@ -609,7 +681,7 @@ struct NoticeCapsule: View {
     }
 }
 
-private extension CapsuleNotice {
+extension CapsuleNotice {
     var isUsage: Bool {
         if case .usage = icon { return true }
         return false
@@ -619,7 +691,7 @@ private extension CapsuleNotice {
 // MARK: - 尺寸
 
 /// 一种提示排好以后的样子：每个字多宽、在哪。字一个一个放，才能沿着弧走。
-private struct NoticeFace {
+struct NoticeFace {
     struct Glyph: Identifiable {
         let id: Int
         let text: String
@@ -745,6 +817,121 @@ private struct NoticeFace {
 
 // MARK: - 画
 
+/// 画胶囊要用的几样：一团玻璃、图标、字、白键。面对面和单向都用这一份。
+struct NoticePaint {
+    let row: NoticeRow
+    let size: CGSize
+    /// 换一种提示时，旧字淡掉、新字浮出来多少。
+    var ink: CGFloat = 1
+    /// 拉长得快时，字在边缘化开得宽一点。
+    var softness: CGFloat = 0
+
+    private func clamp(_ x: CGFloat) -> CGFloat { min(1, max(0, x)) }
+    private func ramp(_ x: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+        let t = clamp((x - a) / (b - a))
+        return t * t * (3 - 2 * t)
+    }
+    /// 从一个数到另一个数。
+    private func mix(_ shut: CGFloat, _ wide: CGFloat, _ x: CGFloat) -> CGFloat { shut + (wide - shut) * x }
+
+    static let shineStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.42), location: 0),
+        .init(color: .white.opacity(0.20), location: 0.28),
+        .init(color: .white.opacity(0.10), location: 0.58),
+        .init(color: .white.opacity(0.30), location: 1),
+    ]
+
+    func unit(_ x: CGFloat, _ y: CGFloat) -> UnitPoint {
+        UnitPoint(x: x / size.width, y: y / size.height)
+    }
+
+    func path(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        path.addLines(points)
+        path.closeSubpath()
+        return path
+    }
+
+    func tint(_ blob: NoticePose.Blob, _ top: CGFloat, _ bottom: CGFloat) -> some View {
+        path(blob.outline).fill(LinearGradient(colors: [LT.Color.text.opacity(top), LT.Color.text.opacity(bottom)],
+                                               startPoint: unit(blob.fill.from.x, blob.fill.from.y),
+                                               endPoint: unit(blob.fill.to.x, blob.fill.to.y)))
+    }
+
+    func shine(_ blob: NoticePose.Blob) -> some View {
+        path(blob.rim).stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(blob.shine.from.x, blob.shine.from.y),
+                                             endPoint: unit(blob.shine.to.x, blob.shine.to.y)), lineWidth: 0.75)
+    }
+
+    func icon(_ face: NoticeFace, _ start: CGFloat, open: CGFloat, grown: CGFloat = 1) -> some View {
+        let side = mix(face.icon.shut, face.icon.open, max(0, open))
+        let inset = mix((NoticeRow.height - face.icon.shut) / 2, face.icon.inset, max(0, open))
+        return Group {
+            switch face.notice.icon {
+            case .spinner: CapsuleSpinner(size: side)
+            case .usage(let percent): UsageMeter(percent: percent, color: face.notice.tone.color, size: side)
+            default: CapsuleIcon(icon: face.notice.icon, color: face.notice.tone.color).frame(width: side, height: side)
+            }
+        }
+        .scaleEffect(0.6 + 0.4 * grown)
+        .modifier(OnRow(spot: row.spot(start + inset + side / 2)))
+    }
+
+    /// 现在拉到全长的几成。
+    func share(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> CGFloat { (end - start) / max(1, face.length) }
+
+    /// 字跟着长度浮现：到全长约七成开始，九成五全亮，不会被边缘切一半（2026-12-30 Ralph 定）。
+    func line(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> some View {
+        let from = start + face.icon.inset + face.icon.open + face.icon.gap
+        // 白键一直在右端，字到它左边 12 为止，拉长途中也不钻到键底下。
+        let room = end - (face.keyLength > 0 ? NoticeFace.keyInset + face.keyLength + NoticeFace.keyGap : NoticeFace.trailing)
+        let shade = ramp(share(face, start, end), 0.7, 0.95) * clamp(ink)
+        let out = face.text.rise - NoticeFace.textDrop * face.text.fontSize
+        return ForEach(face.text.glyphs) { glyph in
+            let s = from + glyph.middle
+            Text(glyph.text)
+                .font(LTFont.hanFixed(face.text.fontSize, .medium))
+                .foregroundStyle(LT.Color.text)
+                .fixedSize()
+                .modifier(OnRow(spot: row.spot(s, out: out)))
+                // 还没拉到的地方，字从右边淡出来；拉得快时化开得宽一点，不是一个字一个字地冒。
+                .opacity(shade * clamp((room - s + 4) / (8 + softness)))
+        }
+    }
+
+    /// 白键接近全长才出现，收起时先淡掉。
+    @ViewBuilder func key(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> some View {
+        if face.keyLength > 0 {
+            let right = end - NoticeFace.keyInset
+            let left = right - face.keyLength
+            let out = face.key.rise - NoticeFace.keyDrop * face.key.fontSize
+            ZStack(alignment: .topLeading) {
+                Path(row.band(from: left, to: right, thickness: NoticeRow.height - NoticeFace.keyInset * 2))
+                    .fill(LT.Color.primaryButton)
+                ForEach(face.key.glyphs) { glyph in
+                    Text(glyph.text)
+                        .font(LTFont.hanFixed(face.key.fontSize, .bold))
+                        .foregroundStyle(LT.Color.onLight)
+                        .fixedSize()
+                        .modifier(OnRow(spot: row.spot(left + NoticeFace.keyPadding + glyph.middle, out: out)))
+                }
+            }
+            .opacity(ramp(share(face, start, end), 0.93, 0.995) * clamp(ink))
+        }
+    }
+
+    func words(_ line: NoticeFace.Line, from: CGFloat, weight: LTFont.HanWeight, color: Color, drop: CGFloat) -> some View {
+        let out = line.rise - NoticeFace.keyDrop * line.fontSize - drop
+        return ForEach(line.glyphs) { glyph in
+            Text(glyph.text)
+                .font(LTFont.hanFixed(line.fontSize, weight))
+                .foregroundStyle(color)
+                .fixedSize()
+                .modifier(OnRow(spot: row.spot(from + glyph.middle, out: out)))
+        }
+    }
+}
+
 /// 照着这一帧的动作画。弯多少在 `row` 里。
 private struct NoticeArt: View {
     let motion: NoticeMotion
@@ -768,6 +955,7 @@ private struct NoticeArt: View {
     }
 
     private static let height = NoticeRow.height
+    private var paint: NoticePaint { NoticePaint(row: row, size: size, ink: motion.ink, softness: motion.softness) }
 
     private func clamp(_ x: CGFloat) -> CGFloat { min(1, max(0, x)) }
     private func ramp(_ x: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
@@ -795,20 +983,20 @@ private struct NoticeArt: View {
             }
             if let side, let pair {
                 let apart = NoticeRow.height + NoticeRow.gap, long = max(1, motion.length - Self.height)
-                icon(side, pair.center - Self.height / 2, open: motion.isPinched ? clamp((motion.open - apart / long) / max(0.01, 1 - apart / long)) : 0)
+                paint.icon(side, pair.center - Self.height / 2, open: motion.isPinched ? clamp((motion.open - apart / long) / max(0.01, 1 - apart / long)) : 0)
                     .opacity(pair.icon * pair.opacity)
             }
             if motion.isPinched, let side, let pair {
-                line(side, start, end)
-                key(side, start, end)
+                paint.line(side, start, end)
+                paint.key(side, start, end)
                 ears(end - Self.height, end, open: 0, full: face.length).opacity(pair.earIcon)
             } else if face.notice.headphones != nil {
                 ears(start, end, open: motion.open, full: motion.length).opacity(pose.icon * clamp(motion.ink))
             } else {
                 // 从菜单键里挤出来时，图标跟着长出来。
-                icon(face, start, open: motion.open, grown: pose.icon).opacity(pose.icon * clamp(motion.ink))
-                line(face, start, end)
-                key(face, start, end)
+                paint.icon(face, start, open: motion.open, grown: pose.icon).opacity(pose.icon * clamp(motion.ink))
+                paint.line(face, start, end)
+                paint.key(face, start, end)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -819,7 +1007,7 @@ private struct NoticeArt: View {
         .transaction { $0.animation = nil }
     }
 
-    /// 专注时商标键变成的胶囊，或者正要分成两个的那一团；单向是缩放键和胶囊连着的那一团。
+    /// 专注时商标键变成的胶囊，或者正要分成两个的那一团。
     @ViewBuilder private func whole(_ start: CGFloat, _ end: CGFloat) -> some View {
         let body = paths(pose.merged), y = row.apex.y, half = Self.height / 2
         let left = min(row.spot(start).point.x, row.spot(row.key - half).point.x)
@@ -828,38 +1016,38 @@ private struct NoticeArt: View {
             .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
             .shadow(color: .black.opacity(0.24), radius: 1.5, y: 1)
         body.fill(LinearGradient(colors: [LT.Color.text.opacity(0.22), LT.Color.text.opacity(0.17)],
-                                 startPoint: unit(0, y - half), endPoint: unit(0, y + half)))
+                                 startPoint: paint.unit(0, y - half), endPoint: paint.unit(0, y + half)))
         paths(pose.mergedRim)
-            .stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(left, y - half), endPoint: unit(right, y + half)),
+            .stroke(LinearGradient(stops: NoticePaint.shineStops, startPoint: paint.unit(left, y - half), endPoint: paint.unit(right, y + half)),
                     lineWidth: 0.75)
     }
 
     private func paths(_ outlines: [[CGPoint]]) -> Path {
         var whole = Path()
-        for points in outlines { whole.addPath(path(points)) }
+        for points in outlines { whole.addPath(paint.path(points)) }
         return whole
     }
 
     /// 和菜单键连着的一整团，或者刚断开、尖角还没收完的两团。
     @ViewBuilder private func goo(_ menu: NoticePose.Blob, _ drop: NoticePose.Blob?) -> some View {
-        let body = path(menu.outline), w = pose.blend, m = pose.healed
+        let body = paint.path(menu.outline), w = pose.blend, m = pose.healed
         body.fill(LT.Color.page).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
         if let drop {
-            path(drop.outline).fill(LT.Color.page)
+            paint.path(drop.outline).fill(LT.Color.page)
                 .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
                 .shadow(color: .black.opacity(0.24 * m), radius: 1.5, y: 1)
-            tint(drop, 0.22, 0.17)
+            paint.tint(drop, 0.22, 0.17)
         }
-        tint(menu, 0.2 + 0.02 * w, 0.2 - 0.03 * w)
+        paint.tint(menu, 0.2 + 0.02 * w, 0.2 - 0.03 * w)
         // 菜单键自己的亮边慢慢变成整团的亮边，断开以后再变回来。
         let key = row.spot(row.key).point
-        path(menu.rim).stroke(AngularGradient(stops: LT.glassEdgeStops, center: unit(key.x, key.y),
+        paint.path(menu.rim).stroke(AngularGradient(stops: LT.glassEdgeStops, center: paint.unit(key.x, key.y),
                                               startAngle: .degrees(0), endAngle: .degrees(360)), lineWidth: 0.75)
             .opacity(1 - w)
-        shine(menu).opacity(w)
+        paint.shine(menu).opacity(w)
         if let drop {
             // 用量圈收成圆时，圈本身就是边。
-            shine(drop).opacity(face.notice.isUsage ? max(1 - m, clamp(motion.open * 3)) : 1)
+            paint.shine(drop).opacity(face.notice.isUsage ? max(1 - m, clamp(motion.open * 3)) : 1)
         }
     }
 
@@ -867,39 +1055,14 @@ private struct NoticeArt: View {
     private func drops(_ blobs: [NoticePose.Blob], healed: CGFloat) -> some View {
         ForEach(blobs.indices, id: \.self) { index in
             let blob = blobs[index]
-            path(blob.outline).fill(LT.Color.page)
+            paint.path(blob.outline).fill(LT.Color.page)
                 .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
                 .shadow(color: .black.opacity(0.24), radius: 1.5, y: 1)
-            tint(blob, 0.22, 0.17)
+            paint.tint(blob, 0.22, 0.17)
             // 用量圈收成圆时，圈本身就是边。
-            shine(blob).opacity(side?.notice.isUsage == true && index == blobs.count - 1 ? 1 - healed : 1)
+            paint.shine(blob).opacity(side?.notice.isUsage == true && index == blobs.count - 1 ? 1 - healed : 1)
         }
     }
-
-    private func path(_ points: [CGPoint]) -> Path {
-        var path = Path()
-        path.addLines(points)
-        path.closeSubpath()
-        return path
-    }
-
-    private func tint(_ blob: NoticePose.Blob, _ top: CGFloat, _ bottom: CGFloat) -> some View {
-        path(blob.outline).fill(LinearGradient(colors: [LT.Color.text.opacity(top), LT.Color.text.opacity(bottom)],
-                                               startPoint: unit(blob.fill.from.x, blob.fill.from.y),
-                                               endPoint: unit(blob.fill.to.x, blob.fill.to.y)))
-    }
-
-    private func shine(_ blob: NoticePose.Blob) -> some View {
-        path(blob.rim).stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(blob.shine.from.x, blob.shine.from.y),
-                                             endPoint: unit(blob.shine.to.x, blob.shine.to.y)), lineWidth: 0.75)
-    }
-
-    private static let shineStops: [Gradient.Stop] = [
-        .init(color: .white.opacity(0.42), location: 0),
-        .init(color: .white.opacity(0.20), location: 0.28),
-        .init(color: .white.opacity(0.10), location: 0.58),
-        .init(color: .white.opacity(0.30), location: 1),
-    ]
 
     /// 玻璃底：底下垫页面底色，字幕滚到后面也不透上来；边从左上亮到右下。
     @ViewBuilder private func glass(_ start: CGFloat, _ end: CGFloat) -> some View {
@@ -911,73 +1074,12 @@ private struct NoticeArt: View {
             .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
             .shadow(color: .black.opacity(0.24), radius: 1.5, y: 1)
         band.fill(LinearGradient(colors: [LT.Color.text.opacity(0.22), LT.Color.text.opacity(0.17)],
-                                 startPoint: unit(0, top), endPoint: unit(0, bottom)))
+                                 startPoint: paint.unit(0, top), endPoint: paint.unit(0, bottom)))
         Path(row.band(from: start + 0.375, to: end - 0.375, thickness: Self.height - 0.75))
-            .stroke(LinearGradient(stops: Self.shineStops, startPoint: unit(left.x, top), endPoint: unit(right.x, bottom)),
+            .stroke(LinearGradient(stops: NoticePaint.shineStops, startPoint: paint.unit(left.x, top), endPoint: paint.unit(right.x, bottom)),
                     lineWidth: 0.75)
             // 用量圈收成圆时，圈本身就是边。
             .opacity(face.notice.isUsage ? clamp(motion.open * 3) : 1)
-    }
-
-    private func unit(_ x: CGFloat, _ y: CGFloat) -> UnitPoint {
-        UnitPoint(x: x / size.width, y: y / size.height)
-    }
-
-    private func icon(_ face: NoticeFace, _ start: CGFloat, open: CGFloat, grown: CGFloat = 1) -> some View {
-        let side = mix(face.icon.shut, face.icon.open, max(0, open))
-        let inset = mix((Self.height - face.icon.shut) / 2, face.icon.inset, max(0, open))
-        return Group {
-            switch face.notice.icon {
-            case .spinner: CapsuleSpinner(size: side)
-            case .usage(let percent): UsageMeter(percent: percent, color: face.notice.tone.color, size: side)
-            default: CapsuleIcon(icon: face.notice.icon, color: face.notice.tone.color).frame(width: side, height: side)
-            }
-        }
-        .scaleEffect(0.6 + 0.4 * grown)
-        .modifier(OnRow(spot: row.spot(start + inset + side / 2)))
-    }
-
-    /// 现在拉到全长的几成。
-    private func share(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> CGFloat { (end - start) / max(1, face.length) }
-
-    /// 字跟着长度浮现：到全长约七成开始，九成五全亮，不会被边缘切一半（2026-12-30 Ralph 定）。
-    private func line(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> some View {
-        let from = start + face.icon.inset + face.icon.open + face.icon.gap
-        // 白键一直在右端，字到它左边 12 为止，拉长途中也不钻到键底下。
-        let room = end - (face.keyLength > 0 ? NoticeFace.keyInset + face.keyLength + NoticeFace.keyGap : NoticeFace.trailing)
-        let shade = ramp(share(face, start, end), 0.7, 0.95) * clamp(motion.ink)
-        let out = face.text.rise - NoticeFace.textDrop * face.text.fontSize
-        return ForEach(face.text.glyphs) { glyph in
-            let s = from + glyph.middle
-            Text(glyph.text)
-                .font(LTFont.hanFixed(face.text.fontSize, .medium))
-                .foregroundStyle(LT.Color.text)
-                .fixedSize()
-                .modifier(OnRow(spot: row.spot(s, out: out)))
-                // 还没拉到的地方，字从右边淡出来；拉得快时化开得宽一点，不是一个字一个字地冒。
-                .opacity(shade * clamp((room - s + 4) / (8 + motion.softness)))
-        }
-    }
-
-    /// 白键接近全长才出现，收起时先淡掉。
-    @ViewBuilder private func key(_ face: NoticeFace, _ start: CGFloat, _ end: CGFloat) -> some View {
-        if face.keyLength > 0 {
-            let right = end - NoticeFace.keyInset
-            let left = right - face.keyLength
-            let out = face.key.rise - NoticeFace.keyDrop * face.key.fontSize
-            ZStack(alignment: .topLeading) {
-                Path(row.band(from: left, to: right, thickness: Self.height - NoticeFace.keyInset * 2))
-                    .fill(LT.Color.primaryButton)
-                ForEach(face.key.glyphs) { glyph in
-                    Text(glyph.text)
-                        .font(LTFont.hanFixed(face.key.fontSize, .bold))
-                        .foregroundStyle(LT.Color.onLight)
-                        .fixedSize()
-                        .modifier(OnRow(spot: row.spot(left + NoticeFace.keyPadding + glyph.middle, out: out)))
-                }
-            }
-            .opacity(ramp(share(face, start, end), 0.93, 0.995) * clamp(motion.ink))
-        }
     }
 
     // MARK: 耳机那团
@@ -1051,7 +1153,7 @@ private struct NoticeArt: View {
                         .opacity(pose.shades[index])
                 }
                 if pose.tipShade > 0.001 {
-                    words(face.text, from: pose.tipPlace, weight: .medium, color: LT.Color.text, drop: 9 * (1 - motion.tip)).opacity(pose.tipShade)
+                    paint.words(face.text, from: pose.tipPlace, weight: .medium, color: LT.Color.text, drop: 9 * (1 - motion.tip)).opacity(pose.tipShade)
                 }
                 if pose.white > 0.001 {
                     let band = Path(row.band(from: pose.whiteStart, to: pose.whiteEnd, thickness: pose.whiteThickness))
@@ -1080,20 +1182,9 @@ private struct NoticeArt: View {
                 .frame(width: 20, height: 20)
                 .modifier(OnRow(spot: row.spot(place + NoticeFace.optionIcon + 10)))
             if named > 0.001 {
-                words(line, from: place + NoticeFace.optionText, weight: isChosen ? .bold : .medium, color: color, drop: -7 * motion.tip)
+                paint.words(line, from: place + NoticeFace.optionText, weight: isChosen ? .bold : .medium, color: color, drop: -7 * motion.tip)
                     .opacity(named)
             }
-        }
-    }
-
-    private func words(_ line: NoticeFace.Line, from: CGFloat, weight: LTFont.HanWeight, color: Color, drop: CGFloat) -> some View {
-        let out = line.rise - NoticeFace.keyDrop * line.fontSize - drop
-        return ForEach(line.glyphs) { glyph in
-            Text(glyph.text)
-                .font(LTFont.hanFixed(line.fontSize, weight))
-                .foregroundStyle(color)
-                .fixedSize()
-                .modifier(OnRow(spot: row.spot(from + glyph.middle, out: out)))
         }
     }
 
@@ -1105,7 +1196,7 @@ private struct NoticeArt: View {
 }
 
 /// 放到线上：中心在那一点，朝向跟着线转。
-private struct OnRow: ViewModifier {
+struct OnRow: ViewModifier {
     let spot: PanelBend.Spot
 
     func body(content: Content) -> some View {

@@ -23,6 +23,9 @@ import LiveTransCore
     /// 上次滑到位时，这一句放不下的部分有多少；比它多了就是又变长了。
     @ObservationIgnored var aimed: CGFloat = 0
 
+    /// 单向：各句停在哪另有算法（`SoloStops`），每次排版变了算一次。nil 是面对面，每句都停在自己的开头。
+    @ObservationIgnored private(set) var stops: SoloStops?
+
     /// 系统量停靠位置时，比从第一句顶上量少多少，见 `SplitSnap`。
     @ObservationIgnored var snapShift: CGFloat = 0
 
@@ -34,6 +37,10 @@ import LiveTransCore
     @ObservationIgnored var touch = TouchRest()
     /// 自己滑的途中手来过没有。
     @ObservationIgnored var finish = GlideFinish()
+    /// App 忙时系统漏算的那段，见 `SlideCatchUp`。
+    @ObservationIgnored var late = SlideCatchUp()
+    /// 这一下补回了多少，屏幕上往下是正；没漏是 0。
+    @ObservationIgnored private(set) var missed: CGFloat = 0
     @ObservationIgnored var proxy: ScrollViewProxy?
     /// 上次排版时的文字，见 `stamp`。变了就是前面插进了新句子，或者前面那句变长了。
     @ObservationIgnored private var seenStamp: Int?
@@ -43,8 +50,300 @@ import LiveTransCore
     @ObservationIgnored private var glideEnd: Task<Void, Never>?
     @ObservationIgnored private var rest: Task<Void, Never>?
 
+    /// 单向：自己一帧一帧滑过去，见 `run`。没有是 nil。
+    private struct Run {
+        let goal: @MainActor () -> CGFloat?
+        let duration: Double
+        /// 去的是最新一句。
+        let isHome: Bool
+        /// 半路被打断。
+        let lost: () -> Void
+        let ended: @MainActor () -> Void
+        var start: CGFloat
+        /// 这一帧滑到哪了。
+        var now: CGFloat
+        var time: Double = 0
+    }
+    @ObservationIgnored private var running: Run?
+    @ObservationIgnored private var runner: FrameTicker?
+    /// 第几次滑。上一次的帧可能还会再来一下，认出来就不理它。
+    @ObservationIgnored private var runs = 0
+    /// 和 `LT.Motion.settle` 同一条曲线。
+    private static let settling = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.22, y: 1), endControlPoint: UnitPoint(x: 0.36, y: 1))
+
+    /// 手指拖着字幕每走一步都来一次，松手、取消也来。
+    @ObservationIgnored var onPan: (@MainActor (UIPanGestureRecognizer) -> Void)?
+    @ObservationIgnored fileprivate var panWatcher: PanWatcher?
+    /// 点在这儿（屏幕上的位置）要不要管；要管的点一下，叫 `onTap`。
+    @ObservationIgnored var takesTap: (@MainActor (CGPoint) -> Bool)?
+    @ObservationIgnored var onTap: (@MainActor () -> Void)?
+    /// 滚动位置只能停在整像素上，差的那一点攒着，下一帧补上，不然字会一点点漂。
+    @ObservationIgnored private var owed: CGFloat = 0
+
+    /// 正在看的（大字）是哪句；nil 是最新一句。
+    @ObservationIgnored var large: UUID?
+    /// 松手后中线还在走，字由这里带着滑到位，见 `SlideCarry`；没有是 nil。
+    @ObservationIgnored private var carry: SlideCarry?
+    @ObservationIgnored private var carrier: FrameTicker?
+    /// 字由这里带着时，滚动位置该在哪；中线还要走多少；带了多久。
+    @ObservationIgnored private var spot: CGFloat = 0
+    @ObservationIgnored private var fallLeft: CGFloat = 0
+    @ObservationIgnored private var carried: Double = 0
+
+    #if DEBUG
+    /// 系统每次来问「停在哪」：什么时候问的、答的是第几句（从 1 数）、那时的速度。只给测试看。
+    struct Aim {
+        let time: CFTimeInterval
+        let index: Int
+        let speed: CGFloat
+    }
+    @ObservationIgnored private(set) var aims: [Aim] = []
+    /// 每句真的画在屏幕哪里。
+    let dots = SlideDots()
+
+    func aim(at y: CGFloat, speed: CGFloat) {
+        guard let nearest = rows.indices.min(by: { abs(rows[$0].y - y) < abs(rows[$1].y - y) }) else { return }
+        if aims.count > 200 { aims.removeFirst(100) }
+        aims.append(Aim(time: CACurrentMediaTime(), index: nearest + 1, speed: speed))
+    }
+    #endif
+
+    @MainActor func beginHold() {
+        #if DEBUG
+        if running != nil { GlideTrace.shared.reread += 1 }
+        #endif
+        owed = 0
+        cancelCarry()
+        cancelRun()
+    }
+
+    // MARK: - 单向：停在哪、自己滑过去
+
+    /// 排版变了：重新算各句停在哪。只是滚动，各句的位置不变，不重算。
+    func layStops(from before: [SplitRowSpot], unit: CGFloat, isWhole: Bool) {
+        let isSame = stops?.stops.count == rows.count && before.elementsEqual(rows) { (one: SplitRowSpot, two: SplitRowSpot) -> Bool in
+            one.id == two.id && one.y == two.y && one.height == two.height && one.line == two.line
+        }
+        guard !isSame || isWhole != wasWhole else { return }
+        wasWhole = isWhole
+        let all: [SoloStops.Row] = rows.map { (row: SplitRowSpot) -> SoloStops.Row in
+            SoloStops.Row(y: Double(row.y), height: Double(row.height), overflow: Double(overflow(row)))
+        }
+        stops = SoloStops(rows: all, unit: Double(unit), isWhole: isWhole)
+    }
+    @ObservationIgnored private var wasWhole = false
+
+    /// 滚到哪了，从最新一句量起，往旧的是正。
+    private func here(_ inset: CGFloat) -> CGFloat? { rows.first.map { $0.y - $0.top + inset } }
+
+    /// 离最新一句多远。
+    func away(inset: CGFloat) -> CGFloat { stops == nil ? 0 : max(0, (here(inset) ?? 0) - (rows.first?.y ?? 0)) }
+
+    /// 第几句停在哪；排不到是 nil。
+    private func stop(_ index: Int) -> CGFloat? {
+        if let stops { return stops.stops.indices.contains(index) ? CGFloat(stops.stops[index]) : nil }
+        return rows.indices.contains(index) ? rows[index].y : nil
+    }
+
+    /// 这一句停下以后，还能往旧的那头翻多远。
+    private func extra(_ index: Int) -> CGFloat {
+        if let stops { return stops.ends.indices.contains(index) ? CGFloat(stops.ends[index] - stops.stops[index]) : 0 }
+        return rows.indices.contains(index) ? overflow(rows[index]) : 0
+    }
+
+    func stop(of id: UUID) -> CGFloat? { rows.firstIndex { $0.id == id }.flatMap { stop($0) } }
+
+    /// 一帧一帧滑到 `goal`。途中刻度、深浅照样看字滑到了哪；排版变了，去的地方跟着变。手一按上来就停。
+    @MainActor func run(duration: Double, isHome: Bool, to goal: @escaping @MainActor () -> CGFloat?, lost: @escaping () -> Void,
+                        ended: @escaping @MainActor () -> Void) {
+        cancelCarry()
+        cancelRun()
+        cancelGlide()
+        rest?.cancel()
+        guard let scrollView else { return }
+        // 惯性还在滑的，先停住。
+        if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
+        let from: CGFloat = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        finish.begin(touching: isTouched)
+        #if DEBUG
+        GlideTrace.shared.began += 1
+        // 测试用：滑这么久，来得及在途中再甩一下。
+        let duration: Double = max(duration, UserDefaults.standard.double(forKey: "LTGlideLong"))
+        #endif
+        running = Run(goal: goal, duration: duration, isHome: isHome, lost: lost, ended: ended, start: from, now: from)
+        runs += 1
+        let turn = runs
+        runner = FrameTicker { [weak self] dt in
+            guard let self, self.runs == turn else { return false }
+            return MainActor.assumeIsolated { self.stepRun(dt) }
+        }
+    }
+
+    @MainActor private func stepRun(_ dt: Double) -> Bool {
+        guard var next = running, let scrollView else { return false }
+        guard !scrollView.isTracking else {
+            #if DEBUG
+            GlideTrace.shared.reread += 1
+            #endif
+            cancelRun()
+            return false
+        }
+        next.time += dt
+        guard let goal = next.goal() else {
+            // 那一句还没排出来，等一下。
+            running = next
+            guard next.time > 0.3 else { return true }
+            cancelRun()
+            return false
+        }
+        let share: Double = next.duration > 0 ? min(1, next.time / next.duration) : 1
+        let y: CGFloat = next.start + (goal - next.start) * CGFloat(share < 1 ? Self.settling.value(at: share) : 1)
+        scrollView.contentOffset.y = y - scrollView.adjustedContentInset.top
+        next.now = y
+        running = next
+        guard share >= 1 else { return true }
+        running = nil
+        runner = nil
+        next.ended()
+        return false
+    }
+
+    func cancelRun() {
+        let lost = running?.lost
+        running = nil
+        runner = nil
+        lost?()
+    }
+
+    var isRunning: Bool { running != nil }
+    /// 正往最新一句滑：途中又来新句子，也算停在最新。
+    var headsHome: Bool { running?.isHome ?? false }
+    /// 手指动过、自己滑过：停下以后要对准一句。只是上面多出句子、挪了一下补回来的，不算。
+    @ObservationIgnored var isLoose = false
+
+    /// 一屏放得下：手指往哪边拉都只挪一点点就拉不动了。`place`：手指往旧的那边走了多少，`unit`：画布 1 点多长。
+    @MainActor func stretch(to place: Double, unit: CGFloat) {
+        guard let scrollView, scrollView.isDragging else { return }
+        let most = 30.0, pull = abs(place)
+        let shift: Double = (1 - 1 / (pull * 0.55 / most + 1)) * most
+        scrollView.contentOffset.y = CGFloat(place < 0 ? -shift : shift) * unit - scrollView.adjustedContentInset.top
+    }
+
+    /// 松手了，中线还要走 `fall`（往下是正）。惯性和它方向相反、又滑不远时，不让系统自己滑：
+    /// 停在同一个地方，字只往一边走。单向轻甩时不管方向都由这里带，见 `SlideCarry.isDropped`。
+    /// `speed`：每秒往旧的滑多少；`ahead`：照惯性还要滑多远。
+    @MainActor func beginCarry(speed: CGFloat, ahead: CGFloat, inset: CGFloat, fall: CGFloat) {
+        guard let scrollView, let first = rows.first, let last = rows.last else { return }
+        // 从滚动区自己量，不看 `rows`：手指走得快，松手时那一份还是上一次排版的，照它算会停偏。
+        let now = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        #if DEBUG
+        defer { if SlideTrial.asked != nil { SlideTrace.shared.release(speed: speed, ahead: ahead, fall: fall, isCarried: carry != nil) } }
+        #endif
+        // 拉过了头，让系统弹回来。
+        let far: CGFloat = stops.map { first.y + CGFloat($0.room) } ?? last.y + overflow(last)
+        guard now >= first.y, now <= far else { return }
+        let reading = rows.contains { $0.id == large } ? large : first.id
+        let goal: CGFloat = now + ahead
+        // 分开写，编译器才推得快。
+        let nearest: CGFloat? = rows.map(\.y).min { (one: CGFloat, two: CGFloat) -> Bool in abs(one - goal) < abs(two - goal) }
+        let end: CGFloat = settle(at: goal, from: now, inset: inset, large: reading) ?? nearest ?? now
+        // `stops` 有就是单向。面对面两样总是反着来，`isNeeded` 已经管到了。
+        // 系统当成没有惯性时，停在离松手的地方最近的那句；和照手指的速度停的不是一处，就是真的要翻。
+        let near: CGFloat = settle(at: now, from: now, inset: inset, large: reading) ?? now
+        let isDropped: Bool = stops != nil && SlideCarry.isDropped(ahead: Double(ahead), fall: Double(fall), turns: abs(end - near) > 1)
+        guard isDropped || SlideCarry.isNeeded(glide: Double(end - now), fall: Double(fall)) else { return }
+        carry = SlideCarry(left: Double(fall - (end - now)), speed: Double(-speed))
+        spot = scrollView.contentOffset.y
+        fallLeft = fall
+        carried = 0
+        carrier = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            return MainActor.assumeIsolated { self.stepCarry(dt) }
+        }
+    }
+
+    /// 字正由 `carry` 带着走、或者自己一帧一帧滑过去（`run`）时，它现在该在哪，从第一句顶上量；都没有是 nil。
+    var carriedTo: CGFloat? {
+        if let running { return running.now }
+        guard carry != nil, let scrollView else { return nil }
+        return spot + scrollView.adjustedContentInset.top
+    }
+
+    #if DEBUG
+    /// 带到头停在哪，从第一句顶上量。
+    var carriedGoal: CGFloat? { carry.flatMap { carry in carriedTo.map { $0 + fallLeft - CGFloat(carry.left) } } }
+    #endif
+
+    @MainActor private func stepCarry(_ dt: Double) -> Bool {
+        guard var next = carry, let scrollView else { return false }
+        carried += dt
+        // 手又按上来，或者半路底栏改了主意、等太久了：放手，照常对齐到一句。
+        guard !scrollView.isTracking, carried < 1.5 else {
+            cancelCarry()
+            return false
+        }
+        // 系统自己的惯性还在，停掉它。
+        if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
+        spot -= CGFloat(next.step(dt))
+        scrollView.contentOffset.y = spot
+        carry = next
+        guard next.isDone, abs(fallLeft) < 0.05 else { return true }
+        cancelCarry()
+        return false
+    }
+
+    /// 帧还会再来一次，那时 `carry` 已经没了，自己停。
+    func cancelCarry() {
+        carry = nil
+        carrier = nil
+    }
+
+    /// 手指按着时中线往下挪了 `distance`：滚动位置加上同样多，字还在手指底下。松手后由 `carry` 带着时也一样。
+    func hold(against distance: CGFloat) {
+        if carry != nil, let scrollView {
+            fallLeft -= distance
+            spot += distance
+            scrollView.contentOffset.y = spot
+            return
+        }
+        guard let scrollView, scrollView.isDragging, !scrollView.isDecelerating, distance != 0 else { return }
+        let before = scrollView.contentOffset.y
+        owed += distance
+        scrollView.contentOffset.y = before + owed
+        owed -= scrollView.contentOffset.y - before
+    }
+
+    /// 刚认出在滑：前面漏掉的一次补上，字回到手指底下。
+    @MainActor func catchUp(_ pan: UIPanGestureRecognizer) {
+        missed = 0
+        #if DEBUG
+        guard SlideTrial.catchesUp else { return }
+        #endif
+        // 忙的时候手指可能已经抬了，那时是 0 根；两根手指不管。
+        guard let scrollView, pan.numberOfTouches <= 1 else { return }
+        let gap = CGFloat(late.missed(counted: Double(pan.translation(in: nil).y)))
+        guard gap != 0 else { return }
+        missed = gap
+        // 对方那半是倒着的，换成滚动区自己的上下。
+        let from = scrollView.convert(CGPoint.zero, from: nil), to = scrollView.convert(CGPoint(x: 0, y: gap), from: nil)
+        let now = scrollView.contentOffset.y
+        let top = -scrollView.adjustedContentInset.top
+        let bottom = max(top, scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
+        scrollView.contentOffset.y = min(max(now - (to.y - from.y), min(top, now)), max(bottom, now))
+    }
+
+    /// 再往旧的走 `ahead`，停下来的是不是最新一句。
+    func isLatest(ahead: CGFloat, inset: CGFloat) -> Bool {
+        if let stops, let now = here(inset) {
+            let place = stops.place(at: Double(now + ahead))
+            return Double(place.index) + place.fraction < 0.5
+        }
+        let place = PositionBar.place(tops: rows.map { Double($0.top) }, overflows: rows.map { Double(overflow($0)) }, at: Double(inset + ahead))
+        return Double(place.index) + place.fraction < 0.5
+    }
+
     var isTouched: Bool { scrollView?.isTracking ?? false }
-    var isMoving: Bool { isTouched || scrollView?.isDecelerating ?? false }
+    var isMoving: Bool { isTouched || carry != nil || running != nil || scrollView?.isDecelerating ?? false }
 
     private func overflow(_ row: SplitRowSpot) -> CGFloat { CGFloat(long.overflow(row.height, line: row.line)) }
 
@@ -56,6 +355,11 @@ import LiveTransCore
 
     /// 屏幕上现在是第几句。`slid` 是放不下半页的一句已经滑出去多少。
     func place(inset: CGFloat) -> (id: UUID, fraction: Double, lineHeight: CGFloat, slid: CGFloat)? {
+        if let stops, let now = here(inset) {
+            let spot = stops.place(at: Double(now))
+            guard let start = stop(spot.index), rows.indices.contains(spot.index) else { return nil }
+            return (rows[spot.index].id, spot.fraction, 0, min(max(0, now - start), extra(spot.index)))
+        }
         let place = PositionBar.place(tops: rows.map { Double($0.top) }, overflows: rows.map { Double(overflow($0)) }, at: Double(inset))
         guard rows.indices.contains(place.index) else { return nil }
         let row = rows[place.index]
@@ -66,11 +370,20 @@ import LiveTransCore
         return (row.id, place.fraction, height + (nextHeight - height) * place.fraction, min(max(0, inset - row.top), overflow(row)))
     }
 
-    /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句。
-    func settle(at proposed: CGFloat, inset: CGFloat, large: UUID?) -> CGFloat? {
+    /// 手抬起后停在哪，从第一句顶上量；nil 是照常对齐。`large` 是正在看的那句；`now`：现在滚到哪，不给就看上次排版的。
+    func settle(at proposed: CGFloat, from now: CGFloat? = nil, inset: CGFloat, large: UUID?) -> CGFloat? {
         guard let first = rows.first else { return nil }
+        // 单向、面对面都从同一个数算起，别各写各的：单向漏过一次 `now`，快甩长句会停偏（2027-01-02）。
+        let current: Double = Double(now ?? first.y - first.top + inset)
+        if let stops {
+            let spots = zip(stops.stops, stops.ends).map { LongSentence.Row(top: $0, end: $1) }
+            let reading = rows.firstIndex { $0.id == large }
+            if let y = LongSentence.rest(at: Double(proposed), from: current, rows: spots, reading: reading) { return CGFloat(y) }
+            let goal = Double(proposed)
+            return stops.stops.min { (one: Double, two: Double) -> Bool in abs(one - goal) < abs(two - goal) }.map { CGFloat($0) }
+        }
         let spots = rows.map { LongSentence.Row(top: Double($0.y), end: Double($0.y + overflow($0))) }
-        guard let y = LongSentence.rest(at: Double(proposed), from: Double(first.y - first.top + inset), rows: spots,
+        guard let y = LongSentence.rest(at: Double(proposed), from: current, rows: spots,
                                         reading: rows.firstIndex(where: { $0.id == large })) else { return nil }
         return CGFloat(y)
     }
@@ -92,6 +405,9 @@ import LiveTransCore
     func nudge(from before: [SplitRowSpot], reading id: UUID) -> Bool {
         guard pinned == id, let scrollView, let old = before.first(where: { $0.id == id }),
               let new = rows.first(where: { $0.id == id }), abs(new.y - old.y) > 0.3 else { return false }
+        if carry != nil { spot += new.y - old.y }
+        running?.start += new.y - old.y
+        running?.now += new.y - old.y
         scrollView.contentOffset.y += new.y - old.y
         return true
     }
@@ -112,6 +428,8 @@ import LiveTransCore
     }
 
     @MainActor func beginGlide(_ animation: Animation, duration: Double, ended: @escaping @MainActor () -> Void) {
+        cancelCarry()
+        cancelRun()
         rest?.cancel()
         glideEnd?.cancel()
         glide = animation
@@ -152,11 +470,11 @@ import LiveTransCore
     @discardableResult
     func scroll(to id: UUID, fraction: Double = 0, slid: CGFloat = 0, animated: Bool = false) -> Bool {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return false }
-        let row = rows[index]
-        guard fraction > 0 else { return scroll(to: row.y + min(slid, overflow(row)), animated: animated) }
-        guard rows.indices.contains(index + 1) else { return false }
-        let end = row.y + overflow(row)
-        return scroll(to: end + (rows[index + 1].y - end) * fraction, animated: animated)
+        guard let start = stop(index) else { return false }
+        guard fraction > 0 else { return scroll(to: start + min(slid, extra(index)), animated: animated) }
+        guard let next = stop(index + 1) else { return false }
+        let end = start + extra(index)
+        return scroll(to: end + (next - end) * fraction, animated: animated)
     }
 
     /// 拖定位条时整句按比例走，长的句子也连续滑过去。`lead` 是开始拖时正文比这个比例多走的一段，拖满一句就补平。
@@ -174,10 +492,10 @@ import LiveTransCore
 
     private func even(_ id: UUID, _ fraction: Double) -> CGFloat? {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
-        let y = rows[index].y
+        guard let y = stop(index) else { return nil }
         guard fraction > 0 else { return y }
-        guard rows.indices.contains(index + 1) else { return nil }
-        return y + (rows[index + 1].y - y) * fraction
+        guard let next = stop(index + 1) else { return nil }
+        return y + (next - y) * fraction
     }
 
     private func scroll(to y: CGFloat, animated: Bool) -> Bool {
@@ -244,6 +562,16 @@ struct SplitSnap: ScrollTargetBehavior {
             }
         }
         let shift = roll.snapShift
+        // 松手以后半页还在跟着底栏变高变矮，每变一次系统都来问停在哪，答了就马上摆过去。字正由 App 带着走，就答它现在的位置；
+        // 照常答某一句的开头，字会一格一格地跳（53159151642：滚动位置停在 42.5、75.4、108.5，正好是各句的开头）。带完了再照常对齐。
+        if let y = roll.carriedTo {
+            target.rect.origin.y = y - shift
+            #if DEBUG
+            // 记的是带到头停在哪，和别的时候一样能拿来对「说好停哪句，就停哪句」。
+            if SlideTrial.asked != nil { roll.aim(at: roll.carriedGoal ?? y, speed: context.velocity.dy) }
+            #endif
+            return
+        }
         // 停住再抬手，系统有时仍把停之前的速度交过来（2026-12-28 实测：停了 0.33 秒，速度还有 0.28），照它算会自己滑走。
         // 手指已经不动了，就从现在的位置算停在哪。
         if context.velocity.dy != 0, roll.touch.wasStill, let first = roll.rows.first {
@@ -256,6 +584,9 @@ struct SplitSnap: ScrollTargetBehavior {
         } else {
             target = aligned
         }
+        #if DEBUG
+        if SlideTrial.asked != nil { roll.aim(at: target.rect.minY + shift, speed: context.velocity.dy) }
+        #endif
     }
 }
 
@@ -276,6 +607,13 @@ struct ScrollViewFinder: UIViewRepresentable {
             guard roll.scrollView !== scrollView else { return }
             roll.scrollView = scrollView
             scrollView.addGestureRecognizer(LiftWatcher(roll: roll))
+            let watcher = PanWatcher(roll: roll)
+            roll.panWatcher = watcher
+            scrollView.panGestureRecognizer.addTarget(watcher, action: #selector(PanWatcher.panned))
+            let tap = UITapGestureRecognizer(target: watcher, action: #selector(PanWatcher.tapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = watcher
+            scrollView.addGestureRecognizer(tap)
         }
         view.isUserInteractionEnabled = false
         return view
@@ -301,6 +639,26 @@ struct ScrollViewFinder: UIViewRepresentable {
     }
 }
 
+/// 滚动区自己的拖动手势走到哪了。系统先滚字幕，再叫它。
+@MainActor final class PanWatcher: NSObject, UIGestureRecognizerDelegate {
+    private weak var roll: SplitRoll?
+
+    init(roll: SplitRoll) { self.roll = roll }
+
+    @objc func panned(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began { roll?.catchUp(pan) }
+        roll?.onPan?(pan)
+    }
+    @objc func tapped() { roll?.onTap?() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        roll?.takesTap?(touch.location(in: nil)) == true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
 /// 只看手指什么时候动、什么时候抬，不认任何手势，也不挡别的手势。
 final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var roll: SplitRoll?
@@ -316,9 +674,13 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         #if DEBUG
         RollTrace.shared.press(roll?.scrollView)
+        if let time = touches.map(\.timestamp).max() { SlideFarTrace.shared.press(roll, at: time) }
+        if let touch = touches.first, SlideFarTrace.shared.roll !== roll { SlideTrace.shared.press(roll?.scrollView, at: touch.location(in: nil).y) }
         #endif
+        roll?.touch = TouchRest()
         roll?.finish.touch()
-        moved(touches)
+        if let touch = touches.first { roll?.late.press(at: touch.location(in: nil), fingers: down(event).union(touches).count) }
+        moved(touches, event)
         #if DEBUG
         // 测试用：按下以后 App 卡这么久，手指后面的动作攒在一起才到。
         let stall = UserDefaults.standard.double(forKey: "LTSlideStall")
@@ -326,17 +688,36 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         #endif
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { moved(touches) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        if let touch = touches.first {
+            SlideFarTrace.shared.move(roll, touch, event.coalescedTouches(for: touch) ?? [])
+            if SlideFarTrace.shared.roll !== roll { SlideTrace.shared.move(to: touch.location(in: nil).y) }
+        }
+        #endif
+        moved(touches, event)
+    }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         #if DEBUG
         RollTrace.shared.lift(roll?.scrollView)
         #endif
-        if let time = touches.map(\.timestamp).max() { roll?.touch.lift(at: time) }
+        if let time = touches.map(\.timestamp).max() {
+            roll?.touch.lift(at: time)
+            #if DEBUG
+            SlideFarTrace.shared.lift(roll, at: time)
+            #endif
+        }
         finish(event)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        #if DEBUG
+        SlideFarTrace.shared.cancel(roll)
+        #endif
+        roll?.late.forget()
+        finish(event)
+    }
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
@@ -344,14 +725,39 @@ final class LiftWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
-    private func moved(_ touches: Set<UITouch>) {
-        if let time = touches.map(\.timestamp).max() { roll?.touch.move(at: time) }
+    /// 连系统并在这一步里的采样一起交过去，见 `TouchRest`。
+    private func moved(_ touches: Set<UITouch>, _ event: UIEvent) {
+        let all: [UITouch] = touches.flatMap { (touch: UITouch) -> [UITouch] in event.coalescedTouches(for: touch) ?? [touch] }
+        let samples: [TouchRest.Sample] = all.map { (touch: UITouch) -> TouchRest.Sample in
+            TouchRest.Sample(time: touch.timestamp, place: touch.location(in: nil))
+        }
+        let ordered = samples.sorted { $0.time < $1.time }
+        roll?.touch.move(ordered)
+        roll?.late.move(ordered)
     }
 
     /// 手指全抬起了才收工，等下一次。
     private func finish(_ event: UIEvent) {
-        let down = event.touches(for: self)?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
-        if !down { state = .failed }
+        if down(event).isEmpty { state = .failed }
+    }
+
+    /// 这一半现在按着的手指。
+    private func down(_ event: UIEvent) -> Set<UITouch> {
+        (event.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+    }
+}
+
+/// 一句的字，连着旁白读的那一份。只看字、字号、语言，滑动时这些都不变，就不重做。
+/// 53026794416 取样：滑动时每行每帧都重做一遍带语言的旁白文字，再和上一帧的逐个比，占主线程约 9%。颜色跟着滑动变，留在外面。
+private struct SplitLineText: View, Equatable {
+    let text: String
+    let isLarge: Bool
+    let language: DialLanguage
+
+    var body: some View {
+        Text(text)
+            .modifier(SubtitleStyle(text: text, isLarge: isLarge, language: language))
+            .spoken(text, in: language.id)
     }
 }
 
@@ -389,9 +795,8 @@ struct SplitRow: View {
             if line.text.isEmpty {
                 WaitingDots(unit: sx).frame(height: style.lineHeight)
             } else {
-                Text(line.text)
-                    .modifier(style)
-                    .spoken(line.text, in: language.id)
+                SplitLineText(text: line.text, isLarge: isLarge, language: language)
+                    .equatable()
                     .modifier(RightAligned(isOn: language.isRightToLeft))
                     .foregroundStyle(LT.Color.subtitle(isMine: line.isMine, current: weight))
                     // 还在出字时直接换上新文字，不整句淡入淡出；说完以后换字号仍有过渡。
@@ -598,7 +1003,7 @@ final class RollTrace {
     }
 }
 
-/// 只给界面测试看：字幕自己滑了几次，其中几次途中手来过、没有拽回去。
+/// 只给界面测试看：字幕自己滑了几次，其中几次途中手来过、没有拽回去。单向一帧一帧滑的（`run`）也算。
 @MainActor @Observable
 final class GlideTrace {
     static let shared = GlideTrace()

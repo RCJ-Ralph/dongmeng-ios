@@ -53,6 +53,8 @@ struct MainView: View {
     @State private var linesAreClosed = false
     /// 单向翻译每开始一次加一，字幕回到最新一句。
     @State private var listenTicks = 0
+    /// 点话筒时正在看旧的：先滑回最新一句要这么久，底栏再沉。
+    @State private var listenWaits: TimeInterval = 0
     @State private var showArchive = false
     /// 从侧边菜单「最近使用」点进来时直接打开的那条。
     @State private var archiveSession: String?
@@ -590,12 +592,25 @@ struct MainView: View {
         .ignoresSafeArea()
         .onAppear { Hand.ready() }
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
+        .onChange(of: isFace, initial: true) { _, isFace in keys.isSolo = !isFace }
         // 小键展开和大转盘展开，同时只有一个。
         .onChange(of: keys.isOpen) { _, isOpen in if isOpen { collapsePanel() } }
-        .onChange(of: isNearTalking, initial: true) { _, isTalking in keys.isNearTalking = isTalking }
+        // 要排在开口前面：点着话筒的那一下转盘、菜单正好在收。
+        .onChange(of: keepsBar, initial: true) { _, keeps in keys.keepsBar = keeps }
+        .onChange(of: isNearTalking, initial: true) { was, isTalking in
+            keys.isNearTalking = isTalking
+            // 一上来就在说的只有截图，停在那一刻不收。
+            if was != isTalking { keys.talkChanged() }
+        }
+        // 单向点了话筒，底栏自己沉；停下来，停在最新一句的它就回来（2026-12-31 定）。一上来就在听的只有截图。
+        .onChange(of: isListening) { _, isOn in
+            keys.listen(isOn, hasLines: !soloLines.isEmpty, waits: listenWaits, isAtLatest: newMarks.isAtLatest)
+        }
+        // 一句都没有：清空了，或者按了一下没说话。没有可看的，底栏自己回来。
+        .onChange(of: hasNothingSaid) { _, isEmpty in if isEmpty { keys.setFocus(false) } }
     }
 
-    /// 顶栏那一行：左上角对方话筒，右上角缩放键。单向的菜单键在 `menuKeys`。
+    /// 顶栏那一行：左上角对方话筒。单向的菜单键在 `menuKeys`；右上角的缩放键 2026-12-31 Ralph 定拿掉，进出专注靠滑字幕。
     @ViewBuilder private func topKeys(_ size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
         let w = size.width
         if isFace, showsFarMic {
@@ -625,16 +640,6 @@ struct MainView: View {
                 .padding(.leading, ArchiveTopBarMetrics.inset * sx)
                 .frame(width: w, alignment: .leading)
                 .position(x: w / 2, y: Self.topRowY * sy)
-        }
-        if !isFace || modeStage.isTurning {
-            ZoomKey(keys: keys, stage: noticeStage) {
-                collapsePanel()
-                keys.zoom()
-            }
-            .modifier(ModeZoom(stage: modeStage))
-            .allowsHitTesting(!isFace)
-            .accessibilityHidden(isFace)
-            .position(x: w - ArchiveTopBarMetrics.inset * sx - ArchiveTopBarMetrics.key / 2, y: Self.topRowY * sy)
         }
     }
 
@@ -1142,15 +1147,13 @@ struct MainView: View {
     private var hint: Color? {
         guard let front = notices.front, !front.isCircle, front.notice.tone == .danger || front.notice.tone == .warning else { return nil }
         let text = front.notice.text
-        let isLit = menu.isAway ? keys.isOpen && !keys.isHolding && text != keys.seen : text != menu.seen
+        let isLit = menu.isAway ? keys.isOpen && text != keys.seen : text != menu.seen
         return isLit ? front.notice.tone.color : nil
     }
 
     /// 选了一个小键。
     private func run(_ role: KeyStage.Role, from y: CGFloat) {
         switch role {
-        case .zoom:
-            keys.zoom()
         case .menu:
             openMenu(from: y)
         case .record:
@@ -1193,6 +1196,12 @@ struct MainView: View {
         return .init(since: translator.recordingSince, isCarried: keys.isFocused && !keys.isOpen && !isCapsuleOpen && menu.isAway, isFace: isFace)
     }
 
+    /// 转盘、侧边菜单开着，或者正在换模式：底栏先不自己收。
+    private var keepsBar: Bool { panelIsOpen || !menu.isAway || modeStage.isTurning }
+    private var hasNothingSaid: Bool {
+        isFace ? faceLines.isEmpty && talkingSide == nil && heldMic == nil : soloLines.isEmpty && !isListening
+    }
+
     /// 我方正在说，或者正按着话筒：专注时胶囊把地方让给锁。
     private var isNearTalking: Bool { isFace && (talkingSide == .near || heldMic == .near) }
 
@@ -1223,19 +1232,27 @@ struct MainView: View {
     }
 
     /// 面对面的胶囊在我方这边、底栏上面 12，和菜单键同一条线，转盘展开时一起弯；
-    /// 单向翻译的在顶栏，和菜单键同一行，在原地出现。换模式时旧的先淡完，新的才浮出来。
-    private func noticeLayer(faceRow: NoticeRow, size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
+    /// 单向翻译的在顶栏，和菜单键同一行，在右上角原地出现。换模式时旧的先淡完，新的才浮出来。
+    @ViewBuilder private func noticeLayer(faceRow: NoticeRow, size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
+        // 两种模式里是两枚，切换时不从一处飞到另一处。
+        if modeStage.showsFaceCapsule {
+            faceNotice(row: faceRow, size: size, sx: sx)
+                .modifier(ModeFade(stage: modeStage) { $0.faceOpacity })
+        } else {
+            soloNotice(size: size, sx: sx, sy: sy)
+                .modifier(ModeFade(stage: modeStage) { $0.soloOpacity })
+        }
+    }
+
+    private func faceNotice(row: NoticeRow, size: CGSize, sx: CGFloat) -> some View {
         let key = NoticeRow.height
         let inset = ArchiveTopBarMetrics.inset * sx
-        let isFace = modeStage.showsFaceCapsule
-        // 单向翻译左边离菜单键至少 12、右边离缩放键 12；面对面左边距也是 16，专注时右边不碰到话筒。
-        let leading = isFace ? inset : Self.menuX * sx + key / 2 + NoticeRow.gap
-        let trailing = inset + (isFace && faceRow.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
+        // 左边距 16，专注时右边不碰到话筒。
+        let trailing = inset + (row.isFocused ? FaceToFaceLayout.farMicWidth : key) + NoticeRow.gap
         let phones = translator.headphones, shown = shownNotice, isEar = shown?.notice.headphones != nil
-        return NoticeCapsule(front: noticesWait ? nil : shown, stage: noticeStage, clocks: clocks,
-                             row: isFace ? faceRow : NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset), size: size,
-                             maxLength: max(key, size.width - leading - trailing), slides: isFace,
-                             side: noticesWait ? nil : ears.second(notices.front, isFocused: isFace && faceRow.isFocused),
+        return NoticeCapsule(front: noticesWait ? nil : shown, stage: noticeStage, clocks: clocks, row: row, size: size,
+                             maxLength: max(key, size.width - inset - trailing),
+                             side: noticesWait ? nil : ears.second(notices.front, isFocused: row.isFocused),
                              isExplaining: showsNotice, haste: noticeHaste, nudges: ears.isFirstAsk,
                              onFold: { isTimeUp in
                                  if !isEar { notices.fold() } else if isTimeUp { ears.rest() } else { ears.fold() }
@@ -1251,9 +1268,26 @@ struct MainView: View {
                                  ears.choose(use, changed: changes)
                              },
                              onHold: { holdsCapsule = $0 })
-            // 两种模式里是两枚，切换时不从一处飞到另一处。
-            .id(isFace)
-            .modifier(ModeFade(stage: modeStage) { isFace ? $0.faceOpacity : $0.soloOpacity })
+    }
+
+    /// 单向：提醒在右，耳机小圆在左；右端离屏幕边和菜单键一样远，左边离菜单键至少 12。
+    private func soloNotice(size: CGSize, sx: CGFloat, sy: CGFloat) -> some View {
+        let key = NoticeRow.height, inset = ArchiveTopBarMetrics.inset * sx
+        let leading = Self.menuX * sx + key / 2 + NoticeRow.gap
+        return SoloNoticeCapsule(front: noticesWait ? nil : ears.soloNotice(notices.front),
+                                 ear: noticesWait ? nil : ears.soloEar(use: translator.headphones.use),
+                                 stage: noticeStage, row: NoticeRow(straightAt: Self.topRowY * sy, width: size.width, inset: inset),
+                                 right: size.width - inset, size: size, maxLength: max(key, size.width - leading - inset),
+                                 isExplaining: showsNotice, haste: noticeHaste,
+                                 onFold: { notices.fold() },
+                                 onOpen: {
+                                     ears.yield()
+                                     notices.open()
+                                 },
+                                 onAction: press, onDetails: showDetails,
+                                 onEarOpen: { ears.ask() },
+                                 onEarFold: { isTimeUp in isTimeUp ? ears.rest() : ears.fold() },
+                                 onHold: { holdsCapsule = $0 })
     }
 
     private func showDetails(_ notice: CapsuleNotice) {
@@ -1377,7 +1411,8 @@ struct MainView: View {
         return ZStack(alignment: .topLeading) {
             SoloSubtitles(lines: lines, source: source, target: target,
                           isBusy: translator.isActive || translator.isFinishing || translator.waitingID != nil,
-                          isPanelOpen: panelIsOpen, hasRing: hasRing, keys: keys, marks: newMarks, toLatest: listenTicks, sx: sx, sy: sy)
+                          isPanelOpen: panelIsOpen, hasRing: hasRing, isListening: isListening, isAside: keepsBar,
+                          keys: keys, marks: newMarks, toLatest: listenTicks, sx: sx, sy: sy)
             if showsHint {
                 SoloHint(language: source, isPanelOpen: panelIsOpen, hasRing: hasRing, keys: keys, sx: sx, sy: sy)
                     .transition(.opacity)
@@ -1426,7 +1461,7 @@ struct MainView: View {
     /// 两句之间可以。只是在录音、没人说话时，可以换。
     private var languagesEnabled: Bool { !translator.isActive && heldMic == nil && !translator.isTranslating }
 
-    /// 点两边的语言名：没开着就展开，换一边，再点同一边收起。专注时面板不在，先点缩放键退出来再换。
+    /// 点两边的语言名：没开着就展开，换一边，再点同一边收起。底栏收着时面板不在，先让它回来再换。
     private func editLanguage(_ side: DialSide) {
         guard languagesEnabled, !keys.isFocused else { return }
         if editing == side {
@@ -1722,6 +1757,7 @@ struct MainView: View {
         // 从状态胶囊上重新开始时，转盘可能还开着。
         collapsePanel()
         dropOldLines()
+        listenWaits = newMarks.isAtLatest ? 0 : 0.46
         listenTicks += 1
         Task { await translator.start(source: source.bcp47, target: target.bcp47) }
     }

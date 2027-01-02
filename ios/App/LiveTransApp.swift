@@ -278,7 +278,7 @@ private struct ConversationScreenshot: View {
 /// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
 /// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`hour`（录满 100 分钟了）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`；
 /// `duo`（短频快）、`flip`（短频快、对方那半翻过来朝我）、`voice`（正在念最新一句译文）；
-/// `focus`（专注界面）、`fan`（小键展开着）、`hold`（按住商标键）、`push`（推到缩放键上了），例如 `f2f-lines-7-focus-fan`。
+/// `focus`（专注界面）、`fan`（小键展开着），例如 `f2f-lines-7-focus-fan`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
@@ -292,9 +292,7 @@ private struct BoardScreenshot: View {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
         duo = parts.contains("duo") || parts.contains("flip") ? DuoStage.Still(isDuo: true, isFlipped: parts.contains("flip"),
             talking: parts.contains("near") ? .near : parts.contains("far") ? .far : nil) : nil
-        let isHolding = parts.contains("hold") || parts.contains("push")
-        keys = .init(isFocused: parts.contains("focus"), isOpen: isHolding || parts.contains("fan"),
-                     isHolding: isHolding, isPushed: parts.contains("push"))
+        keys = .init(isFocused: parts.contains("focus"), isOpen: parts.contains("fan"))
         seconds = parts.contains("hour") ? 6321 : 192
         let moment = parts.compactMap(TalkLock.Moment.init(rawValue:)).first
         let isOver = moment == .touch || moment == .melt
@@ -319,7 +317,7 @@ private struct BoardScreenshot: View {
 
 /// 单向翻译和画板逐屏对照：`solo-lines-<几句>`，后面可以接 `at<第几句>`（往回看到这一句）、`dial`（转盘展开）、
 /// `long`（最新一句很长）、`longpast`（第 3 句很长）、`grow`（最新一句慢慢变长）、`say`（麦克风开着）、
-/// `wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`hour`（录满 100 分钟了）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
+/// `words`（最新一句换成译文语言的一长句，配 `-LTLanguage`）、`wait`（开着，下一句刚开口，三个点）、`rec`（开着并在录音）、`hour`（录满 100 分钟了）、`focus`（专注界面）和一种提示的名字，例如 `solo-lines-7-rec-offline`。
 private struct SoloScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
@@ -335,7 +333,8 @@ private struct SoloScreenshot: View {
             recording: parts.contains("rec"),
             long: parts.contains("long") ? 0 : parts.contains("longpast") ? 2 : nil,
             grows: parts.contains("grow"),
-            waits: parts.contains("wait")))
+            waits: parts.contains("wait"),
+            words: parts.contains("words")))
         opensDial = parts.contains("dial")
         isFocused = parts.contains("focus")
         seconds = parts.contains("hour") ? 6321 : 192

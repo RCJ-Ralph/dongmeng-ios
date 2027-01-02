@@ -57,7 +57,7 @@ extension CapsuleNotice {
 /// 连着耳机时，胶囊那一行里耳机这团和状态提醒怎么排（2026-12-30 Ralph 看过小样定的）。
 ///
 /// 一次只展开一个：红的、黄的来了，耳机那团直接换字；灰的等耳机这个收起再说，绿的跳过。手指按在胶囊上时都不换。
-/// 提醒收成圆以后排在耳机小圆的左边。
+/// 提醒收成圆以后排在耳机小圆的左边。单向反过来：提醒在右，耳机在左，两个可以都在。
 public struct HeadphoneCapsule: Equatable, Sendable {
     /// 在哪种翻译里。
     public enum Scene: Equatable, Sendable {
@@ -212,7 +212,7 @@ public struct HeadphoneCapsule: Equatable, Sendable {
         phase = .round
     }
 
-    /// 这一行靠商标键（单向是缩放键）的那一团。面对面专注时不留耳机小圆，地方留给提醒。
+    /// 面对面这一行靠商标键的那一团；单向见 `soloNotice`、`soloEar`。面对面专注时不留耳机小圆，地方留给提醒。
     public func first(_ front: NoticeQueue.Front?, use: HeadphoneUse, sounding: [SpeechPlace] = [], isFocused: Bool = false,
                       isSwapped: Bool = false) -> NoticeQueue.Front? {
         guard let scene, !isCovered else { return front }
@@ -234,6 +234,21 @@ public struct HeadphoneCapsule: Equatable, Sendable {
     public func second(_ front: NoticeQueue.Front?, isFocused: Bool = false) -> CapsuleNotice? {
         guard isOn, !isCovered, !isFocused, phase == .round, let front, front.isCircle else { return nil }
         return front.notice
+    }
+
+    // MARK: 单向：提醒在右，耳机在左，各是各的（2026-12-31 Ralph 定）
+
+    /// 右边那条提醒。展开着的要等轮到它：耳机那句正说着、手指按着时先不出来。
+    public func soloNotice(_ front: NoticeQueue.Front?) -> NoticeQueue.Front? {
+        guard isOn, !isCovered, let front, !front.isCircle else { return front }
+        return nil
+    }
+
+    /// 左边的耳机小圆，连着就一直在。哪只在出声不说：单向的图标只用一种颜色（2026-12-31 Ralph 定）。
+    public func soloEar(use: HeadphoneUse) -> NoticeQueue.Front? {
+        guard let scene, scene == .solo else { return nil }
+        let face = HeadphoneFace(use: use, layout: .solo, dwell: Self.soloDwell)
+        return .init(notice: .headphones(face), isCircle: isCovered || phase == .round, turn: turn)
     }
 }
 

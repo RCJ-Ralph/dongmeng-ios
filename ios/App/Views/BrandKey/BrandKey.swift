@@ -3,8 +3,8 @@ import LiveTransCore
 
 /// 面对面的商标键，和它分裂出来的小键（画板「专注界面」，2026-12-27 做进 App）。
 ///
-/// 点一下全部展开：缩放键在正上方，菜单键在旁边，再往左是换用法（讨论、短频快），专注时那里是录音键；按住只长出缩放键，往上推就进出专注。
-/// 短频快没有专注：正上方是录音键，按住也是全部展开（2026-12-29 Ralph 定）。
+/// 点一下、按住都是全部展开：菜单键在旁边，再往左是换用法（讨论、短频快），专注时那里是录音键；短频快平时正上方还有录音键。
+/// 白色缩放键、按住往上推都拿掉了（2026-12-31 Ralph：「都照画板」），进出专注靠滑字幕。
 /// 有事要说时胶囊从它左边分裂出来（`NoticeCapsule`），专注时它自己拉长变成胶囊。
 struct BrandKey: View {
     let keys: KeyStage
@@ -80,7 +80,7 @@ struct BrandKey: View {
         let role = keys.role(key.petal)
         return ZStack {
             if key.tint > 0.003 { Capsule(style: .circular).fill(LT.Color.text.opacity(Double(key.tint))) }
-            PetalArt(role: role, isFocused: keys.isFocused, isDimmed: isMicOff && !isRecording)
+            PetalArt(role: role, isDimmed: isMicOff && !isRecording)
                 .frame(width: NoticeRow.height, height: NoticeRow.height)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay {
@@ -114,7 +114,6 @@ struct BrandKey: View {
 
     private func label(_ role: KeyStage.Role) -> String {
         switch role {
-        case .zoom: keys.isFocused ? "退出专注" : "专注"
         case .menu: "菜单"
         case .record: isRecording ? "停止录音" : "开始录音"
         case .toDuo: "换成短频快"
@@ -124,7 +123,6 @@ struct BrandKey: View {
 
     private func name(_ role: KeyStage.Role) -> String {
         switch role {
-        case .zoom: "zoom"
         case .menu: "menu"
         case .record: "record"
         case .toDuo, .toTalk: "switch"
@@ -144,13 +142,10 @@ struct PressReport: ButtonStyle {
 /// 小键上的图标。
 private struct PetalArt: View {
     let role: KeyStage.Role
-    let isFocused: Bool
     let isDimmed: Bool
 
     var body: some View {
         switch role {
-        case .zoom:
-            ZoomArt(isFocused: isFocused)
         case .menu:
             FigmaIcon.Stroke(draws: ["M2.5 5H17.5", "M2.5 10H12.5", "M2.5 15H14.17"], viewBox: CGSize(width: 20, height: 20),
                              stroke: 2, color: LT.Color.icon)
@@ -167,83 +162,6 @@ private struct PetalArt: View {
         case .toTalk:
             DuoSwitchArt(toDuo: false)
         }
-    }
-}
-
-/// 缩放键：平时箭头朝外，专注时朝里。
-struct ZoomArt: View {
-    let isFocused: Bool
-
-    private static let outward = ["M14.5 4H20V9.5", "M20 4L13.6 10.4", "M9.5 20H4V14.5", "M4 20L10.4 13.6"]
-    private static let inward = ["M19.2 10.4H13.6V4.8", "M13.6 10.4L20 4", "M4.8 13.6H10.4V19.2", "M10.4 13.6L4 20"]
-
-    var body: some View {
-        FigmaIcon.Stroke(draws: isFocused ? Self.inward : Self.outward, viewBox: CGSize(width: 24, height: 24),
-                         stroke: 2.2, color: LT.Color.onLight)
-            .frame(width: 20, height: 20)
-    }
-}
-
-/// 单向右上角的白色缩放键，一直在；点它进出专注（画板 SoloFocus，2026-12-27 做进 App）。
-/// 胶囊从它左边分裂出来，连着的时候玻璃底由那一团来画，白底跟着收细、化开。
-struct ZoomKey: View {
-    let keys: KeyStage
-    let stage: NoticeStage
-    let onTap: () -> Void
-
-    var body: some View {
-        Button {
-            Hand.press()
-            onTap()
-        } label: {
-            ZStack {
-                MenuKeyFace(stage: stage)
-                NoticeMoving(stage: stage) { motion in
-                    let (scale, softness) = motion.zoomKey
-                    Circle().fill(LT.Color.primaryButton)
-                        .mask {
-                            LinearGradient(stops: [.init(color: .black.opacity(Double(1 - softness)), location: 0),
-                                                   .init(color: .black, location: 0.48 * softness),
-                                                   .init(color: .black, location: 1)], startPoint: .leading, endPoint: .trailing)
-                        }
-                        .scaleEffect(scale)
-                        .transaction { $0.animation = nil }
-                }
-                FocusMoving(keys: keys) { focus in
-                    ZoomArrows(turn: focus)
-                        .stroke(LT.Color.onLight, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .frame(width: 20, height: 20)
-                }
-            }
-            .frame(width: ArchiveTopBarMetrics.key, height: ArchiveTopBarMetrics.key)
-            .contentShape(Circle().inset(by: -8))
-        }
-        .buttonStyle(FeltStyle(PuffStyle()))
-        .accessibilityLabel(keys.isFocused ? "退出专注" : "专注")
-        .accessibilityIdentifier("solo.zoom")
-    }
-}
-
-/// 两个箭头的尖顺着斜线滑到另一头：0 朝外，1 朝里。24 画板。
-private struct ZoomArrows: Shape {
-    let turn: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let z = max(0, min(1, turn)), k = z * z * (3 - 2 * z), unit = rect.width / 24
-        let x = 19.6 - 5.6 * k, y = 24 - x, a = 5.3 * (1 - 2 * k)
-        func at(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: rect.minX + px * unit, y: rect.minY + py * unit) }
-        var path = Path()
-        path.move(to: at(x - a, y))
-        path.addLine(to: at(x, y))
-        path.addLine(to: at(x, y + a))
-        path.move(to: at(19.6, 4.4))
-        path.addLine(to: at(14, 10))
-        path.move(to: at(24 - x + a, 24 - y))
-        path.addLine(to: at(24 - x, 24 - y))
-        path.addLine(to: at(24 - x, 24 - y - a))
-        path.move(to: at(4.4, 19.6))
-        path.addLine(to: at(10, 14))
-        return path
     }
 }
 
@@ -333,7 +251,7 @@ struct KeyHint: View {
     }
 }
 
-/// 手指在商标键上：点一下展开、收起；按住长出缩放键；滑到哪个小键松手就选哪个。
+/// 手指在商标键上：点一下展开、收起；按住也展开；滑到哪个小键松手就选哪个。
 private struct BrandKeyTouch: ViewModifier {
     let keys: KeyStage
     let clocks: ClockStage
@@ -350,7 +268,7 @@ private struct BrandKeyTouch: ViewModifier {
     let onMenu: () -> Void
     @GestureState private var isDown = false
     @State private var hasBegun = false
-    /// 按下那一刻键的圆心。转盘开着时一按它就收，键跟着往下走一百来点；照走掉以后的位置比，手指没动也成了「推上去」。
+    /// 按下那一刻键的圆心。转盘开着时一按它就收，键跟着往下走一百来点；照走掉以后的位置比，手指没动也成了往上滑。
     @State private var pressed = CGPoint.zero
     /// 这一下按在「×」上：只管菜单，不展开小键。
     @State private var isForMenu = false
@@ -378,11 +296,11 @@ private struct BrandKeyTouch: ViewModifier {
                             }
                         }
                         guard !isForMenu else { return }
-                        keys.keyMoved(by: value.translation, to: value.location, center: pressed, at: value.time)
+                        keys.keyMoved(by: value.translation, to: value.location, center: pressed)
                     }
                     .onEnded { value in
-                        // 手机忙的时候，最后一段滑动只在松手里才有：先走到那儿，推到哪个小键就选哪个。
-                        if hasBegun, !isForMenu { keys.keyMoved(by: value.translation, to: value.location, center: pressed, at: value.time) }
+                        // 手机忙的时候，最后一段滑动只在松手里才有：先走到那儿，滑到哪个小键就选哪个。
+                        if hasBegun, !isForMenu { keys.keyMoved(by: value.translation, to: value.location, center: pressed) }
                         finish(at: value.time)
                     })
                 .onChange(of: isDown) { _, down in
@@ -393,7 +311,7 @@ private struct BrandKeyTouch: ViewModifier {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(menu.isOpen ? "关闭菜单" : keys.isOpen ? "收起" : "更多")
                 .modifier(ClockValue(clocks: clocks, isOn: isRecording && keys.isFocused && !keys.isOpen))
-                .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "退出专注、菜单、录音" : keys.isDuo ? "录音、菜单、换成讨论" : "专注、菜单、换成短频快")
+                .accessibilityHint(keys.isOpen || menu.isOpen ? "" : keys.isFocused ? "菜单、录音" : keys.isDuo ? "录音、菜单、换成讨论" : "菜单、换成短频快")
                 .accessibilityIdentifier("f2f.more")
                 .accessibilityAction {
                     Hand.press()

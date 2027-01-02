@@ -16,6 +16,8 @@ enum FaceToFaceLayout {
 
     static let barTop: CGFloat = 701
     static let barHeight: CGFloat = 151.438
+    /// 底栏收着时，从这儿往下空着的地方点一下，它就回来。
+    static let raiseTop: CGFloat = 772
 
     // MARK: 两侧语言代码
 

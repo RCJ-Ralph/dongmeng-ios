@@ -56,13 +56,18 @@ final class HandUITests: XCTestCase {
 
     /// ＋、×、专注、菜单：手指一按下就一下，一次按只一下。
     func testRoundKeysAreFeltOnce() {
-        open(["-LTScreen", "main-f2f"])
+        open(["-LTScreen", "f2f-lines-7"])
         XCTAssertEqual(felt("点＋") { more.tap() }, ["key"])
         XCTAssertEqual(felt("点×收起") { more.tap() }, ["key"])
         XCTAssertEqual(felt("点＋") { more.tap() }, ["key"])
-        XCTAssertEqual(felt("点专注", wait: 2.5) { app.buttons["f2f.key.zoom"].tap() }, ["key"])
+        XCTAssertEqual(felt("再点×收起") { more.tap() }, ["key"])
+        app.slideIntoFocus()
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertLessThan(more.frame.midX, 60, "进了专注")
         XCTAssertEqual(felt("专注里点＋") { more.tap() }, ["key"])
-        XCTAssertEqual(felt("点退出专注", wait: 2.5) { app.buttons["f2f.key.zoom"].tap() }, ["key"])
+        XCTAssertEqual(felt("专注里点×收起") { more.tap() }, ["key"])
+        XCTAssertEqual(felt("点空处，底栏回来", wait: 2.5) { app.tapToRaise() }, ["key"])
+        XCTAssertGreaterThan(more.frame.midX, 300, "退出来了")
         XCTAssertEqual(felt("点＋") { more.tap() }, ["key"])
         XCTAssertEqual(felt("点菜单", wait: 2.5) { app.buttons["f2f.key.menu"].tap() }, ["key"])
         XCTAssertEqual(more.label, "关闭菜单")
@@ -72,7 +77,8 @@ final class HandUITests: XCTestCase {
     /// 震在按下那一刻，不是松手：按住 0.8 秒，那一下在松手前早就来了。
     func testKeyIsFeltOnPressNotOnRelease() {
         open(["-LTScreen", "main"])
-        for name in ["solo.zoom", "solo.menu"] {
+        // 模式键排在后面：按完就到面对面去了。
+        for name in ["solo.menu", "dial.mode.facetoface"] {
             let before = beats().count
             middle(app.buttons[name]).press(forDuration: 1.2)
             let lifted = Int(ProcessInfo.processInfo.systemUptime * 1000)
@@ -90,9 +96,9 @@ final class HandUITests: XCTestCase {
     /// 滑出键外又滑回来松手：还是一下。
     func testSlidingBackDoesNotRepeat() {
         open(["-LTScreen", "main"])
-        let key = middle(app.buttons["solo.zoom"])
+        let key = middle(app.buttons["solo.menu"])
         XCTAssertEqual(felt("滑出去松手", wait: 2) {
-            key.press(forDuration: 0.3, thenDragTo: key.withOffset(CGVector(dx: -120, dy: 160)))
+            key.press(forDuration: 0.3, thenDragTo: key.withOffset(CGVector(dx: 0, dy: 200)))
         }, ["key"])
     }
 
@@ -113,28 +119,25 @@ final class HandUITests: XCTestCase {
 
     // MARK: - 推进专注
 
-    func testPushingIntoFocus() {
-        open(["-LTScreen", "main-f2f"])
-        XCTAssertEqual(felt("按住再松手，没推") { middle(more).press(forDuration: 0.9) }, ["key"])
+    func testHoldingAndSlidingIsFeltOnce() {
+        open(["-LTScreen", "f2f-lines-7"])
+        XCTAssertEqual(felt("按住再松手，展开") { middle(more).press(forDuration: 0.9) }, ["key"])
+        XCTAssertEqual(felt("点×收起") { more.tap() }, ["key"])
         var count = beats().count
-        XCTAssertEqual(felt("按住慢慢推", wait: 2.5) {
+        XCTAssertEqual(felt("按住往上推，什么都没选", wait: 2.5) {
             let start = middle(more)
             start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -56)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        }, ["key", "push"])
-        let slow = names(since: count)
-        XCTAssertEqual(slow, ["key", "push.pull", "push.stop", "push"], "慢慢推有阻力，过线停下")
-        XCTAssertLessThan(more.frame.midX, 60, "进了专注")
-        XCTAssertEqual(felt("再慢慢推，退出来", wait: 2.5) {
-            let start = middle(more)
-            start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -56)), withVelocity: .slow, thenHoldForDuration: 0.4)
-        }, ["key", "push"])
-        count = beats().count
-        XCTAssertEqual(felt("一下快推", wait: 2.5) {
-            let start = middle(more)
-            start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: 2500, thenHoldForDuration: 0)
         }, ["key"])
-        XCTAssertEqual(names(since: count), ["key"], "快推没有阻力")
-        XCTAssertLessThan(more.frame.midX, 60, "进了专注")
+        XCTAssertEqual(names(since: count), ["key"], "没有阻力，也没有过线那一下")
+        XCTAssertGreaterThan(more.frame.midX, 300, "没进专注")
+        XCTAssertEqual(felt("再点×收起") { more.tap() }, ["key"])
+        count = beats().count
+        XCTAssertEqual(felt("一下滑到菜单", wait: 2.5) {
+            let start = middle(more)
+            start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)), withVelocity: 600, thenHoldForDuration: 0.3)
+        }, ["key"])
+        XCTAssertEqual(names(since: count), ["key"], "滑到哪个松手选哪个，不多震")
+        XCTAssertEqual(more.label, "关闭菜单")
     }
 
     /// 从「＋」滑到菜单小键再松手：按下那一下，松手不震。
@@ -188,6 +191,16 @@ final class HandUITests: XCTestCase {
         open(["-LTScreen", "main"])
         XCTAssertEqual(felt("单向开始") { app.buttons["solo.mic"].tap() }, ["talk"])
         XCTAssertEqual(felt("单向停下") { app.buttons["solo.mic"].tap() }, ["up"])
+    }
+
+    /// 单向往回翻（2026-12-31 定）：底栏收过一半震一下，点空处回来一下，点回到最新的键一下；话筒开了自己沉的那次不震。
+    func testSoloSlidingIsFelt() {
+        open(["-LTScreen", "solo-lines-24"])
+        XCTAssertEqual(felt("往回翻，底栏收", wait: 2) { app.pullSolo() }, ["barDown"])
+        XCTAssertEqual(felt("点空处，底栏回来", wait: 2) { app.tapToRaise() }, ["barUp"])
+        XCTAssertEqual(felt("再翻", wait: 2) { app.pullSolo() }, ["barDown"])
+        XCTAssertEqual(felt("回到最新", wait: 2) { app.buttons["solo.down"].tap() }, ["dial"])
+        XCTAssertEqual(felt("开话筒，底栏自己沉", wait: 3) { app.buttons["solo.mic"].tap() }, ["talk"])
     }
 
     // MARK: - 转盘
