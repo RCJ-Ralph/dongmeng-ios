@@ -27,34 +27,4 @@ final class FlingTests: XCTestCase {
         touch.lift(at: 20.33)
         XCTAssertTrue(touch.wasStill, "停住再抬手")
     }
-
-    /// 53037974075 的真记录：手指 422 毫秒停下、656 毫秒抬起，App 忙，最后一步连停着的那段一起到，盖的是 655。
-    func testStillHandIsSeenInOneLateStep() {
-        func at(_ time: Double, _ y: Double) -> TouchRest.Sample { .init(time: time, place: CGPoint(x: 196, y: y)) }
-        var touch = TouchRest()
-        touch.move([at(0.038, 208.3)])
-        touch.move([at(0.355, 309.6), at(0.372, 314.0)])
-        let held = stride(from: 0.439, through: 0.655, by: 0.018).map { at($0, 324.3) }
-        touch.move([at(0.388, 318.0), at(0.405, 321.6), at(0.422, 324.3)] + held)
-        touch.lift(at: 0.656)
-        XCTAssertTrue(touch.wasStill, "停了 0.23 秒")
-    }
-
-    /// 停着的那段分两次到，也接着上一次的位置看；到最后还在动的照样不算停住。
-    func testLateStepsStillCountRealMoves() {
-        func at(_ time: Double, _ y: Double) -> TouchRest.Sample { .init(time: time, place: CGPoint(x: 196, y: y)) }
-        var held = TouchRest()
-        held.move([at(1, 100), at(1.02, 120)])
-        held.move([at(1.1, 120), at(1.2, 120)])
-        held.lift(at: 1.21)
-        XCTAssertTrue(held.wasStill)
-        var moving = TouchRest()
-        moving.move([at(1, 100), at(1.1, 120), at(1.2, 140)])
-        moving.lift(at: 1.21)
-        XCTAssertFalse(moving.wasStill, "甩出去的")
-        var nudged = TouchRest()
-        nudged.move([at(1, 100), at(1.1, 100), at(1.2, 100.3)])
-        nudged.lift(at: 1.21)
-        XCTAssertFalse(nudged.wasStill, "抬手前又动了一点，和以前一样算在动")
-    }
 }

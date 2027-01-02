@@ -50,7 +50,41 @@ final class RecordCheck {
         solo.sentenceForTest("删了以后")
         solo.closeSolo()
         check("单向：删了以后再说的另起一条", sentences.contains(["删了以后"]) && !sentences.joined().contains("要删的"))
+        guard await deletedElsewhere(solo) else { return }
         report = "查完了；" + lines.joined(separator: "；")
+    }
+
+    /// 正录着，这一条在另一台手机上被删了：声音跟着另起的那条走。这时 App 被关掉、手机没电，再打开录音还在，不能当成删掉的清掉。
+    private func deletedElsewhere(_ solo: TranslationController) async -> Bool {
+        _ = await solo.listenForTest()
+        let known = Set(history.library.sessions.map(\.id))
+        solo.startRecording(.solo)
+        guard solo.recordingSince != nil, let files = history.recordings else { report = "没查成：没在录音"; return false }
+        await pause(1.5)
+        solo.sentenceForTest("别处要删的")
+        guard let id = history.library.sessions.first(where: { !known.contains($0.id) })?.id else { report = "没查成：没存进去"; return false }
+        history.update { $0.delete(id) }
+        check("单向：录着时在别处删了，声音换到新的一条", isLiveKept(files))
+        await pause(1.5)
+        solo.stopRecording()
+        solo.startRecording(.solo)
+        await pause(2)
+        check("单向：再录一段，也存进新的一条", isLiveKept(files))
+        // 当作 App 这时被关掉：照手机里留下的文件重新打开一份。
+        let again = HistoryStore(api: nil, fileURL: files.folder.deletingLastPathComponent().appendingPathComponent("history.json"),
+                                 recordingsFolder: files.folder)
+        let found = again.library.sessions.filter { !known.contains($0.id) }
+        let seconds = found.first?.recordings.map(\.seconds) ?? []
+        check("单向：这时被关掉，再打开两段都在", found.count == 1 && seconds.count == 2)
+        check("单向：再打开时长也对", seconds.count == 2 && (2...5).contains(seconds[0]) && (1...4).contains(seconds[1]))
+        lines.append("两段 " + seconds.map { String(format: "%.1f 秒", $0) }.joined(separator: "、"))
+        return true
+    }
+
+    /// 正在写的声音文件在，而且不在删掉的那条名下。
+    private func isLiveKept(_ files: RecordingFiles) -> Bool {
+        guard let take = history.liveTake else { return false }
+        return !history.library.tombstones.contains(take.sessionId) && FileManager.default.fileExists(atPath: files.raw(take).path)
     }
 
     private var sentences: [[String]] { history.library.sessions.map { $0.turns.map(\.translatedText) } }

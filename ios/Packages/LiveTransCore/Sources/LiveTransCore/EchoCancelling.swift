@@ -65,6 +65,11 @@ public enum SpeechResume {
     public static func isAllowed(resumes: Int, headphonesBefore: Bool, headphonesNow: Bool) -> Bool {
         resumes < limit && headphonesBefore == headphonesNow
     }
+
+    /// 单向翻译的译文正从耳机里念，耳机拔掉了：这一句不念了。耳机和喇叭的声道、采样率一样时系统不停引擎，不能等它停。
+    public static func isCut(isSolo: Bool, headphonesBefore: Bool, headphonesNow: Bool) -> Bool {
+        isSolo && headphonesBefore && !headphonesNow
+    }
 }
 
 /// 排着还没念完的译文。换一个地方接着放时，从正在念的那一小块起重新排。

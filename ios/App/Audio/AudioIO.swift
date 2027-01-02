@@ -197,6 +197,10 @@ final class ConversationMicrophone {
         return avoidsEchoCancelling || EchoFix.neverCancels || !AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
     }
     var onOpen: (() -> Void)?
+    #if DEBUG || PREVIEW_BYPASS
+    /// 已经去开了，不一定开好了。
+    var hasStartedForTest: Bool { capture != nil }
+    #endif
 
     init(recorder: AudioRecorder, player: TTSPlayer) {
         self.recorder = recorder
@@ -232,7 +236,13 @@ final class ConversationMicrophone {
         let receive: @Sendable (UUID, [Int16], Bool) -> Void = { id, samples, last in
             DispatchQueue.main.async { onAudio(id, samples, last) }
         }
+        #if PERF_PANEL
+        let steps = MicTiming.Steps()
+        #endif
         let start = DispatchWorkItem { @Sendable [weak self] in
+            #if PERF_PANEL
+            steps.began = MicTiming.now
+            #endif
             do {
                 // 还是照外放消回声开着的：原样接着用。换回平时的模式再换过来，路线要变两次，刚开的引擎又会被停。
                 var cancels = mayCancel && EchoFix.keepsMode && AudioSessionSetup.isReadyForEcho(sharesSpeaker: sharesSpeaker)
@@ -242,10 +252,19 @@ final class ConversationMicrophone {
                     cancels = mayCancel && AudioSessionSetup.needsEchoCancelling(sharesSpeaker: sharesSpeaker)
                     if cancels { AudioSessionSetup.beginEchoCancelling() }
                 }
+                #if PERF_PANEL
+                steps.ready = MicTiming.now
+                #endif
                 try capture.start(turns: turns, recorder: recorder, cancelsEcho: cancels, onAudio: receive)
+                #if PERF_PANEL
+                steps.opened = MicTiming.now
+                #endif
                 DispatchQueue.main.async {
                     guard let self, self.capture === capture else { return }
                     self.hasOpened = true
+                    #if PERF_PANEL
+                    MicTiming.opened(steps)
+                    #endif
                     self.isInterrupted = false
                     self.isCancelling = capture.line != nil
                     if capture.line != nil {
@@ -500,12 +519,7 @@ final class TTSPlayer {
                 self.resumes += 1
                 self.move(to: self.own)
             } else {
-                let turns = self.backlog.turns
-                self.stopLine()
-                // 同一句后面的声音还在一包包传来，不拦的话会冒出半句，拔了耳机还是从喇叭里出来。
-                self.onCut?(turns)
-                // 切到后台以后停的：没有「念完了」来收尾，音频会话要在这里还给系统。
-                self.onRest?()
+                self.cut()
             }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -533,9 +547,22 @@ final class TTSPlayer {
     /// 连没连耳机、这一次怎么戴。
     var link: HeadphoneLink { ears.link }
 
-    /// 刚打开 App：看一眼本来连没连着。
+    /// 正在念的、排着的都不念了。
+    private func cut() {
+        let turns = backlog.turns
+        stopLine()
+        // 同一句后面的声音还在一包包传来，不拦的话会冒出半句，拔了耳机还是从喇叭里出来。
+        onCut?(turns)
+        // 切到后台以后停的：没有「念完了」来收尾，音频会话要在这里还给系统。
+        onRest?()
+    }
+
+    /// 刚打开 App：看一眼本来连没连着。插拔的时候也看。
     func lookForHeadphones() {
+        let before = headphones
         readRoute()
+        // 话筒马上要为了消回声重开，没念完的会跟着换过去、从喇叭里接着念：先停掉。
+        if SpeechResume.isCut(isSolo: isSounding, headphonesBefore: before, headphonesNow: headphones) { cut() }
         ears.readRoute()
         onRoute?()
     }
@@ -1061,6 +1088,14 @@ enum AudioSessionSetup {
         }
     }
 
+    /// 录音不放了，把手机的声音还回去。排到队里轮到时再看：前面排着开话筒的话，会话已经是它的了，不能关。
+    static func endPlayback() {
+        queue.async {
+            guard AVAudioSession.sharedInstance().category == .playback else { return }
+            deactivateOnQueue()
+        }
+    }
+
     /// 打不开是因为电话、Siri 这类更优先的正占着。
     static func isTaken(_ error: Error) -> Bool {
         let taken: [AVAudioSession.ErrorCode] = [.insufficientPriority, .cannotInterruptOthers, .siriIsRecording]
@@ -1072,13 +1107,24 @@ enum AudioSessionSetup {
         queue.async { deactivateOnQueue() }
     }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 关掉过几次，每次关的时候是在放还是在收。
+    nonisolated(unsafe) static var closedForTest: [AVAudioSession.Category] = []
+    #endif
+
     static func deactivateOnQueue() {
+        #if DEBUG || PREVIEW_BYPASS
+        closedForTest.append(AVAudioSession.sharedInstance().category)
+        #endif
         if forget() { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /// 用户关掉了麦克风权限；还没问过不算。
     static var isMicrophoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
+
+    /// 早就给过权限了，不用再问。
+    static var isMicrophoneAllowed: Bool { AVAudioApplication.shared.recordPermission == .granted }
 
     static func requestMicrophone() async -> Bool {
         await AVAudioApplication.requestRecordPermission()

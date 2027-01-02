@@ -36,12 +36,16 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     let projectPrep = PagePrep<[ArchiveEntry]>()
     @Published private(set) var library: HistoryLibrary {
         didSet {
+            revision += 1
             projectPrep.clear()
+            cachedEntries = nil
             cachedArchive = nil
             cachedText = nil
             if showsCloudFull != library.showsFullNotice { showsCloudFull = library.showsFullNotice }
         }
     }
+    /// 看得到的记录改过几回。搜索页看它变了就再搜一遍，不用把整份记录比一遍。
+    private(set) var revision = 0
     /// 翻译界面要不要提示「云端历史已满」。
     @Published private(set) var showsCloudFull = false
     @Published private(set) var syncState: SyncState = .idle
@@ -51,13 +55,16 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// 「在此项目新建翻译」：下一段新开的翻译放进这个项目（建会话时就放进去，之后清掉）。
     @Published var pendingProject: String?
 
-    /// 存档几页共用的一份：记录变了才重排，左右滑的每一帧不再从头算。
+    /// 存档几页共用的一份：记录变了才重排，左右滑的每一帧不再从头算。刚移除、还能撤销的那一条不在里面。
     var archive: ArchiveIndex {
         if let cachedArchive { return cachedArchive }
-        let index = ArchiveIndex(ArchiveData.entries(library))
+        let entries = cachedEntries ?? ArchiveData.entries(library), hidden = pendingDeletion?.id
+        cachedEntries = entries
+        let index = ArchiveIndex(hidden == nil ? entries : entries.filter { $0.id != hidden })
         cachedArchive = index
         return index
     }
+    private var cachedEntries: [ArchiveEntry]?
     private var cachedArchive: ArchiveIndex?
     private var cachedText: String?
 
@@ -131,6 +138,7 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.cachedEntries = nil
                     self?.cachedArchive = nil
                     self?.cachedText = nil
                     self?.objectWillChange.send()
@@ -163,10 +171,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
 
     deinit { network.cancel() }
 
+    /// 断过网，刚连上。没取到内容的页面听到了再取一次。
+    nonisolated static let cameOnline = Notification.Name("lt.cameOnline")
+
     private func networkChanged(_ isOnline: Bool) {
         defer { wasOnline = isOnline }
         guard isOnline, !wasOnline else { return }
         scheduleSync()
+        NotificationCenter.default.post(name: Self.cameOnline, object: nil)
     }
 
     private func unlock() {
@@ -267,6 +279,14 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             if UserDefaults.standard.bool(forKey: "LTTakes"),
                (try? RecordingFiles.sampleTone(seconds: 6).withUnsafeBytes { Data($0) }.write(to: files.raw(later))) != nil {
                 store.saveRecording(later, seconds: 6)
+            }
+            // `-LTJoined YES`（和上面那个一起用）：前两段已经拼成了整段，后来又录了 4 秒，等着「更新整段」。
+            let newest = RecordingName(sessionId: "preview-port", kind: .solo, startedAt: at(20, 40))
+            if UserDefaults.standard.bool(forKey: "LTJoined") {
+                store.join("preview-port")
+                if (try? RecordingFiles.sampleTone(seconds: 4).withUnsafeBytes { Data($0) }.write(to: files.raw(newest))) != nil {
+                    store.saveRecording(newest, seconds: 4)
+                }
             }
             #endif
         }
@@ -444,6 +464,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         for id in kept.union([liveRecording].compactMap { $0 }) where library.tombstones.contains(library.current(id)) {
             library.renew(id)
         }
+        // 声音文件马上跟着改名：新旧编号不存盘，这时 App 被关掉，下次打开还认旧名字的话，会当成删掉的录音清掉。
+        guard let take = liveTake else { return }
+        var name = take
+        name.sessionId = library.current(take.sessionId)
+        if name != take, recordings?.rename(take, to: name) == true { liveTake = name }
     }
 
     /// 录音停了：记进存档，再在后台压小。录的时候这一条被删掉了就不存，返回 false。
@@ -488,6 +513,10 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
               joining.insert(sessionId).inserted else { return }
         let output = RecordingName.joined(sessionId)
         encoder.async {
+            #if DEBUG
+            // 界面测试用：`-LTJoinStall 12` 拼得慢，当作录音很长。
+            Thread.sleep(forTimeInterval: max(0, UserDefaults.standard.double(forKey: "LTJoinStall")))
+            #endif
             let seconds = try? recordings.join(takes.map(\.fileName), as: output)
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -513,6 +542,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     /// 上次录到一半、压到一半 App 就关了：放回存档，接着压。
     private func recoverRecordings() {
         guard let recordings else { return }
+        // 和压录音排同一个队，不会碰到正在写的。
+        encoder.async { recordings.removeHalves() }
         for name in recordings.unfinished() where !isLive(name) {
             let seconds = recordings.seconds(ofRaw: name)
             if seconds < 1 { recordings.discard(name) } else { saveRecording(name, seconds: seconds) }
@@ -548,11 +579,20 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
     }
 
     /// 刚从「历史」列表里拿掉、还能撤销的那一条。放在这里：这几秒里点开别的记录看，不算放弃撤销。
-    @Published private(set) var pendingDeletion: HistorySessionRecord? { didSet { cachedText = nil } }
+    @Published private(set) var pendingDeletion: HistorySessionRecord? {
+        didSet {
+            guard pendingDeletion?.id != oldValue?.id else { return }
+            revision += 1
+            cachedArchive = nil
+            cachedText = nil
+        }
+    }
     private var deletionTask: Task<Void, Never>?
 
     /// 先从列表里拿掉，过几秒真删。再删别的会话时，上一条立刻删掉。
     func scheduleDeletion(_ session: HistorySessionRecord, after seconds: Int) {
+        // 同一条连点了两下：还是等着，不能把第一下当真删掉。
+        guard session.id != pendingDeletion?.id else { return }
         commitDeletion()
         guard !isRecording(session.id) else { return }
         pendingDeletion = session
@@ -613,6 +653,12 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         scheduleSync()
     }
 
+    /// 退出登录，清掉本机之前：还没推上去的删除和改动交出来，用旧令牌送（`CloudAPIClient.revoke`）。还在等「撤销」的那条当真删掉。
+    func farewell() -> [HistoryOperation] {
+        commitDeletion()
+        return library.farewell
+    }
+
     /// 退出登录、注销账户：本机记录全部清掉（安卓端 `discardUser`），不往云端推删除。
     func discardLocal() {
         syncTask?.cancel()
@@ -647,11 +693,11 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
             return
         }
         // 刚换人登录、上一个人的记录还没清完：不能用新令牌推旧记录。
-        if let owner = UserDefaults.standard.string(forKey: Self.ownerKey), let user = api.signedInUserID,
-           owner.lowercased() != user { return }
+        let owner = UserDefaults.standard.string(forKey: Self.ownerKey)
+        if let owner, let user = api.signedInUserID, owner.lowercased() != user { return }
         let epoch = self.epoch
         syncState = .syncing
-        let state = await exchange(api, epoch: epoch)
+        let state = await exchange(api, owner: owner, epoch: epoch)
         guard epoch == self.epoch else { return }
         syncState = state
         if needsSync {
@@ -660,7 +706,8 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
         }
     }
 
-    private func exchange(_ api: CloudAPIClient, epoch: Int) async -> SyncState {
+    /// `owner`：开始时本机的记录是谁的。这一趟只替那时的登录收发，中途换了人、重新登录了就停（`SignedInHistory`）。
+    private func exchange(_ api: CloudAPIClient, owner: String?, epoch: Int) async -> SyncState {
         defer {
             // 在别的设备上删掉的，这里的录音也删。
             if epoch == self.epoch, !library.tombstones.isEmpty {
@@ -668,9 +715,15 @@ final class HistoryStore: ObservableObject, HistorySyncHost {
                 recordings?.delete { deleted.contains($0) && $0 != liveRecording }
             }
         }
+        // 看完上面那一眼到这里，别人可能刚好登录进来：记录还没清，一条都不能送。
+        guard let cloud = await api.history(ownedBy: owner), epoch == self.epoch else { return .idle }
         do {
-            try await syncer.exchange(with: api, host: self) { epoch == self.epoch }
+            try await syncer.exchange(with: cloud, host: self) { epoch == self.epoch }
             return library.quotaExceeded ? .full : .synced
+        } catch let error as CloudAPIError where error == .signInChanged {
+            // 重新登录的是同一个人：剩下的再来一趟。换了人的，清记录时会把这一趟取消。
+            if epoch == self.epoch { needsSync = true }
+            return .idle
         } catch let error as CloudAPIError where error.statusCode == 404 {
             return .unavailable
         } catch {

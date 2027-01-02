@@ -73,6 +73,8 @@ final class TranslationController: ObservableObject {
     /// 屏幕上这一段存成的那一条，录音是里面的分段（2026-12-30 Ralph：一段对话只存一条记录）。
     private var soloWhole = FaceToFaceSession.Archive()
     private var faceWhole = FaceToFaceSession.Archive()
+    /// 屏幕上的字还在、但换了语言分出去的那几条：晚到的译文还要补到屏幕上。
+    private var splitRecords: Set<String> = []
     /// 这一段是用哪两种语言说的。
     private var spoken: Set<String>?
     /// 屏幕上是点回来接着翻的哪条旧记录：新句子、录音都存进它，不另起一条。
@@ -124,6 +126,10 @@ final class TranslationController: ObservableObject {
     private var conversation: FaceToFaceSession?
     /// 有人正按着话筒说话时，前一句翻译失败了：先记着，松手再提示，不然那一句就无声无息地没了。
     private var missedError: String?
+    /// 上面那句什么时候提示出来的。一松手马上又有人按下，提示一闪就被盖掉，等于没说：再记着，下次停下来补说。
+    private var missedShown: (message: String, at: Date)?
+    /// 提示亮了这么久就算看到了。
+    private static let missedGlance: TimeInterval = 1
     /// 已经结束、但还有句子没存的对话；这一段结束时才写进存档。
     private var ended: [FaceToFaceSession] = []
     /// 这一段结束了，还在等最后一句的。
@@ -136,6 +142,9 @@ final class TranslationController: ObservableObject {
     /// 单向翻译断线以后自己接回来，见 `reconnect()`。
     /// 这次连上翻译服务的时间；断着时是 nil。
     private var linkedAt: Date?
+    /// 只在「正在连接」时看着有没有切走。
+    private var leavingObservers: [NSObjectProtocol] = []
+    private var connectsOnReturn = false
     /// 正在接的那条新连接。
     private var linking: URLSessionWebSocketTask?
     /// 刚接上、正在补发的那条连接；补完是 nil。
@@ -144,6 +153,10 @@ final class TranslationController: ObservableObject {
     private var cutSession: (grant: TranslationSessionGrant, usage: Usage)?
     /// 隔多久接一次、接到什么时候为止。接上没几秒又断的，接着原来的间隔往下拉。
     private var pace = RelinkPace(at: .distantPast)
+    /// 没在录音，刚接上不到 10 秒又断：接上又断、再接上又断，都从第一次算起。
+    private var shortLinks = ShortLinks()
+    /// 刚接上又断的那个原因：到点了还没接上，照它提示。
+    private var shortReason: String?
     /// 断网太久丢掉的声音有几包：没翻过，用量里扣掉。
     private var skippedPackets = 0
     /// 重连时服务器说人太多、或者没连上翻译引擎的那句话；一直没接上就照它提示。
@@ -197,6 +210,12 @@ final class TranslationController: ObservableObject {
         if !reconnect() { fail(URLError(.networkConnectionLost)) }
     }
     var triesForTest: Int { linkTry }
+    /// 当作连了 `seconds` 秒以后，翻译服务报了这个错。
+    func errorForTest(_ code: String, after seconds: TimeInterval) {
+        soloLanguages = ("zh", "en")
+        linkedAt = Date().addingTimeInterval(-seconds)
+        handle(#"{"type":"error","code":"\#(code)","message":""}"#)
+    }
     func textForTest(_ text: String) { handle(#"{"type":"translation_final","message":"\#(text)"}"#) }
     func halfForTest(_ text: String) { handle(#"{"type":"source_partial","message":"\#(text)"}"#) }
     /// 说完、翻好的一句。
@@ -204,7 +223,31 @@ final class TranslationController: ObservableObject {
         soloLanguages = ("zh", "en")
         for kind in ["source_final", "translation_final"] { handle(#"{"type":"\#(kind)","message":"\#(text)"}"#) }
     }
+    /// 当作开口说这两种语言（见 `LateCheck`）。
+    func speakForTest(_ source: String, _ target: String) {
+        chosen = (source, target)
+        splitIfChanged()
+    }
+    /// 当作关了麦，最后一句交给 `LastSentence` 等着，和平时走同一条路，只是不连服务器。
+    func lastForTest() -> LastSentence {
+        let last = LastSentence(socket: URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:9")!), source: "zh", target: "en",
+                                transcript: transcript, turns: soloTurns, isWaiting: false, archive: nil, history: history)
+        last.onEnd = { [weak self, weak last] _ in
+            self?.lastSentences.removeAll { $0 === last }
+            last?.release()
+        }
+        follow(last)
+        return last
+    }
+    /// 当作开始了一段面对面，不连服务器。
+    func talkForTest() -> FaceToFaceSession? {
+        let session = openConversation(source: "zh", target: "en")
+        session?.openForTest()
+        return session
+    }
     var queuedForTest: Int { audio.queuedCount }
+    /// 当作话筒收到了这一段，只写进录音（见 `FullCheck`）。
+    func recordForTest(_ samples: [Int16]) { recorder.append(samples) }
     func voiceForTest(_ data: Data) { speak(data) }
     #endif
 
@@ -493,6 +536,7 @@ final class TranslationController: ObservableObject {
             recordingOutcome = nil
         }
         let place = soloPlace
+        splitRecords.insert(place.id)
         saveLeftovers(in: nil)
         for id in Array(soloTurns.keys) where soloTurns[id]?.archive == nil { soloTurns[id]?.settle(in: place) }
         for id in ongoingRecords { leftAt[id] = Date() }
@@ -506,24 +550,36 @@ final class TranslationController: ObservableObject {
     }
 
     func beginConversation(source: String, target: String) {
-        guard !isActive, conversation == nil, let api else { return }
+        openConversation(source: source, target: target)?.prepare(source: source, target: target)
+    }
+
+    private func openConversation(source: String, target: String) -> FaceToFaceSession? {
+        guard !isActive, conversation == nil, let api else { return nil }
         chosen = (source, target)
         splitIfChanged()
         makeRoom(keepsLoose: false)
         phase = .idle
         missedError = nil
-        let previous = lines
         let session = FaceToFaceSession(api: api, installId: installId, history: history, player: player,
                                         recorder: recorder) { [weak self] in self?.settle($0) }
-        session.onLines = { [weak self] newLines in
-            self?.transcript = SubtitleTranscript(lines: previous + newLines)
+        session.earlier = SubtitleTranscript(lines: lines)
+        session.onLines = { [weak self, weak session] newLines in
+            guard let self, let session else { return }
+            transcript = SubtitleTranscript(lines: session.earlier.lines + newLines)
         }
         session.onCapture = { [weak self] speaker in
             guard let self else { return }
-            if let speaker { side = speaker }
+            if let speaker {
+                side = speaker
+                if let shown = missedShown, phase == .failed(shown.message), Date().timeIntervalSince(shown.at) < Self.missedGlance {
+                    missedError = missedError ?? shown.message
+                }
+                missedShown = nil
+            }
             phase = speaker == nil ? .idle : .listening
             if speaker == nil, let message = missedError {
                 missedError = nil
+                missedShown = (message, Date())
                 phase = .failed(message)
             }
         }
@@ -550,7 +606,7 @@ final class TranslationController: ObservableObject {
         }
         session.write(to: faceWhole, isContinued: continued != nil)
         conversation = session
-        session.prepare(source: source, target: target)
+        return session
     }
 
     /// 屏幕上这一段在存档里是哪几条；还没存的也算，只是现在还找不到。
@@ -573,7 +629,8 @@ final class TranslationController: ObservableObject {
         keepUnsaved()
         recordingOutcome = nil
         recorderStarted = Date()
-        let take = RecordingName(sessionId: archive.id, kind: kind, startedAt: archive.startedAt)
+        // 这一条在别处删过、已经另起了一条的，声音文件用新的那条的编号。
+        let take = RecordingName(sessionId: history?.library.current(archive.id) ?? archive.id, kind: kind, startedAt: archive.startedAt)
         recorder.start(take, in: history?.recordings)
         history?.liveTake = take
         if kind == .solo { soloArchive = archive } else { conversation?.archive = archive }
@@ -596,7 +653,9 @@ final class TranslationController: ObservableObject {
     private func finishRecording() {
         let started = recorderStarted
         recorderStarted = nil
-        let recorded = recorder.finish()
+        var recorded = recorder.finish()
+        // 录的时候换过名字的，用新的。
+        if let take = history?.liveTake { recorded?.name = take }
         history?.liveTake = nil
         guard let result = recorded else { return }
         guard let history else {
@@ -624,12 +683,23 @@ final class TranslationController: ObservableObject {
         if let session = conversation {
             conversation = nil
             closing.append(session)
+            session.onLate = { [weak self] in self?.addLate($0, from: $1) }
             session.close(project: project) { [weak self, weak session] in self?.closing.removeAll { $0 === session } }
         }
         missedError = nil
         isWaitingForService = false
         phase = .idle
         clearLines(keepsText: keepsText)
+    }
+
+    /// 面对面晚到的一句已经存好了；现在屏幕上就是那条记录，补到它该在的地方。
+    private func addLate(_ id: UUID, from record: String) {
+        guard let continued, continued.id == record, let library = history?.library,
+              let session = library.session(library.current(record)), let talk = ResumedTalk(session, mine: [continued.source]),
+              let line = talk.lines.first(where: { $0.id == id }) else { return }
+        let order = talk.lines.map(\.id)
+        conversation?.earlier.settle(line, in: order)
+        transcript.settle(line, in: order)
     }
 
     /// 单向翻译结束这一段：没跟着录音存的句子存成一条，屏幕清空。
@@ -694,6 +764,7 @@ final class TranslationController: ObservableObject {
         spoken = nil
         ended = []
         soloTurns = [:]
+        splitRecords = []
         soloWhole = .init()
         faceWhole = .init()
         history?.stopWriting()
@@ -841,6 +912,11 @@ final class TranslationController: ObservableObject {
         transcript.beginSession()
         soloLanguages = (source, target)
         startRetry = TurnRetry()
+        watchLeaving()
+        await connect(attempt)
+    }
+
+    private func connect(_ attempt: Int) async {
         guard await AudioSessionSetup.requestMicrophone() else {
             if attempt == self.attempt {
                 finish()
@@ -851,6 +927,49 @@ final class TranslationController: ObservableObject {
         guard attempt == self.attempt else { return }
         limitConnecting()
         await openFirst(attempt)
+    }
+
+    /// 还在「正在连接」就切走了：系统不让在后台开始收音，连上也开不了话筒。先停下这一次，回来再从头连。
+    private func watchLeaving() {
+        stopWatchingLeaving()
+        let center = NotificationCenter.default
+        leavingObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.leftWhileConnecting() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.returnedWhileConnecting() }
+            },
+        ]
+    }
+
+    private func stopWatchingLeaving() {
+        leavingObservers.forEach(NotificationCenter.default.removeObserver)
+        leavingObservers = []
+        connectsOnReturn = false
+    }
+
+    private func leftWhileConnecting() {
+        guard phase == .connecting, !connectsOnReturn else { return }
+        connectsOnReturn = true
+        // 正在等的那几步回来后看到号变了，就不会再接着连。
+        attempt += 1
+        connectLimit?.cancel()
+        connectLimit = nil
+        microphone?.stop()
+        microphone = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        releaseSession()
+    }
+
+    private func returnedWhileConnecting() {
+        guard connectsOnReturn, phase == .connecting else { return }
+        connectsOnReturn = false
+        attempt += 1
+        startRetry = TurnRetry()
+        let attempt = self.attempt
+        Task { [weak self] in await self?.connect(attempt) }
     }
 
     /// 要开新的一段，上一段的最后一句可能还在等。同一账户最多两个会话，再多服务器会结束最早的：
@@ -954,14 +1073,6 @@ final class TranslationController: ObservableObject {
         finishStream()
         let last = LastSentence(socket: socket, source: languages.source, target: languages.target, transcript: transcript,
                                 turns: soloTurns, isWaiting: isWaiting, archive: archive, history: history)
-        let whole = soloWhole
-        last.onUpdate = { [weak self, weak last] line, previous in
-            // 屏幕上的字还在才更新；已经清掉、换成面对面了就只存不显示。接着又开了麦克风的，只补这一句，不动新说的。
-            guard let self, let last, conversation == nil, soloWhole == whole else { return }
-            transcript.settle(line, after: previous)
-            soloTurns[line.id] = last.turns[line.id]
-            keepUnsaved()
-        }
         last.onEnd = { [weak self, weak last] extra in
             guard let last else { return }
             guard let self else { return last.release() }
@@ -969,15 +1080,32 @@ final class TranslationController: ObservableObject {
             lastSentences.removeAll { $0 === last }
             settle(SessionSettlement(sessionId: grant.sessionId, audioSeconds: usage.seconds, characters: characters)) { last.release() }
         }
-        lastSentences.append(last)
+        follow(last)
         self.socket = nil
         self.grant = nil
+    }
+
+    /// 晚到的字补到屏幕上。
+    private func follow(_ last: LastSentence) {
+        let whole = soloWhole
+        last.onUpdate = { [weak self, weak last] line, order in
+            // 屏幕上的字还在才更新，换了语言的也在；已经清掉、换成面对面了就只存不显示。接着又开了麦克风的，只补这一句，不动新说的。
+            guard let self, let last, conversation == nil, soloWhole.id == whole.id || splitRecords.contains(whole.id) else { return }
+            // 离开又点回来的：翻好了再补，翻不完的存档里也没有。
+            if continued != nil, !lines.contains(where: { $0.id == line.id }), last.turns[line.id]?.record(line) == nil { return }
+            transcript.settle(line, in: order)
+            soloTurns[line.id] = last.turns[line.id]
+            keepUnsaved()
+        }
+        lastSentences.append(last)
     }
 
     /// 来电话时先停一下：停止收音、不再推音频；会话保留，不发 finish、不调 /end。
     /// 后端会话不支持暂停 / 恢复，所以只在 App 端停麦克风。正在播的译文照常播完。
     private func pause() {
         guard phase == .listening, status.pause(at: Date()) else { return }
+        // 打电话的时间不算在「刚接上又断」的那 10 秒里：停着时又断了、挂断以后再接，都重新算。
+        shortLinks.reset()
         stopReopening()
         microphone?.suspend()
         closeSentence()
@@ -1026,6 +1154,7 @@ final class TranslationController: ObservableObject {
         // 停下前听到有人在说、一直没出字：不占着了。
         if waitingID != nil { waitingID = nil }
         // 暂停的时候断了，或者还没接上：现在重新接。
+        shortLinks.reset()
         if linkedAt == nil { relink() }
     }
 
@@ -1148,7 +1277,7 @@ final class TranslationController: ObservableObject {
                 self.lastSign = Date()
                 switch result {
                 case .failure(let error):
-                    if self.isActive, !self.reconnect() { self.fail(error) }
+                    if self.isActive, !self.reconnect(reason: AppModel.describe(error)) { self.fail(error) }
                 case .success(.string(let text)):
                     self.handle(text)
                     self.receive()
@@ -1165,13 +1294,19 @@ final class TranslationController: ObservableObject {
     // MARK: - 断线重连（单向翻译）
 
     /// 听讲座、开会时换了网络、信号断了一下，不用重新开始：收音、录音、计时都不停，断着的这段先存着。
-    /// 接上后从还没译完的那句重发。20 秒还接不上才算失败。刚接上不到 10 秒又断的不再试，免得一直来回。
+    /// 接上后从还没译完的那句重发。20 秒还接不上才算失败。
+    /// 刚接上不到 10 秒又断的也接着试，从第一次算起最多 10 秒（`QuickRetry`），不会一直来回。
     /// 正在录音时不停：一直接下去，间隔慢慢拉开；存着的声音最多 90 秒，多的只在录音里（2026-12-30 Ralph 定）。
     /// `noticeAfter`：过多久还没接上才提示「正在连接」。`isForced`：不是断了，是自己要换一次（换了语言）。
-    private func reconnect(noticeAfter: Double = 0.8, isForced: Bool = false) -> Bool {
+    /// `reason`：刚接上又断、到点还没接上时怎么提示。`isSetup`：可能是服务没配好，刚接上就这样的不试。
+    private func reconnect(noticeAfter: Double = 0.8, isForced: Bool = false, reason: String? = nil, isSetup: Bool = false) -> Bool {
         guard phase == .listening, let linkedAt else { return false }
-        let isShort = !isForced && Date().timeIntervalSince(linkedAt) <= 10
-        guard !isShort || recordingSince != nil else { return false }
+        let now = Date(), isShort = ShortLinks.isShort(now.timeIntervalSince(linkedAt))
+        if !isShort { shortLinks.reset() }
+        if isShort, !isForced, recordingSince == nil {
+            guard !isSetup, shortLinks.dropped(at: now) != nil else { return false }
+            shortReason = reason
+        }
         // 断掉的那次会话算到这里，后面的算在新会话上。取用量要在 `linkedAt` 清掉之前。
         if let grant, let usage = currentUsage() {
             cutSession = (grant, usage)
@@ -1186,7 +1321,7 @@ final class TranslationController: ObservableObject {
         socket = nil
         audio.rewind()
         // 暂停着就先不接，点继续再接。
-        if !status.isPaused { relink(noticeAfter: noticeAfter, keepsPace: isShort) }
+        if !status.isPaused { relink(noticeAfter: noticeAfter, keepsPace: isShort && !isForced) }
         return true
     }
 
@@ -1242,7 +1377,13 @@ final class TranslationController: ObservableObject {
 
     private func relink(noticeAfter: Double = 0.8, keepsPace: Bool = false) {
         outage += 1
-        if !keepsPace { pace = RelinkPace(at: Date()) }
+        // 没在录音、刚接上又断的那 10 秒里：换了语言也不重新算。
+        let short = recordingSince == nil ? shortLinks.current(at: Date()) : nil
+        if let short {
+            if pace.shortSince != short { pace = RelinkPace(at: short, isShort: true) }
+        } else if !keepsPace || pace.shortSince != nil {
+            pace = RelinkPace(at: Date())
+        }
         refusal = nil
         let outage = self.outage
         Task {
@@ -1253,16 +1394,16 @@ final class TranslationController: ObservableObject {
         }
         Task {
             while true {
-                try? await Task.sleep(for: .seconds(0.5))
+                try? await Task.sleep(for: .seconds(min(0.5, max(0.01, pace.timeLeft(at: Date())))))
                 guard outage == self.outage, linkedAt == nil else { return }
                 let now = Date()
-                if status.isPaused, pace.isLate(at: now) {
+                if status.isPaused, pace.isDue(at: now) {
                     // 等的时候来了电话或者点了暂停：存下的声音留着，继续时再接。
                     dropLink()
                     return releaseSession()
                 }
                 guard pace.isOver(at: now, isRecording: recordingSince != nil) else { continue }
-                guard let refusal else { return fail(URLError(.timedOut)) }
+                guard let refusal = refusal ?? (pace.shortSince == nil ? nil : shortReason) else { return fail(URLError(.timedOut)) }
                 finish()
                 phase = .failed(refusal)
                 return
@@ -1420,7 +1561,7 @@ final class TranslationController: ObservableObject {
             }
         case .sessionTerminated(let reason):
             // 到期了：换一次新的接着翻，和断线一样，用户不用管。方案真的到期时，申请新的会被拒绝，照那时的提示。
-            if reason == .ended, let grant, grant.hasExpired(at: Date()), reconnect(noticeAfter: 3) { return }
+            if reason == .ended, let grant, grant.hasExpired(at: Date()), reconnect(noticeAfter: 3, reason: reason.userMessage) { return }
             // 服务端结束了会话（暂停中也可能收到）：照样上报已收音的时长，并 /end 一次。
             // 用量要在 teardown() 清掉计时和字数之前取。
             let usage = currentUsage()
@@ -1430,8 +1571,9 @@ final class TranslationController: ObservableObject {
         case .error(let code, let message):
             // 后端还不认「只要字幕」：还没开始收音，照原来的要法再连一次，不提示。
             if phase == .connecting, Self.subtitlesOnly.fallsBack(from: linkedMode, code: code) { return retryStart(after: 0) }
-            // 上游自己断开了：和断线一样接回来，用户不用管。刚接上又断的照常提示。
-            if AgentProtocol.isUpstreamDrop(code: code, message: message), reconnect() { return }
+            // 上游自己断开了：和断线一样接回来，用户不用管。刚接上就说没连上翻译引擎的，可能是没配好，照常提示。
+            if AgentProtocol.isUpstreamDrop(code: code, message: message),
+               reconnect(reason: AgentProtocol.errorText(code: code, message: message), isSetup: AgentProtocol.isConnectFailure(code: code)) { return }
             if phase == .connecting, AgentProtocol.isConnectFailure(code: code), let delay = startRetry.next(.dropped, at: Date()) {
                 return retryStart(after: delay)
             }
@@ -1499,11 +1641,13 @@ final class TranslationController: ObservableObject {
         status.begin(at: Date())
         linkedAt = Date()
         connectLimit?.cancel()
+        stopWatchingLeaving()
         renewBeforeExpiry()
         watchLink()
         counted = Usage(seconds: 0, characters: 0)
         skippedPackets = 0
         pace = RelinkPace(at: Date())
+        shortLinks.reset()
         watchAudio()
         markStage("audio")
         phase = .listening
@@ -1597,6 +1741,7 @@ final class TranslationController: ObservableObject {
         attempt += 1
         connectLimit?.cancel()
         connectLimit = nil
+        stopWatchingLeaving()
         dropLink()
         if let cut = cutSession {
             cutSession = nil

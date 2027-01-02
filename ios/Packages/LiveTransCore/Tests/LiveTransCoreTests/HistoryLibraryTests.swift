@@ -111,7 +111,8 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(library.session("r")?.createdAt, t0.addingTimeInterval(-300))
     }
 
-    /// 别的设备删掉的会话和项目：本机还没推的修改一起丢掉，不然服务器一直拒绝，后面的都推不上去。
+    /// 别的设备删掉的会话和项目：本机还没推的修改不能再提到它们，不然服务器一直拒绝，后面的都推不上去。
+    /// 正要移进那个项目的记录改成移出来：云端可能还把它算在更早的项目里（2027-01-02）。
     func testRemoteDeleteDropsPendingEdits() throws {
         var library = HistoryLibrary()
         library.record(turn("t", "一"), sessionId: "s", kind: .solo, startedAt: t0)
@@ -125,8 +126,9 @@ final class HistoryLibraryTests: XCTestCase {
         library.move("keep", to: project.id)
         library.apply(try page(#"{"changes":[{"cursor":6,"session":{"id":"s","created_at":"2026-12-06T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}},{"cursor":7,"project":{"id":"\#(project.id)","created_at":"2026-12-06T00:00:00Z","updated_at":"2026-12-07T00:00:00Z","deleted_at":"2026-12-07T00:00:00Z"}}],"next_cursor":7,"has_more":false}"#), includesProjects: true)
         XCTAssertNil(library.session("s"))
-        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch])
-        XCTAssertEqual(library.outbox.first?.sessionId, "keep")
+        XCTAssertEqual(library.outbox.map(\.kind), [.titlePatch, .sessionProject])
+        XCTAssertEqual(library.outbox.map(\.sessionId), ["keep", "keep"])
+        XCTAssertEqual(library.outbox.map(\.projectId), [nil, nil], "删掉的项目一处都不提")
     }
 
     /// 改了还没推上去时以本机为准；推上去以后听云端的，手机的钟快了也一样。
@@ -161,6 +163,24 @@ final class HistoryLibraryTests: XCTestCase {
         XCTAssertEqual(deletion.map(\.kind), [.sessionDelete])
         library.acknowledge(deletion)
         XCTAssertEqual(library.nextBatch(includesProjects: true).map(\.turnId), ["t2", "t3"])
+    }
+
+    /// 退出登录时交出去的：删除在前，云端有的那几场的改名也带上；没传上去的句子、云端没见过的那场的改名不带。
+    func testLeavingHandsOverDeletionsAndEdits() throws {
+        var library = HistoryLibrary()
+        library.record(turn("t1", "旧的"), sessionId: "old", kind: .solo, startedAt: t0)
+        library.record(turn("t2", "不要的"), sessionId: "gone", kind: .solo, startedAt: t0)
+        library.acknowledge(library.outbox)
+        XCTAssertTrue(library.farewell.isEmpty, "都推上去了，没有要带的")
+        library.record(turn("t3", "没传的"), sessionId: "new", kind: .solo, startedAt: t0)
+        library.rename("new", to: "云端没见过", at: t0)
+        library.rename("old", to: "改过名", at: t0)
+        let project = try XCTUnwrap(library.createProject(name: "项目", color: 1, sourceLanguage: nil, targetLanguage: nil))
+        library.move("old", to: project.id)
+        library.delete("gone")
+        XCTAssertEqual(library.farewell.map(\.kind), [.sessionDelete, .titlePatch, .projectUpsert, .sessionProject])
+        XCTAssertEqual(library.farewell.map(\.sessionId), ["gone", "old", nil, "old"])
+        XCTAssertEqual(library.unsyncedTurnCount, 1, "只是看一眼，队列不动")
     }
 
     func testAcknowledgeRemovesOnlySentOperations() {
@@ -236,6 +256,64 @@ final class HistoryLibraryTests: XCTestCase {
         let english = HistorySearchHit("Please remember to tell the truck driver that the container is late", matching: "Container")
         XCTAssertEqual(english?.before, "…driver that the ")
         XCTAssertEqual(english?.match, "container")
+    }
+
+    /// 截短时不从一个词、一个数中间切开：阿拉伯语切开字形会变，数字切开就成了另一个数。
+    func testSearchHitDoesNotCutAWordOrANumber() {
+        func lead(_ before: String, _ word: String) -> String? { HistorySearchHit(before + word, matching: word)?.before }
+        for (before, word) in [("أخبر السائق من فضلك أن الحاويات المستوردة كلها ", "تأخرت"), ("기사님께 컨테이너 도착시간이 변경되었다고 ", "전해주세요"),
+                               ("कृपया ड्राइवर को बताइए कि अंतरराष्ट्रीय मालवाहक ", "कंटेनर")] {
+            guard let shown = lead(before, word) else { XCTFail("没搜到：\(word)"); continue }
+            XCTAssertTrue(shown.hasPrefix("…"), shown)
+            let words = before.split(separator: " "), kept = shown.dropFirst().split(separator: " ")
+            XCTAssertEqual(Array(words.suffix(kept.count)), kept, shown)
+        }
+        XCTAssertEqual(lead("The booking number you asked me about is 403218776509 from port ", "Haiphong"), "…from port ")
+        XCTAssertEqual(lead("我刚才在电话里跟他们确认过了，订单号是4032187765091234已经到", "海关"), "…已经到")
+        // 前面整段就是一个数：还是要看得到后面几位。
+        XCTAssertEqual(lead("1234567890123456789012345678901234567890", "ABC"), "…12345678901234567890")
+    }
+
+    /// 带千分位、小数点、负号的数和日期、电话，整个算一个数：要么完整，要么整个不显示，不能剩下另一个数。
+    func testSearchHitDoesNotLeaveAnotherNumber() {
+        func lead(_ before: String, _ word: String = "Haiphong") -> String? { HistorySearchHit(before + word, matching: word)?.before }
+        XCTAssertEqual(lead("我昨天跟司机确认过，这批货一共1,250箱都已经到了码头"), "…箱都已经到了码头")
+        XCTAssertEqual(lead("The price we agreed on last week was 1,250 dollars each at "), "…dollars each at ")
+        XCTAssertEqual(lead("我昨天跟司机确认过，合同上写的是2026-12-31前送到了码头"), "…前送到了码头")
+        XCTAssertEqual(lead("我昨天跟司机确认过了，每箱是3.14公斤都已经到了码头"), "…公斤都已经到了码头")
+        XCTAssertEqual(lead("Call him again on this new number 0412 345 678 right after "), "…right after ")
+        // 负号跟着数走：没切到就留着，切在负号后面就整个不显示。
+        XCTAssertEqual(lead("我昨天跟司机确认过，冷柜温度要-5度才能送到码头去了"), "…-5度才能送到码头去了")
+        XCTAssertEqual(lead("我昨天跟司机确认过，冷柜温度要-5度才能送到A码头去了"), "…度才能送到A码头去了")
+        // 没切到的照样完整。
+        XCTAssertEqual(lead("我昨天跟司机确认过，合同上写的是2026-12-31之前到码头"), "…2026-12-31之前到码头")
+        XCTAssertEqual(lead("我们昨天已经把文件交给货代了，一共是1,250", "箱"), "…货代了，一共是1,250")
+    }
+
+    /// 切在一个词中间、后面又没有空格：从后面第一个标点（或者不用空格的文字）断开。
+    func testSearchHitBreaksAWordWithoutSpaces() {
+        func lead(_ before: String) -> String? { HistorySearchHit(before + "Haiphong", matching: "Haiphong")?.before }
+        XCTAssertEqual(lead("看这里 https://example.com/tracking/"), "…com/tracking/")
+        XCTAssertEqual(lead("我昨天已经跟你们说过了containerships已经到了"), "…已经到了")
+        // 后面连标点也没有：还是留最后 20。
+        XCTAssertEqual(lead("abcdefghijklmnopqrstuvwxyzabcdefghijklmnop"), "…wxyzabcdefghijklmnop")
+    }
+
+    /// 各种文字、表情、网址都搜得到，原话一个字不少。网址前面太长，从标点处断开，别的例子都要完整。
+    func testSearchFindsEveryScript() {
+        let address = "看这里 https://example.com/tracking/ABC123456789?lang=zh 就行"
+        for (text, word) in [("الحاوية وصلت إلى الميناء أمس", "الميناء"), ("ตู้คอนเทนเนอร์มาถึงท่าเรือแล้ว", "ท่าเรือ"), ("កុងតឺន័រមកដល់កំពង់ផែហើយ", "កំពង់ផែ"),
+                             ("ຕູ້ຄອນເທນເນີມາຮອດທ່າເຮືອແລ້ວ", "ທ່າເຮືອ"), ("ကွန်တိန်နာ ဆိပ်ကမ်းသို့ ရောက်ပြီ", "ဆိပ်ကမ်း"), ("कंटेनर कल बंदरगाह पहुँच गया", "बंदरगाह"),
+                             ("컨테이너가 어제 항구에 도착했어요", "항구"), ("コンテナは昨日港に着きました", "港"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👨‍👩‍👧"), ("货到了 👨‍👩‍👧 都很高兴 👍🏽", "👍🏽"),
+                             (address, "abc123456789"), ("订单PO-2026号，共1,250箱", "1,250"),
+                             ("cafe\u{301} 在码头边", "café")] {
+            var library = HistoryLibrary()
+            library.record(turn("t", text), sessionId: "s", kind: .solo, startedAt: t0)
+            XCTAssertEqual(library.visibleSessions(matching: word).count, 1, word)
+            let hit = HistorySearchHit(text, matching: word)
+            XCTAssertEqual(hit?.text, text == address ? "…com/tracking/ABC123456789?lang=zh 就行" : text, word)
+            XCTAssertEqual(hit?.match.lowercased(), word.lowercased(), word)
+        }
     }
 
     // MARK: 项目

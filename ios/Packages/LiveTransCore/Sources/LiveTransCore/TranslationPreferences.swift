@@ -172,6 +172,24 @@ public protocol PreferencesCloud: Sendable {
     func loadPreferences() async throws -> CloudPreferences
     /// `base` 是上次读到的 `updatedAt`；别的手机改过就回 409。
     func savePreferences(_ preferences: TranslationPreferences, base: String?) async throws -> SavedPreferences
+    /// 对一次之前拿一份，这一趟都用它。`owner`：这台手机上的卡是谁的；登录着的是另一个人时是 nil，不能对。
+    func preferences(ownedBy owner: String?) async -> PreferencesCloud?
+}
+
+extension PreferencesCloud {
+    public func preferences(ownedBy owner: String?) async -> PreferencesCloud? { self }
+}
+
+/// 只替一次登录收发的翻译卡，从 `CloudAPIClient.preferences(ownedBy:)` 拿。中途换了人，再用它都抛 `CloudAPIError.signInChanged`。
+struct SignedInPreferences: PreferencesCloud {
+    let api: CloudAPIClient
+    let signIn: Int
+
+    func loadPreferences() async throws -> CloudPreferences { try await api.loadPreferences(during: signIn) }
+
+    func savePreferences(_ preferences: TranslationPreferences, base: String?) async throws -> SavedPreferences {
+        try await api.savePreferences(preferences, base: base, during: signIn)
+    }
 }
 
 /// 「自定义」里的选择：先存在这台手机上，马上生效；有网时再和账户里的对上。
@@ -184,6 +202,8 @@ public final class PreferencesStore {
     @ObservationIgnored private let cloud: PreferencesCloud?
     @ObservationIgnored private let persist: (Data?) -> Void
     @ObservationIgnored private let pause: Duration
+    /// 这台手机上的卡是谁的。
+    @ObservationIgnored private let owner: () -> String?
     /// 换了人、退出登录就加一：还在路上的请求回来时不再算数。
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var exchange: Task<Void, Never>?
@@ -193,13 +213,15 @@ public final class PreferencesStore {
     /// 服务器说这份不对（比如还没开通的语言）：不改就不再发同样的。
     @ObservationIgnored private var refused: TranslationPreferences?
 
-    /// `data`：上次存在这台手机上的。`pause`：连着改时等多久才存到云端。
-    public init(data: Data? = nil, cloud: PreferencesCloud? = nil, pause: Duration = .seconds(1), persist: @escaping (Data?) -> Void = { _ in }) {
+    /// `data`：上次存在这台手机上的。`pause`：连着改时等多久才存到云端。`owner`：这台手机上的卡是谁的，不知道是 nil。
+    public init(owner: @escaping () -> String? = { nil }, data: Data? = nil, cloud: PreferencesCloud? = nil, pause: Duration = .seconds(1),
+                persist: @escaping (Data?) -> Void = { _ in }) {
         let state = data.flatMap { try? JSONDecoder().decode(PreferencesSync.self, from: $0) } ?? PreferencesSync()
         self.state = state
         current = state.current
         self.cloud = cloud
         self.pause = pause
+        self.owner = owner
         self.persist = persist
     }
 
@@ -209,6 +231,7 @@ public final class PreferencesStore {
         current = preferences
         cloud = nil
         pause = .zero
+        owner = { nil }
         persist = { _ in }
     }
 
@@ -290,7 +313,8 @@ public final class PreferencesStore {
         await task.value
     }
 
-    private func talk(to cloud: PreferencesCloud, readsFirst: Bool, run: Int) async {
+    private func talk(to everyone: PreferencesCloud, readsFirst: Bool, run: Int) async {
+        guard let cloud = await everyone.preferences(ownedBy: owner()), run == generation else { return }
         // 从没对上过的先读一次，免得盖掉账户里已有的卡。
         var reads = readsFirst || state.stamp == nil
         // 别的手机一直在改时也不无休止地试。
@@ -360,19 +384,25 @@ extension CloudAPIClient: PreferencesCloud {
         }
     }
 
-    public func loadPreferences() async throws -> CloudPreferences {
+    public func loadPreferences() async throws -> CloudPreferences { try await loadPreferences(during: nil) }
+
+    public func savePreferences(_ preferences: TranslationPreferences, base: String?) async throws -> SavedPreferences {
+        try await savePreferences(preferences, base: base, during: nil)
+    }
+
+    func loadPreferences(during signIn: Int?) async throws -> CloudPreferences {
         do {
-            let reply: PreferencesReply = try await send("account/preferences", method: "GET", body: Optional<String>.none)
+            let reply: PreferencesReply = try await send("account/preferences", method: "GET", body: Optional<String>.none, during: signIn)
             return reply.value.map(CloudPreferences.saved) ?? .empty
         } catch let error as CloudAPIError where error.statusCode == 404 {
             return .unavailable
         }
     }
 
-    public func savePreferences(_ preferences: TranslationPreferences, base: String?) async throws -> SavedPreferences {
+    func savePreferences(_ preferences: TranslationPreferences, base: String?, during signIn: Int?) async throws -> SavedPreferences {
         let reply: PreferencesReply = try await send("account/preferences", method: "PUT",
                                                      body: PreferencesBody(startMode: preferences.startMode, languagePairs: preferences.languagePairs,
-                                                                           baseUpdatedAt: base))
+                                                                           baseUpdatedAt: base), during: signIn)
         guard let saved = reply.value else { throw CloudAPIError(statusCode: 200, code: "invalid_response") }
         return saved
     }

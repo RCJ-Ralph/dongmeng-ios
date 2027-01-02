@@ -97,6 +97,12 @@ public struct SubtitleTranscript: Sendable {
         if sessionStart >= index { sessionStart += 1 }
     }
 
+    /// 同上。`order`：这几句本来的先后；排在它前面、屏幕上还有的里头，接在最近的那句后面。
+    public mutating func settle(_ line: Line, in order: [UUID]) {
+        let shown = Set(lines.map(\.id))
+        settle(line, after: order.prefix { $0 != line.id }.last(where: shown.contains))
+    }
+
     @discardableResult
     public mutating func apply(kind: SubtitleKind, text: String, segmentId: Int64?, side: Side,
                                at now: Date = Date()) -> Update? {

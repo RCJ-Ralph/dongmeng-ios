@@ -70,6 +70,8 @@ struct AccountUsagePage: View {
         .task { await load() }
         .task { await app.refreshPlanTable() }
         .refreshable { await load(isRefresh: true) }
+        .retriesWhenBack(model.usage.isFailed || model.overview.isFailed || model.quota.isFailed) { await load() }
+        .onReceive(PhoneZone.changes) { _ in model.dayChanged() }
         .fullScreenCover(isPresented: $showPlans) {
             PlansView(store: app.subscriptions, onClose: { showPlans = false }).preferredColorScheme(.dark)
         }
@@ -321,6 +323,7 @@ struct AccountSettingsPage: View {
             }
         }
         .task { await model.loadIdentity() }
+        .retriesWhenBack(model.identity.isFailed) { await model.loadIdentity() }
         .task { await checkSubscription() }
         .manageSubscriptionsSheet(isPresented: $isManaging)
         // 在那边取消了，回来就不再提。
@@ -375,6 +378,7 @@ struct AccountSecurityPage: View {
         }
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
+        .retriesWhenBack(model.devices.isFailed) { await model.loadDevices() }
     }
 }
 
@@ -436,6 +440,7 @@ struct AccountDevicesPage: View {
         }
         .task { await model.loadDevices() }
         .refreshable { await model.loadDevices() }
+        .retriesWhenBack(model.devices.isFailed || model.devicesOutdated) { await model.loadDevices() }
         .alert("没能退出", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好", role: .cancel) {}
         } message: {

@@ -13,35 +13,13 @@ public enum Fling {
 
 /// 手指最后一次动、最后一次抬起是什么时候，用触摸自己带的时间（主线程忙时事件会晚到，不能用收到的时间）。
 public struct TouchRest: Equatable, Sendable {
-    /// 手指在某一刻在哪。
-    public struct Sample: Equatable, Sendable {
-        public var time: TimeInterval
-        public var place: CGPoint
-
-        public init(time: TimeInterval, place: CGPoint) {
-            self.time = time
-            self.place = place
-        }
-    }
-
     private var moved: TimeInterval?
-    private var place: CGPoint?
     private var lifted: TimeInterval?
 
     public init() {}
 
     public mutating func move(at time: TimeInterval) {
         moved = time
-        lifted = nil
-    }
-
-    /// 一次收到的几个采样，从早到晚。位置真的变了才算动。
-    /// 主线程忙时，系统把停着的那段也并进最后一步，盖上最后的时间；只看那个时间，停了 0.2 秒也像刚刚还在动。
-    public mutating func move(_ samples: [Sample]) {
-        for sample in samples {
-            if sample.place != place { moved = sample.time }
-            place = sample.place
-        }
         lifted = nil
     }
 

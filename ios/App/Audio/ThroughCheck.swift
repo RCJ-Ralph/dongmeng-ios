@@ -83,6 +83,25 @@ final class ThroughCheck {
             check("念到一半插耳机：新的照念", player.isPlaying)
             await pause(2.5)
         }
+
+        // 念到一半拔掉耳机：不管系统停没停播放引擎，都马上停，剩下的声音晚到也不从喇叭里出来；新的一句照念。
+        // 这里只报插拔，播放引擎没人去停。
+        plug(true)
+        await pause(3)
+        solo.textForTest("第四句")
+        speak(solo, seconds: 6)
+        await pause(0.5)
+        let inEars = player.isPlaying
+        plug(false)
+        await pause(0.2)
+        check("念到一半拔耳机：马上停", inEars && !player.isPlaying)
+        await pause(3)
+        speak(solo, seconds: 1)
+        check("念到一半拔耳机：不冒半句", inEars && !player.isPlaying)
+        solo.textForTest("第五句")
+        speak(solo, seconds: 1)
+        check("念到一半拔耳机：新的照念", player.isPlaying)
+        await pause(2.5)
         solo.stop()
         check("停下", !solo.isActive && !player.isPlaying)
         report = "查完了；" + lines.joined(separator: "；")

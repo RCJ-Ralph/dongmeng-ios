@@ -6,7 +6,7 @@ import UIKit.UIGestureRecognizerSubclass
 @MainActor enum Keyboard {
     /// 马上收起来。页面正在淡走时只清焦点不够：输入框要等这一页真的拿掉才放手，键盘就晚半拍才落。
     static func drop() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        CaretTrace.by("收键盘") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     }
 
     /// 关掉带输入框的一页：键盘先开始落，页面紧跟着走，两样一起。
@@ -50,6 +50,15 @@ import UIKit.UIGestureRecognizerSubclass
         guard isOn else { return }
         shared.beats.append("\(name)@\(Int(time * 1000))@\(more)")
         shared.spot.accessibilityValue = shared.beats.joined(separator: " ")
+    }
+
+    /// 「通过邮箱继续」真的被按下、App 正在处理的那一刻。`-LTPressStall 4`：先让主线程停 4 秒再记，给对照用。
+    /// 这个名字故意写长：太短的字程序里不单独存，查正式包里有没有这一段就查不出来（`ci-n14.sh`）。
+    static func pressesEmail() {
+        guard isOn else { return }
+        let stall = UserDefaults.standard.double(forKey: "LTPressStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        note("按下通过邮箱继续")
     }
 
     func show(in window: UIWindow) {

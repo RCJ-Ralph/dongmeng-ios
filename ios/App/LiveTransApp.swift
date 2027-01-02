@@ -9,6 +9,9 @@ struct LiveTransApp: App {
         #if DEBUG
         TestLog.quiet()
         #endif
+        #if DEBUG || PREVIEW_BYPASS
+        PhoneZone.listenForTest()
+        #endif
         GreetingWarm.begin()
     }
 
@@ -275,7 +278,7 @@ private struct ConversationScreenshot: View {
 /// `near`、`far`（这一方正按着话筒）、`offer`（锁出来了）、`slide`（往锁那边滑）、`snap`（刚拉断）、`lock`（锁住了）、
 /// `touch`（结束时两边刚碰上）、`melt`（正往回吸）、`rec`（录音中）、`hour`（录满 100 分钟了）、`circle`（胶囊收成圆）和一种提示的名字，例如 `f2f-lines-7-offline`、`f2f-lines-24-at11`；
 /// `duo`（短频快）、`flip`（短频快、对方那半翻过来朝我）、`voice`（正在念最新一句译文）；
-/// `focus`（专注界面）、`fan`（小键展开着），例如 `f2f-lines-7-focus-fan`。
+/// `focus`（专注界面）、`fan`（小键展开着）、`hold`（按住商标键）、`push`（推到缩放键上了），例如 `f2f-lines-7-focus-fan`。
 private struct BoardScreenshot: View {
     @StateObject private var translator: TranslationController
     private let opensDial: Bool
@@ -289,7 +292,9 @@ private struct BoardScreenshot: View {
         let parts = screen.split(separator: "-").dropFirst(2).map(String.init)
         duo = parts.contains("duo") || parts.contains("flip") ? DuoStage.Still(isDuo: true, isFlipped: parts.contains("flip"),
             talking: parts.contains("near") ? .near : parts.contains("far") ? .far : nil) : nil
-        keys = .init(isFocused: parts.contains("focus"), isOpen: parts.contains("fan"))
+        let isHolding = parts.contains("hold") || parts.contains("push")
+        keys = .init(isFocused: parts.contains("focus"), isOpen: isHolding || parts.contains("fan"),
+                     isHolding: isHolding, isPushed: parts.contains("push"))
         seconds = parts.contains("hour") ? 6321 : 192
         let moment = parts.compactMap(TalkLock.Moment.init(rawValue:)).first
         let isOver = moment == .touch || moment == .melt

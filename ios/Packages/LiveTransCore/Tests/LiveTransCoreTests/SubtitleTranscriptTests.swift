@@ -153,4 +153,22 @@ final class SubtitleTranscriptTests: XCTestCase {
             XCTAssertEqual(screen.lines.map(\.translation), ["one", "two", "three"])
         }
     }
+
+    /// 点回旧记录以后才到的一句：照本来的先后放，前面那句不在屏幕上就接在再前面的后面。
+    func testALateLineGoesToItsPlaceAmongTheShown() {
+        func made(_ text: String) -> SubtitleTranscript.Line { .init(source: text, translation: text, completedAt: Date()) }
+        let all = ["一", "二", "三", "四"].map(made), order = all.map(\.id)
+        var screen = SubtitleTranscript(lines: [all[0], all[3]])
+        screen.settle(all[2], in: order)
+        XCTAssertEqual(screen.lines.map(\.source), ["一", "三", "四"])
+        screen.settle(all[1], in: order)
+        XCTAssertEqual(screen.lines.map(\.source), ["一", "二", "三", "四"])
+        // 已经在的只换字。
+        screen.settle(all[3], in: order)
+        XCTAssertEqual(screen.lines.count, 4)
+        // 前面的都不在，排最前。
+        var rest = SubtitleTranscript(lines: [all[2]])
+        rest.settle(all[0], in: order)
+        XCTAssertEqual(rest.lines.map(\.source), ["一", "三"])
+    }
 }

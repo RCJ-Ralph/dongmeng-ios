@@ -105,7 +105,8 @@ final class AppModel: ObservableObject {
         }
         #endif
         let key = usesPreviewData ? "lt.translation.preferences.guest" : "lt.translation.preferences"
-        return PreferencesStore(data: UserDefaults.standard.data(forKey: key), cloud: usesPreviewData ? nil : api) {
+        return PreferencesStore(owner: { UserDefaults.standard.string(forKey: HistoryStore.ownerKey) },
+                                data: UserDefaults.standard.data(forKey: key), cloud: usesPreviewData ? nil : api) {
             UserDefaults.standard.set($0, forKey: key)
         }
     }
@@ -122,7 +123,7 @@ final class AppModel: ObservableObject {
         #if DEBUG || PREVIEW_BYPASS
         if TestServer.isOn {
             let store = TestServer.openStore()
-            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared)
+            api = CloudAPIClient(baseURL: base, tokens: store, transport: TestServer.shared, userAgent: DeviceIdentity.userAgent)
             isLoggedIn = store.read() != nil
             if !TestServer.isReopened {
                 UserDefaults.standard.set(TestServer.userID, forKey: Self.ownerKey)
@@ -135,7 +136,8 @@ final class AppModel: ObservableObject {
         }
         #endif
         let store = KeychainTokenStore()
-        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId))
+        api = CloudAPIClient(baseURL: base, tokens: store, device: DeviceIdentity.report(installId: installId),
+                             userAgent: DeviceIdentity.userAgent)
         isLoggedIn = store.read() != nil
         #if DEBUG || PREVIEW_BYPASS
         if ProcessInfo.processInfo.arguments.contains("-skipLogin") {
@@ -285,7 +287,7 @@ final class AppModel: ObservableObject {
 
     /// 令牌里读不出是谁时才用：登录着的时候问服务器，记下账户编号。
     func rememberOwner() async {
-        guard api.signedInUserID == nil, let user = try? await api.me(), isLoggedIn, !claimUnasked(for: user.id) else { return }
+        guard api.signedInUserID == nil, let user = try? await api.meInThisSignIn(), isLoggedIn, !claimUnasked(for: user.id) else { return }
         // 不是同一个人，又会丢东西：回登录页，再登录时会问。
         await api.clearTokens()
         relogin()
@@ -315,6 +317,7 @@ final class AppModel: ObservableObject {
             return
         }
         #endif
+        let waiting = history.farewell()
         // 照安卓端：退出登录清掉本机记录（同一台手机可能换人用）。
         history.discardLocal()
         // 翻译卡按账户收在这台手机里：再登录同一个账户还在，换人登录看不到。
@@ -327,9 +330,9 @@ final class AppModel: ObservableObject {
         preferences.reset()
         UserDefaults.standard.removeObject(forKey: Self.ownerKey)
         isLoggedIn = false
-        // 正在翻译的那次先用旧令牌结算，再让令牌作废；都在后台做。
+        // 正在翻译的那次、没推上去的删除和改动，先用旧令牌送完，再让令牌作废；都在后台做。
         let sessions = open + later.filter { session in !open.contains { $0.sessionId == session.sessionId } }
-        if let old { Task { await api.revoke(old, settling: sessions) } }
+        if let old { Task { await api.revoke(old, settling: sessions, history: waiting) } }
     }
 
     /// 注销账户成功之后：令牌已经由 `CloudAPIClient.deleteAccount` 清掉，这里收尾本机状态。
@@ -458,7 +461,7 @@ final class AppModel: ObservableObject {
 
     nonisolated static func describe(_ error: Error) -> String {
         if let error = error as? CloudAPIError { return error.userMessage }
-        if (error as? URLError) != nil { return networkUnavailable }
+        if LostLink.isCause(of: error) { return networkUnavailable }
         // 和面对面那边同一句。
         if AudioSessionSetup.isTaken(error) { return "麦克风正被占用，通话或闹钟结束后再说一次" }
         return "出错了，请重试"

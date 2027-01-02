@@ -54,9 +54,10 @@ struct RecordingFiles: Sendable {
         }
     }
 
-    /// 这一段换到另一条记录名下。
-    func rename(_ name: RecordingName, to other: RecordingName) {
-        try? FileManager.default.moveItem(at: raw(name), to: raw(other))
+    /// 这一段换到另一条记录名下。正在写的也能换：写的还是那个文件，只是名字变了。没换成返回 false。
+    @discardableResult
+    func rename(_ name: RecordingName, to other: RecordingName) -> Bool {
+        (try? FileManager.default.moveItem(at: raw(name), to: raw(other))) != nil
     }
 
     /// 只丢掉这一段没压的声音，已经存好的不动。
@@ -73,6 +74,13 @@ struct RecordingFiles: Sendable {
             let swell = 0.5 - 0.5 * cos(2 * Double.pi * time)
             return Int16(2_400 * swell * sin(2 * Double.pi * 440 * time))
         }
+    }
+
+    private static let half = ".part.m4a"
+
+    /// 上次压到一半、拼到一半 App 就关了，留下的半截文件：没有别处会用它，原来的声音都还在。
+    func removeHalves() {
+        for url in contents where url.lastPathComponent.hasSuffix(Self.half) { try? FileManager.default.removeItem(at: url) }
     }
 
     private enum EncodeError: Error { case unreadable }
@@ -92,7 +100,7 @@ struct RecordingFiles: Sendable {
 
     /// 先写到旁边，确认能读再换上：中途出错，原来的文件还在。
     private func replace(_ fileName: String, by write: (URL) throws -> Void) throws {
-        let part = folder.appendingPathComponent(fileName + ".part.m4a")
+        let part = folder.appendingPathComponent(fileName + Self.half)
         try? FileManager.default.removeItem(at: part)
         do {
             try write(part)
@@ -171,6 +179,8 @@ final class AudioRecorder: @unchecked Sendable {
     private var handle: FileHandle?
     private var samples = 0
     private var failed = false
+    /// 停下以后压缩、存档要用的地方，先占着。
+    private let room = RecordingRoom()
     /// 这一段已经写不进去了，再开也没用。
     var isBroken: Bool { queue.sync { reported } }
     private var reported = false
@@ -197,6 +207,14 @@ final class AudioRecorder: @unchecked Sendable {
             failed = handle == nil
             if failed { reportFailure() }
         }
+        // 要写几 MB，不让主线程等。
+        queue.async { [self] in
+            guard let files, handle != nil, !failed, room.held == 0 else { return }
+            do {
+                try room.open(in: files.folder)
+                try room.hold(recorded: 0)
+            } catch { cutShort() }
+        }
         lock.withLock { accepting = true }
     }
 
@@ -209,11 +227,16 @@ final class AudioRecorder: @unchecked Sendable {
             do {
                 try handle.write(contentsOf: block.withUnsafeBytes { Data($0) })
                 samples += block.count
-            } catch {
-                failed = true
-                reportFailure()
-            }
+                try room.hold(recorded: samples * 2)
+            } catch { cutShort() }
         }
+    }
+
+    /// 写不下了：占着的先还回去，录好的这段才压得成、存得进。
+    private func cutShort() {
+        failed = true
+        room.release()
+        reportFailure()
     }
 
     private func reportFailure() {
@@ -229,6 +252,7 @@ final class AudioRecorder: @unchecked Sendable {
         return queue.sync {
             guard let name else { return nil }
             try? handle?.close()
+            room.release()
             let result = Result(name: name, seconds: Double(samples) / Double(AudioFormat.sampleRate), isCut: failed)
             self.name = nil
             handle = nil

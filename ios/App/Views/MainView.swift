@@ -592,15 +592,7 @@ struct MainView: View {
         .onChange(of: clockInput, initial: true) { _, input in clocks.show(input) }
         // 小键展开和大转盘展开，同时只有一个。
         .onChange(of: keys.isOpen) { _, isOpen in if isOpen { collapsePanel() } }
-        // 要排在开口前面：点着话筒的那一下转盘、菜单正好在收。
-        .onChange(of: keepsBar, initial: true) { _, keeps in keys.keepsBar = keeps }
-        .onChange(of: isNearTalking, initial: true) { was, isTalking in
-            keys.isNearTalking = isTalking
-            // 一上来就在说的只有截图，停在那一刻不收。
-            if was != isTalking { keys.talkChanged() }
-        }
-        // 一句都没有：清空了，或者按了一下没说话。没有可看的，底栏自己回来。
-        .onChange(of: hasNothingSaid) { _, isEmpty in if isEmpty { keys.setFocus(false) } }
+        .onChange(of: isNearTalking, initial: true) { _, isTalking in keys.isNearTalking = isTalking }
     }
 
     /// 顶栏那一行：左上角对方话筒，右上角缩放键。单向的菜单键在 `menuKeys`。
@@ -1150,13 +1142,15 @@ struct MainView: View {
     private var hint: Color? {
         guard let front = notices.front, !front.isCircle, front.notice.tone == .danger || front.notice.tone == .warning else { return nil }
         let text = front.notice.text
-        let isLit = menu.isAway ? keys.isOpen && text != keys.seen : text != menu.seen
+        let isLit = menu.isAway ? keys.isOpen && !keys.isHolding && text != keys.seen : text != menu.seen
         return isLit ? front.notice.tone.color : nil
     }
 
     /// 选了一个小键。
     private func run(_ role: KeyStage.Role, from y: CGFloat) {
         switch role {
+        case .zoom:
+            keys.zoom()
         case .menu:
             openMenu(from: y)
         case .record:
@@ -1198,10 +1192,6 @@ struct MainView: View {
         let isCapsuleOpen = !noticesWait && shownNotice.map { !$0.isCircle } == true
         return .init(since: translator.recordingSince, isCarried: keys.isFocused && !keys.isOpen && !isCapsuleOpen && menu.isAway, isFace: isFace)
     }
-
-    /// 转盘、侧边菜单开着，或者正在换模式：底栏先不自己收。
-    private var keepsBar: Bool { !isFace || panelIsOpen || !menu.isAway || modeStage.isTurning }
-    private var hasNothingSaid: Bool { isFace && faceLines.isEmpty && talkingSide == nil && heldMic == nil }
 
     /// 我方正在说，或者正按着话筒：专注时胶囊把地方让给锁。
     private var isNearTalking: Bool { isFace && (talkingSide == .near || heldMic == .near) }

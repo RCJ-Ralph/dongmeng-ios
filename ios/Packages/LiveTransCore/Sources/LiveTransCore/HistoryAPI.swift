@@ -115,20 +115,20 @@ public struct HistoryPage: Decodable, Equatable, Sendable {
 extension CloudAPIClient {
     /// 一次最多 100 条。operation_id 是幂等键，重试时用同一个。
     @discardableResult
-    public func pushHistory(_ operations: [HistoryOperation]) async throws -> [Int64] {
+    public func pushHistory(_ operations: [HistoryOperation], during signIn: Int? = nil) async throws -> [Int64] {
         precondition(operations.count <= 100, "历史推送一次最多 100 条")
         struct Body: Encodable { let operations: [HistoryOperation] }
         struct Result: Decodable { let cursors: [Int64] }
-        let result: Result = try await send("history/sync/push", method: "POST", body: Body(operations: operations))
+        let result: Result = try await send("history/sync/push", method: "POST", body: Body(operations: operations), during: signIn)
         return result.cursors
     }
 
     /// `includeProjects`：带 `projects=1`，服务器才回项目变更和会话的 `project_id`。
     /// 还没部署项目（迁移 000021）的服务器不认这个参数，会回 400。
-    public func pullHistory(after cursor: Int64, includeProjects: Bool = false) async throws -> HistoryPage {
+    public func pullHistory(after cursor: Int64, includeProjects: Bool = false, during signIn: Int? = nil) async throws -> HistoryPage {
         var query = [URLQueryItem(name: "cursor", value: String(max(cursor, 0)))]
         if includeProjects { query.append(URLQueryItem(name: "projects", value: "1")) }
-        return try await send("history/sync/pull", method: "GET", body: Optional<String>.none, query: query)
+        return try await send("history/sync/pull", method: "GET", body: Optional<String>.none, query: query, during: signIn)
     }
 
     @discardableResult

@@ -7,15 +7,15 @@ final class KeyTapUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-lines-7", "-LTKeyIdle", "60", "-LTPanelIdle", "120", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
         app.launch()
-        let more = app.buttons["f2f.more"], menu = app.buttons["f2f.key.menu"]
+        let more = app.buttons["f2f.more"], zoom = app.buttons["f2f.key.zoom"]
         XCTAssertTrue(more.waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 1.5)
         for turn in 1...times {
             more.tap()
-            XCTAssertTrue(menu.waitForExistence(timeout: 5), "第 \(turn) 次点开")
+            XCTAssertTrue(zoom.waitForExistence(timeout: 5), "第 \(turn) 次点开")
             Thread.sleep(forTimeInterval: 1)
             more.tap()
-            XCTAssertTrue(menu.waitForNonExistence(timeout: 5), "第 \(turn) 次收起")
+            XCTAssertTrue(zoom.waitForNonExistence(timeout: 5), "第 \(turn) 次收起")
             Thread.sleep(forTimeInterval: 1)
         }
     }
@@ -36,11 +36,11 @@ final class KeyTapUITests: XCTestCase {
                 XCTAssertTrue(app.descendants(matching: .any)["dial.selectedLanguage"].waitForExistence(timeout: 5), "第 \(turn) 次展开转盘")
                 Thread.sleep(forTimeInterval: 1.2)
                 app.buttons["f2f.more"].tap()
-                XCTAssertTrue(app.buttons["f2f.key.menu"].waitForExistence(timeout: 5), "第 \(turn) 次，点一下就展开")
+                XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForExistence(timeout: 5), "第 \(turn) 次，点一下就展开")
                 Thread.sleep(forTimeInterval: 1)
                 XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "转盘收起了")
                 app.buttons["f2f.more"].tap()
-                XCTAssertTrue(app.buttons["f2f.key.menu"].waitForNonExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["f2f.key.zoom"].waitForNonExistence(timeout: 5))
                 Thread.sleep(forTimeInterval: 0.8)
             }
             app.terminate()
@@ -85,7 +85,7 @@ final class KeyTapUITests: XCTestCase {
         }
     }
 
-    /// 转盘开着时按住标志键、手指只挪一点点：没去碰哪个键，讨论里不进专注，短频快里不开始录音。
+    /// 转盘开着时按住标志键、手指只挪一点点：没推，讨论里不进专注，短频快里不开始录音。
     func testHoldingFromTheDialPicksNothing() {
         for isDuo in [false, true] {
             let app = XCUIApplication()
@@ -109,21 +109,20 @@ final class KeyTapUITests: XCTestCase {
             finger.press(forDuration: 0.7, thenDragTo: finger.withOffset(CGVector(dx: 2, dy: 1)))
             Thread.sleep(forTimeInterval: 1.5)
             XCTAssertFalse(app.descendants(matching: .any)["dial.selectedLanguage"].exists, "转盘收起了")
-            // 按住是全部展开，松手留着给人点。
-            XCTAssertTrue(app.buttons["f2f.key.menu"].exists)
             if isDuo {
+                // 短频快按住是全部展开，松手留着给人点。
                 XCTAssertTrue(record.exists)
                 XCTAssertEqual(record.label, "开始录音", "没去碰它，不能自己录起来")
             } else {
-                XCTAssertTrue(change.isHittable, "还是讨论，没换用法")
+                XCTAssertFalse(app.buttons["f2f.key.zoom"].exists, "没推，松手收回去")
                 XCTAssertTrue(app.buttons["f2f.record"].isHittable, "没进专注，底栏还在")
             }
             app.terminate()
         }
     }
 
-    /// 按下后 App 卡 2 秒，滑到菜单键、松手都在这中间：照样打开菜单。
-    func testSlideCountsWhenThePhoneIsBusy() {
+    /// 按下后 App 卡 2 秒，往上推、松手都在这中间：照样进专注。
+    func testPushCountsWhenThePhoneIsBusy() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "main-f2f", "-LTKeyIdle", "60", "-LTPanelIdle", "120", "-LTKeyStall", "2", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -131,14 +130,15 @@ final class KeyTapUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 1.5)
         let start = more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.5, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)), withVelocity: 200, thenHoldForDuration: 0.3)
-        XCTAssertTrue(app.descendants(matching: .any)["menu.panel"].waitForExistence(timeout: 8), "滑到菜单键松手就开")
+        start.press(forDuration: 0.5, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -56)), withVelocity: 200, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(more.frame.midX, 38, accuracy: 2, "推上去就进专注")
     }
 
     func testTapOpensAndCloses() { tapped([], times: 5) }
 
-    /// 真按住 0.7 秒再松手：全部展开，留着给人点；没碰到哪个就什么都没选。
-    func testHoldingKeepsTheKeysOpen() {
+    /// 真按住 0.7 秒再松手：长出来又收回去，不会留在展开的样子。
+    func testHoldingDoesNotCountAsATap() {
         let app = XCUIApplication()
         app.launchArguments = ["-LTScreen", "f2f-lines-7", "-LTKeyIdle", "60", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -147,9 +147,7 @@ final class KeyTapUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         more.press(forDuration: 0.7)
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(app.buttons["f2f.key.menu"].isHittable)
-        XCTAssertTrue(app.buttons["f2f.key.switch"].isHittable)
-        XCTAssertFalse(app.descendants(matching: .any)["menu.panel"].exists)
-        XCTAssertTrue(app.buttons["f2f.record"].isHittable, "没进专注，底栏还在")
+        XCTAssertFalse(app.buttons["f2f.key.zoom"].exists)
+        XCTAssertFalse(app.buttons["f2f.key.menu"].exists)
     }
 }

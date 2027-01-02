@@ -36,6 +36,11 @@ final class RecordingDeck: ObservableObject {
         playNext()
     }
 
+    /// 文件换成了新的：它在播放器里就跟着换。
+    func refresh(_ name: String) {
+        if current == name { playback.reload() }
+    }
+
     /// 文件要换掉、删掉了：它在播放器里就先拿出来。
     func drop(_ name: String) {
         if current == name { show(nil, audio: nil) }
@@ -123,6 +128,10 @@ struct RecordingTakesView: View {
                 .disabled(isJoining)
                 .accessibilityIdentifier("archive.takes.remove")
             }
+        }
+        // 合成的时候点开了旧的那份：合成好了就换成新的，不然少了新录的几段。
+        .onChange(of: session.joined) { _, joined in
+            if joined != nil { deck.refresh(joinedName) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("archive.takes")

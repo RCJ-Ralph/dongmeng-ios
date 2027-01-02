@@ -1,13 +1,28 @@
 import Foundation
 
-/// 云端历史的两个接口。App 里是 `CloudAPIClient`，测试里是一个假的云端。
+/// 云端历史的两个接口。App 里是 `SignedInHistory`，测试里是一个假的云端。
 public protocol HistoryCloud: Sendable {
     @discardableResult
     func pushHistory(_ operations: [HistoryOperation]) async throws -> [Int64]
     func pullHistory(after cursor: Int64, includeProjects: Bool) async throws -> HistoryPage
 }
 
-extension CloudAPIClient: HistoryCloud {}
+/// 只替一次登录收发的云端历史，从 `CloudAPIClient.history(ownedBy:)` 拿。
+/// 中途换了人、重新登录了，再用它都抛 `CloudAPIError.signInChanged`：一条也不送，收到的也不算，上一个人的句子进不了别人的账户。
+/// `CloudAPIClient` 自己不是 `HistoryCloud`，同步时漏拿这一次就编不过。
+public struct SignedInHistory: HistoryCloud {
+    let api: CloudAPIClient
+    let signIn: Int
+
+    @discardableResult
+    public func pushHistory(_ operations: [HistoryOperation]) async throws -> [Int64] {
+        try await api.pushHistory(operations, during: signIn)
+    }
+
+    public func pullHistory(after cursor: Int64, includeProjects: Bool) async throws -> HistoryPage {
+        try await api.pullHistory(after: cursor, includeProjects: includeProjects, during: signIn)
+    }
+}
 
 /// 拿着本机存档的那一方：改动从 `update` 走，改完由它存盘。
 @MainActor

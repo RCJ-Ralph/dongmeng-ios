@@ -11,6 +11,14 @@ enum DeviceIdentity {
         return DeviceReport(installId: installId, platform: platform, model: model, appVersion: version, virtual: virtual)
     }
 
+    /// 每个请求自报的「哪个 App、哪个版本、哪个系统」。
+    @MainActor
+    static var userAgent: String {
+        let info = Bundle.main.infoDictionary
+        return AppAgent.value(version: info?["CFBundleShortVersionString"] as? String, commit: info?["LTCommit"] as? String,
+                              system: UIDevice.current.systemVersion)
+    }
+
     /// iOS App 只认得出自己是不是跑在 Xcode 模拟器里；安卓模拟器、电脑虚拟机由各自的客户端上报。
     static var virtual: String? {
         #if targetEnvironment(simulator)

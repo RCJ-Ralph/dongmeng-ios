@@ -171,6 +171,15 @@ struct EchoCheckView: View {
     @State private var through = UserDefaults.standard.string(forKey: "LTEchoCall") == "through" ? ThroughCheck() : nil
     @State private var end = UserDefaults.standard.string(forKey: "LTEchoCall") == "end" ? EndCheck() : nil
     @State private var record = UserDefaults.standard.string(forKey: "LTEchoCall") == "record" ? RecordCheck() : nil
+    @State private var full = UserDefaults.standard.string(forKey: "LTEchoCall") == "full" ? FullCheck() : nil
+    @State private var late = UserDefaults.standard.string(forKey: "LTEchoCall") == "late" ? LateCheck() : nil
+    @State private var press = UserDefaults.standard.string(forKey: "LTEchoCall") == "press" ? PressCheck() : nil
+    @State private var sides = UserDefaults.standard.string(forKey: "LTEchoCall") == "sides" ? SidesCheck() : nil
+    @State private var replay = UserDefaults.standard.string(forKey: "LTEchoCall") == "replay" ? ReplayCheck() : nil
+    @State private var text = UserDefaults.standard.string(forKey: "LTEchoCall") == "text" ? TextCheck() : nil
+    @State private var leave = UserDefaults.standard.string(forKey: "LTEchoCall") == "leave" ? LeaveCheck() : nil
+    @State private var plans = UserDefaults.standard.string(forKey: "LTEchoCall") == "plans" ? PlansCheck() : nil
+    @State private var pages = UserDefaults.standard.string(forKey: "LTEchoCall") == "pages" ? PagesCheck() : nil
 
     var body: some View {
         Text(report)
@@ -181,6 +190,15 @@ struct EchoCheckView: View {
 
     private var report: String {
         if let record { return record.report }
+        if let press { return press.report }
+        if let sides { return sides.report }
+        if let replay { return replay.report }
+        if let text { return text.report }
+        if let leave { return leave.report }
+        if let plans { return plans.report }
+        if let pages { return pages.report }
+        if let full { return full.report }
+        if let late { return late.report }
         if let through { return through.report }
         if let end { return end.report }
         if let link { return link.report }
@@ -190,6 +208,15 @@ struct EchoCheckView: View {
 
     private func run() async {
         if let record { return await record.run() }
+        if let press { return await press.run() }
+        if let sides { return await sides.run() }
+        if let replay { return await replay.run() }
+        if let text { return await text.run() }
+        if let leave { return await leave.run() }
+        if let plans { return await plans.run() }
+        if let pages { return await pages.run() }
+        if let full { return await full.run() }
+        if let late { return await late.run() }
         if let through { return await through.run() }
         if let end { return await end.run() }
         if let link { return await link.run() }

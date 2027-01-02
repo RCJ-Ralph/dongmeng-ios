@@ -30,22 +30,6 @@ import LiveTransCore
         guard Self.counts else { return }
         trace += "\(what)\(Int(CACurrentMediaTime() * 1000)) "
     }
-    /// 上一次收到这根手指的消息，是手指自己的哪个时刻。
-    @ObservationIgnored private var lastHeard = 0.0
-    /// 测试用：手指自己的时刻，不是处理到它的时刻。按下、松开、被打断都记；隔了半秒以上又动的也记，
-    /// 看得出是不是少收了一次松手，把下一次点按接在了后面。
-    func hear(_ finger: TouchWatcher.Finger, height: CGFloat) {
-        guard Self.counts else { return }
-        let gap = finger.time - lastHeard, at = Int(finger.time * 1000)
-        lastHeard = finger.time
-        switch finger.phase {
-        case .began: trace += "始\(at) "
-        case .ended: trace += "终\(at) "
-        case .cancelled: trace += "断\(at) "
-        case .moved where gap > 0.5: trace += "隔\(Int(gap * 1000))毫秒动到线的\(Int(finger.place.y - height / 2)) "
-        default: break
-        }
-    }
     private static let counts = UserDefaults.standard.bool(forKey: "LTMidlineCount")
     #endif
 
@@ -74,13 +58,6 @@ import LiveTransCore
 
     /// 中线在哪。
     func middle(_ focus: CGFloat) -> CGFloat { CGFloat(MidlinePage.rest + MidlinePage.fall * Double(focus)) + offset(focus) }
-
-    /// 中线比平时往下多少，屏幕上的，凑成整像素。我方那半从这里排起，字幕的滚动位置也照这个数补：
-    /// 两边各自凑整的话，松手后快停下来的那一段，字会一像素一像素地来回抖。
-    func drop(_ focus: CGFloat, sy: CGFloat, scale: CGFloat) -> CGFloat {
-        let exact: CGFloat = (CGFloat(MidlinePage.fall) * focus + offset(focus)) * sy
-        return CGFloat(SlideCarry.whole(Double(exact), scale: Double(scale)))
-    }
 
     // MARK: - 手指
 
@@ -241,13 +218,10 @@ struct SplitHeight: ViewModifier {
     let grow: CGFloat
     let sign: CGFloat
     let sy: CGFloat
-    /// 手指推着字幕时底栏和中线不同步：底栏每多沉一份，这一半多露出这么高。平时两个一样，不起作用。
-    var reach: CGFloat = 0
     var alignment: Alignment = .topLeading
 
     func body(content: Content) -> some View {
-        content.frame(width: width, height: max(0, base + grow * keys.focus + reach * (keys.sink - keys.focus)
-                                                + sign * pull.offset(keys.focus) * sy), alignment: alignment)
+        content.frame(width: width, height: max(0, base + grow * keys.focus + sign * pull.offset(keys.focus) * sy), alignment: alignment)
     }
 }
 
@@ -362,7 +336,7 @@ struct MidlineHandle: View {
             .gesture(drag)
             .allowsHitTesting(isOn)
             .background {
-                watch
+                TouchWatch(onDown: { _ in fingerDown() }, onMove: { _ in }, onUp: { fingerLeft() })
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -383,14 +357,6 @@ struct MidlineHandle: View {
             .onChange(of: keys.isFocused) { _, _ in pull.refocus(keys.focus) }
             .modifier(Spoken(pull: pull, keys: keys, isOn: isOn, sy: sy))
             .modifier(Place(pull: pull, keys: keys, height: height, sy: sy))
-    }
-
-    private var watch: TouchWatch {
-        var watch = TouchWatch(onDown: { _ in fingerDown() }, onMove: { _ in }, onUp: { fingerLeft() })
-        #if DEBUG
-        if MidlineCount.isOn { watch.onTrack = { pull.hear($0, height: height) } }
-        #endif
-        return watch
     }
 
     private var drag: some Gesture {

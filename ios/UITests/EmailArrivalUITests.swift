@@ -2,6 +2,7 @@ import XCTest
 
 /// 用邮箱登录成功以后：表单让开，橙点落到话筒，主页接上（2026-12-29 Ralph：「接上」）。
 /// 连的是假服务器，走的是真的登录；放到哪了看 debug.arrive，不是只看结果。
+/// 2027-01-01 起邮箱页是验证码的新页面，这里走它的「用密码登录」；填验证码登录成功的动画和震动在 `SignUpUITests`。
 final class EmailArrivalUITests: XCTestCase {
     private func part(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
@@ -43,12 +44,11 @@ final class EmailArrivalUITests: XCTestCase {
         }
     }
 
-    /// 从登录页进邮箱页，填好，按键盘上的「前往」。
+    /// 从登录页进邮箱页，点「用密码登录」，填好，按键盘上的「前往」。
     private func signIn(_ args: [String] = []) -> XCUIApplication {
         let app = loginPage(args)
-        app.buttons["通过邮箱继续"].tap()
-        let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        openEmailPage(app)
+        let (name, password) = openPasswordPage(app)
         name.tap()
         name.typeText("tester")
         password.tap()
@@ -67,9 +67,8 @@ final class EmailArrivalUITests: XCTestCase {
 
     /// 填好，手指点「登录」那枚键；`byKeyboard` 是按键盘上的「前往」。返回点之前已经震过几下。
     private func press(_ app: XCUIApplication, byKeyboard: Bool = false) -> Int {
-        app.buttons["通过邮箱继续"].tap()
-        let name = app.textFields.firstMatch, password = app.secureTextFields.firstMatch, key = app.buttons["登录"]
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        openEmailPage(app)
+        let (name, password) = openPasswordPage(app), key = app.buttons["登录"]
         XCTAssertTrue(part(app, "debug.hand").waitForExistence(timeout: 10), "登录页上也读得到震动记录")
         // 登录页淡完、键盘停稳再开始数。
         Thread.sleep(forTimeInterval: 1.5)
@@ -111,9 +110,10 @@ final class EmailArrivalUITests: XCTestCase {
     }
 
     /// 用 Apple 登录：按下那一下照旧，后面同样是成功一下、落下一下。
+    /// 第三遍按下以后 1.5 秒不走下一帧：服务器先答，也不许跳过动画和震动（53105946076 里真的跳过了一次）。
     func testAppleSignInIsFelt() {
-        for mode in ["solo", "face_to_face"] {
-            let app = loginPage(["-LTHandLog", "YES"], mode: mode), apple = app.buttons["通过 Apple 继续"]
+        for (mode, hold) in [("solo", "0"), ("face_to_face", "0"), ("face_to_face", "1.5")] {
+            let app = loginPage(["-LTHandLog", "YES", "-LTSignInHold", hold], mode: mode), apple = app.buttons["通过 Apple 继续"]
             wait("能点") { apple.isHittable }
             Thread.sleep(forTimeInterval: 2)
             apple.tap()
@@ -121,9 +121,9 @@ final class EmailArrivalUITests: XCTestCase {
             XCTAssertTrue(mic.waitForExistence(timeout: 60), "到主页")
             Thread.sleep(forTimeInterval: 4)
             // 登录页自己打字也震，从按下算起。
-            let all = felt(app, after: 0, "Apple \(mode)").map(\.name)
-            guard let start = all.lastIndex(of: "launch.press") else { XCTFail("\(mode)：按下没震"); continue }
-            XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], mode)
+            let all = felt(app, after: 0, "Apple \(mode) 停 \(hold)").map(\.name)
+            guard let start = all.lastIndex(of: "launch.press") else { XCTFail("\(mode) 停 \(hold)：按下没震"); continue }
+            XCTAssertEqual(Array(all[start...]), ["launch.press", "signedIn", "land"], "\(mode) 停 \(hold)")
             app.terminate()
         }
     }
@@ -341,16 +341,18 @@ final class EmailArrivalUITests: XCTestCase {
 
     /// 点返回：键盘马上开始落，和这一页淡出一起走，不等它淡完（2026-12-30 Jason：「键盘会延迟落下」）。
     /// 每一次都要键盘先开始落、这一页才开始走。落得多快和同一台机器上「只收键盘、页面不走」比，最多慢 100 毫秒：
-    /// 测试机收一次键盘自己就要 112 到 308 毫秒（52762464610），和 App 怎么写没关系。两格各来三对，轮着比，看中间那个数。
+    /// 测试机收一次键盘自己就要 112 到 308 毫秒（52762464610），和 App 怎么写没关系。两格各来五对，轮着比，看中间那个数。
+    /// 邮箱那格在现在的页面上量；现在的页面上光标在密码框时点返回是先退回填邮箱，不会离开，所以密码那格在原来的邮箱页上量。
     func testKeyboardDropsAsThePageLeaves() {
-        let app = loginPage(["-LTKeyboardLog", "YES", "-LTKeyboardCompare", "YES"])
-        continueAfterFailure = true
-        for box in ["邮箱", "密码"] {
+        let pages: [(box: String, args: [String])] = [("邮箱", []), ("密码", ["-LTSignUp", "NO"])]
+        for (box, page) in pages {
+            let app = loginPage(["-LTKeyboardLog", "YES", "-LTKeyboardCompare", "YES"] + page)
+            continueAfterFailure = true
             var falls: [String: [Int]] = [:]
             // 键盘开始落以前，「返回」和「只收」走的是同一段代码，差多少都是测试机的抖动；各 3 次压不住（52860728584：234 比 128），和搜索那条一样各 5 次。
             for turn in 1...10 {
                 app.buttons["通过邮箱继续"].tap()
-                let name = app.textFields.firstMatch
+                let name = app.textFields[box == "邮箱" ? "邮箱" : "邮箱或用户名"]
                 XCTAssertTrue(name.waitForExistence(timeout: 10))
                 wait("\(box) \(turn)：键盘弹出来") { app.keyboards.firstMatch.exists }
                 if box == "密码" { app.secureTextFields.firstMatch.tap() }
@@ -368,6 +370,7 @@ final class EmailArrivalUITests: XCTestCase {
                 XCTAssertGreaterThan(gone, 200, "\(box) \(turn)：这一页是淡出去的，不是一下没了")
             }
             KeyboardLeave.compare(falls, count: 5, box)
+            app.terminate()
         }
     }
 

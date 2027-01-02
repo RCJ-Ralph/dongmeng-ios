@@ -2,7 +2,7 @@ import XCTest
 
 /// 回到登录页以后，等「通过邮箱继续」能点。平常 0.2 秒；偶尔十几秒都点不到（52840656791 一次，52886402065 三次，和电脑忙不忙对不上），
 /// 52904887878 抓到一次：按下去碰到的是 `HomeShade`，手指真点进得去。
-/// 它不接手指以后又出过一次（52920594901，8.5 秒自己好了）：按下去已经碰不到它，所以不是它，原因还没查到；接着记旁白摸下去碰到谁。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
+/// 它不接手指以后又出过一次（52920594901，8.5 秒自己好了）：按下去已经碰不到它，所以不是它，原因还没查到；旁白摸下去碰到的也正常（52942966435，两次）；接着在 3 秒时手指真的点一下。等多久、怎么算没过都和原来一样；只是点不到时把当时的画面、谁挡着、手指真的点下去有没有用都记下来。
 /// App 要带 `-LTPageProbe YES`。
 extension XCTestCase {
     /// 点不到时的现场。
@@ -27,8 +27,9 @@ extension XCTestCase {
         }
     }
 
+    /// `triesFinger`：3 秒还点不到时，除了记现场，当场真的点一下，看进不进得去；进得去也照样按等了几秒算，不算过。
     /// 等到能点为止，返回等了几秒；`limit` 秒还点不到，手指真的点一下，回 nil。3 秒还点不到就先记一次现场。
-    func timeUntilLoginPageIsReady(_ app: XCUIApplication, _ email: XCUIElement, limit: TimeInterval) -> (seconds: TimeInterval?, story: String) {
+    func timeUntilLoginPageIsReady(_ app: XCUIApplication, _ email: XCUIElement, limit: TimeInterval, triesFinger: Bool = false) -> (seconds: TimeInterval?, story: String) {
         let start = Date()
         var story = ""
         while Date().timeIntervalSince(start) < limit {
@@ -44,6 +45,20 @@ extension XCTestCase {
             if story.isEmpty, Date().timeIntervalSince(start) > 3 {
                 story = "3 秒时：" + look(app, email)
                 keepPage(app, "login-late")
+                if triesFinger, email.exists {
+                    let board = XCTAttachment(string: XCUIApplication(bundleIdentifier: "com.apple.springboard").debugDescription)
+                    (board.name, board.lifetime) = ("login-late-system-tree", .keepAlways)
+                    add(board)
+                    let waited = Date().timeIntervalSince(start)
+                    email.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    let isIn = app.textFields.firstMatch.waitForExistence(timeout: 8)
+                    story += "\n\(String(format: "%.1f", waited)) 秒时手指真的点一下：\(isIn ? "进了邮箱页" : "没反应")"
+                    keepPage(app, "login-late-tapped")
+                    if isIn {
+                        print("PAGE 慢 \(story)")
+                        return (waited, story)
+                    }
+                }
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
@@ -80,7 +95,7 @@ final class LoginPageProbeUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             action.tap()
             guard email.waitForExistence(timeout: 20) else { late.append("第 \(turn) 次 \(mode)：没回到登录页"); continue }
-            let seconds = timeUntilLoginPageIsReady(app, email, limit: 40).seconds
+            let seconds = timeUntilLoginPageIsReady(app, email, limit: 40, triesFinger: true).seconds
             print("PAGE 第 \(turn) 次 \(mode) \(seconds.map { String(format: "%.1f 秒", $0) } ?? "40 秒没好")")
             if seconds ?? 40 > 3 { late.append("第 \(turn) 次 \(mode)") }
             if turn <= 2 {
