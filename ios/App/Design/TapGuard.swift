@@ -79,6 +79,7 @@ private struct TapWatch: UIViewRepresentable {
             // 震动按触摸自己的时刻认是哪一次，一次只震一下。这一层装在最外面，登录页上也在，比哪枚键都先知道。
             // 只记是哪一次，不叫醒引擎：翻设置、翻记录不用震。
             Hand.touched(at: event.timestamp, wakes: false)
+            touches.forEach { CaretKeep.shared.touch($0) }
             guard let touch = touches.first else { return }
             tracked = touch
             start = touch.location(in: nil)

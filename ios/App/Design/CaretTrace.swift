@@ -13,10 +13,13 @@ import LiveTransCore
 /// 外面（都不是，手指点的、系统自己做的；看调用栈）。
 ///
 /// `-LTCaretStall 7`：手指每次把光标点进密码框，主线程停 7 秒，停的地方轮着来：点之前、两格之间、刚拿到、拿到后的下一拍。
+/// `-LTCaretPlace 2`：不轮，只停在第几处（从 0 数，2 是刚拿到）。`-LTCaretBox 验证码,补密码`：改成管这几格，不管是谁要的光标。
 @MainActor final class CaretTrace: NSObject {
     static let shared = CaretTrace()
     static let isOn = UserDefaults.standard.bool(forKey: "LTCaretLog")
     private static let stall = UserDefaults.standard.double(forKey: "LTCaretStall")
+    private static let fixed = UserDefaults.standard.object(forKey: "LTCaretPlace") == nil ? nil : UserDefaults.standard.integer(forKey: "LTCaretPlace")
+    private static let boxes: [String] = (UserDefaults.standard.string(forKey: "LTCaretBox") ?? "").split(separator: ",").map(String.init)
     private static let places = ["点之前", "两格之间", "刚拿到", "下一拍"]
 
     private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -56,8 +59,9 @@ import LiveTransCore
         guard !view.isFirstResponder else { return go() }
         let old = taker
         taker = box
-        // 只管手指点进密码框的那几次。
-        let isStalled = Self.stall > 0 && asker == nil && box == "密码"
+        // 不另外写就只管手指点进密码框的那几次。
+        let isOurs = Self.boxes.isEmpty ? asker == nil && box == "密码" : Self.boxes.contains(box)
+        let isStalled = Self.stall > 0 && isOurs
         if isStalled { turns += 1 }
         stop(0, isStalled)
         let isTaken = go()
@@ -81,7 +85,7 @@ import LiveTransCore
 
     /// `place`：停在哪一处。这一次轮不到就不停。
     private func stop(_ place: Int, _ isStalled: Bool) {
-        guard isStalled, (turns - 1) % Self.places.count == place else { return }
+        guard isStalled, Self.fixed ?? ((turns - 1) % Self.places.count) == place else { return }
         add("停", Self.places[place], "测试")
         Thread.sleep(forTimeInterval: Self.stall)
         add("停完", Self.places[place], "测试")
@@ -190,5 +194,7 @@ import LiveTransCore
 /// 正式包里什么都不做。
 @MainActor enum CaretTrace {
     @discardableResult @inline(__always) static func by<T>(_ who: String, _ go: () -> T) -> T { go() }
+    @inline(__always) static func takes(_ view: UITextField, _ go: () -> Bool) -> Bool { go() }
+    @inline(__always) static func gives(_ view: UITextField, _ go: () -> Bool) -> Bool { go() }
 }
 #endif

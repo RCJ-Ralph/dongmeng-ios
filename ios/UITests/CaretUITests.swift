@@ -63,7 +63,7 @@ final class CaretUITests: XCTestCase {
         app.launch()
         let action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(action.waitForExistence(timeout: 40))
-        XCTAssertTrue(comes { action.isHittable }, "胶囊能点")
+        waitForCapsule(app, action, 20, looksOnceMore: true)
         Thread.sleep(forTimeInterval: 1)
         action.tap()
         let email = app.buttons["通过邮箱继续"]
@@ -150,6 +150,119 @@ final class CaretUITests: XCTestCase {
         let places = Set(beats(app).filter { $0.what == "停" }.map(\.box))
         XCTAssertEqual(places, ["点之前", "两格之间", "刚拿到", "下一拍"])
         check(lost, of: 12)
+    }
+
+    /// 稳一会儿再看：光标还在 `box`（nil 是哪格都不在），这中间哪一格都没有再接过光标。
+    private func stays(_ app: XCUIApplication, _ box: String?, _ name: String) {
+        XCTAssertTrue(comes { self.holder(self.beats(app)) == box }, "\(name)：光标该在 \(box ?? "哪格都不在")，\(beats(app).suffix(14).map(\.line))")
+        let before = beats(app).count
+        Thread.sleep(forTimeInterval: 3)
+        let new = Array(beats(app).dropFirst(before))
+        XCTAssertEqual(new.filter { $0.what == "接" }.map(\.line), [], "\(name)：光标不能自己又回来")
+        XCTAssertEqual(holder(beats(app)), box, name)
+        XCTAssertEqual(app.keyboards.firstMatch.exists, box != nil, "\(name)：键盘")
+        print("CARET 听人的 \(name) 光标在 \(box ?? "没有")")
+    }
+
+    /// 系统收走光标时 App 会留住（上一条）；人自己换格、切走 App、点返回、登录时收起键盘、离开这一页，刚刚卡过也要听人的，不能弹回来。
+    func testTheCaretStaysWhereThePersonPutsIt() {
+        let app = passwordPage(["-LTLogin", "other", "-LTLeaves", "3", "-LTCaretStall", "7", "-LTCaretPlace", "2"])
+        let back = app.buttons["返回"].firstMatch
+        /// 点进密码框，刚拿到就卡 7 秒；缓过来马上做下一件事。
+        func stall(_ name: String) {
+            let account = app.textFields["邮箱或用户名"], password = app.secureTextFields["signup.password"]
+            if holder(beats(app)) != "账户" {
+                account.tap()
+                XCTAssertTrue(comes { self.holder(self.beats(app)) == "账户" }, "\(name)：先回账户格")
+            }
+            let before = beats(app).count
+            password.tap()
+            XCTAssertTrue(comes { self.beats(app).dropFirst(before).contains { $0.what == "停完" } }, "\(name)：真的停过")
+        }
+        stall("换格")
+        app.textFields["邮箱或用户名"].tap()
+        stays(app, "账户", "换格")
+
+        stall("切走")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        XCTAssertTrue(comes { self.beats(app).contains { $0.what == "回来" } && back.isHittable }, "切回来了")
+        let all = beats(app), gone = all.lastIndex { $0.what == "后台" } ?? 0, home = all.lastIndex { $0.what == "前台" } ?? 0
+        XCTAssertGreaterThan(home, gone, "真的切走过")
+        XCTAssertGreaterThan(gone, 0, "真的切走过")
+        XCTAssertEqual(all[gone..<max(gone, home)].filter { ["接", "不放"].contains($0.what) }.map(\.line), [], "在后台的时候不动光标")
+
+        stall("返回")
+        back.tap()
+        XCTAssertTrue(app.textFields["邮箱"].waitForExistence(timeout: 10), "退到填邮箱那屏")
+        stays(app, "账户", "返回")
+        _ = openPasswordPage(app)
+
+        XCTAssertTrue(comes { self.holder(self.beats(app)) == "账户" }, "又到用密码登录那屏")
+        app.textFields["邮箱或用户名"].typeText("tester")
+        stall("登录")
+        app.secureTextFields["signup.password"].typeText("not-a-real-one\n")
+        let cancel = app.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "先问要不要换账户")
+        stays(app, nil, "收起键盘")
+        XCTAssertEqual(beats(app).last { $0.what == "放" && $0.box == "密码" }?.who, "更新收")
+        XCTAssertTrue(comes { cancel.isHittable })
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["邮箱"].waitForExistence(timeout: 10))
+        _ = openPasswordPage(app)
+
+        // 连着退两次：退到填邮箱那屏，再离开这一页。
+        stall("离开")
+        back.tap()
+        XCTAssertTrue(app.textFields["邮箱"].waitForExistence(timeout: 10), "退到填邮箱那屏")
+        XCTAssertTrue(comes { self.holder(self.beats(app)) == "账户" && back.isHittable })
+        back.tap()
+        stays(app, nil, "离开")
+    }
+
+    /// 验证码那六格、补密码那一格也一样：刚拿到光标就停 7 秒，光标和键盘都要留着，马上能接着填。
+    func testTheCodeAndTheProofKeepTheCaretAfterAStall() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTPetLog", "YES",
+                               "-LTCaretLog", "YES", "-LTCaretStall", "7", "-LTCaretPlace", "2", "-LTCaretBox", "验证码,补密码", "-LTOldAccount", "YES",
+                               "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let action = app.buttons["capsule.notice.action"]
+        XCTAssertTrue(action.waitForExistence(timeout: 40))
+        waitForCapsule(app, action, 20, looksOnceMore: true)
+        Thread.sleep(forTimeInterval: 1)
+        action.tap()
+        let entry = app.buttons["通过邮箱继续"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20), "回到登录页")
+        if loginPageIsReady(app, entry, limit: 20) { entry.tap() }
+        let email = app.textFields["邮箱"], send = app.buttons["发送验证码"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10))
+        XCTAssertTrue(comes { self.holder(self.beats(app)) == "账户" }, "光标先在邮箱格")
+        email.typeText("anna@gmail.com")
+        XCTAssertTrue(comes { send.isEnabled }, "邮箱打进去了")
+        send.tap()
+        func keeps(_ box: String) {
+            XCTAssertTrue(comes(40) { self.beats(app).contains { $0.what == "停完" } && self.holder(self.beats(app)) == box }, "\(box)：光标到了、真的停过")
+            Thread.sleep(forTimeInterval: 1.5)
+            let all = beats(app), start = all.lastIndex { $0.what == "接" && $0.box == box } ?? 0, new = Array(all[start...])
+            let isGone = new.contains { $0.what == "放" && $0.box == box }, isKept = holder(all) == box && app.keyboards.firstMatch.exists && !isGone
+            let stalls: [String] = new.filter { ["卡", "全停", "停"].contains($0.what) }.map(\.line)
+            print("CARET \(box) \(isKept ? "留住了" : "掉了") 卡过 \(stalls)")
+            // 系统来收、没放的那一笔，和键盘有没有先落再起，都在这里。
+            print("CARET \(box) 每一笔 \(new.map(\.line).joined(separator: " "))")
+            if !isKept { keep(app, "caret-\(box)", new) }
+            XCTAssertTrue(isKept, "\(box)：光标不能自己没了，\(new.map(\.line))")
+        }
+        keeps("验证码")
+        app.textFields["signup.code"].typeText("481926")
+        XCTAssertTrue(app.secureTextFields["signup.proof"].waitForExistence(timeout: 30), "到补密码那屏")
+        XCTAssertTrue(comes(40) { self.beats(app).filter { $0.what == "停完" }.count == 2 }, "补密码那格也停过")
+        keeps("补密码")
+        app.secureTextFields["signup.proof"].typeText("b")
     }
 
     /// 记录自己要信得过：换格、「下一项」、等用户答要不要换账户（只清 `focused`）、退回登录页（`Keyboard.drop`），四种各是谁收的都分得出来。

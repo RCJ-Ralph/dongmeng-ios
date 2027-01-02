@@ -68,7 +68,7 @@ final class SignUpUITests: XCTestCase {
         app.launch()
         let action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(action.waitForExistence(timeout: 40))
-        wait("胶囊能点") { action.isHittable }
+        waitForCapsule(app, action, 20)
         Thread.sleep(forTimeInterval: 1)
         action.tap()
         let email = app.buttons["通过邮箱继续"]

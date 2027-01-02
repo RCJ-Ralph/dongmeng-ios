@@ -33,7 +33,7 @@ final class PressOnceUITests: XCTestCase {
         app.launch()
         let notice = app.buttons["capsule.notice.action"]
         XCTAssertTrue(notice.waitForExistence(timeout: 40))
-        wait("胶囊能点") { notice.isHittable }
+        waitForCapsule(app, notice, 30, looksOnceMore: true)
         Thread.sleep(forTimeInterval: 1)
         notice.tap()
         let email = app.buttons["通过邮箱继续"]

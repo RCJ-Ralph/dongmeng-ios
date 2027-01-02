@@ -60,6 +60,7 @@ struct LoginField: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         view.trailing = trailing
+        view.isLocked = isLocked
         adapt(view)
         if view.text ?? "" != text { view.text = text }
         let isCovered = field == .password && view.cover(!isShown)
@@ -72,7 +73,7 @@ struct LoginField: UIViewRepresentable {
         view.focusesOnArrival = false
         view.stopAsking()
         if !wants {
-            if focused == nil, view.isFirstResponder { CaretTrace.by("更新收") { view.resignFirstResponder() } }
+            if focused == nil, view.isFirstResponder { CaretKeep.shared.ends { CaretTrace.by("更新收") { view.resignFirstResponder() } } }
         } else if view.window == nil {
             view.focusesOnArrival = true
         } else if !view.isFirstResponder {
@@ -157,6 +158,8 @@ final class LoginTextField: UITextField {
     /// 刚放上屏幕就要打字。
     var focusesOnArrival = false
     var onCover: () -> Void = {}
+    /// 正在等服务器，先不能改字。
+    var isLocked = false
     /// 要打字，系统还没答应，隔一会儿再要一次。
     private var asking: Task<Void, Never>?
     /// 系统没答应过几次，给界面测试看。
@@ -205,11 +208,14 @@ final class LoginTextField: UITextField {
         asking = nil
     }
 
-    #if DEBUG
-    // 谁来要光标、谁把它收走，都从这两处过。只记一笔，要不要、给不给还是系统说了算。
-    @discardableResult override func becomeFirstResponder() -> Bool { CaretTrace.takes(self) { super.becomeFirstResponder() } }
-    @discardableResult override func resignFirstResponder() -> Bool { CaretTrace.gives(self) { super.resignFirstResponder() } }
-    #endif
+    // 谁来要光标、谁把它收走，都从这两处过：测试时记一笔；刚拿到就卡住、被系统收走的那一次不放（`CaretKeep`）。
+    @discardableResult override func becomeFirstResponder() -> Bool {
+        CaretTrace.takes(self) { CaretKeep.shared.takes(self) { super.becomeFirstResponder() } }
+    }
+
+    @discardableResult override func resignFirstResponder() -> Bool {
+        CaretTrace.gives(self) { CaretKeep.shared.gives(self) { super.resignFirstResponder() } }
+    }
 
     private func inner(_ bounds: CGRect) -> CGRect { bounds.inset(by: UIEdgeInsets(top: 0, left: 18, bottom: 0, right: trailing)) }
     override func textRect(forBounds bounds: CGRect) -> CGRect { inner(bounds) }
@@ -280,7 +286,7 @@ struct CodeField: UIViewRepresentable {
         if wants {
             CaretTrace.by("要光标") { view.becomeFirstResponder() }
         } else if focused == nil, view.isFirstResponder {
-            CaretTrace.by("更新收") { view.resignFirstResponder() }
+            CaretKeep.shared.ends { CaretTrace.by("更新收") { view.resignFirstResponder() } }
         }
     }
 
@@ -316,10 +322,13 @@ final class CodeTextField: UITextField {
         set {}
     }
 
-    #if DEBUG
-    @discardableResult override func becomeFirstResponder() -> Bool { CaretTrace.takes(self) { super.becomeFirstResponder() } }
-    @discardableResult override func resignFirstResponder() -> Bool { CaretTrace.gives(self) { super.resignFirstResponder() } }
-    #endif
+    @discardableResult override func becomeFirstResponder() -> Bool {
+        CaretTrace.takes(self) { CaretKeep.shared.takes(self) { super.becomeFirstResponder() } }
+    }
+
+    @discardableResult override func resignFirstResponder() -> Bool {
+        CaretTrace.gives(self) { CaretKeep.shared.gives(self) { super.resignFirstResponder() } }
+    }
 
     // 光标总在最后一位后面，点哪格都一样。
     override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
