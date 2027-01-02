@@ -32,6 +32,11 @@ enum CardArt {
     /// 已经解好的才给，不现解。
     static func ready(_ language: String) -> UIImage? { cache.object(forKey: "card-\(language)" as NSString) }
 
+    #if DEBUG || PREVIEW_BYPASS
+    /// 测试用：当作系统清了缓存。
+    static func forgetForTest() { cache.removeAllObjects() }
+    #endif
+
     /// 哪个线程都能调。
     private static func image(_ name: String) -> UIImage? {
         if let kept = cache.object(forKey: name as NSString) { return kept }

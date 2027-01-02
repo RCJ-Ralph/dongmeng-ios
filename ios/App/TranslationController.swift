@@ -239,6 +239,17 @@ final class TranslationController: ObservableObject {
         follow(last)
         return last
     }
+    /// 听到有人开口、字还没出来：和 `listen` 一样先占一行。
+    func waitForTest() {
+        let id = UUID()
+        transcript.nextLineID = id
+        waitingID = id
+    }
+    /// 当作关了麦马上又开：和 `start` 一样另起一段，不连服务器。
+    func againForTest() {
+        waitingID = nil
+        transcript.beginSession()
+    }
     /// 当作开始了一段面对面，不连服务器。
     func talkForTest() -> FaceToFaceSession? {
         let session = openConversation(source: "zh", target: "en")
@@ -797,6 +808,9 @@ final class TranslationController: ObservableObject {
     var unsavedCount: Int {
         ended.reduce(conversation?.unsavedCount ?? 0) { $0 + $1.unsavedCount } + lines.filter { soloTurns[$0.id]?.isUnsaved($0) == true }.count
     }
+    /// 一句都没说过：停了录音就回到没开始的样子。
+    /// 说得很轻、屏幕上还没出字的那句还在翻，就不算。
+    var isBlank: Bool { lines.isEmpty && !hasPending }
     /// 面对面还有话没翻完。
     var isTranslating: Bool { conversation?.hasPending == true }
     /// 刚说完、还没翻好的句子。

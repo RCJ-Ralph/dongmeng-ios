@@ -194,6 +194,7 @@ struct HistoryView: View {
             Image(systemName: "exclamationmark.icloud")
                 .font(.system(size: 19))
                 .foregroundStyle(LT.Color.warning)
+                .accessibilityHidden(true)
                 .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text("云端历史已满").font(LTFont.han(16)).foregroundStyle(LT.Color.text)

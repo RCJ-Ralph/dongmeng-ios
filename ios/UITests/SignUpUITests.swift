@@ -492,6 +492,26 @@ final class SignUpUITests: XCTestCase {
         isHome(app)
     }
 
+    /// 点了「重新发送」，新的还没回话，先填了旧的那个，错了；新的发到以后格子空出来，一位一位打得进去，填满就进。
+    func testWrongCodeWhileResending() {
+        let app = open(["-LTSend", "once,wait", "-LTSlow", "20", "-LTAgain", "2"])
+        send(app)
+        let again = app.buttons["重新发送"]
+        wait("能重新发送") { again.exists && again.isHittable }
+        again.tap()
+        let asked = Date()
+        wait("清空了") { self.code(app).value as? String == "已填 0 位" }
+        code(app).typeText(Self.wrong)
+        wait("说错了") { self.isSeen(app, self.isWrong) }
+        // 新的要是先回来了，试的就不是这件事。
+        XCTAssertLessThan(Date().timeIntervalSince(asked), 20, "说错了的时候新的还没回来")
+        wait("新的发到了", 40) { self.isSeen(app, "已发到 \(Self.address)") }
+        XCTAssertEqual(code(app).value as? String, "已填 0 位", "格子空出来了")
+        shot(app, "signup-resent-after-wrong")
+        code(app).typeText(Self.right)
+        isHome(app)
+    }
+
     /// 还有几秒能重新发送；没在倒数是 -1。
     private func left(_ app: XCUIApplication) -> Int {
         let line = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '秒后可以重新发送'")).firstMatch

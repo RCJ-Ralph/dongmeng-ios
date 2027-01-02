@@ -14,6 +14,7 @@ import UIKit
 /// `-LTSignUp YES`：打开注册页甲（`EmailSignUpSwitch`）。发验证码：`-LTLogin` 照上面的，`-LTSend busy|limited|offline|slow` 只管发这一步；`-LTAgain 3` 过几秒能重新发送，不写是 60。
 /// 对的验证码是 `481926`，别的都不对；错满 5 次、用过一次就没了。`-LTOldAccount YES`：这个邮箱以前用密码注册过，要补密码 `hello777`。
 /// `-LTSend`、`-LTConfirm` 还可以写几样用逗号隔开的，一次用一样，用完了照常：`internal`、`http`、`closed`、`invalid`、`conflict` 是服务器回的错；
+/// `wait` 是过 `-LTSlow` 秒才回，别的词算一次照常；
 /// `lost` 是收下了、验证码也用掉了，回应丢在路上；发验证码那步是信发出去了，回应丢在路上，一分钟内再要就说太频繁。`-LTLasts 5`：头一个验证码 5 秒后失效，也可以用逗号写几个；不写是 600。
 /// `-LTDrops 2`：交验证码时头两次断网。`-LTConfirm slow`：过 `-LTSlow` 秒才回。
 /// `-LTApple cancel|failed|empty`：Apple 的登录框上自己点了取消、没登录成、没给身份信息。
@@ -239,6 +240,7 @@ final class TestServer: HTTPTransport, @unchecked Sendable {
         }
         let step = url.path.hasSuffix("auth/email-codes") ? turn("-LTSend") : url.path.hasSuffix("auth/email-codes/confirm") ? turn("-LTConfirm") : nil
         if let failure = Self.failure(step) { return try Self.reply(url, failure) }
+        if step == "wait" { try await Task.sleep(for: .seconds(Self.argument("-LTSlow").flatMap(Double.init) ?? 4)) }
         if step == "lost" {
             if url.path.hasSuffix("auth/email-codes") {
                 _ = answer("auth/email-codes", isOther: false, sent: request.httpBody)

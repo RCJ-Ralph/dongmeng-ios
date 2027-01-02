@@ -239,6 +239,7 @@ private struct DetailsRow: View {
             Image(systemName: "chevron.right")
                 .font(.system(size: 14 * u, weight: .semibold))
                 .foregroundStyle(StatsColor.chevron)
+                .accessibilityHidden(true)
         }
         .frame(height: 52 * u)
         .contentShape(Rectangle())
@@ -648,7 +649,7 @@ private struct DeviceBrandMark: View {
     var name: String
 
     var body: some View {
-        Image(name).renderingMode(.original).resizable().scaledToFit()
+        Image(decorative: name).renderingMode(.original).resizable().scaledToFit()
     }
 }
 
@@ -672,11 +673,12 @@ private struct DeviceImage: View {
 
     var body: some View {
         if let asset {
-            Image(asset).resizable().interpolation(.high).scaledToFit()
+            Image(decorative: asset).resizable().interpolation(.high).scaledToFit()
         } else if platform == "macos" {
             // 系统的 Apple 标，染成标题白。登录键那张 AppleLogoBlack.pdf 自带白底，染色后整块变白（2026-12-16 CI 截图）。
             Image(systemName: "applelogo").resizable().scaledToFit()
                 .foregroundStyle(LT.Color.text)
+                .accessibilityHidden(true)
                 .padding(5)
         } else if platform == "linux" {
             DeviceBrandMark(name: "BrandLinux").padding(3)

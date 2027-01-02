@@ -83,10 +83,15 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         guard let api else { return }
         if devices.value == nil { devices = .loading }
         let before = devicesFetched
+        devicesAsked += 1
+        let ticket = devicesAsked
         let latest = await Self.fetch { try await api.devices() }
+        // 退出一台之前问的、后问的已经先到了的：名单是旧的，不要。
+        guard ticket > devicesShown else { return }
         devices = Self.settle(devices, latest)
         switch latest {
         case .success:
+            devicesShown = ticket
             devicesFetched += 1
             devicesOutdated = false
         case .failure(let error):
@@ -102,6 +107,9 @@ final class AccountCenterModel: ObservableObject, Identifiable {
 
     /// 拉到过几次设备列表。
     private var devicesFetched = 0
+    /// 问设备列表时取的号，和显示着的那次的号。
+    private var devicesAsked = 0
+    private var devicesShown = 0
 
     /// 用量页热力图要最近 `UsageHeatmap.weeks` 周的会话。
     /// 后端只有分页的会话列表，没有按天汇总的接口：每页 50 条往前翻，翻到窗口以外或者没有了为止，
@@ -192,6 +200,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
                 if devices.value?.contains(where: { $0.id == device.id }) == true { return AppModel.describe(error) }
             } catch { return AppModel.describe(error) }
         }
+        devicesShown = devicesAsked
         if case .loaded(let list) = devices { devices = .loaded(list.filter { $0.id != device.id }) }
         return nil
     }
@@ -201,6 +210,7 @@ final class AccountCenterModel: ObservableObject, Identifiable {
         if let api {
             do { try await api.signOutOtherDevices() } catch { return AppModel.describe(error) }
         }
+        devicesShown = devicesAsked
         if case .loaded(let list) = devices { devices = .loaded(list.filter { $0.installId == installId }) }
         return nil
     }

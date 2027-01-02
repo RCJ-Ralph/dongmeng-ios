@@ -134,7 +134,6 @@ struct EmailLoginView: View {
 
             Button {
                 // 旁白激活时没有「按下」。按键盘上的「前往」没碰到这枚键，不震（2026-12-30 Jason 定）。
-                PressOrder.action()
                 if canSubmit { Hand.press() }
                 submit()
             } label: {
@@ -152,8 +151,9 @@ struct EmailLoginView: View {
             .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isPressed) { _, isDown, _ in isDown = true })
             .onChange(of: isPressed) { _, isDown in
                 guard isDown, canSubmit else { return }
-                // 是哪一次触摸由最外面那层报（`TapGuard`），这里不报：手机卡的时候这里会比动作晚到，再报就成了新的一次，多震一下（53243783872）。
-                PressOrder.down { Hand.press() }
+                // 认手指的那一层在主页上，登录页要自己报：这是新的一次触摸。
+                Hand.touched(at: ProcessInfo.processInfo.systemUptime)
+                Hand.press()
             }
             // 等登录时照小样还是亮的，看得见在转；点了也没用，`submit` 不会再发一次。
             .disabled(!canSubmit && !busy)

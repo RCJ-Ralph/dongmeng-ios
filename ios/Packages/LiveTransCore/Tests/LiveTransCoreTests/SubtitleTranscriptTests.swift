@@ -154,6 +154,37 @@ final class SubtitleTranscriptTests: XCTestCase {
         }
     }
 
+    /// 关麦时刚开口、字还没出来，占的那一行跟着上一段走：马上又开麦，新说的不能也用它。两句共一个编号，存档里就只剩一句。
+    func testANewSessionDoesNotTakeThePlaceKeptForTheLastSentence() throws {
+        for segment in [nil, 1] as [Int64?] {
+            let place = UUID()
+            var screen = SubtitleTranscript()
+            screen.nextLineID = place
+            var old = screen
+            screen.beginSession()
+
+            // 上一句先出来一半，这时又说了一句，上一句的译文才到。
+            let half = try XCTUnwrap(old.apply(kind: .sourcePartial, text: "一", segmentId: segment, side: .near)).line
+            XCTAssertEqual(half.id, place)
+            screen.settle(half, after: nil)
+            screen.apply(kind: .translationFinal, text: "two", segmentId: segment, side: .near)
+            let whole = try XCTUnwrap(old.apply(kind: .translationFinal, text: "one", segmentId: segment, side: .near)).line
+            screen.settle(whole, after: nil)
+            XCTAssertEqual(screen.lines.map(\.translation), ["one", "two"])
+            XCTAssertEqual(Set(screen.lines.map(\.id)).count, 2)
+        }
+    }
+
+    /// 断线换一条连接，接着说的还是那一句：占的那一行照旧给它。
+    func testAReconnectKeepsThePlace() {
+        let place = UUID()
+        var transcript = SubtitleTranscript()
+        transcript.nextLineID = place
+        transcript.restartSession()
+        transcript.apply(kind: .sourcePartial, text: "一", segmentId: 1, side: .near)
+        XCTAssertEqual(transcript.lines.map(\.id), [place])
+    }
+
     /// 点回旧记录以后才到的一句：照本来的先后放，前面那句不在屏幕上就接在再前面的后面。
     func testALateLineGoesToItsPlaceAmongTheShown() {
         func made(_ text: String) -> SubtitleTranscript.Line { .init(source: text, translation: text, completedAt: Date()) }

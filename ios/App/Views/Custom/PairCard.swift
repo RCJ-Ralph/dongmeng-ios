@@ -72,7 +72,8 @@ private struct CardPicture: View {
         .onChange(of: isDefault) { _, isDefault in if isDefault { write(0.46, after: 0.09) } }
         .onAppear { if writesIn { write(0.42, after: 0.07) } }
         .task(id: language) {
-            guard CardArt.ready(language) == nil else { return }
+            // 自己留一份：缓存随时会被系统清掉，留着的也可能还是上一种语言的。
+            if let ready = CardArt.ready(language) { return picture = ready }
             let language = language
             let image = await Task.detached(priority: .userInitiated) { CardArt.full(language) }.value
             guard !Task.isCancelled else { return }

@@ -665,7 +665,7 @@ final class CardSwipe: UIPanGestureRecognizer {
         guard let finger, touches.contains(finger) else { return }
         now = finger.location(in: nil)
         #if DEBUG
-        if finger.phase == .ended { now.x += DeckLog.leap }
+        if finger.phase == .ended { now.x -= DeckLog.leap }
         #endif
         // 几段并成一次送来时，里面每一段的时间都还在。
         let steps = event.coalescedTouches(for: finger) ?? [finger]
@@ -685,7 +685,7 @@ final class CardSwipe: UIPanGestureRecognizer {
 #if DEBUG
 /// 只给界面测试看（`-LTDeckLog YES`）：卡叠上的手指被认成了什么，读屏元素 debug.deck，像「拿起@120 放下@131 滑@131 滑完-240@140」，毫秒。
 /// `-LTDeckStall 0.5`：手指一按下，App 先卡这么久再往下处理。
-/// `-LTDeckLeap -200`：松手那一步横着多挪这么远，像松手没送到、下一次点按接在了后面。
+/// `-LTDeckLeap 200`：松手那一步往左多挪这么远，像松手没送到、下一次点按接在了后面。要写正数：减号开头的值系统不认。
 @MainActor final class DeckLog {
     static let leap = CGFloat(UserDefaults.standard.double(forKey: "LTDeckLeap"))
     private let spot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))

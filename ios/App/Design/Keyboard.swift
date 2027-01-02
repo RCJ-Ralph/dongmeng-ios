@@ -6,7 +6,7 @@ import UIKit.UIGestureRecognizerSubclass
 @MainActor enum Keyboard {
     /// 马上收起来。页面正在淡走时只清焦点不够：输入框要等这一页真的拿掉才放手，键盘就晚半拍才落。
     static func drop() {
-        CaretTrace.by("收键盘") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// 关掉带输入框的一页：键盘先开始落，页面紧跟着走，两样一起。
@@ -61,8 +61,37 @@ import UIKit.UIGestureRecognizerSubclass
         note("按下通过邮箱继续")
     }
 
+    /// 邮箱框跟系统要键盘，前后各记一笔「要键盘」「要完键盘」，后面跟着的是系统答没答应；中间隔多久就是主线程等键盘等了多久。
+    /// `-LTFocusStall 4`：故意停 4 秒再要，给对照用。
+    static func asksKeyboard(_ ask: () -> Bool) -> Bool {
+        guard isOn else { return ask() }
+        note("要键盘")
+        let stall = UserDefaults.standard.double(forKey: "LTFocusStall")
+        if stall > 0 { Thread.sleep(forTimeInterval: stall) }
+        let isGiven = ask()
+        note("要完键盘", isGiven ? 1 : 0)
+        return isGiven
+    }
+
+    /// 主线程连着忙了半秒以上，忙完时记一笔「忙」，后面跟着的是忙了多少毫秒。减掉等键盘的，剩下的是排版、画图、跟系统交画面。
+    private func watchMainThread() {
+        var start = CACurrentMediaTime()
+        let stages = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
+        // 排在最后：交画面也是在睡下之前做的，要等它做完再记。
+        let observer = CFRunLoopObserverCreateWithHandler(nil, stages, true, CFIndex.max) { _, activity in
+            let now = CACurrentMediaTime()
+            guard activity == .beforeWaiting else { start = now; return }
+            let busy = now - start
+            start = now
+            guard busy > 0.5 else { return }
+            MainActor.assumeIsolated { KeyboardLog.note("忙", at: now, Int(busy * 1000)) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
     func show(in window: UIWindow) {
         guard spot.window !== window else { return }
+        if spot.window == nil { watchMainThread() }
         spot.isAccessibilityElement = true
         spot.accessibilityIdentifier = "debug.keyboard"
         spot.isUserInteractionEnabled = false

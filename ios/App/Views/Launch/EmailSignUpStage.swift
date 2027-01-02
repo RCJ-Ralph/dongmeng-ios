@@ -212,6 +212,17 @@ import LiveTransCore
         }
     }
 
+    /// 重新发送有了结果，原来填错的那个清掉了：格子也跟着空出来。
+    private func makeRoom() {
+        guard flow.step == .code, revealed > flow.code.count else { return }
+        filling?.cancel()
+        filling = nil
+        revealed = flow.code.count
+        batch += 1
+        pet?.typedCode()
+        lookAtCell()
+    }
+
     private func lookAtCell() {
         let index = min(EmailSignUp.length - 1, flow.code.count)
         pet?.moveCaret(CGPoint(x: cells.minX + CodeCells.center(index, in: cells.width), y: cells.minY + 30))
@@ -251,12 +262,17 @@ import LiveTransCore
             let ticket = try await app.sendEmailCode(to: address)
             flow.sent(to: address, resendAfter: ticket.resendAfter, lastsFor: ticket.expiresIn, at: Date())
             moved(from: was.step == .email ? .email : flow.step)
+            makeRoom()
         } catch {
             Self.log.error("send: \(EmailSignUp.trace(error), privacy: .public)")
             // 上一次其实发出去了，只是回应丢在路上：人手里有验证码，带去填。
-            if flow.cameAnyway(to: address, error, at: Date()) { return moved(from: was.step == .email ? .email : flow.step) }
+            if flow.cameAnyway(to: address, error, at: Date()) {
+                moved(from: was.step == .email ? .email : flow.step)
+                return makeRoom()
+            }
             let old = flow
             flow.notSent(to: address, error, saying: app.loginMessage(for: error))
+            makeRoom()
             guard flow.problem != nil, flow.problem != old.problem else { return }
             // 填邮箱那一屏没发出去，跳鼠只是不等了；填验证码那一屏看一眼报错。
             if flow.step == .email, flow.problem == .unfinished { pet?.check() } else { pet?.fail(isWrong: false, looking: flow.step == .code ? 1.2 : 0) }

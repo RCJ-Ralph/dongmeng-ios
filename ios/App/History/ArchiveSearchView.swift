@@ -387,7 +387,7 @@ final class SearchDictation: ObservableObject {
         request = nil
         task = nil
         listening = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioSessionSetup.endDictation()
     }
 
     /// 之前就关掉了其中一项，系统不会再问。
@@ -405,14 +405,29 @@ final class SearchDictation: ObservableObject {
     }
 
     private func start(_ recognizer: SFSpeechRecognizer, onText: @escaping (String) -> Void) -> Bool {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            return false
-        }
         let request = SFSpeechAudioBufferRecognitionRequest()
+        guard open(request) else { return false }
+        armSilence(after: Self.patience)
+        task = Self.recognize(recognizer, request) { [weak self, weak request] text, done in
+            guard let self, let request, self.latest === request else { return }
+            let isCurrent = self.request === request
+            if let text, !text.isEmpty {
+                onText(text)
+                if isCurrent { self.armSilence(after: Self.pause) }
+            }
+            if done, isCurrent { self.stop() }
+        }
+        return true
+    }
+
+    #if DEBUG || PREVIEW_BYPASS
+    /// 界面测试用：只收声音，不识别，也就不用语音识别的权限。
+    func openForTest() -> Bool { open(SFSpeechAudioBufferRecognitionRequest()) }
+    #endif
+
+    /// 打开话筒，声音交给识别。
+    private func open(_ request: SFSpeechAudioBufferRecognitionRequest) -> Bool {
+        guard AudioSessionSetup.beginDictation() else { return false }
         request.shouldReportPartialResults = true
         let input = engine.inputNode
         Self.tap(input, into: request)
@@ -426,16 +441,6 @@ final class SearchDictation: ObservableObject {
         self.request = request
         latest = request
         listening = true
-        armSilence(after: Self.patience)
-        task = Self.recognize(recognizer, request) { [weak self, weak request] text, done in
-            guard let self, let request, self.latest === request else { return }
-            let isCurrent = self.request === request
-            if let text, !text.isEmpty {
-                onText(text)
-                if isCurrent { self.armSilence(after: Self.pause) }
-            }
-            if done, isCurrent { self.stop() }
-        }
         return true
     }
 

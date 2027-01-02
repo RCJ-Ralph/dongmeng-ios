@@ -154,13 +154,16 @@ public struct EmailSignUp: Equatable, Sendable {
         wait = Double(max(0, seconds))
         resendAt = now.addingTimeInterval(wait)
         expiresAt = lastsFor.flatMap { $0 > 0 ? now.addingTimeInterval(Double($0)) : nil }
+        // 换了邮箱的，前一个邮箱那次重新发送也不用再等：它晚到了不算，没有别的地方会收尾。
+        isResending = false
         if isAwaited {
             asked = nil
             isBusy = false
             openCode()
-        } else {
-            isResending = false
-            if step == .code, !isBusy { problem = nil }
+        } else if step == .code, !isBusy, !canRetry {
+            // 等的时候填了旧的、错了：格子空出来填新的。没交上去、还能「重试」的可能就是新的，留着。
+            if problem != nil { dropFull() }
+            problem = nil
         }
     }
 
@@ -181,7 +184,10 @@ public struct EmailSignUp: Equatable, Sendable {
             // 马上可以再点一次。
             isResending = false
             resendAt = nil
-            if step == .code, !isBusy { problem = reason }
+            if step == .code, !isBusy {
+                if problem == .wrong { dropFull() }
+                problem = reason
+            }
         }
     }
 
@@ -375,6 +381,11 @@ public struct EmailSignUp: Equatable, Sendable {
         step = .code
         code = ""
         problem = isSpent ? .wrong : nil
+    }
+
+    /// 六格都占着、这个又不能再交了：空出来。
+    private mutating func dropFull() {
+        if code.count == Self.length { code = "" }
     }
 
     private mutating func returnToCode() {
