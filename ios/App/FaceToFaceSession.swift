@@ -263,7 +263,7 @@ final class FaceToFaceSession {
             guard let self, let turn = turns[id], !turn.sealed else { return }
             #if DEBUG || PREVIEW_BYPASS
             let sound = soundForTest?(samples) ?? samples
-            if countsLinks { soundsForTest[id, default: []] += sound }
+            if isUnlinked { soundsForTest[id, default: []] += sound }
             take(sound, for: turn)
             #else
             take(samples, for: turn)

@@ -23,13 +23,13 @@ defaults:
     working-directory: ios
     shell: bash
 jobs:
-  card:
-    name: 左滑删卡松手丢了 重测 ${{ matrix.part }}
+  cut:
+    name: 对照重测 ${{ matrix.part }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [card, cardbad]
+        part: [cutten, cutcall]
     runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
@@ -61,7 +61,7 @@ jobs:
       - name: 测试
         env:
           PART: ${{ matrix.part }}
-        run: scripts/ci-card.sh
+        run: scripts/ci-cut.sh
       - name: 加密截图和日志
         if: always()
         run: |
