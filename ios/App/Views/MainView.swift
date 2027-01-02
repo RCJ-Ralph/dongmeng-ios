@@ -70,8 +70,6 @@ struct MainView: View {
     @State private var menu: MenuStage
     /// 面对面的翻译连接开着。按过话筒或录音键就开，和有没有在录音无关。
     @State private var inConversation = false
-    /// 停录音时最后一句还在翻：翻完一句都没有，再回到没开始的样子。
-    @State private var endsIfBlank = false
     /// 正按着哪一侧的话筒。只认先按下的手指，两侧共用。
     @State private var heldMic: TranslationController.Side?
     /// 一方正在说时另一方已经按住了话筒：等那边松手，从那时起收这一方。
@@ -917,8 +915,6 @@ struct MainView: View {
                     Hand.release(.lock)
                 }
             }
-            .modifier(BlankEnd(isWaiting: $endsIfBlank, isBlank: translator.isBlank && !panelIsOpen,
-                               reasonsToStay: [!inConversation, isRecording, talkingSide != nil || heldMic != nil, hasFailed]) { endConversation() })
             .modifier(PlanWatch(isBusy: translator.isActive || inConversation) { await app.refreshPlan() })
             .modifier(NoticeFeed(active: activeNotices, reminder: micReminder, queue: $notices, isHeld: noticesWait, isOpen: keys.isOpen || !menu.isAway,
                                  isListening: isHearing))
@@ -1698,11 +1694,6 @@ struct MainView: View {
         translator.beginConversation(source: source.bcp47, target: target.bcp47)
     }
 
-    private var hasFailed: Bool {
-        if case .failed = translator.phase { return true }
-        return false
-    }
-
     private func endConversation() {
         translator.stop()
         setConversation(false)
@@ -1742,10 +1733,7 @@ struct MainView: View {
         if isRecording {
             collapsePanel()
             translator.stopRecording()
-            if isFace, talkingSide == nil, heldMic == nil {
-                // 说得很轻的那句可能还在翻：等它翻完再看。
-                if translator.isBlank { endConversation() } else { endsIfBlank = translator.hasPending }
-            }
+            if isFace, translator.lines.isEmpty, talkingSide == nil, heldMic == nil { endConversation() }
         } else if !isFace {
             collapsePanel()
             translator.startRecording(.solo)
@@ -1765,27 +1753,6 @@ struct MainView: View {
 private struct SavedTimer: Equatable {
     let outcome: TranslationController.RecordingOutcome?
     let isShown: Bool
-}
-
-/// 停录音时最后一句还在翻，翻完一句都没有：照样回到没开始的样子。
-/// 中途又开口、又录音、已经结束了就不算；没翻成的要提示，也留着。面板开着时先等它收起来。
-private struct BlankEnd: ViewModifier {
-    @Binding var isWaiting: Bool
-    let isBlank: Bool
-    let reasonsToStay: [Bool]
-    let end: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: reasonsToStay) { _, reasons in
-                if reasons.contains(true) { isWaiting = false }
-            }
-            .onChange(of: isWaiting && isBlank) { _, isOver in
-                guard isOver else { return }
-                isWaiting = false
-                if !reasonsToStay.contains(true) { end() }
-            }
-    }
 }
 
 /// 打开主屏、翻完一段时问一次套餐和用量；一直在翻就每 5 分钟问一次。

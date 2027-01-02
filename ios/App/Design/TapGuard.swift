@@ -76,6 +76,10 @@ private struct TapWatch: UIViewRepresentable {
         override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            // 震动按触摸自己的时刻认是哪一次，一次只震一下。这一层装在最外面，登录页上也在，比哪枚键都先知道。
+            // 只记是哪一次，不叫醒引擎：翻设置、翻记录不用震。
+            Hand.touched(at: event.timestamp, wakes: false)
+            touches.forEach { CaretKeep.shared.touch($0) }
             guard let touch = touches.first else { return }
             tracked = touch
             start = touch.location(in: nil)
@@ -84,6 +88,9 @@ private struct TapWatch: UIViewRepresentable {
             // 只给界面测试用：手指一碰到，App 就卡这么久。按下这一下先处理完再卡。
             let stall = UserDefaults.standard.double(forKey: "LTHoldStall")
             if stall > 0 { RunLoop.main.perform(inModes: [.common]) { Thread.sleep(forTimeInterval: stall) } }
+            // 还没轮到键就先卡住：按下和松手会挤在一起送到。
+            let jam = UserDefaults.standard.double(forKey: "LTPressStall")
+            if jam > 0 { Thread.sleep(forTimeInterval: jam) }
             #endif
         }
 

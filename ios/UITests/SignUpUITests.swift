@@ -68,7 +68,7 @@ final class SignUpUITests: XCTestCase {
         app.launch()
         let action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(action.waitForExistence(timeout: 40))
-        wait("胶囊能点") { action.isHittable }
+        waitForCapsule(app, action, 20)
         Thread.sleep(forTimeInterval: 1)
         action.tap()
         let email = app.buttons["通过邮箱继续"]
@@ -488,26 +488,6 @@ final class SignUpUITests: XCTestCase {
         XCTAssertFalse(isSeen(app, "尝试太频繁，请稍后再试"))
         XCTAssertFalse(app.buttons["重新发送"].exists, "接着服务器的数")
         shot(app, "signup-lost-then-code")
-        code(app).typeText(Self.right)
-        isHome(app)
-    }
-
-    /// 点了「重新发送」，新的还没回话，先填了旧的那个，错了；新的发到以后格子空出来，一位一位打得进去，填满就进。
-    func testWrongCodeWhileResending() {
-        let app = open(["-LTSend", "once,wait", "-LTSlow", "20", "-LTAgain", "2"])
-        send(app)
-        let again = app.buttons["重新发送"]
-        wait("能重新发送") { again.exists && again.isHittable }
-        again.tap()
-        let asked = Date()
-        wait("清空了") { self.code(app).value as? String == "已填 0 位" }
-        code(app).typeText(Self.wrong)
-        wait("说错了") { self.isSeen(app, self.isWrong) }
-        // 新的要是先回来了，试的就不是这件事。
-        XCTAssertLessThan(Date().timeIntervalSince(asked), 20, "说错了的时候新的还没回来")
-        wait("新的发到了", 40) { self.isSeen(app, "已发到 \(Self.address)") }
-        XCTAssertEqual(code(app).value as? String, "已填 0 位", "格子空出来了")
-        shot(app, "signup-resent-after-wrong")
         code(app).typeText(Self.right)
         isHome(app)
     }

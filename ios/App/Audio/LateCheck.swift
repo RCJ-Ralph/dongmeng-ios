@@ -42,18 +42,6 @@ final class LateCheck {
         check("单向：不串到别的记录里", texts(solo) == ["单一", "单二", "单三"] && saved("别二") == [["别一", "别二"]])
         solo.closeSolo()
 
-        // 刚开口、字还没出来就关了麦，马上又开麦接着说：上一句出来一半时新的一句也来了，两句都要在。
-        let quick = TranslationController(api: api, installId: "test", history: history)
-        quick.waitForTest()
-        let cut = quick.lastForTest()
-        quick.againForTest()
-        cut.take(.success(.string(#"{"type":"source_partial","message":"快一"}"#)))
-        quick.sentenceForTest("快二")
-        finish(cut, "快一")
-        check("单向：关了马上又开，两句都在", texts(quick) == ["快一", "快二"] && Set(quick.lines.map(\.id)).count == 2)
-        quick.closeSolo()
-        check("单向：关了马上又开，两句都存", saved("快二") == [["快一", "快二"]])
-
         // 换语言：上一句还没翻好就换了语言又开口，字还在屏幕上，译文要补上，也不能存进新的那条。
         let turned = TranslationController(api: api, installId: "test", history: history)
         turned.speakForTest("zh", "en")

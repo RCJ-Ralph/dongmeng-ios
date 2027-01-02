@@ -18,11 +18,7 @@ struct LiveTransApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG || PREVIEW_BYPASS
-            if EchoCheck.isOn {
-                EchoCheckView().environmentObject(app).environment(\.planTable, app.planTable)
-            } else {
-                root
-            }
+            if EchoCheck.isOn { EchoCheckView() } else { root }
             #else
             root
             #endif

@@ -59,8 +59,6 @@ public struct SubtitleTranscript: Sendable {
 
     /// A new socket can reuse segment numbers, including when the speaker switches.
     public mutating func beginSession() {
-        // 占着的那一行是上一段的最后一句的，它晚到时还要用：两句不能共一个编号。
-        nextLineID = nil
         numberedLines.removeAll()
         sourceIndex = lines.count
         translationIndex = lines.count
@@ -81,10 +79,7 @@ public struct SubtitleTranscript: Sendable {
             }
         }
         lines = lines.enumerated().filter { $0.offset < sessionStart || $0.element.completedAt != nil }.map(\.element)
-        // 换了连接，接着说的还是那一句。
-        let place = nextLineID
         beginSession()
-        nextLineID = place
         return kept
     }
 

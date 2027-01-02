@@ -180,19 +180,12 @@ struct EchoCheckView: View {
     @State private var leave = UserDefaults.standard.string(forKey: "LTEchoCall") == "leave" ? LeaveCheck() : nil
     @State private var plans = UserDefaults.standard.string(forKey: "LTEchoCall") == "plans" ? PlansCheck() : nil
     @State private var pages = UserDefaults.standard.string(forKey: "LTEchoCall") == "pages" ? PagesCheck() : nil
-    @State private var blank = UserDefaults.standard.string(forKey: "LTEchoCall") == "blank" ? BlankCheck() : nil
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if let stage = blank?.stage {
-                MainView(translator: stage, faceToFace: true, conversation: true).id(ObjectIdentifier(stage))
-            }
-            Text(report)
-                .padding()
-                .accessibilityIdentifier("debug.echo")
-                .allowsHitTesting(false)
-        }
-        .task { await run() }
+        Text(report)
+            .padding()
+            .accessibilityIdentifier("debug.echo")
+            .task { await run() }
     }
 
     private var report: String {
@@ -204,7 +197,6 @@ struct EchoCheckView: View {
         if let leave { return leave.report }
         if let plans { return plans.report }
         if let pages { return pages.report }
-        if let blank { return blank.report }
         if let full { return full.report }
         if let late { return late.report }
         if let through { return through.report }
@@ -223,7 +215,6 @@ struct EchoCheckView: View {
         if let leave { return await leave.run() }
         if let plans { return await plans.run() }
         if let pages { return await pages.run() }
-        if let blank { return await blank.run() }
         if let full { return await full.run() }
         if let late { return await late.run() }
         if let through { return await through.run() }

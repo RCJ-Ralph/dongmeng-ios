@@ -1089,26 +1089,9 @@ enum AudioSessionSetup {
     }
 
     /// 录音不放了，把手机的声音还回去。排到队里轮到时再看：前面排着开话筒的话，会话已经是它的了，不能关。
-    static func endPlayback() { end(.playback) }
-
-    /// 存档搜索的语音输入：只收音。
-    @MainActor static func beginDictation() -> Bool {
-        queue.sync {
-            let session = AVAudioSession.sharedInstance()
-            do {
-                try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-                try session.setActive(true, options: .notifyOthersOnDeactivation)
-                return true
-            } catch { return false }
-        }
-    }
-
-    /// 语音输入停了，和录音回放一样还回去。
-    static func endDictation() { end(.record) }
-
-    private static func end(_ category: AVAudioSession.Category) {
+    static func endPlayback() {
         queue.async {
-            guard AVAudioSession.sharedInstance().category == category else { return }
+            guard AVAudioSession.sharedInstance().category == .playback else { return }
             deactivateOnQueue()
         }
     }

@@ -55,6 +55,8 @@ import LiveTransCore
     @ObservationIgnored private var lean: LeanSensor?
     /// 多久没人碰了。
     @ObservationIgnored private var resting = 0.0
+    /// 手机一直很慢时，动画别比真的时间落后太多。
+    @ObservationIgnored private var clock = OpeningClock()
     @ObservationIgnored private let feel = LaunchFeel()
     /// 主页的话筒正在收音：落下以前就已经按得到了。
     @ObservationIgnored var isHearing = false
@@ -158,6 +160,7 @@ import LiveTransCore
     private func pause() {
         ticker = nil
         lean = nil
+        clock = OpeningClock()
     }
 
     private func tick(_ dt: Double) -> Bool {
@@ -168,7 +171,7 @@ import LiveTransCore
         #endif
         if let lean { show.lean(x: lean.x, y: lean.y) }
         // 掉帧时拆成小步走，和画板一样每步最多 1/60 秒。
-        var rest = dt / LaunchTrace.slow(isArriving)
+        var rest = clock.step(dt, at: CACurrentMediaTime()) / LaunchTrace.slow(isArriving)
         while rest > 1e-6 {
             let step = min(rest, 1.0 / 60)
             show.step(step)
@@ -188,6 +191,7 @@ import LiveTransCore
         }
         publish()
         resting = show.isResting ? resting + dt : 0
+        if show.isResting { clock = OpeningClock() }
         let pace: FrameTicker.Pace = !show.isResting ? .quick : resting > 20 || Self.isSaving ? .slow : .relaxed
         ticker?.pace = pace
         lean?.isSlow = pace == .slow
@@ -228,6 +232,9 @@ import LiveTransCore
         set(\.isOver, show.isOver)
         set(\.isLanded, show.isOver || (frame.home?.greeting ?? 0) > 0)
         LaunchTrace.note(self)
+        #if DEBUG
+        PageProbe.shared.note(self)
+        #endif
     }
 
     // MARK: 手指、登录

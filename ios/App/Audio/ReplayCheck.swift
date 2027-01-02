@@ -17,7 +17,6 @@ final class ReplayCheck {
         let playback = RecordingPlayback()
         await plays(playback, sound)
         guard await goesBack(playback, sound) else { return }
-        guard await searches() else { return }
         await deletes()
         report = "查完了；" + lines.joined(separator: "；")
     }
@@ -75,41 +74,6 @@ final class ReplayCheck {
         session.press(.near, source: "zh", target: "en")
         let isHeard = await hears(session)
         note("回来按下收到声音", isHeard)
-        session.release(.near)
-        await pause(1)
-        session.dropTalksForTest()
-        session.stop()
-        return true
-    }
-
-    /// 面对面开着，去存档里用说的搜，还在听就关掉存档：主屏先开了话筒，存档那一页收完才停下语音输入。
-    private func searches() async -> Bool {
-        let dictation = SearchDictation()
-        AudioSessionSetup.closedForTest = []
-        guard dictation.openForTest() else { report = "没查成：语音输入没开起来"; return false }
-        await pause(0.5)
-        dictation.stop()
-        await pause(1)
-        note("说完搜索词就把声音还回去", AudioSessionSetup.closedForTest == [.record])
-
-        let api = CloudAPIClient(baseURL: URL(string: "http://127.0.0.1:9")!, tokens: InMemoryTokenStore(TestServer.tokens), transport: GrantServer())
-        let session = FaceToFaceSession(api: api, installId: "test", history: nil, player: TTSPlayer(), recorder: AudioRecorder()) { _ in nil }
-        session.unlinkForTest()
-        session.prepare(source: "zh", target: "en")
-        await pause(2)
-        session.setInputVisible(false)
-        await pause(1)
-        guard dictation.openForTest() else { report = "没查成：语音输入第二次没开起来"; return false }
-        await pause(0.5)
-        AudioSessionSetup.closedForTest = []
-        session.setInputVisible(true)
-        await pause(1.5)
-        dictation.stop()
-        await pause(1.5)
-        note("说着搜索词回来，话筒没被关掉", !AudioSessionSetup.closedForTest.contains(.playAndRecord))
-        session.press(.near, source: "zh", target: "en")
-        let isHeard = await hears(session)
-        note("说着搜索词回来，按下收到声音", isHeard)
         session.release(.near)
         await pause(1)
         session.dropTalksForTest()

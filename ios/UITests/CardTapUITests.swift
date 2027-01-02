@@ -142,7 +142,7 @@ final class CardTapUITests: XCTestCase {
     /// 左滑到一半，松手没送到 App，卡片停在半路；过一会儿点别处，那一下接在了滑动后面，看着像一步滑过了删除线。不能删，弹回去。
     /// 同样的距离，没停过、一口气滑过去的，照样删。
     func testATapAfterALostReleaseDoesNotDelete() {
-        let (app, cards) = openDeck(["-LTDeckLeap", "200"])
+        let (app, cards) = openDeck(["-LTDeckLeap", "-200"])
         let card = cards.element(boundBy: 0), home = card.frame
         let at = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: home.minX + home.width * 0.8, dy: home.minY + home.height * 0.3))
         func swipe(hold: TimeInterval) {

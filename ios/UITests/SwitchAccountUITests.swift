@@ -36,10 +36,10 @@ final class SwitchAccountUITests: XCTestCase {
 
     /// 登录过期 → 重新登录 → 登录页。
     private func openLogin(_ args: [String]) {
-        launch(["-LTFailure", "登录已过期，请重新登录"] + args)
+        launch(["-LTPageProbe", "YES", "-LTFailure", "登录已过期，请重新登录"] + args)
         let action = app.buttons["capsule.notice.action"]
         XCTAssertTrue(action.waitForExistence(timeout: 40))
-        wait("胶囊能点") { action.isHittable }
+        waitForCapsule(app, action, 30, every: 0.2) { "；\(self.ledger)" }
         Thread.sleep(forTimeInterval: 1)
         action.tap()
         let email = app.buttons["通过邮箱继续"]

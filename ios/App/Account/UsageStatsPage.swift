@@ -583,8 +583,6 @@ private struct CompareBadge: View {
             }
             .frame(width: 17 * u, height: 17 * u)
             .rotationEffect(.degrees(up ? 180 : 0))
-            // 图标是「向下」转过来的，旁白只念后面的字：「多」「少」已经说了。
-            .accessibilityHidden(true)
             Text(text)
                 .font(LTFont.hanFixed(17 * u))
                 .foregroundStyle(LT.Color.value)
@@ -699,7 +697,6 @@ private struct LanguageRow: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13 * u, weight: .semibold))
                         .foregroundStyle(StatsColor.chevron)
-                        .accessibilityHidden(true)
                 }
             }
             .frame(height: 56 * u)

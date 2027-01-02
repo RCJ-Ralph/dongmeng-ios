@@ -83,22 +83,6 @@ final class SidesCheck {
         check("存档：三句都在", saved.map(\.translatedText) == ["我说的", "对方说的", "我又说"])
         check("存档：各归各边", saved.map { $0.isFar == true } == [false, true, false])
         check("存档：语言没反", saved.map { "\($0.sourceLanguage)>\($0.targetLanguage)" } == ["zh>en", "en>zh", "zh>en"])
-
-        // 说得很轻、没听出来：屏幕上没有字，可这句还在翻。这时停录音，不能当作一句都没说过，把它一起收掉。
-        let low = TranslationController(api: api, installId: "test", history: history)
-        guard let soft = low.talkForTest() else { report = "没查成：第二段没开始"; return }
-        soft.soundForTest = { samples in samples.map { _ in 0 } }
-        check("还没说话：停录音就回到没开始的样子", low.isBlank)
-        low.setMicrophone(.near, pressed: true, source: "zh", target: "en")
-        guard await hears(soft), let faint = soft.recordingForTest else { report = "没查成：第二段没收到声音"; return }
-        await pause(0.8)
-        low.setMicrophone(.near, pressed: false, source: "zh", target: "en")
-        await pause(0.5)
-        check("说得很轻：还没出字也不算没说过", low.lines.isEmpty && !low.isBlank)
-        soft.textForTest("很轻", id: faint)
-        check("说得很轻：出了字照样显示", low.lines.map(\.translation) == ["很轻"])
-        soft.dropTalksForTest()
-        low.closeConversation()
         report = "查完了；" + lines.joined(separator: "；")
     }
 

@@ -352,8 +352,7 @@ struct MembershipCard: View {
     }
 
     var body: some View {
-        // 只是画面：不写明的话旁白会念出图片的文件名。
-        Image(decorative: image)
+        Image(image)
             .resizable()
             .aspectRatio(410.0 / 617.0, contentMode: .fit)
             .overlay(alignment: .topTrailing) {

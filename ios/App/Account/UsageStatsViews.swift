@@ -401,7 +401,7 @@ struct StatsFlag: View {
     var body: some View {
         Group {
             if UIImage(named: "Flags/\(code)") != nil {
-                Image(decorative: "Flags/\(code)").resizable().scaledToFill()
+                Image("Flags/\(code)").resizable().scaledToFill()
             } else {
                 StatsColor.gray
             }

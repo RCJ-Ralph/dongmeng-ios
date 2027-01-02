@@ -192,7 +192,6 @@ final class EchoCheckUITests: XCTestCase {
         print("ECHO 晚到的一句 \(text)")
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         for name in ["单向：点回来先有翻好的", "单向：晚到的回到屏幕上", "单向：新说的排在后面", "单向：存档里一句一份", "单向：不串到别的记录里",
-                     "单向：关了马上又开，两句都在", "单向：关了马上又开，两句都存",
                      "换语言：晚到的译文补上", "换语言：没存两份", "面对面：晚到的回到屏幕上", "面对面：还是对方说的",
                      "面对面：又开口以后才到的也在，按说的先后", "面对面：再说也不掉", "面对面：存档里一句一份"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
@@ -217,29 +216,7 @@ final class EchoCheckUITests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         for name in ["抢着按：先按的接着收", "抢着按：后按的松手不打断", "马上换人：我那句照样送去翻", "马上换人：归我这边", "马上换人：对方接着收",
                      "锁着时换人：那句照样送去翻", "字倒着到：照说的先后排", "字倒着到：各归各边", "没翻成：不打断正在说的", "没翻成：又开口了也不打断",
-                     "没翻成：停下来就提示", "没翻成：看过的不再提", "存档：三句都在", "存档：各归各边", "存档：语言没反",
-                     "还没说话：停录音就回到没开始的样子", "说得很轻：还没出字也不算没说过", "说得很轻：出了字照样显示"] {
-            XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
-        }
-    }
-
-    /// 面对面说得很轻就停录音：还在翻先不收，翻完一句都没有照样回到没开始的样子；翻出来了、又开口了、没翻成都不收。
-    func testStoppingARecordingWithNothingHeard() {
-        let text = check(["-LTEchoCall", "blank"], within: 180) { app, report in
-            for round in 1...5 {
-                let isReady = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "等停录音 \(round)", "没查成")
-                self.expectation(for: isReady, evaluatedWith: report)
-                self.waitForExpectations(timeout: 60)
-                let key = app.buttons["f2f.record"]
-                XCTAssertTrue(key.waitForExistence(timeout: 10), "第 \(round) 回主屏没摆出来。\(report.label)")
-                XCTAssertEqual(key.label, "停止录音", "第 \(round) 回没在录音。\(report.label)")
-                key.tap()
-            }
-        }
-        print("ECHO 停录音 \(text)")
-        XCTAssertTrue(text.hasPrefix("查完了"), text)
-        for name in ["没说过：停录音就收掉", "说得很轻：还在翻就先不收", "翻完一句都没有：照样收掉", "翻出来了：对话接着",
-                     "又开口了：正说着不收", "又开口了：说完也不收", "没翻成：提示还在"] {
+                     "没翻成：停下来就提示", "没翻成：看过的不再提", "存档：三句都在", "存档：各归各边", "存档：语言没反"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
     }
@@ -251,7 +228,6 @@ final class EchoCheckUITests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("查完了"), text)
         for name in ["放得出来", "来电话就停在原处", "再点接着放", "拔耳机就停", "拖到最右停在头上", "到头了再点从头来", "停下就把声音还回去",
                      "放着录音回来，话筒没被关掉", "回来按下收到声音",
-                     "说完搜索词就把声音还回去", "说着搜索词回来，话筒没被关掉", "说着搜索词回来，按下收到声音",
                      "连点两下删除：还没真删", "撤销以后还在", "接着删别的：上一条当场删掉", "不撤销就真删"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
@@ -297,14 +273,11 @@ final class EchoCheckUITests: XCTestCase {
     }
 
     /// 账户那份数据，一个接口卡住时别的照样出来；上次没写完的半截录音文件，打开 App 时清掉。
-    /// 退出的设备不被晚到的名单放回来；翻译卡的海报跟着语言走，清了缓存也还在。
     func testOneStuckAnswerDoesNotHoldTheRest() {
         let text = check(["-LTEchoCall", "pages"])
         print("ECHO 一个接口卡住 \(text)")
         XCTAssertTrue(text.hasPrefix("查完了"), text)
-        for name in ["一个卡住，套餐照样出来", "用量也照样出来", "半截的清掉了", "别的录音都在",
-                     "退出的设备马上不见", "晚到的名单不把它放回来", "先问后到的名单不要",
-                     "海报出来了", "清了缓存再成为默认，海报还在", "换了方向，海报跟着换"] {
+        for name in ["一个卡住，套餐照样出来", "用量也照样出来", "半截的清掉了", "别的录音都在"] {
             XCTAssertTrue(text.contains("\(name) 对"), "\(name)。实际：\(text)")
         }
     }

@@ -30,8 +30,10 @@ enum Hand {
     /// 马上要震了，先叫醒。
     static func ready() { MainActor.assumeIsolated { HandPlayer.shared.ready() } }
 
-    /// 手指碰到屏幕。`stamp` 是这次触摸的时刻，几处都报也只算一次。
-    static func touched(at stamp: TimeInterval) { MainActor.assumeIsolated { HandPlayer.shared.touched(at: stamp) } }
+    /// 手指碰到屏幕。`stamp` 是这次触摸自己的时刻（不能是处理到它的时刻），几处都报也只算一次。`wakes`：顺便叫醒震动引擎。
+    static func touched(at stamp: TimeInterval, wakes: Bool = true) {
+        MainActor.assumeIsolated { HandPlayer.shared.touched(at: stamp, wakes: wakes) }
+    }
 }
 
 extension View {
@@ -206,11 +208,12 @@ struct FeltStyle<Base: ButtonStyle>: ButtonStyle {
 
     // MARK: - 手指
 
-    func touched(at stamp: TimeInterval) {
-        guard stamp != self.stamp else { return }
-        self.stamp = stamp
-        hasPressed = false
-        wake()
+    func touched(at stamp: TimeInterval, wakes: Bool) {
+        if stamp != self.stamp {
+            self.stamp = stamp
+            hasPressed = false
+        }
+        if wakes { wake() }
     }
 
     func press() {
@@ -373,6 +376,8 @@ struct FeltStyle<Base: ButtonStyle>: ButtonStyle {
     static let shared = HandLog()
     static let isOn = UserDefaults.standard.bool(forKey: "LTHandLog")
     private(set) var text = ""
+    /// 登录那枚大键两处报「按下」的先后，见 `PressOrder`。
+    fileprivate(set) var order = ""
     @ObservationIgnored private var beats: [String] = []
 
     func note(_ name: String, _ how: String) {
@@ -383,6 +388,49 @@ struct FeltStyle<Base: ButtonStyle>: ButtonStyle {
     }
 }
 #endif
+
+/// 「登录」那枚大键有两处叫 `Hand.press()`：手指碰到时，和键的动作里。平时碰到先到；手机卡的时候动作可能先到。
+/// 这里只给界面测试看先后、故意换先后；正式包里就是直接做。
+@MainActor enum PressOrder {
+    /// 手指碰到键了。
+    static func down(_ report: @escaping @MainActor () -> Void) {
+        #if DEBUG
+        guard isLate else {
+            note("碰到")
+            return report()
+        }
+        // 等动作做完再到，最多 10 秒。
+        let before = acted
+        Task { @MainActor in
+            for _ in 0..<200 where acted == before { try? await Task.sleep(for: .milliseconds(50)) }
+            note("碰到")
+            report()
+        }
+        #else
+        report()
+        #endif
+    }
+
+    /// 键的动作。
+    static func action() {
+        #if DEBUG
+        acted += 1
+        note("动作")
+        #endif
+    }
+
+    #if DEBUG
+    static let isLate = UserDefaults.standard.bool(forKey: "LTPressLate")
+    static let isOn = UserDefaults.standard.bool(forKey: "LTPressLog")
+    private static var acted = 0
+
+    private static func note(_ what: String) {
+        guard isOn else { return }
+        let step = "\(what)@\(Int(CACurrentMediaTime() * 1000))"
+        HandLog.shared.order += HandLog.shared.order.isEmpty ? step : " " + step
+    }
+    #endif
+}
 
 /// 眼睛看不到的 1×1 元素 debug.hand，值是震动记录。
 struct HandTrace: ViewModifier {
@@ -395,6 +443,13 @@ struct HandTrace: ViewModifier {
                     .accessibilityLabel("震动记录")
                     .accessibilityValue(HandLog.shared.text)
                     .accessibilityIdentifier("debug.hand")
+            }
+            if PressOrder.isOn {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel("按下的先后，只给测试看")
+                    .accessibilityValue(HandLog.shared.order)
+                    .accessibilityIdentifier("debug.press")
             }
         }
         #else

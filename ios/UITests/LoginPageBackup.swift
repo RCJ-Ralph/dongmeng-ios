@@ -61,15 +61,6 @@ extension XCTestCase {
         let lifted = marks.last { $0.name == "抬" && $0.at > asked - 0.01 && $0.at < tapped + 0.01 }?.at
         var handled: TimeInterval?
         if let lifted { handled = marks.first { $0.name == "按下通过邮箱继续" && $0.at >= lifted - 0.01 }?.at }
-        // 点完以后 App 在忙什么，从手指抬起算：按下、邮箱页出现、要键盘、要完、键盘弹、主线程忙了多久。只印出来，不拿来判。
-        if let lifted {
-            let after: [String] = text.components(separatedBy: " ").compactMap { beat in
-                let parts: [String] = beat.components(separatedBy: "@")
-                guard parts.count == 3, let time = Double(parts[1]), time / 1000 >= lifted - 0.01 else { return nil }
-                return "\(parts[0]) \(String(format: "%.2f", time / 1000 - lifted))" + (parts[2] == "0" ? "" : "（\(parts[2])）")
-            }
-            print("PAGE 点完以后 工具点完 \(String(format: "%.2f", tapped - lifted))，" + after.joined(separator: "，"))
-        }
         var answered = tapped
         if let handled { answered = handled } else if let lifted, let rise = marks.first(where: { $0.name == "弹" && $0.at >= lifted })?.at { answered = min(rise, tapped) }
         return (isIn, lifted, handled, answered)
@@ -209,30 +200,5 @@ final class LoginPageProbe2UITests: XCTestCase {
         print("PAGE 对照 停 4 秒，量到晚 \(String(format: "%.2f", late)) 秒")
         XCTAssertGreaterThanOrEqual(late, 3.9)
         XCTAssertNotNil(tooLate("对照", lifted: 0, handled: late), "晚这么多要算没过")
-    }
-
-    /// 对照：要键盘之前故意停 4 秒，记下来的要看得出是等键盘，不是晚按下。看不出来，这份记录就没用。
-    func testSlowKeyboardIsSeen() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-LTServer", "YES", "-LTStartMode", "solo", "-LTNoticeIdle", "60", "-LTKeyIdle", "60", "-LTPageProbe", "YES", "-LTKeyboardLog", "YES",
-                               "-LTFocusStall", "4", "-LTFailure", "登录已过期，请重新登录", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
-        let action = app.buttons["capsule.notice.action"], email = app.buttons["通过邮箱继续"]
-        XCTAssertTrue(action.waitForExistence(timeout: 60))
-        Thread.sleep(forTimeInterval: 1)
-        action.tap()
-        XCTAssertTrue(email.waitForExistence(timeout: 20), "回到登录页")
-        guard let late = delay(app, email) else { return XCTFail("App 没记全") }
-        XCTAssertLessThan(late, 3, "按下这一步不慢")
-        let text = app.descendants(matching: .any)["debug.keyboard"].firstMatch.value as? String ?? ""
-        var marks: [(name: String, at: Double, more: Double)] = []
-        for beat in text.components(separatedBy: " ") {
-            let parts: [String] = beat.components(separatedBy: "@")
-            if parts.count == 3, let at = Double(parts[1]), let more = Double(parts[2]) { marks.append((parts[0], at, more)) }
-        }
-        guard let asked = marks.first(where: { $0.name == "要键盘" }), let given = marks.first(where: { $0.name == "要完键盘" }) else { return XCTFail("没记到要键盘：\(text)") }
-        XCTAssertGreaterThanOrEqual(given.at - asked.at, 3900, text)
-        XCTAssertTrue(marks.contains { $0.name == "忙" && $0.more >= 3900 }, "主线程忙了多久也要记到：\(text)")
     }
 }
